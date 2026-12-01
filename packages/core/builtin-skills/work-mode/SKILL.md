@@ -85,6 +85,26 @@ Playbooks that change the repo (feature, bug-fix, refactor, babysit-pr) create o
 - Investigation changes nothing and writes no documents; once its answer calls for a change,
   switch to the matching playbook and start the documents there.
 
+### Splitting a task that is too big
+
+Decide while writing plan.md, before any code. Propose a split when the plan holds two or more
+stages that can be merged and reviewed on their own, a stage lives in another repo, or one reviewer
+could not take the whole diff in one sitting. Never split on your own: show the slices and wait.
+
+1. List each slice: title, repo, scope, what it waits on. A piece shared by several slices is its own
+   slice and goes first. Slices must not edit the same files. Split by user-visible slice, not by layer.
+2. The person confirms the list, or says to keep one PR — then carry on as one.
+3. Only while this card has no code changes of its own (spec.md / plan.md aside). With code already
+   written, say so and let the person choose; do not cut it up yourself.
+4. On a yes, and only if `VIBEFLOW_CLI` is set (otherwise hand over the slice list as text):
+   - `task create --role master` with the confirmed list and the spec.md / plan.md content in its
+     prompt, saying the person has already confirmed the plan, then `task start` it. The master
+     creates the slice cards and orders them with `--after`.
+   - Turn this card into an index: `task update --task $VIBEFLOW_TASK_ID --title "[索引] <title>"
+     --prompt "Split into N cards under master <id>: <titles>"`. Leave its column alone, end the turn,
+     and tell the person it can be closed — you cannot delete your own card.
+   - Do not open a PR from this card.
+
 ### Verification
 
 Take the check commands from the target project's CLAUDE.md / AGENTS.md and `package.json` (or its
