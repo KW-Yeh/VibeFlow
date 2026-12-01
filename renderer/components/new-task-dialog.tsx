@@ -12,6 +12,7 @@ import {
   isProjectMissing,
 } from '@/components/project-folder-picker'
 import {
+  NightPrepGroup,
   PropertyGroup,
   PropertyNote,
   PropertyRow,
@@ -54,6 +55,8 @@ export interface NewTaskDraft {
   createBranch?: boolean
   /** Master only: its own folder; absent = one VibeFlow creates. */
   workDir?: string
+  /** Master only: plan with the night-shift prep flow. */
+  nightPrep?: boolean
   /** Master only: related projects its agent may read while planning. */
   projects?: string[]
   /** Ordinary cards only: the master to dispatch it under. */
@@ -117,6 +120,7 @@ export function NewTaskDialog({
 }: NewTaskDialogProps) {
   const [role, setRole] = useState<CardRole>('task')
   const [workDir, setWorkDir] = useState('')
+  const [nightPrep, setNightPrep] = useState(false)
   const [relatedProjects, setRelatedProjects] = useState<string[]>([])
   const [masterId, setMasterId] = useState('')
   const [title, setTitle] = useState(initial?.title ?? '')
@@ -300,6 +304,7 @@ export function NewTaskDialog({
             baseBranch: null,
             branch: '',
             workDir: workDir.trim() || undefined,
+            ...(nightPrep ? { nightPrep: true } : {}),
             ...(relatedProjects.length ? { projects: relatedProjects } : {}),
           }
         : {
@@ -459,10 +464,32 @@ export function NewTaskDialog({
     </div>
   )
 
+  const workDirChoices = recentProjects.filter((p) => !p.missing)
+  const workDirOptions = [
+    { value: '', label: '由 VibeFlow 建立' },
+    ...workDirChoices.map((p) => ({
+      value: p.path,
+      title: p.path,
+      label: workDirChoices.some((o) => o !== p && o.name === p.name) ? `${p.name} — ${p.path}` : p.name,
+    })),
+    ...(workDir && !workDirChoices.some((p) => p.path === workDir)
+      ? [{ value: workDir, title: workDir, label: basename(workDir) }]
+      : []),
+  ]
+
   const locationGroup = isMaster ? (
     <PropertyGroup label="位置">
       <div className="space-y-1 px-1">
         <span className="text-sm text-muted-foreground">工作目錄</span>
+        <Select
+          name="master-work-dir-recent"
+          aria-label="使用過的專案資料夾"
+          value={workDir}
+          onChange={setWorkDir}
+          disabled={creating}
+          className={cn(ROW_FIELD, 'w-full')}
+          options={workDirOptions}
+        />
         <div className="flex items-center gap-2">
           <input
             name="master-work-dir"
@@ -470,7 +497,7 @@ export function NewTaskDialog({
             autoComplete="off"
             value={workDir}
             onChange={(e) => setWorkDir(e.target.value)}
-            placeholder="留空則由 VibeFlow 建立"
+            placeholder="或輸入絕對路徑"
             className={cn(ROW_FIELD, 'min-w-0 flex-1 font-mono')}
           />
           <IconButton
@@ -522,7 +549,9 @@ export function NewTaskDialog({
           <ul className="mt-1 list-disc space-y-1 pl-4">
             <li>先讀相關專案、寫出拆卡計畫（plan.md），再為每個 repo 建立卡片，掛在這張 Master 底下。</li>
             <li>
-              {autoMode
+              {nightPrep
+                ? '今晚派工開啟：等你確認盤點結果才建卡，卡片標為準備開工，按「下班派工」才開始。'
+                : autoMode
                 ? 'Auto Mode 開啟：不等確認直接派工；沒有前置的卡片立刻開始，其餘在前置卡已完成 後自動開始。'
                 : 'Auto Mode 關閉：先等你確認計畫才建卡，卡片留在待辦由你決定何時開始。'}
             </li>
@@ -660,6 +689,7 @@ export function NewTaskDialog({
       sidebar={
         <>
           {locationGroup}
+          {isMaster && <NightPrepGroup value={nightPrep} onChange={setNightPrep} disabled={creating} />}
           <RunSettingsGroup
             agents={agents}
             detectTimedOut={detectTimedOut}

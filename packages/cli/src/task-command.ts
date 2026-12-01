@@ -45,6 +45,8 @@ task create options:
                          planning; repeat the flag for several
   --work-dir <path>      Master only: run in this existing folder (git or not)
                          instead of one VibeFlow creates
+  --night-prep           Master only: plan every request with the night-prep skill
+                         (今晚派工): confirm first, then cards marked 準備開工
   --master <id>          Dispatch the new card under this master card (default: the
                          calling card, when a master runs this from its own shell)
   --after <id>           Start this card only once that card of the same master is
@@ -209,6 +211,7 @@ async function taskCommand(argv: string[]): Promise<Record<string, unknown> | nu
         role:          { type: 'string' },
         ready:         { type: 'boolean' },
         'work-dir':    { type: 'string' },
+        'night-prep':  { type: 'boolean' },
         master:        { type: 'string' },
         title:         { type: 'string' },
         prompt:        { type: 'string' },
@@ -358,6 +361,7 @@ async function taskCommand(argv: string[]): Promise<Record<string, unknown> | nu
   requireOneOf('--role', values.role, ROLES)
   const master = values.role === 'master'
   if (!master && values['work-dir'] !== undefined) fail('INVALID_ARGUMENT', '--work-dir is only for --role master')
+  if (!master && values['night-prep']) fail('INVALID_ARGUMENT', '--night-prep is only for --role master')
   if (master && (values['base-branch'] || values.branch || values.mode)) {
     fail('INVALID_ARGUMENT', 'A master card has no project of its own: drop --base-branch / --branch / --mode')
   }
@@ -398,6 +402,7 @@ async function taskCommand(argv: string[]): Promise<Record<string, unknown> | nu
     after: values.after,
     role: master ? 'master' : undefined,
     workDir: values['work-dir'],
+    nightPrep: values['night-prep'],
     masterId,
     title: values.title!,
     description: values.prompt,
@@ -423,6 +428,7 @@ async function taskCommand(argv: string[]): Promise<Record<string, unknown> | nu
       title: task.title,
       status: ready,
       role: task.role ?? 'slave',
+      nightPrep: task.nightPrep === true,
       masterId: task.masterId ?? null,
       after: task.after ?? [],
       projects: task.projects ?? [],

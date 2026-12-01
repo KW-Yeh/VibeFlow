@@ -200,3 +200,10 @@
 - 檢查（都已執行）：`npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json`、`npm test`（640 pass）、`npm run build:web`、`npm run test:e2e`（4 pass）。
 - 執行期（暫存 store、`--port 47831`）：CLI 建出 master（帶 `--project`）、一張卡、一張 `--after` 卡；看板巢狀清單顯示「等待 <id>」；新增任務對話框的 Master 模式可以加入／移除相關專案，建立後 store 有 `projects`。
 - 沒有驗證：真的啟動 agent 跑完整流程（AC-1、AC-2 的 agent 行為：寫 plan.md、等確認、派工後結束回合）——提示詞內容由單元測試鎖定，但模型實際照做與否沒有跑過；`plan.md` 入口按鈕需要 master 真的寫出 plan.md 才會出現，也沒有在執行期看到。
+
+### 增補：工作目錄選單與「今晚派工」開關（2026-12-01）
+
+- core：`Task.nightPrep`；`createTask` / `updateTask` 驗證並寫入（僅 master）；`masterSystemPrompt({ nightPrep })` 改第 1、3、4、5 步；`carryOnAfterDone` 對 nightPrep master 不自動啟動。
+- CLI / TUI：`--night-prep`、表單「今晚派工」欄位。
+- Web：`NightPrepGroup`（新增、編輯對話框共用）、工作目錄的使用過專案選單。
+- 檢查：`test/master-cards.test.mjs`（提示詞、儲存與更新、不自動啟動）、tsc 兩份、`npm test`（737 pass）、`npm run build:web`，並在暫存 store 的 Web UI 建出 `nightPrep: true` 的 master。

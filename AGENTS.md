@@ -273,6 +273,9 @@ npm run vibeflow -- task send --task <id> --text "…" [--force]   # type a mess
   The client sends only the id and `force`, never the brief's text.
 - `task create` run from a master's shell (`VIBEFLOW_TASK_ID` is a master) puts the
   new card under it without `--master`.
+- `--night-prep` on a master (`Task.nightPrep`, the card form's 今晚派工) makes its prompt follow the
+  `night-prep` skill without being asked: confirm first (auto mode included), cards created with
+  `--ready`, no `task start`, and the host no longer auto-starts its waiting cards.
 - `--project` on a master (repeatable) stores `Task.projects`: folders its launch
   gets as `--add-dir` (Claude and Codex) for planning. `--after` stores `Task.after`:
   cards **of the same master** this one waits on (`INVALID_DEPENDENCY` for another

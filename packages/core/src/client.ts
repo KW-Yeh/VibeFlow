@@ -173,6 +173,8 @@ export function createBridge(t: BridgeTransport) {
     baseBranch?: string | null
     role?: 'master'
     workDir?: string
+    /** Master only: plan every request with night-prep. */
+    nightPrep?: boolean
     /** A master's related projects: folders its agent may read. */
     projects?: string[]
     masterId?: string
@@ -204,6 +206,8 @@ export function createBridge(t: BridgeTransport) {
     masterId?: string | null
     /** A master's related projects; [] clears them. */
     projects?: string[]
+    /** Master only; absent keeps it. */
+    nightPrep?: boolean
   }): Promise<VibeFlowState> =>
     t.invoke('vibeflow:updateTask', payload),
   /** Move a Backlog card to In Progress and start its agent on the host. */

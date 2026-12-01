@@ -114,6 +114,30 @@ export function PropertyNote({ children, tone }: { children: ReactNode; tone?: '
 }
 
 /** The agent's models from core's catalog; `null` while the list loads. */
+export function NightPrepGroup({
+  value,
+  onChange,
+  disabled,
+}: {
+  value: boolean
+  onChange: (value: boolean) => void
+  disabled: boolean
+}) {
+  return (
+    <PropertyGroup label="派工">
+      <div className="flex items-center justify-between gap-2 px-1">
+        <span className="text-sm text-muted-foreground">今晚派工</span>
+        <AutoModeSwitch value={value} onChange={onChange} disabled={disabled} label="今晚派工" />
+      </div>
+      <PropertyNote>
+        {value
+          ? '先盤點、拆卡、檢查資源，等你確認後建立「準備開工」的卡片；按「下班派工」才會開始。Auto Mode 開著也會先等確認。'
+          : '開啟後不必在描述裡寫「今晚派工」，會自動套用該流程。'}
+      </PropertyNote>
+    </PropertyGroup>
+  )
+}
+
 export function useAgentModels(agentCli: AgentCliId): AgentModel[] | null {
   // Tagged with the agent it belongs to: right after a switch, the previous
   // agent's list must read as "still loading", not as this agent's models.

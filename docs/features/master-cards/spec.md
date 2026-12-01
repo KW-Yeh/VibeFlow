@@ -229,3 +229,11 @@ custom system prompt 與 Library snippet。
 ### 待確認事項
 
 - 無
+
+## 增補：工作目錄選單與「今晚派工」開關（2026-12-01）
+
+- 新增任務對話框的 Master 模式，「工作目錄」多一個下拉選單，列出使用過的專案資料夾（路徑遺失的不列）；選單第一項「由 VibeFlow 建立」等同留空。原本的輸入框與資料夾按鈕保留。
+- `Task.nightPrep`（Master 專屬，缺省＝關）。開啟後 master 的系統提示固定走 night-prep skill，使用者不必在描述寫「今晚派工」：盤點、拆卡、檢查資源、寫 `plan.md`，**auto mode 開著也先等確認**，之後用 `--ready` 建卡，不執行 `task start`。
+- 開啟時，前置卡 Done 後 host 不再自動啟動等待中的卡（`carryOnAfterDone` 略過），卡片由「下班派工」送出。
+- 設定入口：新增／編輯對話框（Backlog 才可編輯）、`task create --role master --night-prep`、TUI 表單。
+- 資料形狀：新增選填欄位，舊卡缺省為關，不需要 migration。

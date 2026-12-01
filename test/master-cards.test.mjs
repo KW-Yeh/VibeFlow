@@ -637,3 +637,48 @@ test('deleting a card drops the conversations it is part of', async (t) => {
   const mine = core.handlers['messages:threads']().filter((s) => [master.id, dev.id, qa.id].includes(s.from))
   assert.deepEqual(mine.map((s) => s.to), [qa.id])
 })
+
+test('a night-prep master follows night-prep without being asked and never starts cards', () => {
+  for (const autoMode of [true, false]) {
+    const text = masterSystemPrompt({ canWrite: true, autoMode, nightPrep: true })
+    assert.ok(text.includes('一律照 night-prep skill'))
+    assert.ok(text.includes('--ready'))
+    assert.ok(text.includes('確認之前不要建任何卡'))
+    assert.ok(text.includes('不要 task start'))
+    assert.ok(!text.includes('VF task start'))
+    assert.ok(!text.includes('使用者說要「今晚派工」'))
+  }
+  const off = masterSystemPrompt({ canWrite: true, autoMode: true })
+  assert.ok(!off.includes('[--after <前置卡 id>] --ready'))
+  assert.ok(!off.includes('一律照 night-prep skill'))
+  const command = buildAgentCommand(
+    { id: 'abcd1234', title: 'Lead', role: 'master', nightPrep: true, worktreePath: '/w', agentCli: 'claude' },
+    '',
+    { boardCli: { cliPath: '/cli.mjs' } }
+  )
+  assert.ok(command.includes('一律照 night-prep skill'))
+})
+
+test('night prep is stored on a master only, and its waiting cards are not started for it', async (t) => {
+  const { core } = setup(t)
+  const projectPath = await slaveRepo(t)
+  const create = (input) => core.handlers['vibeflow:createTask'](input).then((r) => r.task)
+  const find = (id) => Object.values(getStore().get('board')).flat().find((c) => c.id === id)
+  const master = await create({ role: 'master', title: 'Lead', autoMode: true, nightPrep: true })
+  assert.equal(find(master.id).nightPrep, true)
+
+  await core.handlers['vibeflow:updateTask']({ taskId: master.id, title: 'Lead', nightPrep: false })
+  assert.equal(find(master.id).nightPrep, undefined)
+  await core.handlers['vibeflow:updateTask']({ taskId: master.id, title: 'Lead', nightPrep: true })
+  await core.handlers['vibeflow:updateTask']({ taskId: master.id, title: 'Lead 2' })
+  assert.equal(find(master.id).nightPrep, true, 'an update without the field keeps it')
+
+  const dev = await create({ projectPath, title: 'Dev', masterId: master.id })
+  const qa = await create({ projectPath, title: 'QA', masterId: master.id, after: [dev.id] })
+  await assert.rejects(core.handlers['vibeflow:updateTask']({ taskId: dev.id, title: 'Dev', nightPrep: true }), /only a master/)
+  await core.handlers['vibeflow:startTask'](master.id)
+  await core.handlers['vibeflow:startTask'](dev.id)
+  await moveToDone(core, dev.id)
+  await new Promise((r) => setTimeout(r, 400))
+  assert.ok(getStore().get('board').backlog.some((c) => c.id === qa.id))
+})

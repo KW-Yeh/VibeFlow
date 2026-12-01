@@ -132,6 +132,8 @@ export interface Task {
   role?: 'master'
   /** The master card this card was dispatched by. At most one; never set on a master. */
   masterId?: string
+  /** A master that plans every request with the night-prep skill. Absent = off. */
+  nightPrep?: boolean
   /** A master's chosen folder. Absent = `<workspacePath>/work`, owned and deleted with the card. */
   workDir?: string
   /**

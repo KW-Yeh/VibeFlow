@@ -273,6 +273,7 @@ export async function createTask(payload: {
   baseBranch?: string | null
   role?: 'master'
   workDir?: string
+  nightPrep?: boolean
   /** A master's related projects: folders its agent may read. */
   projects?: string[]
   masterId?: string
@@ -305,6 +306,7 @@ export async function updateTask(payload: {
   masterId?: string | null
   /** A master's related projects; [] clears them. */
   projects?: string[]
+  nightPrep?: boolean
 }): Promise<VibeFlowState | null> {
   const b = bridge()
   return b ? b.updateTask(payload) : null

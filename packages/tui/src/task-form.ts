@@ -38,6 +38,7 @@ export type FieldId =
   | 'description'
   | 'effort'
   | 'autoMode'
+  | 'nightPrep'
   | 'agent'
   | 'model'
   | 'submit'
@@ -63,6 +64,8 @@ export interface FormState {
   attachments: string[]
   effort: AgentEffort
   autoMode: boolean
+  /** Master only. */
+  nightPrep: boolean
   agentCli: AgentCliId
   model: string
 }
@@ -92,6 +95,7 @@ export function newFormState(defaultAutoMode: boolean, agents: AgentCli[] | null
     attachments: [],
     effort: DEFAULT_EFFORT,
     autoMode: defaultAutoMode,
+    nightPrep: false,
     agentCli,
     model: '',
   }
@@ -114,6 +118,7 @@ export function editFormState(task: Task, defaultAutoMode: boolean): FormState {
     attachments: [],
     effort: task.effort ?? DEFAULT_EFFORT,
     autoMode: task.autoMode ?? defaultAutoMode,
+    nightPrep: task.nightPrep === true,
     agentCli: task.agentCli ?? 'claude',
     model: task.model ?? '',
   }
@@ -134,8 +139,8 @@ export function visibleFields(s: FormState, ctx: FormContext): FieldId[] {
   const hasRemote = s.gitInfo?.hasRemote ?? false
   if (s.role === 'master') {
     return s.mode === 'new'
-      ? ['role', 'title', 'attachments', 'description', 'effort', 'autoMode', 'agent', 'model', 'submit']
-      : ['title', 'description', 'effort', 'autoMode', 'agent', 'model', 'submit']
+      ? ['role', 'title', 'attachments', 'description', 'effort', 'autoMode', 'nightPrep', 'agent', 'model', 'submit']
+      : ['title', 'description', 'effort', 'autoMode', 'nightPrep', 'agent', 'model', 'submit']
   }
   if (s.mode === 'new') {
     const fields: FieldId[] = ['role', 'title', 'project']
@@ -196,7 +201,7 @@ export function blockReason(s: FormState, ctx: FormContext, loadingGit: boolean)
 export function createPayload(s: FormState) {
   const hasRemote = s.gitInfo?.hasRemote ?? false
   const target = s.role === 'master'
-    ? { role: 'master' as const }
+    ? { role: 'master' as const, nightPrep: s.nightPrep }
     : {
         projectPath: s.projectPath as string,
         baseBranch: hasRemote ? s.baseBranch || null : null,
@@ -224,7 +229,7 @@ export function updatePayload(s: FormState) {
     effort: s.effort,
     autoMode: s.autoMode,
     ...(s.role === 'master'
-      ? {}
+      ? { nightPrep: s.nightPrep }
       : {
           ...(s.projectPath ? { projectPath: s.projectPath, baseBranch: s.baseBranch || null } : {}),
           branch: s.branch.trim(),
@@ -285,6 +290,7 @@ const LABELS: Record<FieldId, string> = {
   description: '詳細描述（選填）',
   effort: '任務複雜度',
   autoMode: 'Auto Mode',
+  nightPrep: '今晚派工',
   agent: 'Agent CLI',
   model: 'Model',
   submit: '',
@@ -299,7 +305,7 @@ function cycle<T>(list: T[], current: T, step: number): T {
 }
 
 function sameForm(a: FormState, b: FormState): boolean {
-  const pick = (s: FormState) => [s.role, s.title, s.description, s.projectPath, s.baseBranch, s.branch, s.attachments.join('\n'), s.effort, s.autoMode, s.agentCli, s.model]
+  const pick = (s: FormState) => [s.role, s.title, s.description, s.projectPath, s.baseBranch, s.branch, s.attachments.join('\n'), s.effort, s.autoMode, s.nightPrep, s.agentCli, s.model]
   return JSON.stringify(pick(a)) === JSON.stringify(pick(b))
 }
 
@@ -426,6 +432,8 @@ function FormView({ api, ctx, initial, initialFocus, initialMessage, pristine, o
         })
       } else if (field === 'autoMode') {
         setS((prev) => ({ ...prev, autoMode: !prev.autoMode }))
+      } else if (field === 'nightPrep') {
+        setS((prev) => ({ ...prev, nightPrep: !prev.nightPrep }))
       } else if (field === 'agent' && ctx.agents?.length) {
         setS((prev) => fitEffort(ctx, { ...prev, agentCli: cycle(ctx.agents!.map((a) => a.id), prev.agentCli, step), model: '' }))
       } else if (field === 'model') {
@@ -434,6 +442,7 @@ function FormView({ api, ctx, initial, initialFocus, initialMessage, pristine, o
       return
     }
     if (field === 'autoMode' && input === ' ') return setS((prev) => ({ ...prev, autoMode: !prev.autoMode }))
+    if (field === 'nightPrep' && input === ' ') return setS((prev) => ({ ...prev, nightPrep: !prev.nightPrep }))
     if (field === 'attachments' && input === 'x') return setS((prev) => ({ ...prev, attachments: prev.attachments.slice(0, -1) }))
     if (!key.return) return
     if (field === 'submit') return void submit()
@@ -483,6 +492,8 @@ function FormView({ api, ctx, initial, initialFocus, initialMessage, pristine, o
       }
       case 'autoMode':
         return s.autoMode ? '‹ 開啟 ›' : '‹ 關閉 ›'
+      case 'nightPrep':
+        return s.nightPrep ? '‹ 開啟 ›' : '‹ 關閉 ›'
       case 'agent': {
         if (ctx.agents === null) return '偵測逾時，請確認 Agent CLI 已安裝'
         if (ctx.agents.length === 0) return '未偵測到 Agent CLI（claude / codex）'
@@ -523,6 +534,7 @@ function FormView({ api, ctx, initial, initialFocus, initialMessage, pristine, o
       return `${e.description} Claude Code 與 Codex 會在啟動此任務時套用；可選的級距依 model 而定。`
     }
     if (field === 'autoMode') return s.autoMode ? '開啟：Agent 會直接修改檔案、執行指令，不會逐次向你確認。' : '關閉：Agent 每次要動作前，都會在終端機裡等你允許。'
+    if (field === 'nightPrep') return s.nightPrep ? '開啟：照今晚派工流程盤點拆卡，等你確認後建立準備開工的卡片。' : '關閉：一般派工；在描述裡寫「今晚派工」仍可走該流程。'
     if (field === 'submit') return blockReason(s, ctx, loadingGit)
     return null
   }

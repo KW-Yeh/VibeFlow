@@ -509,6 +509,7 @@ export default function HomePage() {
         baseBranch: payload.baseBranch,
         branch: payload.branch,
         masterId: payload.masterId,
+        nightPrep: payload.nightPrep,
       })
       if (state) setBoard(state.board)
       return true

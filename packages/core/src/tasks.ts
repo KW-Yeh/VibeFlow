@@ -35,6 +35,8 @@ export interface CreateTaskInput {
   role?: 'master'
   /** A master's own folder (any existing directory, git or not). Absent = one VibeFlow owns. */
   workDir?: string
+  /** Master only: see Task.nightPrep. */
+  nightPrep?: boolean
   /** The master card dispatching this one. */
   masterId?: string
   /** Cards of the same master that must be Done before this one starts. */
@@ -295,6 +297,7 @@ async function createMasterTask(input: CreateTaskInput): Promise<CreateTaskResul
     role: 'master',
     workspacePath,
     ...(workDir ? { workDir } : {}),
+    ...(input.nightPrep ? { nightPrep: true } : {}),
     ...(projects.length ? { projects } : {}),
   }
   const col: ColumnId = input.status ?? 'backlog'

@@ -12,6 +12,7 @@ import {
 import { DEFAULT_TASK_EFFORT } from '@/components/task-effort-slider'
 import { Select } from '@/components/ui/select'
 import {
+  NightPrepGroup,
   PropertyGroup,
   PropertyNote,
   PropertyRow,
@@ -46,6 +47,8 @@ export interface EditTaskPayload {
   branch?: string
   /** Master to belong to; null takes the card out of its master; absent keeps it. */
   masterId?: string | null
+  /** Master only. */
+  nightPrep?: boolean
 }
 
 const COLUMN_LABEL: Record<ColumnId, string> = COLUMN_LABELS
@@ -99,6 +102,7 @@ export function EditTaskDialog({
   const models = useAgentModels(agentCli)
   const effortLevels = useModelEfforts(models, agentCli, model, effort, setEffort)
   const [autoMode, setAutoMode] = useState(true)
+  const [nightPrep, setNightPrep] = useState(false)
   const [projectPath, setProjectPath] = useState<string | null>(null)
   const [baseBranch, setBaseBranch] = useState('')
   const [branch, setBranch] = useState('')
@@ -132,6 +136,7 @@ export function EditTaskDialog({
     setModel(task.model ?? '')
     setEffort(task.effort ?? DEFAULT_TASK_EFFORT)
     setAutoMode(task.autoMode ?? defaultAutoMode)
+    setNightPrep(task.nightPrep === true)
     setProjectPath(task.projectPath ?? null)
     setBaseBranch(task.baseBranch ?? '')
     setBranch(task.branch)
@@ -206,6 +211,7 @@ export function EditTaskDialog({
     model !== (displayedTask.model ?? '') ||
     effort !== (displayedTask.effort ?? DEFAULT_TASK_EFFORT) ||
     autoMode !== (displayedTask.autoMode ?? defaultAutoMode) ||
+    nightPrep !== (displayedTask.nightPrep === true) ||
     projectChanged ||
     baseBranch !== (displayedTask.baseBranch ?? '') ||
     branch.trim() !== displayedTask.branch ||
@@ -270,7 +276,7 @@ export function EditTaskDialog({
 
   const editsPayload = (): EditTaskPayload => {
     const shared = { title: title.trim(), description: description.trim(), agentCli, model, effort, autoMode }
-    if (isMaster) return shared
+    if (isMaster) return { ...shared, nightPrep }
     return {
       ...shared,
       ...(projectPath ? { projectPath, baseBranch: baseBranch || null } : {}),
@@ -454,6 +460,7 @@ export function EditTaskDialog({
           sidebar={
             <>
               {locationGroup}
+              {isMaster && <NightPrepGroup value={nightPrep} onChange={setNightPrep} disabled={readOnly || saving} />}
               <RunSettingsGroup
                 agents={agents}
                 detectTimedOut={detectTimedOut}

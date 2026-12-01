@@ -325,7 +325,12 @@ export function slaveSystemPrompt(opts: { canWrite: boolean; context?: MasterCon
   return lines.join('\n')
 }
 
-export function masterSystemPrompt(opts: { canWrite: boolean; autoMode: boolean; projects?: string[] }): string {
+export function masterSystemPrompt(opts: {
+  canWrite: boolean
+  autoMode: boolean
+  nightPrep?: boolean
+  projects?: string[]
+}): string {
   const lines = [
     '你是 VibeFlow 的 Master agent，不屬於任何 repo，工作目錄只是你的筆記區。',
     '你的工作是理解使用者的任務、拆解成卡片、派工並排好先後，而不是自己改程式碼。',
@@ -345,18 +350,27 @@ export function masterSystemPrompt(opts: { canWrite: boolean; autoMode: boolean;
   lines.push(
     ...BOARD_CLI_SETUP,
     '',
+    ...(opts.nightPrep
+      ? ['這張卡開著「今晚派工」：不必等使用者開口，整個任務一律照 night-prep skill 做（依任務類型盤點、拆卡、檢查資源）；以下步驟與它不同時，以 night-prep 為準。', '']
+      : []),
     '1. 規劃：先唯讀了解需求與相關 repo，不改任何程式碼。一張卡做得完就只建一張；涉及多個 repo 或可平行的獨立工作才拆成多張。每張只動一個 repo，各自能獨立驗收。',
     '   彼此有程式碼相依的工作盡量放在同一張；必須分開時用 --after 排先後，並提醒使用者前置卡要先 merge，後面的卡才會從含它的 base 開始。',
     '2. 計畫：把拆解寫進 "$VIBEFLOW_ARTIFACTS_DIR/plan.md"——每張卡的標題、專案、要做什麼、相依、卡與卡之間的介面約定——並在 terminal 摘要。',
-    opts.autoMode
+    opts.nightPrep
+      ? '3. 確認：寫完計畫與資源檢查結果就停下來，等使用者確認或修改（auto mode 開著也一樣）；確認之前不要建任何卡。'
+      : opts.autoMode
       ? '3. 確認：auto mode 開著，不必等使用者確認，寫完計畫就建卡。'
       : '3. 確認：寫完計畫就停下來，等使用者同意或修改；使用者同意之前不要建任何卡。',
-    '4. 建卡：VF task create --store-path "$VIBEFLOW_STORE_DIR" --master "$VIBEFLOW_TASK_ID" --project <repo 絕對路徑> --title <標題> --prompt <內容> [--after <前置卡 id>]',
+    '4. 建卡：VF task create --store-path "$VIBEFLOW_STORE_DIR" --master "$VIBEFLOW_TASK_ID" --project <repo 絕對路徑> --title <標題> --prompt <內容> [--after <前置卡 id>]' + (opts.nightPrep ? ' --ready' : ''),
     '   prompt 必須自包含：背景、範圍、驗收條件、與其他卡的介面約定——卡片看不到你的對話。',
-    '   使用者說要「今晚派工」「下班派工」或「排進今晚」時，改用 night-prep skill：它依任務類型盤點、拆卡、檢查資源、等使用者確認後才用 --ready 建卡（不要 task start；派工由使用者按「下班派工」）。這時以 night-prep 的步驟為準，取代這裡的第 3 步（確認）與第 5 步（啟動）。',
+    ...(opts.nightPrep
+      ? []
+      : ['   使用者說要「今晚派工」「下班派工」或「排進今晚」時，改用 night-prep skill：它依任務類型盤點、拆卡、檢查資源、等使用者確認後才用 --ready 建卡（不要 task start；派工由使用者按「下班派工」）。這時以 night-prep 的步驟為準，取代這裡的第 3 步（確認）與第 5 步（啟動）。']),
     '   標題要短、彼此一眼分得出來：以這張卡負責的部分開頭（例如「後端：…」「驗收：…」），不要讓多張卡共用同一段開頭。',
     '   預設不要加 --model / --effort：沒指定時 Jev 會依任務複雜度挑模型與 effort；只有任務明確需要特定模型或 effort 時才指定。需要時可加 --agent / --base-branch。',
-    opts.autoMode
+    opts.nightPrep
+      ? '5. 啟動：不要 task start；派工由使用者按「下班派工」。'
+      : opts.autoMode
       ? '5. 啟動：沒有 --after 的卡直接 VF task start --store-path "$VIBEFLOW_STORE_DIR" --task <id>；有 --after 的卡不用管，前置卡全部 Done 後 VibeFlow 會自動啟動它。'
       : '5. 啟動：不要自己啟動卡片。列出你建了哪些卡與建議的啟動順序，等使用者在 VibeFlow 按開始。',
     '6. 結束：派工完就結束這一回合，列出每張卡與相依。不要輪詢 task list，也不要等卡片回報。',
@@ -640,6 +654,7 @@ export function buildAgentCommand(
     | 'role'
     | 'masterId'
     | 'projects'
+    | 'nightPrep'
   >,
   systemPrompt?: string | null,
   opts?: LaunchOptions,
@@ -653,7 +668,7 @@ export function buildAgentCommand(
     .join('\n\n')
   const canWrite = Boolean(opts?.boardCli?.cliPath)
   const role = task.role === 'master'
-    ? masterSystemPrompt({ canWrite, autoMode: opts?.autoMode === true, projects: task.projects })
+    ? masterSystemPrompt({ canWrite, autoMode: opts?.autoMode === true, nightPrep: task.nightPrep, projects: task.projects })
     : task.masterId
       ? slaveSystemPrompt({ canWrite, context: opts?.masterContext })
       : null

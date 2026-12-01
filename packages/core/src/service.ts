@@ -173,6 +173,8 @@ export interface CreateTaskPayload {
   role?: 'master'
   /** A master's own folder; absent = one VibeFlow owns. */
   workDir?: string
+  /** Master only: plan every request with night-prep. */
+  nightPrep?: boolean
   /** Dispatch the new card under this master. */
   masterId?: string
   /** Cards of the same master this one waits on. */
@@ -209,6 +211,8 @@ export interface UpdateTaskPayload {
   masterId?: string | null
   /** A master's related projects; absent keeps them, [] clears them. */
   projects?: string[]
+  /** Master only; absent keeps it. */
+  nightPrep?: boolean
 }
 
 /** One card as a master (or the CLI) sees it: where it is and how it is doing. */
@@ -1178,6 +1182,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return
     }
     if (columnOf(master.id) !== 'in_progress' || !(master.autoMode ?? getSettings().autoMode)) return
+    // A night-prep master's cards go out with 下班派工, never one by one.
+    if (master.nightPrep) return
     for (const next of readyDependents(board, master.id)) {
       try {
         await handlers['vibeflow:startTask'](next.id)
@@ -1534,6 +1540,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         str(p.projectPath, 'projectPath')
       }
       if (p.workDir !== undefined) str(p.workDir, 'workDir')
+      if (p.nightPrep !== undefined && typeof p.nightPrep !== 'boolean') invalid('nightPrep must be a boolean')
       if (p.masterId !== undefined) str(p.masterId, 'masterId')
       if (p.after !== undefined) strList(p.after, 'after')
       if (p.projects !== undefined) strList(p.projects, 'projects')
@@ -1547,6 +1554,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         projectPath: p.projectPath,
         role: p.role,
         workDir: p.workDir,
+        nightPrep: p.nightPrep,
         masterId: p.masterId,
         after: p.after,
         projects: p.projects,
@@ -1647,6 +1655,11 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         if (!isMasterTask(existing)) invalid('only a master has related projects')
         const projects = await resolveProjects(strList(p.projects, 'projects'))
         masterPatch = { ...masterPatch, projects: projects.length ? projects : undefined }
+      }
+      if (p.nightPrep !== undefined) {
+        if (!isMasterTask(existing)) invalid('only a master has night prep')
+        if (typeof p.nightPrep !== 'boolean') invalid('nightPrep must be a boolean')
+        masterPatch = { ...masterPatch, nightPrep: p.nightPrep || undefined }
       }
       let gitPatch: Partial<Task> = {}
       const nextProject = isMasterTask(existing) ? undefined : p.projectPath || existing.projectPath
