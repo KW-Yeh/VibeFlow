@@ -265,8 +265,9 @@ export function WorkspaceTaskRail({
     )
   }
 
-  const details = (task: Task, selected: boolean) => (
-    <span className={cn('flex-col gap-1 pl-[22px]', selected ? 'flex' : 'hidden group-hover:flex group-focus-within:flex')}>
+  const details = (task: Task) =>
+    (task.role !== 'master' || (task.tags?.length ?? 0) > 0) && (
+    <span className="flex flex-col gap-1 pl-[22px]">
       {task.role !== 'master' && (
         <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
           <span className="min-w-0 truncate" title={task.projectPath}>{task.projectName ?? ''}</span>
@@ -320,7 +321,7 @@ export function WorkspaceTaskRail({
         <span className={cn('min-w-0 truncate pl-[22px] text-xs', isMaster ? 'text-muted-foreground' : SUB_TONE[state.kind])}>
           {isMaster ? masterLine(task.id) : cardStateLine(state, now)}
         </span>
-        {details(task, selected)}
+        {details(task)}
       </button>
     )
     const lineBefore = aim?.before === task.id

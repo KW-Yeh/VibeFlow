@@ -734,7 +734,10 @@ export function BoardColumns({
     <div className="flex h-full min-h-0 flex-col bg-background">
       <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-5">
         <ViewTabs value={view} onChange={onViewChange} />
-        <span className="h-4 w-px bg-border" />
+        {toolbar && <div className="ml-auto flex items-center gap-2">{toolbar}</div>}
+        <AppHeaderActions onNewTask={onNewTask} className={toolbar ? 'ml-0' : undefined} />
+      </div>
+      <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-5 py-2">
         <label className="flex h-8 w-64 min-w-0 shrink items-center gap-2 rounded-md border border-input bg-background px-2.5 text-sm focus-within:ring-[3px] focus-within:ring-ring/50">
           <Search aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="sr-only">搜尋卡片</span>
@@ -786,8 +789,6 @@ export function BoardColumns({
             清除篩選
           </button>
         )}
-        {toolbar && <div className="ml-auto flex items-center gap-2">{toolbar}</div>}
-        <AppHeaderActions onNewTask={onNewTask} className={toolbar ? 'ml-0' : undefined} />
       </div>
 
       {/* Hidden columns have no measurable layout. Recreate their animation
