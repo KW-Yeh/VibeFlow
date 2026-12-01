@@ -1,19 +1,22 @@
-import { useState, type DragEvent } from 'react'
-import { Network, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import { useEffect, useState, type DragEvent } from 'react'
+import { ChevronDown, ChevronRight, Network, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 
 import { branchLabel, SlaveList, TaskId, type SlaveEntry } from '@/components/board-columns'
-import { activityMark, StatusMark, TaskProgressChip } from '@/components/task-progress'
+import { StatusMark } from '@/components/task-progress'
 import { IconButton } from '@/components/ui/icon-button'
 import { SECTION_LABEL } from '@/components/ui/section-label'
 import { TagChips } from '@/components/task-tags'
 import { UnreadBadge } from '@/components/message-bubbles'
+import { cardState, cardStateLine, cardStateMark, needsAttention, type CardState } from '@/lib/card-state'
+import { isStopUnread, useSeenStops } from '@/lib/seen-stops'
+import { taskStatus } from '@/lib/status'
 import { cn } from '@/lib/utils'
+import { readRailBacklogOpen, writeRailBacklogOpen } from '@/lib/view-persistence'
 import type { Task, TaskProgress } from '@/lib/types'
 
 interface WorkspaceTaskRailProps {
   /** The In Progress column, in board order. */
   running: Task[]
-  /** The other columns: a running master lists its cards there in brief, as the board does. */
   backlog: Task[]
   done: Task[]
   selectedTaskId: string | null
@@ -21,8 +24,10 @@ interface WorkspaceTaskRailProps {
   /** Unread card messages waiting for each card. */
   unreadByTask?: Record<string, number>
   onSelect: (taskId: string) => void
-  /** Reorder a card within In Progress; `beforeId` null = the column's end. */
+  /** Reorder a card within its column; `beforeId` null = the column's end. */
   onMoveTask: (taskId: string, beforeId: string | null) => void
+  /** A Backlog card dropped on the In Progress list. */
+  onStartTask: (taskId: string) => void
   collapsed: boolean
   onCollapsedChange: (collapsed: boolean) => void
 }
@@ -44,6 +49,22 @@ function orderRunning(running: Task[]): { task: Task; branch: Branch }[] {
     })
 }
 
+/**
+ * The Backlog section: cards of a running master stay under that master in the
+ * In Progress list; a Backlog master carries its Backlog cards under it here.
+ */
+function orderBacklog(backlog: Task[], running: Task[]): { task: Task; nested: boolean }[] {
+  const runningIds = new Set(running.map((t) => t.id))
+  const backlogIds = new Set(backlog.map((t) => t.id))
+  const listed = backlog.filter((t) => !(t.masterId && runningIds.has(t.masterId)))
+  return listed
+    .filter((t) => !(t.masterId && backlogIds.has(t.masterId)))
+    .flatMap((t) => [
+      { task: t, nested: false },
+      ...listed.filter((s) => s.masterId === t.id).map((s) => ({ task: s, nested: true })),
+    ])
+}
+
 /** The file-tree connector from a master down to one of its slaves. */
 function TreeLine({ branch }: { branch: Exclude<Branch, 'none'> }) {
   return (
@@ -59,6 +80,23 @@ function TreeLine({ branch }: { branch: Exclude<Branch, 'none'> }) {
   )
 }
 
+function useNow(intervalMs: number): number {
+  const [now, setNow] = useState(() => Date.now())
+  useEffect(() => {
+    const id = window.setInterval(() => setNow(Date.now()), intervalMs)
+    return () => window.clearInterval(id)
+  }, [intervalMs])
+  return now
+}
+
+const SUB_TONE: Record<CardState['kind'], string> = {
+  working: 'text-primary',
+  background: 'text-primary',
+  stuck: 'text-warning',
+  quota: 'text-warning',
+  stopped: 'text-muted-foreground',
+}
+
 export function WorkspaceTaskRail({
   running,
   backlog,
@@ -68,55 +106,130 @@ export function WorkspaceTaskRail({
   unreadByTask = {},
   onSelect,
   onMoveTask,
+  onStartTask,
   collapsed,
   onCollapsedChange,
 }: WorkspaceTaskRailProps) {
   const rows = orderRunning(running)
+  const backlogRows = orderBacklog(backlog, running)
+  const seen = useSeenStops()
+  const now = useNow(30_000)
+  const [backlogOpen, setBacklogOpen] = useState(true)
+  useEffect(() => setBacklogOpen(readRailBacklogOpen()), [])
+  const toggleBacklog = () => {
+    writeRailBacklogOpen(!backlogOpen)
+    setBacklogOpen(!backlogOpen)
+  }
+
+  const stateOf = (task: Task) => cardState(task, progress[task.id])
+  const unreadStop = (task: Task, state: CardState) =>
+    state.kind === 'stopped' && task.id !== selectedTaskId && isStopUnread(seen, task.id, state.at)
+  const flagged = rows
+    .map(({ task }) => ({ task, state: stateOf(task) }))
+    .filter(({ task, state }) => task.role !== 'master' && (needsAttention(state) || unreadStop(task, state)))
+  const stuckCount = flagged.filter(({ state }) => needsAttention(state)).length
+  const unreadCount = flagged.length - stuckCount
+  const jumpNext = () => {
+    const ids = flagged.map(({ task }) => task.id)
+    const at = selectedTaskId ? ids.indexOf(selectedTaskId) : -1
+    const next = ids[(at + 1) % ids.length]
+    if (next) onSelect(next)
+  }
+
   const waitingOf = (masterId: string): SlaveEntry[] => [
     ...backlog.filter((t) => t.masterId === masterId).map((task) => ({ task, column: 'backlog' as const })),
     ...done.filter((t) => t.masterId === masterId).map((task) => ({ task, column: 'done' as const })),
   ]
-  const [dragId, setDragId] = useState<string | null>(null)
-  // Where the dragged card would land among its group: before `before`, or at the group's end (null).
-  const [aim, setAim] = useState<{ group: string; before: string | null } | null>(null)
+  const masterLine = (masterId: string) => {
+    const all = [...running, ...backlog, ...done].filter((t) => t.masterId === masterId)
+    const finished = done.filter((t) => t.masterId === masterId).length
+    return all.length ? `Master · 子卡 ${finished}/${all.length} 完成` : 'Master'
+  }
 
-  // A master's running cards move only among themselves; the rest (masters
-  // included, which carry their cards along) move among each other.
+  // Dragging a running card reorders In Progress; dragging a Backlog card
+  // reorders Backlog, or starts it when dropped on the In Progress list.
+  const [drag, setDrag] = useState<{ id: string; from: 'running' | 'backlog' } | null>(null)
+  const [aim, setAim] = useState<{ group: string; before: string | null } | null>(null)
+  const [startAim, setStartAim] = useState(false)
+
   const ids = new Set(running.map((t) => t.id))
   const groupOf = (t: Task) => (t.masterId && ids.has(t.masterId) ? t.masterId : '')
   const members = (group: string) => running.filter((t) => groupOf(t) === group)
-  const dragged = running.find((t) => t.id === dragId)
+  const draggedRunning = drag?.from === 'running' ? running.find((t) => t.id === drag.id) : undefined
+  const backlogGroup = (t: Task) => `backlog:${t.masterId && backlog.some((b) => b.id === t.masterId) ? t.masterId : ''}`
+  const backlogMembers = (group: string) => backlogRows.map((r) => r.task).filter((t) => backlogGroup(t) === group)
+  const draggedBacklog = drag?.from === 'backlog' ? backlog.find((t) => t.id === drag.id) : undefined
+
   const endDrag = () => {
-    setDragId(null)
+    setDrag(null)
     setAim(null)
+    setStartAim(false)
   }
-  const aimAt = (event: DragEvent<HTMLDivElement>, task: Task) => {
-    if (!dragged || groupOf(dragged) !== groupOf(task)) return
+  const aimAt = (event: DragEvent<HTMLDivElement>, task: Task, list: 'running' | 'backlog') => {
+    const dragged = list === 'running' ? draggedRunning : draggedBacklog
+    const group = list === 'running' ? groupOf(task) : backlogGroup(task)
+    if (!dragged || (list === 'running' ? groupOf(dragged) : backlogGroup(dragged)) !== group) return
     event.preventDefault()
+    event.stopPropagation()
     event.dataTransfer.dropEffect = 'move'
     const rect = event.currentTarget.getBoundingClientRect()
-    const group = groupOf(task)
-    const peers = members(group)
+    const peers = list === 'running' ? members(group) : backlogMembers(group)
     const before = event.clientY < rect.top + rect.height / 2 ? task.id : peers[peers.indexOf(task) + 1]?.id ?? null
     if (aim?.group !== group || aim.before !== before) setAim({ group, before })
   }
-  const drop = () => {
+  const dropReorder = (column: Task[], dragged: Task | undefined, peersOf: (group: string) => Task[]) => {
     if (!dragged || !aim) return
-    const rest = running.filter((t) => t.id !== dragged.id)
+    const rest = column.filter((t) => t.id !== dragged.id)
     let beforeId = aim.before
     if (beforeId === null) {
-      // The group's end, in the column: right after its last other member.
-      const last = members(aim.group).filter((t) => t.id !== dragged.id).at(-1)
+      const last = peersOf(aim.group).filter((t) => t.id !== dragged.id).at(-1)
       beforeId = last ? rest[rest.indexOf(last) + 1]?.id ?? null : null
     }
-    const next = running[running.indexOf(dragged) + 1]?.id ?? null
+    const next = column[column.indexOf(dragged) + 1]?.id ?? null
     if (beforeId !== dragged.id && beforeId !== next) onMoveTask(dragged.id, beforeId)
   }
-  /** The last row drawn for a group: a master's block ends with its cards. */
+  const onRunningListDragOver = (event: DragEvent<HTMLDivElement>) => {
+    if (!draggedBacklog) return
+    event.preventDefault()
+    event.dataTransfer.dropEffect = 'move'
+    if (!startAim) setStartAim(true)
+  }
+  const onRunningListDrop = (event: DragEvent<HTMLDivElement>) => {
+    if (!draggedBacklog) return
+    event.preventDefault()
+    onStartTask(draggedBacklog.id)
+    endDrag()
+  }
   const groupEndRow = (group: string) =>
-    group === '' ? rows.at(-1)?.task.id : members(group).at(-1)?.id
+    group === '' ? rows.at(-1)?.task.id : group.startsWith('backlog:') ? backlogMembers(group).at(-1)?.id : members(group).at(-1)?.id
 
   if (collapsed) {
+    const dot = (task: Task) => {
+      const state = stateOf(task)
+      const selected = task.id === selectedTaskId
+      const unread = Boolean(unreadByTask[task.id]) || unreadStop(task, state)
+      return (
+        <button
+          key={task.id}
+          type="button"
+          aria-label={unread ? `${task.title}，未讀` : task.title}
+          aria-current={selected ? 'page' : undefined}
+          title={`${task.title} · ${cardStateLine(state, now)}`}
+          onClick={() => onSelect(task.id)}
+          className={cn(
+            'relative flex size-8 shrink-0 items-center justify-center rounded-md outline-none transition-colors motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+            selected ? 'bg-primary/15' : 'hover:bg-accent'
+          )}
+        >
+          {task.role === 'master' ? (
+            <Network className="size-3.5 text-master" />
+          ) : (
+            <StatusMark {...cardStateMark(state)} className="size-2" />
+          )}
+          {unread ? <span className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-primary" /> : null}
+        </button>
+      )
+    }
     return (
       <nav
         aria-label="進行中的任務"
@@ -130,33 +243,46 @@ export function WorkspaceTaskRail({
         >
           <PanelLeftOpen className="size-4" />
         </IconButton>
-        {rows.map(({ task }) => {
-          const selected = task.id === selectedTaskId
-          return (
-            <button
-              key={task.id}
-              type="button"
-              aria-label={unreadByTask[task.id] ? `${task.title}，${unreadByTask[task.id]} 則未讀訊息` : task.title}
-              aria-current={selected ? 'page' : undefined}
-              title={task.title}
-              onClick={() => onSelect(task.id)}
-              className={cn(
-                'relative flex size-8 shrink-0 items-center justify-center rounded-md outline-none transition-colors motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
-                selected ? 'bg-primary/15' : 'hover:bg-accent'
-              )}
-            >
-              <StatusMark {...activityMark(progress[task.id]?.activity)} className="size-2" />
-              {unreadByTask[task.id] ? <span className="absolute -right-0.5 -top-0.5 size-2 rounded-full bg-primary" /> : null}
-            </button>
-          )
-        })}
+        {rows.map(({ task }) => dot(task))}
+        {backlogRows.length > 0 && <span aria-hidden="true" className="my-1 h-px w-6 shrink-0 bg-border" />}
+        {backlogRows.map(({ task }) => (
+          <button
+            key={task.id}
+            type="button"
+            aria-label={`待辦：${task.title}`}
+            aria-current={task.id === selectedTaskId ? 'page' : undefined}
+            title={`待辦 · ${task.title}`}
+            onClick={() => onSelect(task.id)}
+            className={cn(
+              'flex size-8 shrink-0 items-center justify-center rounded-md outline-none transition-colors motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+              task.id === selectedTaskId ? 'bg-primary/15' : 'hover:bg-accent'
+            )}
+          >
+            <span className="size-2 rounded-full border border-muted-foreground/70" />
+          </button>
+        ))}
       </nav>
     )
   }
 
+  const details = (task: Task, selected: boolean) => (
+    <span className={cn('flex-col gap-1 pl-[22px]', selected ? 'flex' : 'hidden group-hover:flex group-focus-within:flex')}>
+      {task.role !== 'master' && (
+        <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
+          <span className="min-w-0 truncate" title={task.projectPath}>{task.projectName ?? ''}</span>
+          <span className="min-w-0 truncate font-mono" title={task.branch || undefined}>{branchLabel(task)}</span>
+        </span>
+      )}
+      <TagChips task={task} />
+    </span>
+  )
+
   const row = (task: Task, branch: Branch) => {
     const selected = task.id === selectedTaskId
     const isMaster = task.role === 'master'
+    const state = stateOf(task)
+    const stuck = !isMaster && needsAttention(state)
+    const unread = !isMaster && unreadStop(task, state)
     const waiting = isMaster ? waitingOf(task.id) : []
     const runningSlaves = isMaster && running.some((t) => t.masterId === task.id)
     const button = (
@@ -168,35 +294,33 @@ export function WorkspaceTaskRail({
           'flex w-full min-w-0 flex-col gap-1 rounded-md border px-2.5 py-2 text-left outline-none transition-colors motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
           selected
             ? 'border-primary/60 bg-accent text-foreground'
-            : 'border-transparent text-muted-foreground hover:bg-accent/60 hover:text-foreground'
+            : stuck
+              ? 'border-transparent bg-warning/10 hover:bg-warning/15'
+              : 'border-transparent hover:bg-accent/60',
+          stuck && 'shadow-[inset_3px_0_0_var(--warning)]'
         )}
       >
-        <span className="flex min-w-0 items-center gap-2 text-sm font-medium text-foreground">
+        <span className="flex min-w-0 items-center gap-2 text-sm">
           {isMaster ? (
             <Network className="size-3.5 shrink-0 text-master" />
           ) : (
             <span className="flex w-3.5 shrink-0 justify-center">
-              <StatusMark {...activityMark(progress[task.id]?.activity)} />
+              <StatusMark {...cardStateMark(state)} />
             </span>
           )}
-          <span className="min-w-0 flex-1 truncate">{task.title}</span>
+          <span className={cn('min-w-0 flex-1 truncate', unread ? 'font-semibold text-foreground' : 'font-medium text-foreground/90')}>
+            {task.title}
+          </span>
+          {unread && <span role="img" aria-label="有新的回覆" className="size-1.5 shrink-0 rounded-full bg-primary" />}
           {unreadByTask[task.id] ? (
             <UnreadBadge count={unreadByTask[task.id]} className="h-[18px] min-w-[18px] px-1 text-[11px]" />
           ) : null}
           <TaskId id={task.id} className="font-normal" />
         </span>
-        {!isMaster && (
-          <span className="min-w-0 truncate pl-[22px] text-xs" title={task.projectPath}>
-            {task.projectName ?? ''}
-          </span>
-        )}
-        <span className="flex min-w-0 items-center gap-2 pl-[22px] text-xs">
-          <span className="min-w-0 truncate font-mono" title={task.branch || undefined}>
-            {isMaster ? 'Master' : branchLabel(task)}
-          </span>
-          <TaskProgressChip progress={progress[task.id]} mark={isMaster} />
+        <span className={cn('min-w-0 truncate pl-[22px] text-xs', isMaster ? 'text-muted-foreground' : SUB_TONE[state.kind])}>
+          {isMaster ? masterLine(task.id) : cardStateLine(state, now)}
         </span>
-        <TagChips task={task} className="pl-[22px]" />
+        {details(task, selected)}
       </button>
     )
     const lineBefore = aim?.before === task.id
@@ -209,16 +333,18 @@ export function WorkspaceTaskRail({
         onDragStart={(event) => {
           event.dataTransfer.effectAllowed = 'move'
           event.dataTransfer.setData('text/plain', task.id)
-          setDragId(task.id)
+          setDrag({ id: task.id, from: 'running' })
         }}
         onDragEnd={endDrag}
-        onDragOver={(event) => aimAt(event, task)}
+        onDragOver={(event) => aimAt(event, task, 'running')}
         onDrop={(event) => {
+          if (!draggedRunning) return
           event.preventDefault()
-          drop()
+          event.stopPropagation()
+          dropReorder(running, draggedRunning, members)
           endDrag()
         }}
-        className={cn('relative', branch !== 'none' && 'pl-7', dragId === task.id && 'opacity-50')}
+        className={cn('group relative', branch !== 'none' && 'pl-7', drag?.id === task.id && 'opacity-50')}
       >
         {branch !== 'none' && <TreeLine branch={branch} />}
         {lineBefore && <span aria-hidden="true" className="pointer-events-none absolute -top-[3px] inset-x-0 h-0.5 rounded-full bg-primary" />}
@@ -244,11 +370,65 @@ export function WorkspaceTaskRail({
     )
   }
 
+  const backlogRow = (task: Task, nested: boolean) => {
+    const selected = task.id === selectedTaskId
+    const isMaster = task.role === 'master'
+    const ready = taskStatus(task) === 'ready'
+    const lineBefore = aim?.before === task.id
+    const lineAfter = aim !== null && aim.before === null && groupEndRow(aim.group) === task.id
+    return (
+      <div
+        key={task.id}
+        draggable
+        title={task.title}
+        onDragStart={(event) => {
+          event.dataTransfer.effectAllowed = 'move'
+          event.dataTransfer.setData('text/plain', task.id)
+          setDrag({ id: task.id, from: 'backlog' })
+        }}
+        onDragEnd={endDrag}
+        onDragOver={(event) => aimAt(event, task, 'backlog')}
+        onDrop={(event) => {
+          if (!draggedBacklog) return
+          event.preventDefault()
+          dropReorder(backlog, draggedBacklog, backlogMembers)
+          endDrag()
+        }}
+        className={cn('group relative', nested && 'pl-5', drag?.id === task.id && 'opacity-50')}
+      >
+        {lineBefore && <span aria-hidden="true" className="pointer-events-none absolute -top-[3px] inset-x-0 h-0.5 rounded-full bg-primary" />}
+        <button
+          type="button"
+          aria-current={selected ? 'page' : undefined}
+          onClick={() => onSelect(task.id)}
+          className={cn(
+            'flex w-full min-w-0 cursor-grab flex-col gap-1 rounded-md border px-2.5 py-2 text-left outline-none transition-colors motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+            selected ? 'border-primary/60 bg-accent' : 'border-transparent hover:bg-accent/60'
+          )}
+        >
+          <span className="flex min-w-0 items-center gap-2 text-sm">
+            {isMaster ? (
+              <Network className="size-3.5 shrink-0 text-master" />
+            ) : (
+              <span className="flex w-3.5 shrink-0 justify-center">
+                <span className={cn('size-2 rounded-full border', task.launchError ? 'border-warning bg-warning' : 'border-muted-foreground/70')} />
+              </span>
+            )}
+            <span className="min-w-0 flex-1 truncate text-foreground/90">{task.title}</span>
+            {ready && <span className="shrink-0 rounded-xs bg-success/15 px-1.5 py-px text-[11px] text-success">準備開工</span>}
+            <TaskId id={task.id} className="font-normal" />
+          </span>
+          <span className={cn('min-w-0 truncate pl-[22px] text-xs', task.launchError ? 'text-warning' : 'text-muted-foreground')}>
+            {task.launchError ? `開始失敗：${task.launchError}` : isMaster ? 'Master' : task.projectName ?? ''}
+          </span>
+        </button>
+        {lineAfter && <span aria-hidden="true" className="pointer-events-none absolute -bottom-[3px] inset-x-0 h-0.5 rounded-full bg-primary" />}
+      </div>
+    )
+  }
+
   return (
-    <nav
-      aria-label="進行中的任務"
-      className="flex w-64 shrink-0 flex-col border-r border-border bg-card/40"
-    >
+    <nav aria-label="進行中的任務" className="flex w-80 shrink-0 flex-col border-r border-border bg-card/40">
       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border pl-3 pr-1.5">
         <span className="size-1.5 shrink-0 rounded-full bg-warning" />
         <h2 className={cn(SECTION_LABEL, 'text-warning')}>進行中</h2>
@@ -263,11 +443,59 @@ export function WorkspaceTaskRail({
           <PanelLeftClose className="size-3.5" />
         </IconButton>
       </div>
-      <div className="min-h-0 flex-1 space-y-1 overflow-y-auto p-1.5">
-        {rows.map(({ task, branch }) => row(task, branch))}
-        {rows.length === 0 && (
-          <p className="px-2 py-3 text-sm text-muted-foreground">目前沒有進行中的任務</p>
-        )}
+      {flagged.length > 0 && (
+        <button
+          type="button"
+          onClick={jumpNext}
+          className="mx-1.5 mt-1.5 flex shrink-0 items-center gap-2 rounded-md bg-muted px-2.5 py-1.5 text-left text-xs outline-none transition-colors motion-reduce:transition-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        >
+          {stuckCount > 0 && <span className="font-semibold text-warning">{stuckCount} 張卡住</span>}
+          {stuckCount > 0 && unreadCount > 0 && <span className="text-muted-foreground/60">·</span>}
+          {unreadCount > 0 && <span className="font-semibold text-primary">{unreadCount} 張未讀</span>}
+          <span className="flex-1" />
+          <span className="text-muted-foreground">下一張 ↓</span>
+        </button>
+      )}
+      <div className="min-h-0 flex-1 overflow-y-auto p-1.5">
+        <div
+          onDragOver={onRunningListDragOver}
+          onDragLeave={(event) => {
+            const to = event.relatedTarget
+            if (!(to instanceof Node && event.currentTarget.contains(to))) setStartAim(false)
+          }}
+          onDrop={onRunningListDrop}
+          className={cn('min-h-12 space-y-1 rounded-md', startAim && 'bg-primary/10 ring-1 ring-primary/50')}
+        >
+          {rows.map(({ task, branch }) => row(task, branch))}
+          {rows.length === 0 && (
+            <p className="px-2 py-3 text-sm text-muted-foreground">
+              {draggedBacklog ? '放開以開始執行' : '目前沒有進行中的任務'}
+            </p>
+          )}
+          {startAim && rows.length > 0 && <p className="px-2 py-2 text-xs text-primary">放開以開始執行</p>}
+        </div>
+
+        <section aria-label="待辦" className="mt-3 border-t border-border pt-1">
+          <button
+            type="button"
+            aria-expanded={backlogOpen}
+            onClick={toggleBacklog}
+            className="flex w-full items-center gap-2 rounded-md px-1.5 py-1.5 text-left outline-none transition-colors motion-reduce:transition-none hover:bg-accent/60 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          >
+            {backlogOpen ? <ChevronDown className="size-3.5 text-muted-foreground" /> : <ChevronRight className="size-3.5 text-muted-foreground" />}
+            <span className="size-1.5 shrink-0 rounded-full bg-muted-foreground" />
+            <span className={SECTION_LABEL}>待辦</span>
+            <span className="text-xs tabular-nums text-muted-foreground/80">{backlogRows.length}</span>
+            <span className="flex-1" />
+            {backlogOpen && backlogRows.length > 0 && <span className="text-[11px] text-muted-foreground/70">拖到上方即開始</span>}
+          </button>
+          {backlogOpen && (
+            <div className="mt-1 space-y-1">
+              {backlogRows.map(({ task, nested }) => backlogRow(task, nested))}
+              {backlogRows.length === 0 && <p className="px-2 py-2 text-sm text-muted-foreground">沒有待辦的卡片</p>}
+            </div>
+          )}
+        </section>
       </div>
     </nav>
   )

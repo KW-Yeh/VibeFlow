@@ -63,6 +63,18 @@ export interface TaskProgress {
   /** Tokens the last request sent — how full the context window is. */
   contextTokens?: number
   activity: Activity
+  /** The last message a person (or a master) sent the agent, clipped. */
+  lastPrompt?: string
+  /** The agent's own last reply, clipped. */
+  lastReply?: string
+}
+
+/** Longest lastPrompt / lastReply carried in progress; the rest stays in the transcript. */
+export const PROGRESS_TEXT_MAX = 2000
+
+function clipProgressText(text: string): string {
+  const t = text.trim()
+  return t.length > PROGRESS_TEXT_MAX ? `${t.slice(0, PROGRESS_TEXT_MAX - 1)}…` : t
 }
 
 export type ProgressNotificationKind = 'step_completed' | 'all_completed' | 'waiting_input'
@@ -143,6 +155,8 @@ export interface ClaudeState {
   turns: number
   /** Ids of background tasks launched and not yet reported back by a task-notification. */
   background: string[]
+  lastPrompt?: string
+  lastReply?: string
 }
 
 export function initialClaudeState(): ClaudeState {
@@ -166,6 +180,10 @@ function backgroundEnded(message: Record<string, unknown>): string | null {
   const text = typeof content === 'string'
     ? content
     : Array.isArray(content) ? (content as Record<string, unknown>[]).find((b) => b?.type === 'text')?.text : undefined
+  return notifiedEnd(text)
+}
+
+function notifiedEnd(text: unknown): string | null {
   if (typeof text !== 'string') return null
   const id = TASK_NOTIFICATION.exec(text.trimStart())?.[1]
   if (!id) return null
@@ -196,6 +214,19 @@ function isClaudeInterrupt(entry: Record<string, unknown>, message: Record<strin
   const text = typeof content === 'string' ? content : blocks.find((b) => b?.type === 'text')?.text
   return typeof text === 'string' && text.startsWith('[Request interrupted')
 }
+
+function promptText(message: Record<string, unknown>): string | undefined {
+  const content = message.content
+  if (typeof content === 'string') return content
+  if (!Array.isArray(content)) return undefined
+  const text = (content as Record<string, unknown>[])
+    .filter((b) => b?.type === 'text' && typeof b.text === 'string')
+    .map((b) => b.text as string)
+    .join('\n')
+  return text || undefined
+}
+
+const STOP_TOOLS = new Set(['TaskStop', 'KillShell', 'KillBash'])
 
 function claudeUsage(u: Record<string, unknown>): TokenUsage {
   const details = u.output_tokens_details as Record<string, unknown> | undefined
@@ -295,6 +326,14 @@ export function reduceClaudeLine(state: ClaudeState, line: string): ClaudeState 
   // failed on the same limit) are not work resuming.
   const heldByQuota = state.activity.waitingFor === 'quota'
 
+  // Claude Code 2.1.3xx writes a finished background task's notification as a
+  // queue operation instead of a user line.
+  if (entry.type === 'queue-operation') {
+    const ended = notifiedEnd(entry.content)
+    if (ended && state.background.includes(ended)) next.background = state.background.filter((id) => id !== ended)
+    return next
+  }
+
   if (entry.type === 'assistant' && message) {
     if (heldByQuota && (entry.isSidechain || message.model === '<synthetic>')) return next
     const usage = message.usage as Record<string, unknown> | undefined
@@ -308,12 +347,22 @@ export function reduceClaudeLine(state: ClaudeState, line: string): ClaudeState 
       if (block?.type !== 'tool_use' || typeof block.name !== 'string') continue
       tool = block.name
       const input = (block.input && typeof block.input === 'object' ? block.input : {}) as Record<string, unknown>
+      const stopped = STOP_TOOLS.has(block.name) ? input.task_id ?? input.shell_id ?? input.bash_id : undefined
+      if (typeof stopped === 'string' && !entry.isSidechain) next.background = (next.background ?? []).filter((id) => id !== stopped)
       if (block.name === 'TodoWrite') {
         const items = todoWriteItems(input)
         if (items) next.todos = items
       } else if ((block.name === 'TaskCreate' || block.name === 'TaskUpdate') && typeof block.id === 'string') {
         next.pendingTasks = { ...next.pendingTasks, [block.id]: { name: block.name, input } }
       }
+    }
+    if (!entry.isSidechain) {
+      const reply = content
+        .filter((b) => b?.type === 'text' && typeof b.text === 'string')
+        .map((b) => (b.text as string).trim())
+        .filter(Boolean)
+        .join('\n\n')
+      if (reply) next.lastReply = clipProgressText(reply)
     }
     if (tool) next.activity = { state: 'working', tool, at }
     else if (message.stop_reason === 'end_turn') next.activity = { state: 'waiting', waitingFor: 'input', at }
@@ -340,7 +389,11 @@ export function reduceClaudeLine(state: ClaudeState, line: string): ClaudeState 
     const ended = backgroundEnded(message)
     if (launched || ended) next.background = [...background, ...(launched ? [launched] : [])].filter((id) => id !== ended)
     const prompt = isClaudePrompt(entry, message)
-    if (prompt) next.turns = state.turns + 1
+    if (prompt) {
+      next.turns = state.turns + 1
+      const text = promptText(message)
+      if (text) next.lastPrompt = clipProgressText(text)
+    }
     if (heldByQuota && !prompt) return next
     next.activity = isClaudeInterrupt(entry, message) ? { state: 'waiting', waitingFor: 'input', at } : { state: 'working', at }
     return next
@@ -387,6 +440,8 @@ export interface CodexState {
   usage: TokenUsage
   contextTokens?: number
   activity: Activity
+  lastPrompt?: string
+  lastReply?: string
 }
 
 export function initialCodexState(): CodexState {
@@ -451,10 +506,15 @@ export function reduceCodexLine(state: CodexState, line: string): CodexState {
       return { ...state, usage: { ...codexUsage(total), turns: state.usage.turns }, contextTokens: last ? num(last.input_tokens) : state.contextTokens }
     }
     if (payload.type === 'task_complete') {
-      return { ...state, activity: { state: 'waiting', waitingFor: 'input', at } }
+      const reply = typeof payload.last_agent_message === 'string' && payload.last_agent_message.trim() ? clipProgressText(payload.last_agent_message) : state.lastReply
+      return { ...state, lastReply: reply, activity: { state: 'waiting', waitingFor: 'input', at } }
+    }
+    if (payload.type === 'agent_message' && typeof payload.message === 'string' && payload.message.trim()) {
+      return { ...state, lastReply: clipProgressText(payload.message) }
     }
     if (payload.type === 'user_message') {
-      return { ...state, usage: { ...state.usage, turns: (state.usage.turns ?? 0) + 1 }, activity: { state: 'working', at } }
+      const prompt = typeof payload.message === 'string' && payload.message.trim() ? clipProgressText(payload.message) : state.lastPrompt
+      return { ...state, lastPrompt: prompt, usage: { ...state.usage, turns: (state.usage.turns ?? 0) + 1 }, activity: { state: 'working', at } }
     }
     if (payload.type === 'task_started') {
       return { ...state, activity: { state: 'working', at } }

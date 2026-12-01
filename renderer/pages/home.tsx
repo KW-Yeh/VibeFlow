@@ -10,7 +10,7 @@ import { EditTaskDialog, type EditTaskPayload } from '@/components/edit-task-dia
 import { NewTaskDialog, type NewTaskDraft, type NewTaskInitial } from '@/components/new-task-dialog'
 import { SettingsDialog } from '@/components/settings-dialog'
 import { ReleaseControl, ReportsDialog } from '@/components/autonomous'
-import { SideMenu } from '@/components/side-menu'
+import { AppHeaderContext } from '@/components/app-header-actions'
 import { InboxView, type InboxTab } from '@/components/inbox-view'
 import type { BoardView } from '@/components/ui/view-tabs'
 import { RemoteShareDialog } from '@/components/remote-share-dialog'
@@ -275,10 +275,10 @@ export default function HomePage() {
     }
   }, [runningIds])
 
-  // The workspace only shows running cards: one that leaves In Progress (done,
-  // sent back, deleted) or a stale one restored from the URL leaves nothing selected.
+  // The workspace shows running and Backlog cards: one that is done or deleted,
+  // or a stale one restored from the URL, leaves nothing selected.
   useEffect(() => {
-    const ids = new Set(board.in_progress.map((t) => t.id))
+    const ids = new Set([...board.in_progress, ...board.backlog].map((t) => t.id))
     setSelectedTaskId((current) => (current && !ids.has(current) ? null : current))
   }, [board])
 
@@ -358,6 +358,17 @@ export default function HomePage() {
     setDoneTaskId(null)
     setSelectedTaskId(taskId)
     setView('workspace')
+  }
+
+  // Picked from the workspace's own list: a Backlog card shows there too.
+  const selectInWorkspace = (taskId: string) => {
+    if (columnOf(board, taskId) === 'backlog') {
+      setDoneTaskId(null)
+      setSelectedTaskId(taskId)
+      setView('workspace')
+      return
+    }
+    openTask(taskId)
   }
 
   // The workspace with nothing picked yet opens on the first running card.
@@ -561,6 +572,15 @@ export default function HomePage() {
   const createJiraTask = (ticket: JiraTicket) => openNewTaskSheet(draftFromTicket(ticket))
 
 
+  const headerActions = React.useMemo(
+    () => ({
+      onOpenSettings: () => {
+        setSettingsError(null)
+        setSettingsOpen(true)
+      },
+    }),
+    []
+  )
   const remoteHost = useRemoteHost({
     board,
     autoMode,
@@ -577,18 +597,8 @@ export default function HomePage() {
       </Head>
       <div className="bg-background text-foreground">
         {loaded ? (
-          <>
+          <AppHeaderContext.Provider value={headerActions}>
             <div className="flex h-screen overflow-hidden">
-              <SideMenu
-                view={view}
-                onSelectView={selectView}
-                onNewTask={handleOpenNewTask}
-                remoteActive={!!remoteHost.roomCode}
-                onOpenSettings={() => {
-                  setSettingsError(null)
-                  setSettingsOpen(true)
-                }}
-              />
               <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
                 {availableUpdate && dismissedUpdate !== availableUpdate.latestVersion && (
                   <div role="status" className="flex items-center gap-3 border-b border-border bg-primary/10 px-4 py-2 text-sm">
@@ -624,7 +634,7 @@ export default function HomePage() {
                 <div className="min-h-0 flex-1">
                 <div className={view === 'terminals' ? 'hidden' : 'h-full'}>
                 <KanbanBoard
-                  onSelectTask={openTask}
+                  onSelectTask={selectInWorkspace}
                   onOpenTaskSheet={handleOpenEditTask}
                   startRequest={startRequest}
                   onStartRequest={setStartRequest}
@@ -817,7 +827,7 @@ export default function HomePage() {
               onOpen={(taskId) => openTaskRef.current(taskId)}
               onDismiss={dismissToast}
             />
-          </>
+          </AppHeaderContext.Provider>
         ) : (
           <div className="flex min-h-screen items-center justify-center bg-background text-base text-muted-foreground">
             載入中…

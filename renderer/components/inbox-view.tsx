@@ -6,7 +6,7 @@ import { GithubView } from '@/components/github-view'
 import { JiraPanel } from '@/components/jira-panel'
 import type { GithubFilters } from '@/lib/github-filter'
 import type { GithubInbox, GithubItem, JiraInbox, JiraTicket, JiraScope } from '@/lib/types'
-import { NewTaskButton } from '@/components/new-task-button'
+import { AppHeaderActions } from '@/components/app-header-actions'
 import { cn } from '@/lib/utils'
 
 export type InboxTab = 'jira' | 'issues' | 'prs'
@@ -47,7 +47,7 @@ export function InboxView({ view, onViewChange, tab, onTabChange, jira, github, 
     onTabChange(TABS[next].id)
   }
   return <div className="flex h-full min-h-0 flex-col bg-background">
-    <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-5"><ViewTabs value={view} onChange={onViewChange} /><NewTaskButton onClick={onNewTask} /></div>
+    <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-5"><ViewTabs value={view} onChange={onViewChange} /><AppHeaderActions onNewTask={onNewTask} /></div>
     <LayoutGroup id={tabGroup}><div role="tablist" aria-label="來源" className="flex h-10 shrink-0 items-stretch gap-5 border-b border-border px-5">
       {TABS.map((entry, index) => <button key={entry.id} ref={(node) => { tabRefs.current[index] = node }} type="button" role="tab"
         aria-selected={tab === entry.id} tabIndex={tab === entry.id ? 0 : -1} onKeyDown={(event) => move(event, index)} onClick={() => onTabChange(entry.id)}

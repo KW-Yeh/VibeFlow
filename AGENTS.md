@@ -432,13 +432,17 @@ renderer/                  Next.js app (Pages Router)
 │   ├── done-task-sheet.tsx a done card's sheet from the board: description + outcome, usage, Git diff by commit
 │   ├── diff-file.tsx      shared diff pieces: file viewer, modal, layout toggles, entry row
 │   ├── commit-diff.tsx    the Git diff tab grouped by commit (running) and a done card's commit view
-│   ├── workspace-task-rail.tsx   the workspace page's foldable list of running cards
+│   ├── workspace-task-rail.tsx   the workspace page's foldable list: running cards, then Backlog (drag up to start)
+│   ├── resume-summary.tsx        above a running card's terminal: state, last prompt / reply, todos, branch and PR
+│   ├── backlog-task-pane.tsx     a Backlog card picked in the workspace: its content, 編輯 and 開始
 │   └── ui/button.tsx      shadcn button
 ├── lib/
 │   ├── types.ts           re-exports domain types FROM core (single source of truth)
 │   ├── api.ts             bridge-safe wrappers over window.vibeflow
 │   ├── web-bridge.ts      window.vibeflow over a WebSocket to the core that served the page
 │   ├── claude.ts          re-export of core's launch.ts (pure display helpers)
+│   ├── card-state.ts      a running card's state (running / background / stuck / quota / stopped); the one place UI reads activity
+│   ├── seen-stops.ts      per-viewer record of which stops the person has looked at (unread)
 │   └── utils.ts           cn()
 ├── styles/globals.css     Tailwind v4 + shadcn design tokens (dark theme)
 └── preload.d.ts           declares window.vibeflow (core's VibeFlowApi)

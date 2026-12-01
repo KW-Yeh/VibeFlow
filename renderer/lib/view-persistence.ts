@@ -11,6 +11,8 @@ import type { BoardFilters } from '@/lib/board-filter'
 const VIEWS: BoardView[] = ['board', 'workspace', 'github', 'terminals']
 const INBOX_TABS: InboxTab[] = ['jira', 'issues', 'prs']
 const WORKSPACE_RAIL_KEY = 'vibeflow:workspace-rail'
+const RAIL_BACKLOG_KEY = 'vibeflow:workspace-rail-backlog'
+const RESUME_SUMMARY_KEY = 'vibeflow:resume-summary-collapsed'
 // The board/workspace split and the workspace tab bar are gone; their saved state is dead weight.
 const RETIRED_KEYS = ['vibeflow:terminal-tabs', 'vibeflow:board-split-px']
 const INBOX_TAB_KEY = 'vibeflow:inbox-tab'
@@ -78,6 +80,18 @@ export function readWorkspaceRailCollapsed(): boolean | null {
 }
 
 export const writeWorkspaceRailCollapsed = (collapsed: boolean) => write(WORKSPACE_RAIL_KEY, collapsed)
+
+export function readRailBacklogOpen(): boolean {
+  return read(RAIL_BACKLOG_KEY) !== false
+}
+
+export const writeRailBacklogOpen = (open: boolean) => write(RAIL_BACKLOG_KEY, open)
+
+export function readResumeSummaryCollapsed(): boolean {
+  return read(RESUME_SUMMARY_KEY) === true
+}
+
+export const writeResumeSummaryCollapsed = (collapsed: boolean) => write(RESUME_SUMMARY_KEY, collapsed)
 
 export function readInboxTab(): InboxTab | null {
   const value = read(INBOX_TAB_KEY)

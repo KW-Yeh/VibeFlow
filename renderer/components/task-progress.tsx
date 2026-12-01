@@ -5,6 +5,7 @@ import { AnimatedNumber } from '@/components/ui/animated-number'
 import { createPresenceVariants, MOTION_PULSE, MOTION_SPRING } from '@/lib/motion'
 
 import { SECTION_LABEL } from '@/components/ui/section-label'
+import { cardState, cardStateMark } from '@/lib/card-state'
 import type { Activity, TaskProgress, TodoItem, TokenUsage } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
@@ -29,9 +30,8 @@ function todoCounts(todos: TodoItem[] | null): { done: number; total: number } |
 }
 
 function activityLabel(activity: Activity): string | null {
-  if (activity.state === 'waiting') return activity.waitingFor === 'permission' ? '等待權限' : activity.waitingFor === 'quota' ? '等待額度' : '等待輸入'
-  if (activity.state === 'working') return activity.tool ? `執行中：${activity.tool}` : '執行中'
-  return null
+  if (activity.state === 'unknown') return null
+  return activityMark(activity).label
 }
 
 function relativeTime(at: number | undefined): string | null {
@@ -42,7 +42,7 @@ function relativeTime(at: number | undefined): string | null {
   return `${Math.floor(s / 3600)} 小時前`
 }
 
-function ProgressBar({ done, total, className }: { done: number; total: number; className?: string }) {
+export function ProgressBar({ done, total, className }: { done: number; total: number; className?: string }) {
   return (
     <span
       role="progressbar"
@@ -71,22 +71,25 @@ export function StatusMark({
   dot,
   spinning,
   label,
+  pulse,
   className,
 }: {
   dot: string
   spinning?: boolean
   label: string
+  /** Pulse once when the state appears: a card that just got stuck. */
+  pulse?: boolean
   className?: string
 }) {
   const reducedMotion = useReducedMotion() ?? false
   const variants = createPresenceVariants({ timing: 'micro', transform: { scale: 0.5 }, reducedMotion })
-  const permission = label === '等待權限'
+  const permission = Boolean(pulse)
   return (
     <span role="img" aria-label={label} title={label} className="relative flex shrink-0 items-center justify-center">
       <AnimatePresence mode="popLayout" initial={false}>
         {spinning ? (
           <motion.span key="spinning" variants={variants} initial="hidden" animate="visible" exit="exit" className={cn('flex', className)}>
-            <Loader2 aria-hidden="true" className="size-3 animate-spin text-warning motion-reduce:animate-none" />
+            <Loader2 aria-hidden="true" className="size-3 animate-spin text-primary motion-reduce:animate-none" />
           </motion.span>
         ) : (
           <motion.span
@@ -113,15 +116,9 @@ export function StatusMark({
   )
 }
 
-/** What a running card's agent is doing: working, or stopped for an answer or a permission. */
-export function activityMark(activity: Activity | undefined): { dot: string; spinning: boolean; label: string } {
-  if (activity?.state === 'waiting') {
-    if (activity.waitingFor === 'quota') return { dot: 'bg-warning', spinning: false, label: '等待額度' }
-    return activity.waitingFor === 'permission'
-      ? { dot: 'bg-warning', spinning: false, label: '等待權限' }
-      : { dot: 'bg-primary', spinning: false, label: '等待輸入' }
-  }
-  return { dot: 'bg-warning', spinning: true, label: activity?.tool ? `執行中：${activity.tool}` : '執行中' }
+/** What a running card's agent is doing, from its activity alone (no launch error or status tag). */
+export function activityMark(activity: Activity | undefined): { dot: string; spinning: boolean; label: string; pulse?: boolean } {
+  return cardStateMark(cardState({}, activity ? { activity } : null))
 }
 
 /**
@@ -163,26 +160,6 @@ export function TaskProgressBadge({
         </span>
       )}
     </div>
-  )
-}
-
-/** Steps done and what the agent is doing — sized for a toolbar. `mark: false` when the row already shows it. */
-export function TaskProgressChip({ progress, mark = true }: { progress?: TaskProgress | null; mark?: boolean }) {
-  const counts = todoCounts(progress?.todos ?? null)
-  const showMark = mark && Boolean(progress)
-  if (!counts && !showMark) return null
-  return (
-    <span className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
-      {showMark && <StatusMark {...activityMark(progress?.activity)} />}
-      {counts && (
-        <>
-          <ProgressBar done={counts.done} total={counts.total} className="w-10" />
-          <span className="tabular-nums">
-            {counts.done}/{counts.total}
-          </span>
-        </>
-      )}
-    </span>
   )
 }
 

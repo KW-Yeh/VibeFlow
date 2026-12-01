@@ -7,10 +7,11 @@ import {
 import { AlertTriangle, Loader2, Plus } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
+import { BacklogTaskPane } from '@/components/backlog-task-pane'
 import { BoardColumns } from '@/components/board-columns'
 import { MessageCenter } from '@/components/message-center'
 import { MessageLayer } from '@/components/message-layer'
-import { NewTaskButton } from '@/components/new-task-button'
+import { AppHeaderActions } from '@/components/app-header-actions'
 import type { GridTerminal } from '@/components/terminal-grid'
 import { TaskWorkspacePanel } from '@/components/task-workspace-panel'
 import { WorkspaceTaskRail } from '@/components/workspace-task-rail'
@@ -23,6 +24,8 @@ import {
   termSessionExists,
 } from '@/lib/api'
 import { cardMove } from '@/lib/board-moves'
+import { cardState } from '@/lib/card-state'
+import { markStopSeen, pruneSeenStops } from '@/lib/seen-stops'
 import { createEnterVariants } from '@/lib/motion'
 import { useCardMessages } from '@/lib/use-card-messages'
 import { cn } from '@/lib/utils'
@@ -376,6 +379,26 @@ export function KanbanBoard({
 
   const onWorkspace = view === 'workspace'
 
+  const selectedRunning = selectedTaskId ? board.in_progress.find((t) => t.id === selectedTaskId) ?? null : null
+  const selectedState = selectedRunning ? cardState(selectedRunning, progress[selectedRunning.id]) : null
+  const seenId = onWorkspace && selectedState?.kind === 'stopped' ? selectedRunning?.id : undefined
+  const seenAt = selectedState?.at
+  useEffect(() => {
+    if (seenId) markStopSeen(seenId, seenAt)
+  }, [seenId, seenAt])
+
+  const boardIds = useMemo(
+    () => new Set([...board.backlog, ...board.in_progress, ...board.done].map((t) => t.id)),
+    [board]
+  )
+  useEffect(() => pruneSeenStops(boardIds), [boardIds])
+
+  const selectedBacklog = selectedTaskId ? board.backlog.find((t) => t.id === selectedTaskId) ?? null : null
+  const startFromWorkspace = (taskId: string) => {
+    onSelectTask(taskId)
+    onStartRequest(taskId)
+  }
+
   const messages = useCardMessages()
   const messageTasks = useMemo(() => {
     const map = new Map<string, { task: Task; running: boolean }>()
@@ -451,7 +474,7 @@ export function KanbanBoard({
             <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-5">
               <ViewTabs value={view} onChange={onViewChange} />
               <div className="ml-auto">{messageCenter}</div>
-              <NewTaskButton onClick={onNewTask} className="ml-0" />
+              <AppHeaderActions onNewTask={onNewTask} className="ml-0" />
             </div>
             <div className="flex min-h-0 min-w-0 flex-1">
             <WorkspaceTaskRail
@@ -463,6 +486,7 @@ export function KanbanBoard({
               unreadByTask={messages.unreadByTask}
               onSelect={onSelectTask}
               onMoveTask={onMoveTask}
+              onStartTask={startFromWorkspace}
               collapsed={railCollapsed}
               onCollapsedChange={changeRailCollapsed}
             />
@@ -495,12 +519,25 @@ export function KanbanBoard({
                       onContinueSession={continueTaskSession}
                       onComplete={completeTask}
                       onDelete={onDeleteTask}
+                      pr={taskLinks[entry.task.id]?.pr}
                     />
                   </WorkspaceSurface>
                 )
               })}
 
-              {!selected && (
+              {selectedBacklog && (
+                <BacklogTaskPane
+                  key={selectedBacklog.id}
+                  task={selectedBacklog}
+                  waitsOn={(selectedBacklog.after ?? [])
+                    .filter((id) => !board.done.some((t) => t.id === id))
+                    .map((id) => allTasks.find(({ task }) => task.id === id)?.task.title ?? id)}
+                  onEdit={() => onEditTask(selectedBacklog.id)}
+                  onStart={() => startFromWorkspace(selectedBacklog.id)}
+                />
+              )}
+
+              {!selected && !selectedBacklog && (
                 <motion.div
                   initial="hidden"
                   animate="visible"

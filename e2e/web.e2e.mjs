@@ -262,13 +262,14 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
   const page = await browser.newPage()
   await page.goto(`${base}/home/?token=${encodeURIComponent(lock.token)}`)
   assert.equal(new URL(page.url()).search, '', 'the token leaves the address bar')
-  const sidebar = page.locator('aside').first()
-  await sidebar.getByRole('img', { name: 'VibeFlow' }).waitFor()
-  assert.equal(await sidebar.evaluate((element) => element.getBoundingClientRect().width), 48)
-  assert.equal(await page.getByRole('button', { name: '展開選單' }).count(), 0)
-  await sidebar.getByRole('button', { name: '收件匣' }).click()
-  assert.equal(await page.getByRole('tab', { name: '收件匣' }).getAttribute('aria-selected'), 'true')
-  await sidebar.getByRole('button', { name: '看板' }).click()
+  // No side menu: the tab row switches pages and holds settings and new task.
+  await page.getByRole('tab', { name: '看板' }).first().waitFor()
+  assert.equal(await page.locator('aside').filter({ has: page.getByRole('img', { name: 'VibeFlow' }) }).count(), 0)
+  await page.getByRole('tab', { name: '收件匣' }).first().click()
+  assert.equal(await page.getByRole('tab', { name: '收件匣' }).last().getAttribute('aria-selected'), 'true')
+  await page.getByRole('tab', { name: '看板' }).last().click()
+  await page.locator('section[data-column="backlog"]').waitFor()
+  const sidebar = { getByRole: (role, { name }) => page.getByRole('tab', { name, exact: true }).filter({ visible: true }) }
 
   if (canFakeGh) {
     // Models: the host asked the (fake) claude CLI at startup; the picker
@@ -285,7 +286,7 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
     // The page may have mounted before the host finished warming the catalog.
     // Reload after the bridge reports the ready list so the picker reads it.
     await page.reload()
-    await page.locator('aside').first().getByRole('button', { name: '新增任務' }).click()
+    await page.getByRole('button', { name: '新增任務' }).filter({ visible: true }).first().click()
     const modelSelect = page.locator('button[name="agent-model"]')
     const hasFable = (options) => options.some((option) => option.text.includes('Fable 5.1'))
     if (!hasFable(await readOptions(modelSelect))) {
@@ -309,9 +310,9 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
     await page.getByRole('dialog', { name: '新增任務' }).waitFor({ state: 'detached' })
   }
 
-  // Create: the side menu opens the dialog; typed project path (the browser
+  // Create: the tab row's button opens the dialog; typed project path (the browser
   // has no folder dialog), title.
-  await page.locator('aside').first().getByRole('button', { name: '新增任務' }).click()
+  await page.getByRole('button', { name: '新增任務' }).filter({ visible: true }).first().click()
   const newTask = page.getByRole('dialog', { name: '新增任務' })
   await newTask.getByLabel('輸入專案資料夾路徑').fill(projectPath)
   await newTask.getByLabel('輸入專案資料夾路徑').press('Enter')
@@ -320,7 +321,7 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
   await newTask.waitFor({ state: 'detached' })
   // A new Backlog card stays on the board: only running cards open in the workspace.
   await page.getByRole('button', { name: '開啟任務：E2E card', exact: true }).waitFor()
-  assert.equal(await sidebar.getByRole('button', { name: '看板' }).getAttribute('aria-current'), 'page')
+  assert.equal(await sidebar.getByRole('button', { name: '看板' }).getAttribute('aria-selected'), 'true')
   assert.equal(new URL(page.url()).searchParams.get('view'), null)
 
   // The card's extra shell is independent of its not-yet-provisioned worktree.
@@ -343,7 +344,7 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
   const startSheet = page.getByRole('dialog', { name: '編輯任務' })
   await startSheet.getByRole('button', { name: '開始', exact: true }).click()
   await startSheet.waitFor({ state: 'detached' })
-  assert.equal(await sidebar.getByRole('button', { name: '看板' }).getAttribute('aria-current'), 'page')
+  assert.equal(await sidebar.getByRole('button', { name: '看板' }).getAttribute('aria-selected'), 'true')
   await sidebar.getByRole('button', { name: '任務詳情' }).click()
   await page.locator('.xterm').first().waitFor({ state: 'visible' })
   await waitForTerminal(page, 'fake-claude ready')
@@ -527,8 +528,8 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
   assert.equal(await page.getByRole('radio', { name: '依 commit' }).getAttribute('aria-checked'), 'true')
   await page.getByRole('radio', { name: '全部' }).click()
 
-  // The new button must not push another toolbar control out of reach at the default window size.
-  const toolbarFit = await page.getByRole('button', { name: /新 Session 接續/ }).evaluate((button) => {
+  // The toolbar is the card title, 完成 and ⋯; nothing is pushed out of reach at the default window size.
+  const toolbarFit = await page.getByRole('button', { name: '更多動作' }).filter({ visible: true }).evaluate((button) => {
     const bar = button.closest('div.border-b')
     const box = bar.getBoundingClientRect()
     const clipped = [...bar.querySelectorAll('button')]
@@ -540,8 +541,7 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
     return { overflow: bar.scrollWidth - bar.clientWidth, clipped }
   })
   assert.deepEqual(toolbarFit, { overflow: 0, clipped: [] }, 'every terminal toolbar control stays inside the toolbar at 1280 wide')
-  const icon = await page.getByRole('button', { name: /新 Session 接續/ }).locator('svg').boundingBox()
-  assert.deepEqual([Math.round(icon.width), Math.round(icon.height)], [12, 12], 'the icon-only button keeps its whole icon')
+  assert.equal(await page.getByRole('heading', { name: 'E2E card', level: 1 }).filter({ visible: true }).count(), 1, 'the toolbar names the card')
 
   // New session: holding the button swaps the agent for a fresh one whose first
   // message is a brief of the card's state, not the old conversation.
@@ -549,7 +549,8 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
   const launches = () => fs.readFileSync(argvLog, 'utf8').split('=== launch\n').slice(1).filter((entry) => entry.includes('=== end\n'))
   const launchedBefore = launches().length
   const runBefore = (await page.evaluate(() => window.vibeflow.getState())).board.in_progress[0].runId
-  await page.getByRole('button', { name: /新 Session 接續/ }).click({ delay: 1500 })
+  await page.getByRole('button', { name: '更多動作' }).filter({ visible: true }).click()
+  await page.getByRole('menuitem', { name: /新 session 接續/ }).click({ delay: 1500 })
   for (let attempt = 0; launches().length === launchedBefore && attempt < 100; attempt++) await page.waitForTimeout(100)
   assert.equal(launches().length, launchedBefore + 1, 'the host started one new agent')
   const brief = launches().at(-1)
@@ -632,7 +633,7 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
     await page.getByRole('button', { name: '前往卡片' }).click()
     const convertedSheet = page.getByRole('dialog', { name: '編輯任務' })
     await waitForSheetTitle(page, '編輯任務', '側邊欄搜尋在中文輸入法組字時會閃爍')
-    assert.equal(await sidebar.getByRole('button', { name: '收件匣' }).getAttribute('aria-current'), 'page')
+    assert.equal(await sidebar.getByRole('button', { name: '收件匣' }).getAttribute('aria-selected'), 'true')
     await convertedSheet.getByRole('button', { name: '關閉編輯任務' }).click()
     await convertedSheet.waitFor({ state: 'detached' })
     // 前往卡片 closed the Issue detail, as the Jira one does: only the sheet was open.
@@ -672,14 +673,14 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
     projectPath
   )
   await page.reload()
-  await sidebar.getByRole('button', { name: '看板', exact: true }).click()
+  await sidebar.getByRole('button', { name: '看板' }).click()
   const draggedCard = page.getByRole('button', { name: '開啟任務：Drag starts agent', exact: true })
   await draggedCard.getByTitle('拖拉以移動卡片').dragTo(page.locator('section[data-column="in_progress"]'))
   await page.waitForFunction(async () => {
     const { board } = await window.vibeflow.getState()
     return board.in_progress.some((task) => task.title === 'Drag starts agent' && task.worktreePath)
   })
-  assert.equal(await sidebar.getByRole('button', { name: '看板', exact: true }).getAttribute('aria-current'), 'page')
+  assert.equal(await page.getByRole('tab', { name: '看板', exact: true }).filter({ visible: true }).getAttribute('aria-selected'), 'true')
   await page.waitForFunction(() => document.querySelectorAll('[aria-label="開啟任務：Drag starts agent"]').length === 1)
   await draggedCard.click()
   await page.getByRole('dialog', { name: '任務詳情' }).getByRole('button', { name: '前往工作區' }).click()
@@ -779,7 +780,7 @@ test('Web UI: update notice, version, Jira status columns, attachment links and 
   assert.equal(await page.getByText('VibeFlow v10.0.0 已發布', { exact: false }).count(), 0)
   bus.emit('update:available', { currentVersion: '9.9.9', latestVersion: '10.1.0' })
   await page.getByText('VibeFlow v10.1.0 已發布', { exact: false }).waitFor()
-  await page.getByRole('button', { name: '設定 System Prompt' }).first().click()
+  await page.getByRole('button', { name: '設定', exact: true }).filter({ visible: true }).first().click()
   await page.getByText('VibeFlow 版本：v9.9.9').waitFor()
   const settings = page.getByRole('dialog')
   await settings.getByRole('button', { name: '檢查更新' }).click()
@@ -855,10 +856,10 @@ test('Web UI: update notice, version, Jira status columns, attachment links and 
   await page.getByRole('button', { name: '前往卡片' }).click()
   const ticketSheet = page.getByRole('dialog', { name: '編輯任務' })
   await waitForSheetTitle(page, '編輯任務', state.board.backlog[0].title)
-  assert.equal(await page.locator('aside').first().getByRole('button', { name: '收件匣' }).getAttribute('aria-current'), 'page')
+  assert.equal(await page.getByRole('tab', { name: '收件匣' }).filter({ visible: true }).getAttribute('aria-selected'), 'true')
   await ticketSheet.getByRole('button', { name: '關閉編輯任務' }).click()
   await ticketSheet.waitFor({ state: 'detached' })
-  await page.locator('aside').first().getByRole('button', { name: '收件匣' }).click()
+  await page.getByRole('tab', { name: '收件匣' }).filter({ visible: true }).click()
   await page.getByRole('tab', { name: /Issues/ }).last().click()
   await page.getByRole('button', { name: /#112/ }).click()
   await page.getByRole('dialog').waitFor()
@@ -894,7 +895,7 @@ test('Web UI: board cards close gaps after completing or deleting in the workspa
   t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
   const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'no-preference' })
   await page.goto(server.loginUrl())
-  const sidebar = page.locator('aside').first()
+  const tab = (name) => page.getByRole('tab', { name, exact: true }).filter({ visible: true })
   const card = (title) => page.getByRole('button', { name: `開啟任務：${title}`, exact: true })
   // Check visual positions, not only DOM order: stale layout transforms leave
   // the right cards in the DOM but paint them over empty slots or each other.
@@ -922,16 +923,17 @@ test('Web UI: board cards close gaps after completing or deleting in the workspa
   await page.getByRole('navigation', { name: '進行中的任務' }).getByRole('button', { name: /Finish second/ }).waitFor({ state: 'detached' })
   // Let the board update while display:none, as when the user stays in the workspace.
   await page.waitForTimeout(1000)
-  await sidebar.getByRole('button', { name: '看板', exact: true }).click()
+  await tab('看板').click()
   await expectPacked('進行中', ['Keep first', 'Delete third', 'Keep fourth'])
   await expectPacked('已完成', ['Finish second'])
 
   await card('Delete third').click()
   await page.getByRole('dialog', { name: '任務詳情' }).getByRole('button', { name: '前往工作區' }).click()
-  await page.getByRole('button', { name: '按住刪除任務', exact: true }).click({ delay: 1400 })
+  await page.getByRole('button', { name: '更多動作' }).filter({ visible: true }).click()
+  await page.getByRole('menuitem', { name: '按住刪除任務' }).click({ delay: 1400 })
   await page.getByText('從左側選一張執行中的卡片。').waitFor()
   await page.waitForTimeout(1000)
-  await sidebar.getByRole('button', { name: '看板', exact: true }).click()
+  await tab('看板').click()
   await card('Delete third').waitFor({ state: 'detached' })
   await expectPacked('進行中', ['Keep first', 'Keep fourth'])
   assert.deepEqual(core.handlers['vibeflow:getState']().board.in_progress.map((task) => task.title), ['Keep first', 'Keep fourth'])
@@ -947,7 +949,7 @@ test('Web UI: board cards close gaps after completing or deleting in the workspa
   assert.equal(await sheet.getByLabel('任務標題').inputValue(), 'Sheet card renamed', 'the typed title survives the sheet settling')
   await sheet.getByRole('button', { name: '儲存變更' }).click()
   await sheet.waitFor({ state: 'detached' })
-  assert.equal(await sidebar.getByRole('button', { name: '看板', exact: true }).getAttribute('aria-current'), 'page')
+  assert.equal(await page.getByRole('tab', { name: '看板', exact: true }).filter({ visible: true }).getAttribute('aria-selected'), 'true')
   await card('Sheet card renamed').click()
   assert.equal(await sheet.getByRole('button', { name: '取消' }).count(), 0)
   await sheet.getByRole('button', { name: /^按住刪除任務/ }).click({ delay: 1400 })
@@ -975,7 +977,7 @@ test('Web UI: board cards close gaps after completing or deleting in the workspa
     assert.equal(await card(title).count(), 1)
   }
   await waitForColumn('Started from sheet', 'in_progress')
-  assert.equal(await sidebar.getByRole('button', { name: '看板', exact: true }).getAttribute('aria-current'), 'page')
+  assert.equal(await page.getByRole('tab', { name: '看板', exact: true }).filter({ visible: true }).getAttribute('aria-selected'), 'true')
 
   // Only the grip drags, and only the allowed columns take the card.
   const drag = (title, column) => card(title).getByTitle('拖拉以移動卡片')
@@ -1176,7 +1178,7 @@ test('Web UI: terminal grid opens the card column directory and selected folders
   assert.equal(await page.getByRole('tab', { name: '收件匣' }).getAttribute('aria-selected'), 'true')
 
   // Workspace page: with nothing picked it opens on the first running card.
-  const menu = page.locator('aside').first()
+  const menu = { getByRole: (role, { name }) => page.getByRole('tab', { name, exact: true }).filter({ visible: true }) }
   await menu.getByRole('button', { name: '任務詳情' }).click()
   const running = page.getByRole('navigation', { name: '進行中的任務' })
   await running.getByRole('button', { name: /Running terminal/ }).waitFor()
@@ -1189,7 +1191,7 @@ test('Web UI: terminal grid opens the card column directory and selected folders
   const doneSheet = page.getByRole('dialog', { name: '任務詳情' })
   await doneSheet.getByText('任務詳情 · 已完成').waitFor()
   assert.equal(await doneSheet.getByRole('button', { name: '前往工作區' }).count(), 0)
-  assert.equal(await menu.getByRole('button', { name: '看板' }).getAttribute('aria-current'), 'page')
+  assert.equal(await menu.getByRole('button', { name: '看板' }).getAttribute('aria-selected'), 'true')
   await doneSheet.getByRole('button', { name: '關閉任務詳情' }).click()
   await doneSheet.waitFor({ state: 'detached' })
   await menu.getByRole('button', { name: '任務詳情' }).click()
@@ -1205,8 +1207,27 @@ test('Web UI: terminal grid opens the card column directory and selected folders
   await page.goto(new URL(`?task=${second.task.id}`, page.url()).href)
   await page.waitForFunction((id) => new URL(location.href).searchParams.get('view') === 'workspace' && new URL(location.href).searchParams.get('task') === id, second.task.id)
   assert.deepEqual(where(), { view: 'workspace', task: second.task.id })
-  // One naming a card that is not running leaves nothing selected.
+  // One naming a Backlog card shows that card's content in the workspace.
   await page.goto(new URL(`?task=${first.task.id}`, page.url()).href)
+  await page.getByRole('heading', { name: 'Backlog terminal', level: 1 }).waitFor()
+  assert.deepEqual(where(), { view: 'workspace', task: first.task.id })
+  assert.equal(await running.getByRole('region', { name: '待辦' }).getByRole('button', { name: /Backlog terminal/ }).getAttribute('aria-current'), 'page')
+  // 編輯 opens the same sheet the board does.
+  await page.getByRole('button', { name: '編輯', exact: true }).filter({ visible: true }).click()
+  const backlogSheet = page.getByRole('dialog', { name: '編輯任務' })
+  await waitForSheetTitle(page, '編輯任務', 'Backlog terminal')
+  await backlogSheet.getByRole('button', { name: '關閉編輯任務' }).click()
+  await backlogSheet.waitFor({ state: 'detached' })
+  // Dropped on the running list, a Backlog card starts.
+  await running.getByRole('region', { name: '待辦' }).getByRole('button', { name: /Backlog terminal/ })
+    .dragTo(running.getByRole('button', { name: /Running terminal/ }))
+  for (let attempt = 0; !core.handlers['vibeflow:getState']().board.in_progress.some((t) => t.id === first.task.id) && attempt < 50; attempt++) {
+    await page.waitForTimeout(100)
+  }
+  assert.ok(core.handlers['vibeflow:getState']().board.in_progress.some((t) => t.id === first.task.id), 'the dropped card is In Progress')
+  await page.getByRole('region', { name: '接續摘要' }).filter({ visible: true }).waitFor()
+  // One naming a Done card leaves nothing selected.
+  await page.goto(new URL(`?task=${third.task.id}`, page.url()).href)
   await page.waitForFunction(() => !new URL(location.href).searchParams.has('task'))
   assert.deepEqual(where(), { view: 'workspace' })
   await page.getByText('從左側選一張執行中的卡片。').waitFor()

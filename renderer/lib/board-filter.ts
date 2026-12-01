@@ -47,6 +47,25 @@ export function matchesBoardFilters(task: Task, filters: BoardFilters): boolean 
   return true
 }
 
+/** Free-text search on the board; not saved across reloads. */
+export interface BoardSearch {
+  query: string
+  /** The PR GitHub links to a card by its branch, when known. */
+  prNumberOf?: (task: Task) => number | undefined
+}
+
+/** Title, description, branch, card id, and Issue / PR number, ignoring case. */
+export function matchesBoardSearch(task: Task, search: BoardSearch | undefined): boolean {
+  const query = search?.query.trim().toLowerCase().replace(/^#/, '')
+  if (!query) return true
+  const haystack = [task.title, task.description, task.branch, task.id, task.github?.number, search?.prNumberOf?.(task)]
+  return haystack.some((value) => value !== undefined && value !== null && String(value).toLowerCase().includes(query))
+}
+
+function searching(search: BoardSearch | undefined): boolean {
+  return Boolean(search?.query.trim())
+}
+
 /**
  * Whether a master card shows, and which of its cards are listed under it:
  * a master that matches itself keeps all of them; one shown only for its cards lists just those.
@@ -54,9 +73,11 @@ export function matchesBoardFilters(task: Task, filters: BoardFilters): boolean 
 export function masterMatch<T extends { task: Task }>(
   master: Task,
   slaves: T[],
-  filters: BoardFilters
+  filters: BoardFilters,
+  search?: BoardSearch
 ): { visible: boolean; slaves: T[] } {
-  if (!hasBoardFilters(filters) || matchesBoardFilters(master, filters)) return { visible: true, slaves }
-  const matching = slaves.filter((s) => matchesBoardFilters(s.task, filters))
+  const matches = (task: Task) => matchesBoardFilters(task, filters) && matchesBoardSearch(task, search)
+  if ((!hasBoardFilters(filters) && !searching(search)) || matches(master)) return { visible: true, slaves }
+  const matching = slaves.filter((s) => matches(s.task))
   return { visible: matching.length > 0, slaves: matching }
 }

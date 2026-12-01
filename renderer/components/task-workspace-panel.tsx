@@ -33,6 +33,7 @@ import {
   PanelRightClose,
   Pin,
   Play,
+  Tag,
   Trash2,
   X,
 } from 'lucide-react'
@@ -42,11 +43,13 @@ import { DiffEntryRow, DiffFileModal, DiffFileViewer, DiffViewToggles, MAX_DIFF_
 import { CommitDiffContent, DiffGroupToggle } from '@/components/commit-diff'
 import { branchLabel, projectLabel, slaveState, TaskId, todoCount, type SlaveEntry } from '@/components/board-columns'
 import { TaskTerminal } from '@/components/task-terminal'
-import { StatusMark, TaskProgressChip, TaskProgressDetail } from '@/components/task-progress'
+import { StatusMark, TaskProgressDetail } from '@/components/task-progress'
 import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog-shell'
 import { IconButton } from '@/components/ui/icon-button'
-import { TagChips, TaskTagsControl } from '@/components/task-tags'
+import { TagChips, TagPicker } from '@/components/task-tags'
+import { ResumeSummary } from '@/components/resume-summary'
+import { MENU_ITEM } from '@/components/board-columns'
 import { SECTION_LABEL } from '@/components/ui/section-label'
 import { ZoomableImage } from '@/components/zoomable-image'
 import { taskArtifactsDir } from '@/lib/claude'
@@ -71,6 +74,7 @@ import { cn } from '@/lib/utils'
 import { CopyFeedbackIcon } from '@/components/ui/copy-feedback-icon'
 import { HoldButton } from '@/components/ui/hold-button'
 import type {
+  GithubLink,
   ArtifactContent,
   ArtifactKind,
   DiffEntry,
@@ -265,6 +269,8 @@ interface TaskWorkspacePanelProps {
   /** The master this card was dispatched by, if it still exists. */
   master?: Task | null
   onSelectTask?: (taskId: string) => void
+  /** The card's pull request, when GitHub knows one. */
+  pr?: GithubLink
 }
 
 function InfoSection({
@@ -1291,6 +1297,7 @@ export function TaskWorkspacePanel({
   progressById = {},
   master = null,
   onSelectTask,
+  pr,
 }: TaskWorkspacePanelProps) {
   const isMaster = task.role === 'master'
   const [activeTaskTab, setActiveTaskTab] = useState<TaskTab | null>(null)
@@ -1568,16 +1575,7 @@ export function TaskWorkspacePanel({
     applyAsideWidth(width + delta, true)
   }
 
-  const deleteControl = (
-    <HoldButton
-      aria-label="按住刪除任務"
-      title="按住以刪除任務（清理 worktree）"
-      onConfirm={() => onDelete(task.id)}
-      className="inline-flex shrink-0 items-center justify-center rounded-full p-1.5 text-muted-foreground transition-colors hover:bg-destructive/15 hover:text-destructive"
-    >
-      <Trash2 className="size-4" />
-    </HoldButton>
-  )
+  const [tagAnchor, setTagAnchor] = useState<{ top: number; right: number } | null>(null)
 
   // No header: the title is the rail entry, and the actions share one
   // toolbar with the terminal they act on.
@@ -1589,8 +1587,17 @@ export function TaskWorkspacePanel({
             className="flex min-h-0 flex-1 flex-col"
             onPointerDown={() => setDrawerOpen(false)}
           >
+            {tagAnchor && <TagPicker task={task} anchor={tagAnchor} onClose={() => setTagAnchor(null)} />}
             <TaskTerminal
               taskId={task.id}
+              belowToolbar={
+                <ResumeSummary
+                  task={task}
+                  progress={progress ?? null}
+                  pr={pr}
+                  slaves={isMaster ? { done: slaves.filter((s) => s.column === 'done').length, total: slaves.length } : undefined}
+                />
+              }
               cwd={cwd}
               launchCommand={launchCommand}
               launchNonce={launchNonce}
@@ -1602,28 +1609,11 @@ export function TaskWorkspacePanel({
               active={active}
               toolbarStart={
                 <>
-                  {isMaster ? (
-                    <span className="flex min-w-0 items-center gap-1.5 rounded-xs bg-master/15 px-1.5 py-0.5 text-xs font-medium text-master">
-                      <Network className="size-3 shrink-0" />
-                      Master
-                    </span>
-                  ) : (
-                    <span
-                      className="flex min-w-0 items-center gap-1.5 rounded-xs bg-muted px-1.5 py-0.5 font-mono text-xs text-foreground"
-                      title={branchLabel(task)}
-                    >
-                      <GitBranch className="size-3 shrink-0 text-muted-foreground" />
-                      <span className="truncate">{branchLabel(task)}</span>
-                    </span>
-                  )}
-                  {task.baseBranch && (
-                    <span
-                      className="min-w-0 shrink truncate font-mono text-xs text-muted-foreground"
-                      title={`基準分支：${task.baseBranch}`}
-                    >
-                      ← {task.baseBranch}
-                    </span>
-                  )}
+                  {isMaster && <Network aria-label="Master" className="size-3.5 shrink-0 text-master" />}
+                  <h1 title={task.title} className="m-0 min-w-0 truncate text-sm font-semibold text-foreground">
+                    {task.title}
+                  </h1>
+                  <TaskId id={task.id} className="shrink-0" />
                   <IconButton
                     aria-label={
                       pathCopy === 'copied'
@@ -1639,27 +1629,52 @@ export function TaskWorkspacePanel({
                   >
                     <CopyFeedbackIcon copied={pathCopy === 'copied'} />
                   </IconButton>
-                  <TaskProgressChip progress={progress} />
                 </>
               }
               toolbarEnd={
-                <>
-                  <TaskTagsControl task={task} />
-                  <span aria-hidden="true" className="h-4 w-px shrink-0 bg-border" />
-                  <Button
-                    size="sm"
-                    className="h-7 shrink-0 px-2.5 text-xs"
-                    onClick={() => {
-                      onComplete(task)
-                    }}
-                    title="標記完成後會清理 PTY 與 worktree"
-                  >
-                    <Check className="size-3.5" />
-                    完成
-                  </Button>
-                  {deleteControl}
-                </>
+                <Button
+                  size="sm"
+                  className="h-7 shrink-0 px-2.5 text-xs"
+                  onClick={() => {
+                    onComplete(task)
+                  }}
+                  title="標記完成後會清理 PTY 與 worktree"
+                >
+                  <Check className="size-3.5" />
+                  完成
+                </Button>
               }
+              actionsMenu={{
+                menuItems: (close) => (
+                  <>
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={(event) => {
+                        const rect = event.currentTarget.getBoundingClientRect()
+                        close()
+                        setTagAnchor({ top: rect.top, right: rect.right })
+                      }}
+                      className={cn(MENU_ITEM, 'hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50')}
+                    >
+                      <Tag className="size-3.5 shrink-0" />
+                      標籤…
+                    </button>
+                    <HoldButton
+                      role="menuitem"
+                      title="按住以刪除任務（清理 worktree）"
+                      onConfirm={() => {
+                        close()
+                        onDelete(task.id)
+                      }}
+                      className={cn(MENU_ITEM, 'relative overflow-hidden text-destructive hover:bg-destructive/10 focus-visible:ring-[3px] focus-visible:ring-ring/50')}
+                    >
+                      <Trash2 className="size-3.5 shrink-0" />
+                      按住刪除任務
+                    </HoldButton>
+                  </>
+                ),
+              }}
             />
           </div>
           {!docked && drawerOpen && (

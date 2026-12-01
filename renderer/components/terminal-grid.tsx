@@ -8,7 +8,7 @@ import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import type { RecentProjectEntry, StandaloneTerminalEntry } from '@/lib/types'
 import { basenameFromPath } from '@/lib/workspace-path'
-import { NewTaskButton } from '@/components/new-task-button'
+import { AppHeaderActions } from '@/components/app-header-actions'
 import { cn } from '@/lib/utils'
 
 export type GridTerminal = StandaloneTerminalEntry
@@ -63,7 +63,7 @@ export function TerminalGrid({
           <Button size="sm" variant="outline" aria-label="新增 Terminal" onClick={() => setPickerOpen(true)}>
             <Plus className="size-4" /><span className="hidden sm:inline">新增 Terminal</span>
           </Button>
-          <NewTaskButton onClick={onNewTask} />
+          <AppHeaderActions onNewTask={onNewTask} />
         </div>
       </div>
 

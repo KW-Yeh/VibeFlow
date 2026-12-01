@@ -18,6 +18,7 @@ import {
   Trash2,
   Terminal,
   X,
+  Search,
 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion, type Variants } from 'motion/react'
@@ -45,7 +46,7 @@ import { StatusMark, TaskProgressBadge } from '@/components/task-progress'
 import { AnimatedNumber } from '@/components/ui/animated-number'
 import { createEnterVariants, MOTION_INSTANT, MOTION_SPRING, timed } from '@/lib/motion'
 import type { GridTerminal } from '@/components/terminal-grid'
-import { NewTaskButton } from '@/components/new-task-button'
+import { AppHeaderActions } from '@/components/app-header-actions'
 import { HoldButton } from '@/components/ui/hold-button'
 import { TagChips, TagPicker, useTags } from '@/components/task-tags'
 import { GithubFilterMenu } from '@/components/github-filter-menu'
@@ -57,10 +58,13 @@ import {
   liveBoardFilters,
   masterMatch,
   matchesBoardFilters,
+  matchesBoardSearch,
   projectLabel,
   type BoardFilters,
+  type BoardSearch,
 } from '@/lib/board-filter'
 import { readBoardFilters, writeBoardFilters } from '@/lib/view-persistence'
+import { cardState, cardStateMark } from '@/lib/card-state'
 
 const COLUMNS: ColumnId[] = ['backlog', 'in_progress', 'done']
 
@@ -273,14 +277,8 @@ export function slaveState(
     }
     return { dot: 'bg-muted-foreground/60', label: COLUMN_LABELS.backlog }
   }
-  if (progress?.activity.state === 'waiting' && progress.activity.waitingFor === 'quota') {
-    return { dot: 'bg-warning', label: '等待額度' }
-  }
-  if (progress?.activity.state === 'waiting' && progress.activity.waitingFor === 'permission') {
-    return { dot: 'bg-warning', label: '等待權限' }
-  }
-  if (progress?.activity.state === 'waiting') return { dot: 'bg-primary', label: '等待回覆' }
-  return { dot: 'bg-warning', label: '執行中', spinning: true }
+  const mark = cardStateMark(cardState(task, progress))
+  return { dot: mark.dot, label: mark.label, spinning: mark.spinning }
 }
 
 export interface SlaveEntry {
@@ -707,6 +705,8 @@ export function BoardColumns({
         : { opacity: 0, scale: reducedMotion ? 1 : 0.96, transition: timed('micro', reducedMotion, 'exit') },
   })
   const filters = liveBoardFilters(savedFilters, tags)
+  const [query, setQuery] = useState('')
+  const search: BoardSearch = { query, prNumberOf: (task) => taskLinks[task.id]?.pr?.number }
   const filterOptions = boardFilterOptions(allTasks, tags, filters)
   const tagName = (id: string) => (id === UNTAGGED ? '無標籤' : tags.find((t) => t.id === id)?.name ?? id)
 
@@ -724,8 +724,8 @@ export function BoardColumns({
   const visible = (column: ColumnId) =>
     board[column].filter((task) => {
       if (nested(task)) return false
-      if (task.role === 'master') return masterMatch(task, slavesOf(task.id), filters).visible
-      return matchesBoardFilters(task, filters)
+      if (task.role === 'master') return masterMatch(task, slavesOf(task.id), filters, search).visible
+      return matchesBoardFilters(task, filters) && matchesBoardSearch(task, search)
     })
   const toggleMaster = (id: string, column: ColumnId) =>
     setMasterFolded((current) => ({ ...current, [id]: !(current[id] ?? column === 'done') }))
@@ -735,6 +735,30 @@ export function BoardColumns({
       <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-5">
         <ViewTabs value={view} onChange={onViewChange} />
         <span className="h-4 w-px bg-border" />
+        <label className="flex h-8 w-64 min-w-0 shrink items-center gap-2 rounded-md border border-input bg-background px-2.5 text-sm focus-within:ring-[3px] focus-within:ring-ring/50">
+          <Search aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
+          <span className="sr-only">搜尋卡片</span>
+          <input
+            type="search"
+            value={query}
+            onChange={(event) => setQuery(event.target.value)}
+            onKeyDown={(event) => {
+              if (event.key === 'Escape') setQuery('')
+            }}
+            placeholder="搜尋標題、描述、分支、id、PR"
+            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
+          />
+          {query && (
+            <button
+              type="button"
+              aria-label="清除搜尋"
+              onClick={() => setQuery('')}
+              className="shrink-0 rounded-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            >
+              <X className="size-3.5" />
+            </button>
+          )}
+        </label>
         <GithubFilterMenu
           name="專案"
           allLabel="所有專案"
@@ -763,7 +787,7 @@ export function BoardColumns({
           </button>
         )}
         {toolbar && <div className="ml-auto flex items-center gap-2">{toolbar}</div>}
-        <NewTaskButton onClick={onNewTask} className={toolbar ? 'ml-0' : undefined} />
+        <AppHeaderActions onNewTask={onNewTask} className={toolbar ? 'ml-0' : undefined} />
       </div>
 
       {/* Hidden columns have no measurable layout. Recreate their animation
@@ -831,7 +855,7 @@ export function BoardColumns({
                 <AnimatePresence initial={false} custom={allIds}>
                 {tasks.map((task, index) => {
                   const slaves = task.role === 'master' ? slavesOf(task.id) : undefined
-                  const listed = slaves && masterMatch(task, slaves, filters).slaves
+                  const listed = slaves && masterMatch(task, slaves, filters, search).slaves
                   const collapsed = isFolded(task.id, column)
                   const aiming = insertAt?.column === column
                   const lineBefore = aiming && insertAt.beforeId === task.id

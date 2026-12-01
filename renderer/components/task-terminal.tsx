@@ -19,7 +19,9 @@ import { fitColumnsWithinViewport, waitForLayoutBox } from '@/lib/terminal-fit'
 import { hideTerminalLink, openTerminalLink, registerTerminalFiles, showTerminalLink } from '@/lib/terminal-links'
 import { cn } from '@/lib/utils'
 import { HoldButton } from '@/components/ui/hold-button'
-import { ArrowDown, Bot, RefreshCw, Undo2 } from 'lucide-react'
+import { ArrowDown, Bot, MoreHorizontal, RefreshCw, Undo2 } from 'lucide-react'
+import { MENU_ITEM, useDismissible } from '@/components/board-columns'
+import { IconButton } from '@/components/ui/icon-button'
 
 const TerminalFilePreview = dynamic(() => import('@/components/terminal-file-preview').then((m) => m.TerminalFilePreview), { ssr: false })
 
@@ -80,6 +82,13 @@ interface TaskTerminalProps {
    */
   toolbarStart?: ReactNode
   toolbarEnd?: ReactNode
+  /**
+   * Fold the terminal's own actions into a ⋯ menu after `toolbarEnd`, with
+   * `menuItems` (given a close callback) between them and 退回待辦.
+   */
+  actionsMenu?: { menuItems?: (close: () => void) => ReactNode }
+  /** Shown between the toolbar and the terminal. */
+  belowToolbar?: ReactNode
 }
 
 function writeProvisionNotice(term: XTerm, notice: string | null | undefined) {
@@ -105,7 +114,12 @@ export function TaskTerminal({
   active = true,
   toolbarStart,
   toolbarEnd,
+  actionsMenu,
+  belowToolbar,
 }: TaskTerminalProps) {
+  const [menuOpen, setMenuOpen] = useState(false)
+  const closeMenu = useCallback(() => setMenuOpen(false), [])
+  const menuRef = useDismissible(menuOpen, closeMenu)
   const flush = toolbarStart !== undefined || toolbarEnd !== undefined
   // Effective session key: use the prop when provided, else fall back to taskId.
   const sessionKey = sessionKeyProp ?? taskId
@@ -650,7 +664,7 @@ export function TaskTerminal({
           <span className="shrink-0 px-2 text-xs uppercase tracking-wide text-muted-foreground">
             唯讀
           </span>
-        ) : (
+        ) : actionsMenu ? null : (
           <div className="flex shrink-0 items-center gap-1">
             {onReturnToBacklog && (
               <HoldButton
@@ -691,7 +705,81 @@ export function TaskTerminal({
           </div>
         )}
         {toolbarEnd}
+        {actionsMenu && !readOnly && (
+          <div ref={menuRef} className="relative shrink-0">
+            <IconButton
+              aria-label="更多動作"
+              aria-haspopup="menu"
+              aria-expanded={menuOpen}
+              title="更多動作"
+              className="p-1.5"
+              onClick={() => setMenuOpen((open) => !open)}
+            >
+              <MoreHorizontal className="size-4" />
+            </IconButton>
+            {menuOpen && (
+              <div
+                role="menu"
+                aria-label="更多動作"
+                className="absolute right-0 top-full z-30 mt-1 w-60 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+              >
+                {onContinueSession && (
+                  <HoldButton
+                    role="menuitem"
+                    className={cn(MENU_ITEM, 'relative overflow-hidden hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50')}
+                    fillClassName="bg-primary/25"
+                    onConfirm={() => {
+                      closeMenu()
+                      void continueSession()
+                    }}
+                    disabled={!cwd || isContinuing || isLaunchingAgent || isReturningToBacklog}
+                    title="按住以換新 session 接續：結束目前的 Agent，改開一個新的 session，只帶卡片內容、分支與 PR 狀態、todo 和上一個 session 的最後回覆，不帶整段對話。程式碼、分支與 artifacts 都不動，用量照常累計"
+                  >
+                    <RefreshCw className={cn('size-3.5 shrink-0', isContinuing && 'animate-spin')} />
+                    {isContinuing ? '接續中…' : '按住新 session 接續'}
+                  </HoldButton>
+                )}
+                {onLaunchAgent && (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={!cwd || isLaunchingAgent || isReturningToBacklog || isContinuing}
+                    title="只帶入 Agent 設定，不傳入任務內容"
+                    onClick={() => {
+                      closeMenu()
+                      void launchAgentOnly()
+                    }}
+                    className={cn(MENU_ITEM, 'hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50')}
+                  >
+                    <Bot className={cn('size-3.5 shrink-0', isLaunchingAgent && 'animate-pulse')} />
+                    {isLaunchingAgent ? '啟動中…' : '啟動 Agent'}
+                  </button>
+                )}
+                {actionsMenu.menuItems?.(closeMenu)}
+                {onReturnToBacklog && (
+                  <>
+                    <div role="separator" className="my-1 h-px bg-border" />
+                    <HoldButton
+                      role="menuitem"
+                      className={cn(MENU_ITEM, 'relative overflow-hidden text-warning hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50')}
+                      onConfirm={() => {
+                        closeMenu()
+                        void returnToBacklog()
+                      }}
+                      disabled={!cwd || isReturningToBacklog || isLaunchingAgent || isContinuing}
+                      title="按住以退回待辦：停止 Agent，捨棄這張卡在本地的 commit、未 commit 變更與 artifacts（遠端分支不動，無法復原）。之後按「開始」才會重新啟動 Agent"
+                    >
+                      <Undo2 className={cn('size-3.5 shrink-0', isReturningToBacklog && 'animate-pulse')} />
+                      {isReturningToBacklog ? '退回中…' : '按住退回待辦'}
+                    </HoldButton>
+                  </>
+                )}
+              </div>
+            )}
+          </div>
+        )}
       </div>
+      {belowToolbar}
       <div className="relative min-h-0 w-full flex-1 overflow-hidden bg-background p-1">
         {/* Keep visual padding outside the element FitAddon measures. Padding
             on this inner host overcounts columns; padding on `.xterm` exposes

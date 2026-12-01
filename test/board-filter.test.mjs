@@ -9,6 +9,7 @@ import {
   liveBoardFilters,
   masterMatch,
   matchesBoardFilters,
+  matchesBoardSearch,
   projectLabel,
 } from '../renderer/lib/board-filter.ts'
 
@@ -81,4 +82,27 @@ test('options: sorted projects incl. ticked-but-gone ones, every tag plus untagg
 test('a deleted tag drops out of the active filter', () => {
   const live = liveBoardFilters({ projects: ['alpha'], tags: ['t-gone', 't-ci', UNTAGGED] }, tagDefs)
   assert.deepEqual(live, { projects: ['alpha'], tags: ['t-ci', UNTAGGED] })
+})
+
+test('board search — title, description, branch, id and Issue / PR number, ignoring case', () => {
+  const task = { id: 'ab12cd34', title: 'Sentry 過濾 noisy errors', description: '改由 Sentry 統一上報', branch: 'feature/WR-6262', github: { kind: 'issue', number: 88 } }
+  const search = (query) => matchesBoardSearch(task, { query, prNumberOf: () => 195 })
+  assert.equal(search(''), true)
+  assert.equal(search('sentry'), true)
+  assert.equal(search('統一上報'), true)
+  assert.equal(search('wr-6262'), true)
+  assert.equal(search('AB12'), true)
+  assert.equal(search('#195'), true)
+  assert.equal(search('88'), true)
+  assert.equal(search('stripe'), false)
+})
+
+test('board search — a master shows for a matching card and lists only those', () => {
+  const master = { id: 'm1', title: 'Triage', role: 'master' }
+  const slaves = [{ task: { id: 's1', title: 'Sentry noise' } }, { task: { id: 's2', title: 'Login bug' } }]
+  const hit = masterMatch(master, slaves, EMPTY_BOARD_FILTERS, { query: 'sentry' })
+  assert.equal(hit.visible, true)
+  assert.deepEqual(hit.slaves.map((s) => s.task.id), ['s1'])
+  assert.equal(masterMatch(master, slaves, EMPTY_BOARD_FILTERS, { query: 'triage' }).slaves.length, 2)
+  assert.equal(masterMatch(master, slaves, EMPTY_BOARD_FILTERS, { query: 'stripe' }).visible, false)
 })

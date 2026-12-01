@@ -16,6 +16,7 @@ import {
   initialCodexState,
   latestActivity,
   normalizeUsage,
+  PROGRESS_TEXT_MAX,
   progressSummary,
   reduceClaudeLine,
   reduceCodexLine,
@@ -317,6 +318,41 @@ test('Claude background tasks — counted from launch until their task-notificat
   assert.equal(atEnd.activity.waitingFor, 'input')
   assert.deepEqual(foldClaude(all.slice(0, 6)).background, ['agent-changepayment'], 'a completed notice ends its task')
   assert.deepEqual(foldClaude(all).background, [], 'a failed one ends it too')
+})
+
+test('Claude background tasks — a queue-operation notice or a TaskStop ends them (Claude Code 2.1.3xx shapes)', () => {
+  const all = lines('claude-background-queue.jsonl')
+  const waiting = foldClaude(all.slice(0, 6))
+  assert.deepEqual(waiting.background, ['b7m13up68', 'bci06g6fw'])
+  assert.equal(waiting.activity.waitingFor, 'input')
+  assert.deepEqual(foldClaude(all.slice(0, 7)).background, ['bci06g6fw'], 'the enqueued notice ends its task')
+  assert.deepEqual(foldClaude(all.slice(0, 8)).background, ['bci06g6fw'], 'the matching remove changes nothing')
+  assert.deepEqual(foldClaude(all.slice(0, 9)).background, [], 'TaskStop ends the task it names')
+})
+
+test('Claude last prompt and reply — the newest human message and the newest executor text', () => {
+  const all = lines('claude-background-queue.jsonl')
+  assert.equal(foldClaude(all.slice(0, 6)).lastReply, '測試和 CI 都在背景跑，結束後我會收到通知。')
+  const end = foldClaude(all)
+  assert.equal(end.lastPrompt, '跑完整測試，CI 跑完再 push')
+  assert.equal(end.lastReply, '測試通過。CI 我先停掉了，等你決定要不要 push。')
+  const notice = reduceClaudeLine(end, JSON.stringify({ type: 'user', origin: { kind: 'task-notification' }, message: { role: 'user', content: '<task-notification>x</task-notification>' } }))
+  assert.equal(notice.lastPrompt, end.lastPrompt, 'a notification is not a prompt')
+  const side = reduceClaudeLine(end, JSON.stringify({ type: 'assistant', isSidechain: true, message: { id: 'sx', content: [{ type: 'text', text: 'sub-agent says' }] } }))
+  assert.equal(side.lastReply, end.lastReply, "a sub-agent's text is not the card's reply")
+  const long = reduceClaudeLine(end, JSON.stringify({ type: 'assistant', message: { id: 'lx', content: [{ type: 'text', text: 'x'.repeat(5000) }] } }))
+  assert.equal(long.lastReply.length, PROGRESS_TEXT_MAX)
+})
+
+test('Codex last prompt and reply — user_message and task_complete', () => {
+  let s = initialCodexState()
+  s = reduceCodexLine(s, JSON.stringify({ type: 'event_msg', payload: { type: 'user_message', message: '修好登入' } }))
+  s = reduceCodexLine(s, JSON.stringify({ type: 'event_msg', payload: { type: 'agent_message', message: '先看 session 設定' } }))
+  assert.equal(s.lastReply, '先看 session 設定')
+  s = reduceCodexLine(s, JSON.stringify({ type: 'event_msg', payload: { type: 'task_complete', last_agent_message: '已修好' } }))
+  assert.equal(s.lastPrompt, '修好登入')
+  assert.equal(s.lastReply, '已修好')
+  assert.equal(s.activity.waitingFor, 'input')
 })
 
 test('a waiting agent with background tasks does not notify that it waits for input', () => {
