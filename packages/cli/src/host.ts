@@ -9,6 +9,8 @@ import { claudeTitleTranslator } from '../../core/src/branch-name'
 import { createCore, type Core, type CoreHandlers } from '../../core/src/service'
 import { createSessionBackend } from '../../core/src/sessions'
 import { startWebServer, type WebServer } from '../../core/src/web-server'
+import { backgroundFile } from '../../core/src/appearance'
+import { getSettings, getStorePath } from '../../core/src/store'
 import { packageName } from './update-command'
 import { createUpdateMonitor, UPDATE_CHECK_INTERVAL_MS } from './update-check'
 import { openUpdateTerminal } from './update-terminal'
@@ -133,6 +135,7 @@ export async function startHost(options: HostOptions): Promise<HostStart> {
       staticDir: options.staticDir,
       port: options.port ?? DEFAULT_HOST_PORT,
       fallbackToFreePort: options.port === undefined,
+      backgroundFile: () => backgroundFile(path.dirname(getStorePath()), getSettings()),
     })
     lock.port = server.port
     updateLock(options.userDataDir, lock)

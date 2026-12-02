@@ -134,6 +134,21 @@ export async function setSettings(
   return b ? b.setSettings(patch) : null
 }
 
+export async function setBackground(input: { mime: string; dataBase64: string }): Promise<VibeFlowState | null> {
+  const b = bridge()
+  return b ? b.setBackground(input) : null
+}
+
+export async function clearBackground(): Promise<VibeFlowState | null> {
+  const b = bridge()
+  return b ? b.clearBackground() : null
+}
+
+export async function setBackgroundVisibility(visibility: number): Promise<VibeFlowState | null> {
+  const b = bridge()
+  return b ? b.setBackgroundVisibility(visibility) : null
+}
+
 export async function getJevKeyStatus(): Promise<JevKeyStatus | null> {
   const b = bridge()
   return b ? b.getJevKeyStatus() : null

@@ -40,6 +40,7 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 | `agents.test.mjs` | `packages/core/src/agents.ts` | agent registry, default model, default task effort |
 | `effort.test.mjs` | `packages/core/src/effort.ts` | effort levels, per-model allowed levels, lowering an unsupported effort |
 | `artifacts.test.mjs` | `packages/core/src/artifacts.ts` | artifact dir path, listing and file classification |
+| `appearance.test.mjs` | `packages/core/src/appearance.ts`, `appearance:*` handlers | background image validation (mime + magic bytes, 20 MB), replace / remove, settings resolve; `setSettings` cannot write `appearance` |
 | `attachments.test.mjs` | `packages/core/src/attachments.ts` | writing task attachments safely; CLI `--attach` mime inference |
 | `branch-name.test.mjs` | `packages/core/src/branch-name.ts` | slug/ticket derivation, edge & malformed input, the injected title translator (only non-ASCII titles reach it; failures fall back) |
 | `claude.test.mjs` | `packages/core/src/launch.ts` | launch prompt assembly: custom system prompt, artifact environment paths, the `--settings` hooks |

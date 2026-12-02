@@ -87,7 +87,8 @@ are.
 | `vibeflow:resetTaskRun` | core | `resetTaskRun(id)` | | "Return to Backlog" wipes the run |
 | `vibeflow:cleanupTask` | core | `cleanup(id)` | | Moved to Done: worktree, branch and artifacts removed; then starts a master's cards that waited on it (auto mode) and tells the master when all its cards are Done |
 | `vibeflow:deleteTask` | core | `deleteTask(id)` | | Also deletes a legacy decision record |
-| `vibeflow:setSettings` | core | `updateSettings(patch)` | | |
+| `vibeflow:setSettings` | core | `updateSettings(patch)` | | `appearance` in the patch is ignored — only the `appearance:*` handlers write it |
+| `appearance:setBackground` / `appearance:clearBackground` / `appearance:setVisibility` | core | `setBackground({ mime, dataBase64 })`, `clearBackground()`, `setBackgroundVisibility(n)` | | Image lands in `<storeDir>/appearance/background.<ext>` (PNG/JPEG/WebP, magic bytes checked, ≤ 20 MB); served at `GET /appearance/background` |
 | `settings:jevKeyStatus` / `settings:saveJevApiKey` / `settings:removeJevApiKey` | core | Jev key status, save, remove | | Key is stored in a host-only file, never in board state; status returns no key bytes |
 | `projects:listRecent` | core | `listRecentProjects()` | | |
 | `board:getCliLaunchInfo` | core | `getCliLaunchInfo()` | | Now reads `PlatformServices.sourceRoot()` |

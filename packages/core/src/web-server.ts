@@ -36,6 +36,8 @@ export interface WebServerOptions {
   port?: number
   /** When `port` is taken, pick a free one instead of failing. */
   fallbackToFreePort?: boolean
+  /** The uploaded background image served at `/appearance/background`, or null when there is none. */
+  backgroundFile?: () => { file: string; contentType: string } | null
 }
 
 export interface WebServer {
@@ -47,6 +49,7 @@ export interface WebServer {
 
 export const TOKEN_COOKIE = 'vf_token'
 const WS_PATH = '/ws'
+const BACKGROUND_PATH = '/appearance/background'
 const PUBLIC_FILES = new Set(['/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/logo.svg'])
 /** Attachments travel base64 in one message. */
 const MAX_PAYLOAD = 256 * 1024 * 1024
@@ -162,6 +165,25 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
     }
     if (req.method !== 'GET' && req.method !== 'HEAD') {
       send(res, 405, 'Method not allowed', { Allow: 'GET, HEAD' })
+      return
+    }
+    if (url.pathname === BACKGROUND_PATH) {
+      const bg = options.backgroundFile?.() ?? null
+      if (!bg) {
+        send(res, 404, 'No background')
+        return
+      }
+      res.writeHead(200, {
+        'Content-Type': bg.contentType,
+        'X-Content-Type-Options': 'nosniff',
+        'Referrer-Policy': 'no-referrer',
+        'Cache-Control': url.searchParams.has('v') ? 'private, max-age=31536000, immutable' : 'no-store',
+      })
+      if (req.method === 'HEAD') {
+        res.end()
+        return
+      }
+      fs.createReadStream(bg.file).on('error', () => res.destroy()).pipe(res)
       return
     }
     if (!staticDir) {

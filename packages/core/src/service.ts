@@ -131,7 +131,8 @@ import { createHeartbeat, type HeartbeatClock, type ResumeResult } from './heart
 import { runAgentPrint } from './agent-print'
 import { probeAgent } from './quota-probe'
 import { taskStatus, type StatusKey } from './status-keys'
-import { resolveAutonomousSettings, type QuotaWait } from './store'
+import { resolveAppearanceSettings, resolveAutonomousSettings, type QuotaWait } from './store'
+import { removeBackground, writeBackground } from './appearance'
 
 /** What a terminal start asks for. Core turns it into a command. */
 export interface LaunchIntent {
@@ -1446,13 +1447,35 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     },
 
     'vibeflow:setSettings': (patch) => {
-      const value = obj<Partial<AppSettings>>(patch, 'patch')
+      const { appearance: _appearance, ...value } = obj<Partial<AppSettings>>(patch, 'patch')
       if (value.jira !== undefined) {
         const fields = obj<{ storyPointsFields?: unknown }>(value.jira, 'jira')?.storyPointsFields
         if (fields !== undefined && (!Array.isArray(fields) || !fields.every((field) => typeof field === 'string' && /^customfield_\d+$/.test(field)))) invalid('jira.storyPointsFields must contain customfield IDs')
         jira.clear()
       }
       setSettings(value)
+      return getState()
+    },
+
+    'appearance:setBackground': (payload) => {
+      const p = obj<{ mime: unknown; dataBase64: unknown }>(payload, 'payload')
+      const ext = writeBackground(path.dirname(getStorePath()), { mime: str(p.mime, 'mime'), dataBase64: str(p.dataBase64, 'dataBase64') })
+      const current = resolveAppearanceSettings(getSettings())
+      setSettings({ appearance: { visibility: current.visibility, background: { ext, version: Date.now() } } })
+      bus.emit('state:changed', getState())
+      return getState()
+    },
+    'appearance:clearBackground': () => {
+      removeBackground(path.dirname(getStorePath()))
+      setSettings({ appearance: { visibility: resolveAppearanceSettings(getSettings()).visibility } })
+      bus.emit('state:changed', getState())
+      return getState()
+    },
+    'appearance:setVisibility': (value) => {
+      if (typeof value !== 'number' || !Number.isFinite(value) || value < 0 || value > 100) invalid('visibility must be a number from 0 to 100')
+      const current = resolveAppearanceSettings(getSettings())
+      setSettings({ appearance: { ...(current.background ? { background: current.background } : {}), visibility: Math.round(value) } })
+      bus.emit('state:changed', getState())
       return getState()
     },
 

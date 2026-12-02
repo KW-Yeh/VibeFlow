@@ -12,7 +12,7 @@ import { createBridge } from '../packages/core/src/client.ts'
 
 const TOKEN = 'test-token-0123456789abcdef'
 
-async function serve(t, handlers = {}) {
+async function serve(t, handlers = {}, extra = {}) {
   const webDir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-web-'))
   await fs.mkdir(path.join(webDir, 'home'), { recursive: true })
   await fs.writeFile(path.join(webDir, 'home', 'index.html'), '<h1>board</h1>')
@@ -23,6 +23,7 @@ async function serve(t, handlers = {}) {
     bus,
     token: TOKEN,
     staticDir: webDir,
+    ...extra,
   })
   t.after(async () => {
     await server.close()
@@ -175,4 +176,21 @@ test('a taken port falls back to a free one only when asked', async (t) => {
   assert.notEqual(server.port, taken)
   const res = await request(server.port, '/')
   assert.equal(typeof res.status, 'number')
+})
+
+test('the background image needs the cookie and is a 404 until there is one', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-bg-route-'))
+  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  const file = path.join(dir, 'background.png')
+  let current = null
+  const { port } = await serve(t, {}, { backgroundFile: () => current })
+  assert.equal((await request(port, '/appearance/background')).status, 401)
+  assert.equal((await request(port, '/appearance/background', { Cookie: cookie })).status, 404)
+  await fs.writeFile(file, 'png-bytes')
+  current = { file, contentType: 'image/png' }
+  const res = await request(port, '/appearance/background?v=3', { Cookie: cookie })
+  assert.equal(res.status, 200)
+  assert.equal(res.headers['content-type'], 'image/png')
+  assert.equal(res.body, 'png-bytes')
+  assert.match(res.headers['cache-control'], /immutable/)
 })

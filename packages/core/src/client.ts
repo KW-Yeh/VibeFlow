@@ -120,6 +120,11 @@ export function createBridge(t: BridgeTransport) {
     t.invoke('vibeflow:setTaskTags', payload),
     setSettings: (patch: Partial<AppSettings>): Promise<VibeFlowState> =>
       t.invoke('vibeflow:setSettings', patch),
+    setBackground: (input: { mime: string; dataBase64: string }): Promise<VibeFlowState> =>
+      t.invoke('appearance:setBackground', input),
+    clearBackground: (): Promise<VibeFlowState> => t.invoke('appearance:clearBackground'),
+    setBackgroundVisibility: (visibility: number): Promise<VibeFlowState> =>
+      t.invoke('appearance:setVisibility', visibility),
     getJevKeyStatus: (): Promise<JevKeyStatus> => t.invoke('settings:jevKeyStatus'),
     saveJevApiKey: (apiKey: string): Promise<JevKeyStatus> =>
       t.invoke('settings:saveJevApiKey', { apiKey }),
