@@ -530,6 +530,12 @@ docs/                      everything that is not code (index: docs/README.md)
   準備開工 kept, the inventory statuses and limit waits dropped, the person's inventory
   context appended to the description. Read a board through `normalizeBoard` and
   iterate `COLUMN_IDS`, never a hard-coded column list.
+- **Appearance** (`appearance.ts`, `appearance-settings.ts`; spec: `docs/features/settings-glass/`):
+  `settings.appearance` is written only by the `appearance:*` handlers (`vibeflow:setSettings`
+  drops it); the image lives in `<storeDir>/appearance/background.<ext>` and the host serves
+  it at `GET /appearance/background`. Surfaces marked `data-glass` refract it in Chromium
+  (`renderer/lib/glass/surfaces.ts`) and blur elsewhere. Only mark a surface that sits directly
+  on the backdrop — a glass inside glass sees its parent, not the image. Terminals stay opaque.
 - **Only Backlog cards are editable** (`vibeflow:updateTask` refuses others; the
   CLI's `task update` is the exception). Editing a Backlog card's project, base or
   branch only rewrites the store; one that already has a clean worktree gives it

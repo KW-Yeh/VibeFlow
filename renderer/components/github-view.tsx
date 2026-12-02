@@ -152,8 +152,9 @@ function GithubCard({
       type="button"
       aria-pressed={selected}
       onClick={onSelect}
+      data-glass=""
       className={cn(
-        'block w-full rounded-md border bg-card p-3 text-left outline-none transition-colors motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+        'block w-full rounded-md border bg-glass p-3 text-left outline-none transition-colors motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
         selected
           ? 'border-primary shadow-[0_0_0_2px] shadow-primary/20'
           : 'border-border hover:border-input'
@@ -450,7 +451,7 @@ export function GithubView({
 
   return (
     <div
-      className={cn('flex min-h-0 flex-col bg-background', embedded ? 'flex-1' : 'h-full')}
+      className={cn('flex min-h-0 flex-col', embedded ? 'flex-1' : 'h-full')}
       onKeyDown={(event) => {
         if (event.key === 'Escape' && selectedKey) {
           event.stopPropagation()

@@ -142,8 +142,9 @@ export function DialogShell({
         aria-labelledby={isPresent ? titleId : undefined}
         aria-describedby={isPresent && description ? descriptionId : undefined}
         tabIndex={-1}
+        data-glass=""
         className={cn(
-          'relative z-10 w-full rounded-lg border bg-card text-card-foreground shadow-lg outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+          'relative z-10 w-full rounded-lg border bg-glass-strong text-card-foreground shadow-lg outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
           structured && 'flex max-h-[min(90vh,760px)] flex-col overflow-hidden',
           isSheet && 'rounded-b-none border-b-0',
           contentClassName

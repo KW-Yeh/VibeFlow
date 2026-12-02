@@ -55,6 +55,11 @@
   --input: rgba(255, 255, 255, 0.14);
   --ring: #4c9bf5;
   --font-sans: Inter, system-ui, -apple-system, 'Segoe UI', sans-serif;
+  /* 0–1, set from settings.appearance.visibility. The tint keeps a floor so
+     text on glass stays readable even at full visibility. */
+  --glass-visibility: 0.35;
+  --glass-tint: calc(0.6 - var(--glass-visibility) * 0.35);
+  --glass-frost: calc(0.9 - var(--glass-visibility) * 0.55);
 }
 
 /* Show the terminal page's own scrollbar and each xterm scrollback track. */
@@ -103,6 +108,8 @@
   --color-border: var(--border);
   --color-input: var(--input);
   --color-ring: var(--ring);
+  --color-glass: color-mix(in oklab, var(--card) calc(var(--glass-tint) * 100%), transparent);
+  --color-glass-strong: color-mix(in oklab, var(--popover) calc((var(--glass-tint) + 0.08) * 100%), transparent);
   --font-sans: var(--font-sans);
   /* docs/DESIGN.md radius scale: xs5 / sm8 / md11 / lg18; xl is a slightly
      larger step reserved for dialogs/sheets (not in docs/DESIGN.md verbatim). */
@@ -128,7 +135,7 @@
     overflow: hidden;
   }
   body {
-    background-color: var(--color-background);
+    background-color: transparent;
     color: var(--color-foreground);
     color-scheme: dark;
     touch-action: manipulation;
@@ -287,4 +294,31 @@
 }
 .hljs-strong {
   font-weight: 600;
+}
+
+/* ── Glass ──────────────────────────────────────────────────────────────────
+   The app sits on .app-backdrop; surfaces marked [data-glass] are lenses over
+   it. Where the engine is Chromium, surfaces.ts gives each one an SVG
+   refraction filter inline; everywhere else they fall back to blur here. */
+.app-backdrop {
+  position: fixed;
+  inset: 0;
+  z-index: -1;
+  overflow: hidden;
+  pointer-events: none;
+}
+.app-backdrop-frost {
+  background-color: color-mix(in oklab, var(--background) calc(var(--glass-frost) * 100%), transparent);
+}
+.glass-default-backdrop {
+  background:
+    radial-gradient(60% 50% at 18% 22%, rgba(76, 155, 245, 0.35), transparent 70%),
+    radial-gradient(50% 45% at 82% 30%, rgba(180, 140, 242, 0.28), transparent 70%),
+    radial-gradient(55% 50% at 60% 85%, rgba(60, 194, 189, 0.22), transparent 70%),
+    linear-gradient(160deg, #15171c, #191919 55%, #121416);
+}
+@layer components {
+  [data-glass] {
+    backdrop-filter: blur(calc(4px + (1 - var(--glass-visibility)) * 14px)) saturate(1.5);
+  }
 }

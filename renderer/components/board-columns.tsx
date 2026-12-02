@@ -150,7 +150,8 @@ function CardMenu({
       style={{ top, left }}
       // The menu is a DOM child of the card, which is itself clickable.
       onClick={(event) => event.stopPropagation()}
-      className="fixed z-50 w-52 rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-lg"
+      data-glass=""
+      className="fixed z-50 w-52 rounded-md border border-border bg-glass-strong p-1 text-popover-foreground shadow-lg"
     >
       {onEdit && (
         <button
@@ -433,9 +434,10 @@ function TaskCard({
         event.preventDefault()
         onSelect()
       }}
+      data-glass=""
       className={cn(
-        'relative cursor-pointer rounded-md border bg-card p-3 outline-none transition-colors motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
-        done && 'bg-card/60',
+        'relative cursor-pointer rounded-md border bg-glass p-3 outline-none transition-colors motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+        done && 'bg-glass/60',
         isMaster && 'bg-master/5',
         isMaster && !selected && 'border-master/50 hover:border-master/70',
         selected
@@ -731,14 +733,14 @@ export function BoardColumns({
     setMasterFolded((current) => ({ ...current, [id]: !(current[id] ?? column === 'done') }))
 
   return (
-    <div className="flex h-full min-h-0 flex-col bg-background">
+    <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-5">
         <ViewTabs value={view} onChange={onViewChange} />
         {toolbar && <div className="ml-auto flex items-center gap-2">{toolbar}</div>}
         <AppHeaderActions onNewTask={onNewTask} className={toolbar ? 'ml-0' : undefined} />
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-5 py-2">
-        <label className="flex h-8 w-64 min-w-0 shrink items-center gap-2 rounded-md border border-input bg-background px-2.5 text-sm focus-within:ring-[3px] focus-within:ring-ring/50">
+        <label className="flex h-8 w-64 min-w-0 shrink items-center gap-2 rounded-md border border-input bg-glass px-2.5 text-sm focus-within:ring-[3px] focus-within:ring-ring/50">
           <Search aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="sr-only">搜尋卡片</span>
           <input

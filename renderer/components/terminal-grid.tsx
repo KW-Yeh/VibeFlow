@@ -56,7 +56,7 @@ export function TerminalGrid({
   }, [focusedSessionKey, view])
 
   return (
-    <div className="@container flex h-full min-h-0 flex-col bg-background">
+    <div className="@container flex h-full min-h-0 flex-col">
       <div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b border-border px-5">
         <ViewTabs value={view} onChange={onViewChange} />
         <div className="flex items-center gap-2">

@@ -429,7 +429,7 @@ export function WorkspaceTaskRail({
   }
 
   return (
-    <nav aria-label="進行中的任務" className="flex w-80 shrink-0 flex-col border-r border-border bg-card/40">
+    <nav aria-label="進行中的任務" data-glass="" className="flex w-80 shrink-0 flex-col border-r border-border bg-glass">
       <div className="flex h-10 shrink-0 items-center gap-2 border-b border-border pl-3 pr-1.5">
         <span className="size-1.5 shrink-0 rounded-full bg-warning" />
         <h2 className={cn(SECTION_LABEL, 'text-warning')}>進行中</h2>

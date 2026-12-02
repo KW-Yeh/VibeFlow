@@ -1580,7 +1580,7 @@ export function TaskWorkspacePanel({
   // No header: the title is the rail entry, and the actions share one
   // toolbar with the terminal they act on.
   return (
-    <div className="flex h-full min-w-0 flex-col overflow-hidden bg-background text-foreground">
+    <div className="flex h-full min-w-0 flex-col overflow-hidden text-foreground">
       <main ref={splitAreaRef} className="flex min-h-0 flex-1 overflow-hidden">
         <div className="relative flex min-h-0 min-w-0 flex-1 flex-col">
           <div
@@ -1676,7 +1676,8 @@ export function TaskWorkspacePanel({
               onKeyDown={(event) => {
                 if (event.key === 'Escape' && !isModalOpen()) setDrawerOpen(false)
               }}
-              className="absolute bottom-0 right-0 top-10 z-20 flex w-[min(var(--vf-workspace-aside,24rem),calc(100%-2rem))] flex-col border-l border-border bg-card shadow-xl xl:w-[min(var(--vf-workspace-aside,27rem),calc(100%-2rem))]"
+              data-glass=""
+              className="absolute bottom-0 right-0 top-10 z-20 flex w-[min(var(--vf-workspace-aside,24rem),calc(100%-2rem))] flex-col border-l border-border bg-glass-strong shadow-xl xl:w-[min(var(--vf-workspace-aside,27rem),calc(100%-2rem))]"
             >
               {inspector}
             </aside>
@@ -1710,7 +1711,8 @@ export function TaskWorkspacePanel({
             <aside
               ref={asideRef}
               data-workspace-aside=""
-              className="flex min-h-0 w-[var(--vf-workspace-aside,24rem)] min-w-0 max-w-[calc(100%-23.375rem)] shrink-0 flex-col bg-card/40 xl:w-[var(--vf-workspace-aside,27rem)]"
+              data-glass=""
+              className="flex min-h-0 w-[var(--vf-workspace-aside,24rem)] min-w-0 max-w-[calc(100%-23.375rem)] shrink-0 flex-col bg-glass xl:w-[var(--vf-workspace-aside,27rem)]"
             >
               {inspector}
             </aside>

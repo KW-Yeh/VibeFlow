@@ -19,6 +19,8 @@ export type {
   StatusEvent,
   AutonomousSettings,
   QuotaWait,
+  AppearanceSettings,
+  ResolvedAppearance,
 } from '../../packages/core/src/store'
 export type { StatusKey } from '../../packages/core/src/status-keys'
 export type { CardMessage, CardMessageThreadSummary } from '../../packages/core/src/card-messages'

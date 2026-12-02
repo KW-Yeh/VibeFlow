@@ -70,3 +70,18 @@ Spec: `spec.md`。分支：`feat/settings-glass`。
 - 文字對比：可見度高時玻璃上的文字可能過淡——tint 有下限，`visibility=100` 也保留
   最低壓暗。
 - `backdrop-filter` 在拖曳中的卡片上可能閃爍，拖曳時暫時改 fallback。
+
+## 實作結果（2026-12-02）
+
+- 階段 1–4 完成；設定區塊沒有拆成 `settings/*.tsx`，只新增 `settings-nav.tsx` 與
+  `appearance-settings.tsx`，其他區塊留在 `settings-dialog.tsx` 依分類切換——拆檔是
+  行為不變的重構，這次不做。
+- `resolveAppearanceSettings` 放在無 import 的 `appearance-settings.ts`（列入
+  core-boundary 的 RENDERER_SAFE），renderer 透過 `renderer/lib/appearance.ts` 使用。
+- 使用者看過第一版後要求「不要那麼凸、不要高光」：拿掉 specular map 與 CSS inset 高光，
+  bezel 從 6–22px 改為 4–10px，厚度係數 1.6 → 0.5。
+- 修掉一個既有問題：設定對話框開著時任何 `state:changed` 都會重設草稿。
+- **效能**：50 張卡、內建瀏覽器面板捲動看板 3 秒：無玻璃 28.9ms／幀、折射 28.3ms／幀。
+  面板本身幀率上限就在這附近，只能說明沒有量到額外成本；卡片保留折射。還沒在一般
+  Chrome 視窗用 Performance 面板錄過。
+- 未驗：Safari / Firefox 的 fallback 實際畫面。

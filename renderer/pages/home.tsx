@@ -51,6 +51,8 @@ import { useGithubInbox, useGithubTaskLinks } from '@/lib/use-github'
 import { useJiraInbox } from '@/lib/use-jira'
 import { boardJiraCards, draftFromTicket } from '@/lib/jira-display'
 import { basenameFromPath } from '@/lib/workspace-path'
+import { AppBackdrop } from '@/components/glass/app-backdrop'
+import { resolveAppearanceSettings } from '@/lib/appearance'
 import {
   clearRetiredKeys,
   readGithubFilters,
@@ -71,6 +73,7 @@ import type {
   JiraScope,
   RecentProjectEntry,
   NotificationSettings,
+  ResolvedAppearance,
   ProgressNotification,
   ReleaseState,
   TagDef,
@@ -153,6 +156,7 @@ export default function HomePage() {
   // Global workstation path ('' = the ~/Desktop default is in effect).
   const [workstationPath, setWorkstationPath] = useState('')
   const [jiraStoryPointsFields, setJiraStoryPointsFields] = useState<string[]>([])
+  const [appearance, setAppearance] = useState<ResolvedAppearance>(() => resolveAppearanceSettings())
   const [loaded, setLoaded] = useState(false)
 
   // Settings dialog state
@@ -210,6 +214,7 @@ export default function HomePage() {
         setWorkstationPath(state.settings.workstationPath ?? '')
         setJiraStoryPointsFields(state.settings.jira?.storyPointsFields ?? [])
         setNotificationSettings(withNotificationDefaults(state.settings.notifications))
+        setAppearance(resolveAppearanceSettings(state.settings))
         setGridTerminals((prev) => withStoredTerminals(prev, state.terminals ?? []))
       }
       const where = readViewUrl()
@@ -238,6 +243,7 @@ export default function HomePage() {
       setWorkstationPath(state.settings.workstationPath ?? '')
       setJiraStoryPointsFields(state.settings.jira?.storyPointsFields ?? [])
       setNotificationSettings(withNotificationDefaults(state.settings.notifications))
+      setAppearance(resolveAppearanceSettings(state.settings))
       setGridTerminals((prev) => withStoredTerminals(prev, state.terminals ?? []))
     })
   }, [])
@@ -595,7 +601,8 @@ export default function HomePage() {
       <Head>
         <title>VibeFlow</title>
       </Head>
-      <div className="bg-background text-foreground">
+      <div className="text-foreground">
+        <AppBackdrop appearance={appearance} />
         {loaded ? (
           <AppHeaderContext.Provider value={headerActions}>
             <div className="flex h-screen overflow-hidden">
@@ -775,6 +782,7 @@ export default function HomePage() {
               autoMode={autoMode}
               notifications={notificationSettings}
               jiraStoryPointsFields={jiraStoryPointsFields}
+              appearance={appearance}
               saving={savingSettings}
               error={settingsError}
               onSave={handleSaveSettings}

@@ -46,7 +46,7 @@ export function InboxView({ view, onViewChange, tab, onTabChange, jira, github, 
     tabRefs.current[next]?.focus()
     onTabChange(TABS[next].id)
   }
-  return <div className="flex h-full min-h-0 flex-col bg-background">
+  return <div className="flex h-full min-h-0 flex-col">
     <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-5"><ViewTabs value={view} onChange={onViewChange} /><AppHeaderActions onNewTask={onNewTask} /></div>
     <LayoutGroup id={tabGroup}><div role="tablist" aria-label="來源" className="flex h-10 shrink-0 items-stretch gap-5 border-b border-border px-5">
       {TABS.map((entry, index) => <button key={entry.id} ref={(node) => { tabRefs.current[index] = node }} type="button" role="tab"

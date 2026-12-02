@@ -7,7 +7,6 @@ import {
   Clipboard,
   ExternalLink,
   Loader2,
-  Library,
   LogOut,
   RefreshCw,
 } from 'lucide-react'
@@ -21,6 +20,8 @@ import { UpdateCheckSection } from '@/components/update-check-section'
 import { AutonomousSettingsSection } from '@/components/autonomous'
 import { NotificationSettingsSection, desktopPermission } from '@/components/notification-settings'
 import { fieldClass } from '@/components/ui/field'
+import { SettingsNav, SETTINGS_CATEGORIES, type SettingsCategory } from '@/components/settings-nav'
+import { AppearanceSettingsSection } from '@/components/appearance-settings'
 import {
   cancelGithubAuthLogin,
   cancelJiraAuthLogin,
@@ -50,6 +51,7 @@ import type {
   GitHubCliAuthStatus,
   JiraAuthStatus,
   JevKeyStatus,
+  ResolvedAppearance,
 } from '@/lib/types'
 
 const MODEL_AGENTS: { id: AgentCliId; name: string }[] = [
@@ -77,6 +79,8 @@ interface SettingsDialogProps {
   /** Stage notification preferences (defaults already applied). */
   notifications: NotificationSettings
   jiraStoryPointsFields: string[]
+  /** Applied as soon as it changes; not part of the save. */
+  appearance: ResolvedAppearance
   saving: boolean
   error: string | null
   /** Called with the new custom prompt ('' = default), workstation path ('' = default), Auto Mode and notifications. */
@@ -99,6 +103,7 @@ export function SettingsDialog({
   autoMode,
   notifications,
   jiraStoryPointsFields,
+  appearance,
   saving,
   error,
   onSave,
@@ -135,6 +140,8 @@ export function SettingsDialog({
   const [githubError, setGithubError] = useState<string | null>(null)
   const [githubBusy, setGithubBusy] = useState(false)
   const [copiedCode, setCopiedCode] = useState(false)
+  const [category, setCategory] = useState<SettingsCategory>('general')
+  const [appearanceError, setAppearanceError] = useState<string | null>(null)
 
   useEffect(() => {
     if (open) {
@@ -145,6 +152,8 @@ export function SettingsDialog({
       setPointFieldsText(jiraStoryPointsFields.join(', '))
       setDesktopBlocked(desktopPermission() === 'denied' || desktopPermission() === 'unsupported')
       setGithubPage(false)
+      setCategory('general')
+      setAppearanceError(null)
       setJevKeyInput('')
       setJevError(null)
       setJevStatus(undefined)
@@ -164,7 +173,9 @@ export function SettingsDialog({
       setCopiedCode(false)
       void getGithubAuthStatus().then(setGithubStatus)
     }
-  }, [open, systemPrompt, workstationPath, autoMode, notifications, jiraStoryPointsFields])
+    // Drafts load when the dialog opens only: a state push while it is open
+    // (an appearance change, a CLI write) must not discard what was typed.
+  }, [open])
 
   useEffect(() => {
     if (!open) return
@@ -280,13 +291,17 @@ export function SettingsDialog({
     })
   }, [open])
 
-  const [libraryPage, setLibraryPage] = useState(false)
   const [libraryEditing, setLibraryEditing] = useState(false)
   const trimmed = text.trim()
   const isUnset = trimmed === ''
   const pointFields = pointFieldsText.split(',').map((value) => value.trim()).filter(Boolean)
   const validPointFields = pointFields.every((field) => /^customfield_\d+$/.test(field))
-  const canSubmit = !saving && !githubPage && !jiraPage && validPointFields
+  const canSubmit = !saving && validPointFields
+  const dirty: Partial<Record<SettingsCategory, boolean>> = {
+    general: trimmed !== systemPrompt.trim() || workstation.trim() !== workstationPath || auto !== autoMode,
+    notifications: JSON.stringify(notif) !== JSON.stringify(notifications),
+    accounts: pointFields.join(',') !== jiraStoryPointsFields.join(','),
+  }
 
   const handleSubmit = () => {
     if (!canSubmit) return
@@ -374,78 +389,11 @@ export function SettingsDialog({
     window.setTimeout(() => setCopiedCode(false), 1500)
   }
 
-  return (
-    <AnimatePresence>
-      {open && (
-        <DialogShell
-          key="settings-dialog"
-      title={
-        jiraPage ? 'Atlassian（Jira）' : githubPage
-          ? '登入 GitHub CLI'
-          : libraryPage
-          ? 'Library'
-          : '設定'
-      }
-      description={
-        jiraPage ? '登入 Atlassian 以讀取指派給你的 Jira ticket。' : githubPage
-          ? '使用 GitHub CLI 的網頁授權流程登入 github.com。'
-          : libraryPage
-          ? 'VibeFlow 自有的 skill / prompt / script，啟動任務時投遞給 Claude 與 Codex。'
-          : '調整 system prompt 與 agent 帳號連線。'
-      }
-      saving={saving || githubBusy}
-      onClose={handleClose}
-      showHeader
-      contentClassName="max-w-2xl"
-      footer={
-        jiraPage ? <>
-          <Button variant="ghost" size="sm" onClick={() => void closeJiraPage()}>返回設定</Button>
-          <Button size="sm" disabled={saving || jiraBusy || !validPointFields} onClick={() => onSave(trimmed, workstation.trim(), auto, notif, pointFields)}>儲存設定</Button>
-        </> : githubPage ? (
-          <>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={() => void closeGithubPage()}
-              disabled={githubBusy && githubPhase !== 'success'}
-            >
-              {githubPhase === 'success' ? '完成' : '返回'}
-            </Button>
-            {githubPhase === 'error' && (
-              <Button size="sm" onClick={() => void openGithubLoginPage()}>
-                重新登入
-              </Button>
-            )}
-          </>
-                ) : libraryPage ? (
-          libraryEditing ? null : (
-            <Button variant="ghost" size="sm" onClick={() => setLibraryPage(false)}>
-              <ArrowLeft className="size-3.5" />
-              返回設定
-            </Button>
-          )
-        ) : (
-          <>
-            <Button variant="ghost" size="sm" onClick={handleClose} disabled={saving}>
-              取消
-            </Button>
-            <Button
-              size="sm"
-              onClick={handleSubmit}
-              disabled={!canSubmit}
-              className={cn(saving && 'opacity-80')}
-            >
-              {saving && <Loader2 className="animate-spin" />}
-              {saving ? '儲存中…' : '儲存設定'}
-            </Button>
-          </>
-        )
-      }
-    >
-      {jiraPage ? <div className="space-y-5">
+  const accountsContent = jiraPage ? (
+      <div className="space-y-5">
         <button type="button" onClick={() => void closeJiraPage()}
           className="inline-flex items-center gap-1.5 rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50">
-          <ArrowLeft className="size-4" />返回設定
+          <ArrowLeft className="size-4" />返回帳號連線
         </button>
         <div className="space-y-1 text-sm">
           <p className="font-medium">{jiraStatus?.installed === false ? '找不到 Atlassian CLI（acli）。' : jiraStatus?.authenticated ? '已登入 Atlassian' : '尚未登入 Atlassian。'}</p>
@@ -471,7 +419,8 @@ export function SettingsDialog({
             placeholder="customfield_10033, customfield_10016" className={cn(fieldClass, 'font-mono text-sm')} />
           {!validPointFields && <span className="text-destructive">請使用 customfield_12345 格式，以逗號分隔。</span>}
         </label>
-      </div> : githubPage ? (
+      </div>
+    ) : githubPage ? (
         <div className="space-y-5">
           <button
             type="button"
@@ -480,7 +429,7 @@ export function SettingsDialog({
             className="inline-flex items-center gap-1.5 rounded-sm text-base text-muted-foreground outline-none transition-colors motion-reduce:transition-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
           >
             <ArrowLeft className="size-4" />
-            返回設定
+            {githubPhase === 'success' ? '完成' : '返回帳號連線'}
           </button>
 
           <div className="rounded-md border border-border/60 p-3">
@@ -557,227 +506,18 @@ export function SettingsDialog({
               </label>
             </div>
           )}
-        </div>
-            ) : libraryPage ? (
-        <LibraryPanel onEditingChange={setLibraryEditing} />
-      ) : (
-        <div className="space-y-6">
-          <UpdateCheckSection appVersion={appVersion} />
-          <section className="space-y-2">
-            <TaskAutoModeToggle value={auto} onChange={setAuto} />
-            <p className="text-sm text-muted-foreground">
-              新卡片的預設值；每張卡片可在建立或編輯時各自調整。
-            </p>
-          </section>
-
-          <section className="space-y-2">
-            <NotificationSettingsSection
-              value={notif}
-              onChange={setNotif}
-              desktopBlocked={desktopBlocked}
-              onRequestDesktop={async () => {
-                if (desktopPermission() === 'unsupported') {
-                  setDesktopBlocked(true)
-                  return false
-                }
-                const granted = (await Notification.requestPermission()) === 'granted'
-                setDesktopBlocked(!granted)
-                return granted
-              }}
-            />
-          </section>
-
-          <AutonomousSettingsSection />
-
-          <section className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-base font-medium">
-                工作站資料夾
-                <span
-                  className={cn(
-                    'ml-2 rounded-xs px-1.5 py-0.5 text-xs font-medium',
-                    workstation.trim() === ''
-                      ? 'bg-secondary text-secondary-foreground'
-                      : 'bg-primary/15 text-primary'
-                  )}
-                >
-                  {workstation.trim() === '' ? '預設（~/Desktop）' : '已自訂'}
-                </span>
-              </span>
-            </div>
-            <div className="flex items-center gap-2">
-              <input
-                name="workstation-path"
-                autoComplete="off"
-                spellCheck={false}
-                value={workstation}
-                placeholder="~/Desktop"
-                onChange={(e) => setWorkstation(e.target.value)}
-                className={cn(fieldClass, 'font-mono text-sm')}
-              />
-              <Button
-                variant="outline"
-                size="sm"
-                className="shrink-0"
-                onClick={() => void handlePickWorkstation()}
-              >
-                選擇資料夾
-              </Button>
-            </div>
-            <p className="text-sm text-muted-foreground">
-              每個任務的 worktree 與執行期檔案會建立在 {'<工作站>/<專案名>/'} 底下；留空則預設為 ~/Desktop。
-            </p>
-          </section>
-
-          <section className="space-y-2">
-            <div className="flex items-center justify-between">
-              <span className="text-base font-medium">
-                System Prompt
-                <span
-                  className={cn(
-                    'ml-2 rounded-xs px-1.5 py-0.5 text-xs font-medium',
-                    isUnset
-                      ? 'bg-secondary text-secondary-foreground'
-                      : 'bg-primary/15 text-primary'
-                  )}
-                >
-                  {isUnset ? '未設定' : '已自訂'}
-                </span>
-              </span>
-            </div>
-            <textarea
-              name="system-prompt"
-              autoComplete="off"
-              value={text}
-              onChange={(e) => setText(e.target.value)}
-              rows={10}
-              spellCheck={false}
-              className={cn(fieldClass, 'resize-y font-mono text-sm leading-5')}
-            />
-            <p className="text-sm text-muted-foreground">
-              啟動 Agent 時會以此 prompt 作為 system prompt；留空則不附加 system prompt。
-            </p>
-          </section>
-
-          <section className="space-y-2">
-            <div>
-              <h3 className="text-base font-medium">Library</h3>
-              <p className="text-sm text-muted-foreground">
-                VibeFlow 自有的 skill / prompt / script。啟用的項目會在啟動任務時自動投遞給
-                Claude 與 Codex，不必依賴本機的 ~/.claude 或 ~/.codex 佈局。
-              </p>
-            </div>
-            <Button variant="secondary" size="sm" onClick={() => setLibraryPage(true)}>
-              <Library className="size-3.5" />
-              管理 Library
+          {githubPhase === 'error' && (
+            <Button size="sm" onClick={() => void openGithubLoginPage()}>
+              重新登入
             </Button>
-          </section>
-
+          )}
+        </div>
+    ) : (
           <section className="space-y-3">
-            <div>
-              <h3 className="text-base font-medium">Jev 自動選擇模型與 effort</h3>
-              <p className="text-sm text-muted-foreground">
-                任務沒指定模型時，Jev 會依任務複雜度選擇模型（判斷不了就先讓最強的模型唯讀讀過 repo 補充 context）；effort 設為 auto 時也會一併選擇推理強度。金鑰只儲存在本機主機資料目錄，不會放入看板狀態或回傳給瀏覽器。
-              </p>
-            </div>
             <p className="text-sm text-muted-foreground">
-              {jevStatus === undefined ? '讀取金鑰狀態中…' : jevStatus === null ? '無法讀取 Jev 金鑰狀態' : jevStatus.source === 'saved' ? '已設定 Jev API key（本機儲存）' : jevStatus.source === 'environment' ? '已透過 TYPESAFE_API_KEY 環境變數設定' : '尚未設定 Jev API key'}
+              設定 GitHub CLI 以支援本機 GitHub 操作；Atlassian 用來讀取指派給你的 Jira ticket。
             </p>
-            <div className="flex flex-wrap gap-2">
-              <input
-                type="password"
-                aria-label="Jev API key"
-                name="jev-api-key"
-                autoComplete="off"
-                spellCheck={false}
-                value={jevKeyInput}
-                onChange={(event) => setJevKeyInput(event.target.value)}
-                placeholder="輸入 TypeSafe Jev API key"
-                className={cn(fieldClass, 'min-w-48 flex-1 font-mono text-sm')}
-              />
-              <Button size="sm" disabled={jevBusy || !jevKeyInput.trim()} onClick={() => void saveJevKey()}>
-                {jevBusy ? '處理中…' : '儲存金鑰'}
-              </Button>
-              {jevStatus?.source === 'saved' && (
-                <Button size="sm" variant="outline" disabled={jevBusy} onClick={() => void clearJevKey()}>
-                  移除金鑰
-                </Button>
-              )}
-            </div>
-            {jevError && <p role="alert" className="text-sm text-destructive">{jevError}</p>}
-          </section>
-
-          <section className="space-y-3">
-            <div>
-              <h3 className="text-base font-medium">CLI 與帳號設定</h3>
-              <p className="text-sm text-muted-foreground">
-                Model 清單直接取自已登入的 Agent CLI，不需要 API key；Jev 自動選擇使用上方獨立的金鑰。設定 GitHub CLI 以支援本機 GitHub 操作。
-              </p>
-            </div>
             <div className="grid gap-2">
-              {MODEL_AGENTS.map((agent) => {
-                const list = modelLists[agent.id]
-                // A failed detection (null) falls back to showing the model list as before.
-                const missing = Array.isArray(installed) && !installed.includes(agent.id)
-                const loading =
-                  installed === undefined ||
-                  (!missing && (list === undefined || list?.pending === true || refreshing === agent.id))
-                return (
-                  <div
-                    key={agent.id}
-                    className="flex items-center gap-3 rounded-md border border-border/60 px-3 py-2.5"
-                  >
-                    {loading ? (
-                      <Loader2 className="size-4 shrink-0 animate-spin text-muted-foreground" />
-                    ) : missing ? (
-                      <AlertTriangle className="size-4 shrink-0 text-muted-foreground" />
-                    ) : list?.error || !list ? (
-                      <AlertTriangle className="size-4 shrink-0 text-destructive" />
-                    ) : (
-                      <CheckCircle2 className="size-4 shrink-0 text-success" />
-                    )}
-                    <div className="min-w-0 flex-1">
-                      <p className="text-base font-medium">{agent.name}</p>
-                      <p className="truncate text-sm text-muted-foreground">
-                        {installed === undefined
-                          ? '偵測 CLI…'
-                          : missing
-                          ? `未安裝・PATH 中找不到 ${agent.id} 指令`
-                          : list === undefined
-                          ? '讀取 model 清單…'
-                          : !list
-                          ? '無法取得 model 清單'
-                          : list.pending
-                          ? `正在向 ${agent.name} 取得 model 清單…`
-                          : `${list.models.length} 個 models 可用・來源：${MODEL_SOURCE_LABELS[list.source]}`}
-                      </p>
-                      {!missing && list?.loginRequired ? (
-                        <p className="text-sm text-destructive">
-                          尚未登入，請在終端機執行 <code>{agent.id} login</code> 後重新整理。
-                        </p>
-                      ) : !missing && list?.error && (
-                        <p className="truncate text-sm text-destructive" title={list.error}>
-                          {list.error}
-                        </p>
-                      )}
-                    </div>
-                    {!missing && installed !== undefined && (
-                      <Button
-                        type="button"
-                        size="sm"
-                        variant="ghost"
-                        className="h-8 w-8 p-0"
-                        disabled={refreshing === agent.id}
-                        aria-label={`向 ${agent.name} 重新取得 model 清單`}
-                        title={`向 ${agent.name} 重新取得 model 清單`}
-                        onClick={() => void refreshModels(agent.id)}
-                      >
-                        <RefreshCw className={cn('size-4', refreshing === agent.id && 'animate-spin')} />
-                      </Button>
-                    )}
-                  </div>
-                )
-              })}
               <div className="flex items-center gap-3 rounded-md border border-border/60 px-3 py-2.5">
                 {githubStatus?.authenticated ? (
                   <CheckCircle2 className="size-4 shrink-0 text-success" />
@@ -853,14 +593,284 @@ export function SettingsDialog({
               </p>
             )}
           </section>
+    )
 
-          {error && (
-            <p className="rounded-md border border-destructive/40 bg-destructive/10 p-2 text-base">
-              {error}
+  const content: Record<SettingsCategory, React.ReactNode> = {
+    general: (
+        <div className="space-y-6">
+          <UpdateCheckSection appVersion={appVersion} />
+          <section className="space-y-2">
+            <TaskAutoModeToggle value={auto} onChange={setAuto} />
+            <p className="text-sm text-muted-foreground">
+              新卡片的預設值；每張卡片可在建立或編輯時各自調整。
             </p>
-          )}
+          </section>
+
+          <section className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-base font-medium">
+                工作站資料夾
+                <span
+                  className={cn(
+                    'ml-2 rounded-xs px-1.5 py-0.5 text-xs font-medium',
+                    workstation.trim() === ''
+                      ? 'bg-secondary text-secondary-foreground'
+                      : 'bg-primary/15 text-primary'
+                  )}
+                >
+                  {workstation.trim() === '' ? '預設（~/Desktop）' : '已自訂'}
+                </span>
+              </span>
+            </div>
+            <div className="flex items-center gap-2">
+              <input
+                name="workstation-path"
+                autoComplete="off"
+                spellCheck={false}
+                value={workstation}
+                placeholder="~/Desktop"
+                onChange={(e) => setWorkstation(e.target.value)}
+                className={cn(fieldClass, 'font-mono text-sm')}
+              />
+              <Button
+                variant="outline"
+                size="sm"
+                className="shrink-0"
+                onClick={() => void handlePickWorkstation()}
+              >
+                選擇資料夾
+              </Button>
+            </div>
+            <p className="text-sm text-muted-foreground">
+              每個任務的 worktree 與執行期檔案會建立在 {'<工作站>/<專案名>/'} 底下；留空則預設為 ~/Desktop。
+            </p>
+          </section>
+
+          <section className="space-y-2">
+            <div className="flex items-center justify-between">
+              <span className="text-base font-medium">
+                System Prompt
+                <span
+                  className={cn(
+                    'ml-2 rounded-xs px-1.5 py-0.5 text-xs font-medium',
+                    isUnset
+                      ? 'bg-secondary text-secondary-foreground'
+                      : 'bg-primary/15 text-primary'
+                  )}
+                >
+                  {isUnset ? '未設定' : '已自訂'}
+                </span>
+              </span>
+            </div>
+            <textarea
+              name="system-prompt"
+              autoComplete="off"
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              rows={10}
+              spellCheck={false}
+              className={cn(fieldClass, 'resize-y font-mono text-sm leading-5')}
+            />
+            <p className="text-sm text-muted-foreground">
+              啟動 Agent 時會以此 prompt 作為 system prompt；留空則不附加 system prompt。
+            </p>
+          </section>
         </div>
-      )}
+    ),
+    appearance: (
+      <AppearanceSettingsSection
+        value={appearance}
+        error={appearanceError}
+        onError={setAppearanceError}
+      />
+    ),
+    notifications: (
+          <section className="space-y-2">
+            <NotificationSettingsSection
+              value={notif}
+              onChange={setNotif}
+              desktopBlocked={desktopBlocked}
+              onRequestDesktop={async () => {
+                if (desktopPermission() === 'unsupported') {
+                  setDesktopBlocked(true)
+                  return false
+                }
+                const granted = (await Notification.requestPermission()) === 'granted'
+                setDesktopBlocked(!granted)
+                return granted
+              }}
+            />
+          </section>
+    ),
+    autonomous: (
+          <AutonomousSettingsSection />
+    ),
+    models: (
+        <div className="space-y-6">
+          <section className="space-y-3">
+            <div>
+              <h3 className="text-base font-medium">Jev 自動選擇模型與 effort</h3>
+              <p className="text-sm text-muted-foreground">
+                任務沒指定模型時，Jev 會依任務複雜度選擇模型（判斷不了就先讓最強的模型唯讀讀過 repo 補充 context）；effort 設為 auto 時也會一併選擇推理強度。金鑰只儲存在本機主機資料目錄，不會放入看板狀態或回傳給瀏覽器。
+              </p>
+            </div>
+            <p className="text-sm text-muted-foreground">
+              {jevStatus === undefined ? '讀取金鑰狀態中…' : jevStatus === null ? '無法讀取 Jev 金鑰狀態' : jevStatus.source === 'saved' ? '已設定 Jev API key（本機儲存）' : jevStatus.source === 'environment' ? '已透過 TYPESAFE_API_KEY 環境變數設定' : '尚未設定 Jev API key'}
+            </p>
+            <div className="flex flex-wrap gap-2">
+              <input
+                type="password"
+                aria-label="Jev API key"
+                name="jev-api-key"
+                autoComplete="off"
+                spellCheck={false}
+                value={jevKeyInput}
+                onChange={(event) => setJevKeyInput(event.target.value)}
+                placeholder="輸入 TypeSafe Jev API key"
+                className={cn(fieldClass, 'min-w-48 flex-1 font-mono text-sm')}
+              />
+              <Button size="sm" disabled={jevBusy || !jevKeyInput.trim()} onClick={() => void saveJevKey()}>
+                {jevBusy ? '處理中…' : '儲存金鑰'}
+              </Button>
+              {jevStatus?.source === 'saved' && (
+                <Button size="sm" variant="outline" disabled={jevBusy} onClick={() => void clearJevKey()}>
+                  移除金鑰
+                </Button>
+              )}
+            </div>
+            {jevError && <p role="alert" className="text-sm text-destructive">{jevError}</p>}
+          </section>
+
+          <section className="space-y-3">
+            <div>
+              <h3 className="text-base font-medium">Model 清單</h3>
+              <p className="text-sm text-muted-foreground">
+                Model 清單直接取自已登入的 Agent CLI，不需要 API key；Jev 自動選擇使用上方獨立的金鑰。
+              </p>
+            </div>
+            <div className="grid gap-2">
+              {MODEL_AGENTS.map((agent) => {
+                const list = modelLists[agent.id]
+                // A failed detection (null) falls back to showing the model list as before.
+                const missing = Array.isArray(installed) && !installed.includes(agent.id)
+                const loading =
+                  installed === undefined ||
+                  (!missing && (list === undefined || list?.pending === true || refreshing === agent.id))
+                return (
+                  <div
+                    key={agent.id}
+                    className="flex items-center gap-3 rounded-md border border-border/60 px-3 py-2.5"
+                  >
+                    {loading ? (
+                      <Loader2 className="size-4 shrink-0 animate-spin text-muted-foreground" />
+                    ) : missing ? (
+                      <AlertTriangle className="size-4 shrink-0 text-muted-foreground" />
+                    ) : list?.error || !list ? (
+                      <AlertTriangle className="size-4 shrink-0 text-destructive" />
+                    ) : (
+                      <CheckCircle2 className="size-4 shrink-0 text-success" />
+                    )}
+                    <div className="min-w-0 flex-1">
+                      <p className="text-base font-medium">{agent.name}</p>
+                      <p className="truncate text-sm text-muted-foreground">
+                        {installed === undefined
+                          ? '偵測 CLI…'
+                          : missing
+                          ? `未安裝・PATH 中找不到 ${agent.id} 指令`
+                          : list === undefined
+                          ? '讀取 model 清單…'
+                          : !list
+                          ? '無法取得 model 清單'
+                          : list.pending
+                          ? `正在向 ${agent.name} 取得 model 清單…`
+                          : `${list.models.length} 個 models 可用・來源：${MODEL_SOURCE_LABELS[list.source]}`}
+                      </p>
+                      {!missing && list?.loginRequired ? (
+                        <p className="text-sm text-destructive">
+                          尚未登入，請在終端機執行 <code>{agent.id} login</code> 後重新整理。
+                        </p>
+                      ) : !missing && list?.error && (
+                        <p className="truncate text-sm text-destructive" title={list.error}>
+                          {list.error}
+                        </p>
+                      )}
+                    </div>
+                    {!missing && installed !== undefined && (
+                      <Button
+                        type="button"
+                        size="sm"
+                        variant="ghost"
+                        className="h-8 w-8 p-0"
+                        disabled={refreshing === agent.id}
+                        aria-label={`向 ${agent.name} 重新取得 model 清單`}
+                        title={`向 ${agent.name} 重新取得 model 清單`}
+                        onClick={() => void refreshModels(agent.id)}
+                      >
+                        <RefreshCw className={cn('size-4', refreshing === agent.id && 'animate-spin')} />
+                      </Button>
+                    )}
+                  </div>
+                )
+              })}
+            </div>
+          </section>
+        </div>
+    ),
+    accounts: accountsContent,
+    library: <LibraryPanel onEditingChange={setLibraryEditing} />,
+  }
+
+  const current = SETTINGS_CATEGORIES.find((c) => c.id === category) ?? SETTINGS_CATEGORIES[0]
+
+  return (
+    <AnimatePresence>
+      {open && (
+        <DialogShell
+          key="settings-dialog"
+          title="設定"
+          description={current.description}
+          saving={saving || githubBusy}
+          onClose={handleClose}
+          showHeader
+          contentClassName="max-w-4xl md:h-[min(90vh,760px)]"
+          bodyClassName="p-0"
+          footer={
+            category === 'library' && libraryEditing ? undefined : (
+              <>
+                <Button variant="ghost" size="sm" onClick={handleClose} disabled={saving}>
+                  取消
+                </Button>
+                <Button
+                  size="sm"
+                  onClick={handleSubmit}
+                  disabled={!canSubmit}
+                  className={cn(saving && 'opacity-80')}
+                >
+                  {saving && <Loader2 className="animate-spin" />}
+                  {saving ? '儲存中…' : '儲存設定'}
+                </Button>
+              </>
+            )
+          }
+        >
+          <div className="flex h-full min-h-0 flex-col md:flex-row">
+            <SettingsNav
+              categories={SETTINGS_CATEGORIES}
+              value={category}
+              dirty={dirty}
+              disabled={category === 'library' && libraryEditing}
+              onChange={setCategory}
+            />
+            <div className="min-h-0 flex-1 overflow-y-auto px-5 py-4">
+              <h3 className="mb-4 text-base font-semibold md:hidden">{current.label}</h3>
+              {content[category]}
+              {error && (
+                <p className="mt-6 rounded-md border border-destructive/40 bg-destructive/10 p-2 text-base">
+                  {error}
+                </p>
+              )}
+            </div>
+          </div>
         </DialogShell>
       )}
     </AnimatePresence>

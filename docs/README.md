@@ -44,6 +44,7 @@ One directory per feature, each with a `spec.md` (what and why) and a
 | [board-workspace-split](features/board-workspace-split/spec.md) ([plan](features/board-workspace-split/plan.md)) | The board and the task workspace as two full-height pages; the workspace lists running cards in a foldable left rail |
 | [master-cards](features/master-cards/spec.md) ([plan](features/master-cards/plan.md)) | Master cards: a repo-less orchestrator that dispatches, starts and follows other cards |
 | [task-form-layout](features/task-form-layout/spec.md) ([plan](features/task-form-layout/plan.md)) | Create and edit a card in one dialog layout: content on the left, a property sidebar on the right, fits half-height screens |
+| [settings-glass](features/settings-glass/spec.md) ([plan](features/settings-glass/plan.md)) | Settings split into categories with a side nav; glass look with real edge refraction over a user-uploaded background image |
 | [cli-update](features/cli-update/spec.md) | Add `vibeflow update` to install the latest npm release from the CLI |
 | [npm-update-notice](features/npm-update-notice/spec.md) | Check npm every two hours, show a newer-version notice, and display the running version in Settings |
 | [view-persistence](features/view-persistence/spec.md) | A reload keeps the current view, open card and tabs, work-item filters, and the 終端機 page's running shells |

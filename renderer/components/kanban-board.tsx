@@ -412,7 +412,7 @@ export function KanbanBoard({
   )
 
   return (
-    <div className="relative flex h-full overflow-hidden bg-background text-foreground">
+    <div className="relative flex h-full overflow-hidden text-foreground">
       <div className={cn('min-h-0 min-w-0 flex-1 overflow-hidden', onWorkspace && 'hidden')}>
         {view === 'github' ? (
           githubView
