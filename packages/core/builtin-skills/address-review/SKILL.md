@@ -61,21 +61,60 @@ a person's. Check the project's own instructions (`AGENTS.md`, `CLAUDE.md`) for 
 
 ## 4. Plan
 
+The user judges your decisions from this plan, so it has to explain each issue before it
+says what you decided. Write it for someone who has not read the comment or that part of
+the code.
+
+Template (labels in the user's language; numbering runs across all groups, in the order
+fix / adopt, no change, discuss):
+
 ```
-## PR #<n> review — <total> items: <fix> fix, <adopt> adopt, <no-change> no change, <discuss> discuss
+## PR #<n> review: <total> items
 
-### Fix / adopt
-1. <path:line> — <summary> (@<reviewer>, id=<id>)
-   Change: <what will change>
-   Reply: <reply text>
+<fix> fix · <adopt> adopt · <no-change> no change · <discuss> discuss
 
-### No change
-1. <path:line> — <summary> (@<reviewer>, id=<id>)
-   Reply: <reason>
+---
 
-### Discuss
-1. <path:line> — <summary> (@<reviewer>) — <the open question>
+### 1. [Fix] <the problem in one plain sentence, not a file name>
+
+`<path:line>` · @<reviewer> · id=<id>
+
+**The issue**
+
+<2–4 sentences: what this code does today, what the reviewer points out, and the concrete
+case where it goes wrong or what it costs. Name the input or situation that triggers it.>
+
+<Optional: the 3–8 lines of code it is about, in a fenced block.>
+
+**My call**
+
+<Agree or disagree, and why, in 1–3 sentences.>
+
+**What I will change**
+
+<The concrete edit. For no change: what stays as it is.>
+
+**Reply draft**
+
+> <reply text>
+
+---
+
+### 2. …
 ```
+
+A discuss item replaces the last two blocks with **The open question**: the decision the
+user has to make and the options, each with what it costs.
+
+Writing rules:
+
+- Explain the issue in your own words; do not paraphrase the comment. Quote the reviewer
+  only when the exact wording matters, and keep the quote to one line.
+- Say what goes wrong for whom: "a card with no branch crashes the diff tab", not
+  "null handling issue".
+- Spell out any term, flag or function the user would need the code open to understand.
+- Layout: a blank line between every block, `---` between items, short paragraphs instead
+  of stacked bullets, no nested lists.
 
 If step 4 stops (see the table), ask whether to go ahead; the user may exclude items by
 number. Adjust only what they named, then carry on without asking again.
@@ -116,6 +155,41 @@ JSON
 
 ## 7. Report
 
-Commit SHA and PR link; the items fixed, the items answered with no change, the items left
-for discussion, and anything that failed. Inside a VibeFlow card with `VIBEFLOW_MASTER_ID`
+Same layout rules as the plan. Refer to items by the plan's numbers and one-line titles so
+the user can match them without scrolling back:
+
+```
+## PR #<n> review: done
+
+Commit `<sha>` · <PR link>
+
+---
+
+### Fixed
+
+**1. <title>**
+<what changed, one sentence> · replied
+
+---
+
+### Answered, no change
+
+**3. <title>**
+<the reason given, one sentence> · replied
+
+---
+
+### Waiting on you
+
+**5. <title>**
+<the open question, one sentence>
+
+---
+
+### Failed
+
+<what failed and the error, or "None">
+```
+
+Leave out a group that has no items, except Failed. Inside a VibeFlow card with `VIBEFLOW_MASTER_ID`
 set, the same report goes to the master with `task send`.
