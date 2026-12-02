@@ -926,6 +926,32 @@ test('resetTaskRun waits for the card\'s cleanup instead of resetting the worktr
   assert.equal(await exists(worktreePath), false)
 })
 
+test('a card completed while its worktree is still provisioning gets no agent and keeps no worktree', async (t) => {
+  const { core, sessions, task } = await coreWithTask(t)
+  core.handlers['vibeflow:setBoard']({ backlog: [], in_progress: [task], done: [] })
+  const superseded = assert.rejects(core.handlers['pty:start']({ taskId: task.id, launch: {} }), { code: 'LAUNCH_SUPERSEDED' })
+  core.handlers['vibeflow:setBoard']({ backlog: [], in_progress: [], done: [findTask(task.id)] })
+  await core.handlers['vibeflow:cleanupTask'](task.id)
+  await superseded
+  assert.deepEqual(sessions.starts, [])
+  const { board } = core.handlers['vibeflow:getState']()
+  assert.deepEqual(board.done.map((c) => c.id), [task.id], 'the card stays in Done')
+  assert.equal(board.done[0].worktreePath, undefined)
+  assert.equal((await git(task.projectPath, 'worktree', 'list', '--porcelain')).match(/^worktree /gm).length, 1)
+})
+
+test('a run reset while its worktree is still provisioning starts no agent; the next launch does', async (t) => {
+  const { core, sessions, task } = await coreWithTask(t)
+  core.handlers['vibeflow:setBoard']({ backlog: [], in_progress: [task], done: [] })
+  const superseded = assert.rejects(core.handlers['pty:start']({ taskId: task.id, launch: {} }), { code: 'LAUNCH_SUPERSEDED' })
+  await core.handlers['vibeflow:resetTaskRun'](task.id)
+  await superseded
+  assert.deepEqual(sessions.starts, [])
+  assert.equal(core.handlers['vibeflow:getState']().board.in_progress[0].launchError, undefined)
+  await core.handlers['pty:start']({ taskId: task.id, launch: {} })
+  assert.equal(sessions.starts.length, 1)
+})
+
 test('continueTask — only a launched card in In Progress; a refusal changes nothing', async (t) => {
   const { core, task } = await coreWithTask(t)
   const board = () => JSON.stringify(core.handlers['vibeflow:getState']().board)
