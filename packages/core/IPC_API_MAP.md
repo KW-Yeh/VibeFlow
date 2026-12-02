@@ -25,6 +25,7 @@ Channels added since the inventory:
 | `sessions:list` | Session backend (`pty` / `tmux`) and the running session keys |
 | `pty:peek` | Join a running session without restarting it (TUI terminal view) |
 | `pty:scrolled` / `pty:scroll-bottom` | Whether a session's own history view (tmux copy-mode) is off the live output, and return it there |
+| `pty:scroll-state` / `pty:scroll-to` | A session's history view for a scrollbar (copy-mode flag, history lines, lines scrolled past, pane rows; null for pty), and put it N lines above the live output (0 = live) |
 | `projects:record` | `vibeflow open <path>` while a host runs, since only the host writes the store |
 | `jira:authStatus` / `jira:inbox` | Atlassian CLI login state and assigned Jira tickets; inbox supports `{ force, scope? }`, with scope `all` or `sprint` |
 | `settings:startJiraAuthLogin` / `settings:inputJiraAuthLogin` / `settings:cancelJiraAuthLogin` / `settings:logoutJiraAuth` | Interactive browser authentication through acli; `jira-auth:event` broadcasts PTY output and progress |

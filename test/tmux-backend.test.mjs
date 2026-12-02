@@ -12,6 +12,7 @@ function harness(t, extra = {}) {
   t.after(() => fs.rmSync(stateDir, { recursive: true, force: true }))
   const sessions = new Set()
   const inMode = new Set()
+  const scrolls = new Map()
   const calls = []
   const clients = []
   const run = async (args) => {
@@ -28,6 +29,11 @@ function harness(t, extra = {}) {
       sessions.delete(target())
       for (const c of clients) if (!c.dead) c.exit()
       return { code: 0, stdout: '' }
+    }
+    if (cmd === 'display-message' && rest.at(-1).includes('#{scroll_position}')) {
+      const s = scrolls.get(target().replace(/:$/, ''))
+      if (!s) return { code: 1, stdout: '' }
+      return { code: 0, stdout: `${s.inMode ? 1 : 0} ${s.inMode ? s.position : ''} ${s.history} ${s.rows}\n` }
     }
     if (cmd === 'display-message') {
       return { code: 0, stdout: inMode.has(target().replace(/:$/, '')) ? '1\n' : '0\n' }
@@ -64,7 +70,7 @@ function harness(t, extra = {}) {
   const events = []
   const sink = { send: (channel, payload) => events.push([channel, payload]), isDestroyed: () => false }
   const backend = new TmuxBackend(sink, { stateDir, run, attach, copyCommand: null, ...extra })
-  return { backend, sessions, inMode, calls, clients, events, stateDir }
+  return { backend, sessions, inMode, scrolls, calls, clients, events, stateDir }
 }
 
 const flush = () => new Promise((r) => setTimeout(r, 10))
@@ -202,4 +208,48 @@ test('scroll state reads copy-mode from the session pane, and scrolling to botto
   await backend.scrollToBottom('abc12345')
   const cancel = calls.find((c) => c[4] === 'send-keys')
   assert.deepEqual(cancel.slice(5), ['-t', '=vf-abc12345:', '-X', 'cancel'])
+})
+
+test('scroll state reads the history size and position, and is empty position outside copy-mode', async (t) => {
+  const { backend, scrolls } = harness(t)
+  scrolls.set('vf-abc12345', { inMode: false, position: 0, history: 300, rows: 40 })
+  assert.deepEqual(await backend.scrollState('abc12345'), { inMode: false, history: 300, position: 0, rows: 40 })
+  scrolls.set('vf-abc12345', { inMode: true, position: 120, history: 300, rows: 40 })
+  assert.deepEqual(await backend.scrollState('abc12345'), { inMode: true, history: 300, position: 120, rows: 40 })
+  assert.equal(await backend.scrollState('missing'), null)
+})
+
+test('scrolling to a position enters copy-mode and goes to that line; position 0 cancels it', async (t) => {
+  const { backend, calls } = harness(t)
+  await backend.scrollTo('abc12345', 42.9)
+  const [enter, go] = calls.slice(-2)
+  assert.deepEqual(enter.slice(4), ['copy-mode', '-t', '=vf-abc12345:'])
+  assert.deepEqual(go.slice(4), ['send-keys', '-t', '=vf-abc12345:', '-X', 'goto-line', '42'])
+  await backend.scrollTo('abc12345', 0)
+  assert.deepEqual(calls.at(-1).slice(4), ['send-keys', '-t', '=vf-abc12345:', '-X', 'cancel'])
+})
+
+test('against a real tmux: scrollTo moves the view and scrollState reports it', { skip: !hasTmux() && 'tmux not installed' }, async (t) => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-tmux-scroll-'))
+  const sink = { send() {}, isDestroyed: () => false }
+  const key = `scroll${process.pid}`
+  const backend = new TmuxBackend(sink, { stateDir })
+  t.after(async () => {
+    await new TmuxBackend(sink, { stateDir }).kill(key)
+    fs.rmSync(stateDir, { recursive: true, force: true })
+  })
+  await backend.start(key, { cwd: os.tmpdir(), command: 'seq 1 300; sleep 30', cols: 80, rows: 20 })
+  let live = null
+  for (let i = 0; i < 50 && !(live && live.history > 100); i++) {
+    await new Promise((r) => setTimeout(r, 100))
+    live = await backend.scrollState(key)
+  }
+  assert.ok(live && live.history > 100, 'the output is in tmux history')
+  assert.equal(live.inMode, false)
+  await backend.scrollTo(key, 50)
+  const scrolled = await backend.scrollState(key)
+  assert.equal(scrolled.inMode, true)
+  assert.equal(scrolled.position, 50)
+  await backend.scrollTo(key, 0)
+  assert.equal((await backend.scrollState(key)).inMode, false)
 })

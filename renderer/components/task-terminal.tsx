@@ -9,11 +9,12 @@ import {
   hasBridge,
   termInput,
   termKill,
+  termScrollTo,
   termScrollToBottom,
   termStart,
   writeAttachments,
 } from '@/lib/api'
-import type { LaunchIntent } from '@/lib/types'
+import type { LaunchIntent, ScrollState } from '@/lib/types'
 import { osc52Text } from '@/lib/terminal-clipboard'
 import { fitColumnsWithinViewport, waitForLayoutBox } from '@/lib/terminal-fit'
 import { hideTerminalLink, openTerminalLink, registerTerminalFiles, showTerminalLink } from '@/lib/terminal-links'
@@ -27,6 +28,61 @@ const TerminalFilePreview = dynamic(() => import('@/components/terminal-file-pre
 
 const RESIZE_SETTLE_MS = 100
 const SCROLL_CHECK_MS = 150
+const SCROLL_REFRESH_MS = 1000
+const MIN_THUMB_PERCENT = 6
+
+/** The history of a tmux session, which xterm cannot show: tmux redraws the screen, so xterm itself has nothing to scroll. */
+function TerminalScrollbar({ state, onScrollTo }: { state: ScrollState; onScrollTo: (position: number) => void }) {
+  const trackRef = useRef<HTMLDivElement>(null)
+  const grabRef = useRef<number | null>(null)
+  const { history, position, rows } = state
+  const thumbPercent = Math.min(100, Math.max(MIN_THUMB_PERCENT, (rows / (history + rows)) * 100))
+  const fromTop = (history - Math.min(position, history)) / history
+  const topPercent = fromTop * (100 - thumbPercent)
+
+  const moveTo = (clientY: number) => {
+    const track = trackRef.current
+    const grab = grabRef.current
+    if (!track || grab === null) return
+    const rect = track.getBoundingClientRect()
+    const free = rect.height * (1 - thumbPercent / 100)
+    if (free <= 0) return
+    const fraction = Math.min(1, Math.max(0, (clientY - rect.top - grab) / free))
+    onScrollTo(Math.round((1 - fraction) * history))
+  }
+
+  return (
+    <div
+      ref={trackRef}
+      role="scrollbar"
+      aria-orientation="vertical"
+      aria-label="終端機歷史"
+      aria-valuemin={0}
+      aria-valuemax={history}
+      aria-valuenow={history - position}
+      className="group absolute bottom-2 right-1 top-2 z-10 w-2.5 touch-none select-none"
+      onPointerDown={(event) => {
+        const track = trackRef.current
+        if (!track) return
+        const rect = track.getBoundingClientRect()
+        const thumbHeight = (rect.height * thumbPercent) / 100
+        const thumbTop = rect.top + (rect.height * topPercent) / 100
+        const onThumb = event.clientY >= thumbTop && event.clientY <= thumbTop + thumbHeight
+        grabRef.current = onThumb ? event.clientY - thumbTop : thumbHeight / 2
+        track.setPointerCapture(event.pointerId)
+        moveTo(event.clientY)
+      }}
+      onPointerMove={(event) => moveTo(event.clientY)}
+      onPointerUp={() => { grabRef.current = null }}
+      onPointerCancel={() => { grabRef.current = null }}
+    >
+      <div
+        className="absolute inset-x-0 rounded-full bg-muted-foreground/35 transition-colors motion-reduce:transition-none group-hover:bg-muted-foreground/70"
+        style={{ top: `${topPercent}%`, height: `${thumbPercent}%` }}
+      />
+    </div>
+  )
+}
 
 function quoteTerminalPath(path: string): string {
   return `'${path.replace(/'/g, `'\\''`)}'`
@@ -136,6 +192,10 @@ export function TaskTerminal({
   // History lives in xterm's own buffer (pty) or in the session's (tmux copy-mode).
   const [isViewScrolledBack, setIsViewScrolledBack] = useState(false)
   const [isSessionScrolledBack, setIsSessionScrolledBack] = useState(false)
+  const [scrollState, setScrollState] = useState<ScrollState | null>(null)
+  const onOutputRef = useRef<(() => void) | null>(null)
+  const scrollWantedRef = useRef<number | null>(null)
+  const scrollBusyRef = useRef(false)
 
   // PTY readiness + de-dupe of launch sends. Refs (not state) so the async
   // PTY-start flow and the nonce effect read the latest values without
@@ -316,6 +376,7 @@ export function TaskTerminal({
     let resizeObs: ResizeObserver | undefined
     let resizeTimer: ReturnType<typeof setTimeout> | undefined
     let scrollCheckTimer: ReturnType<typeof setTimeout> | undefined
+    let dataRefreshTimer: ReturnType<typeof setTimeout> | undefined
     let offWheel: (() => void) | undefined
     const waitingForLayout = new AbortController()
     stopWaitingForLayoutRef.current = () => waitingForLayout.abort()
@@ -454,7 +515,9 @@ export function TaskTerminal({
       // (e.g. after the component unmounted while the agent was still running).
       if (scrollback) term.write(scrollback)
       offData = api.term.onData(({ sessionKey: id, data }) => {
-        if (id === sessionKey) term.write(data)
+        if (id !== sessionKey) return
+        term.write(data)
+        onOutputRef.current?.()
       })
       offExit = api.term.onExit(({ sessionKey: id, exitCode, intentional }) => {
         if (id !== sessionKey) return
@@ -522,14 +585,26 @@ export function TaskTerminal({
         setIsViewScrolledBack(buffer.viewportY < buffer.baseY)
       })
       // The session only enters or leaves copy-mode on a wheel or a keystroke.
+      const refreshScroll = () => {
+        void api.term.scrollState(sessionKey).then((state) => {
+          if (disposed || termRef.current !== term) return
+          setScrollState(state)
+          setIsSessionScrolledBack(state?.inMode ?? false)
+        }).catch(() => {})
+      }
       const checkSessionScroll = () => {
         clearTimeout(scrollCheckTimer)
-        scrollCheckTimer = setTimeout(() => {
-          void api.term.isScrolledBack(sessionKey).then((scrolled) => {
-            if (!disposed && termRef.current === term) setIsSessionScrolledBack(scrolled)
-          })
-        }, SCROLL_CHECK_MS)
+        scrollCheckTimer = setTimeout(refreshScroll, SCROLL_CHECK_MS)
       }
+      // New output grows the history and moves a scrolled view; look again, at most once a second.
+      onOutputRef.current = () => {
+        if (dataRefreshTimer) return
+        dataRefreshTimer = setTimeout(() => {
+          dataRefreshTimer = undefined
+          refreshScroll()
+        }, SCROLL_REFRESH_MS)
+      }
+      refreshScroll()
       const host = containerRef.current
       host?.addEventListener('wheel', checkSessionScroll, { capture: true, passive: true })
       offWheel = () => host?.removeEventListener('wheel', checkSessionScroll, { capture: true })
@@ -567,6 +642,9 @@ export function TaskTerminal({
       resizeObs?.disconnect()
       clearTimeout(resizeTimer)
       clearTimeout(scrollCheckTimer)
+      clearTimeout(dataRefreshTimer)
+      onOutputRef.current = null
+      setScrollState(null)
       offWheel?.()
       // Kill this session's PTY on unmount.
       termKill(sessionKey)
@@ -604,7 +682,28 @@ export function TaskTerminal({
     setIsViewScrolledBack(false)
     await termScrollToBottom(sessionKey)
     setIsSessionScrolledBack(false)
+    setScrollState((state) => state && { ...state, inMode: false, position: 0 })
     termRef.current?.focus()
+  }
+
+  // A drag fires faster than tmux answers: keep one call in flight and send only the latest wanted position.
+  const scrollSessionTo = (position: number) => {
+    setScrollState((state) => state && { ...state, inMode: position > 0, position })
+    setIsSessionScrolledBack(position > 0)
+    scrollWantedRef.current = position
+    if (scrollBusyRef.current) return
+    scrollBusyRef.current = true
+    void (async () => {
+      try {
+        while (scrollWantedRef.current !== null) {
+          const wanted = scrollWantedRef.current
+          scrollWantedRef.current = null
+          await termScrollTo(sessionKey, wanted)
+        }
+      } finally {
+        scrollBusyRef.current = false
+      }
+    })()
   }
 
   return (
@@ -785,6 +884,9 @@ export function TaskTerminal({
             on this inner host overcounts columns; padding on `.xterm` exposes
             its black viewport along the right and bottom edges. */}
         <div ref={containerRef} className="h-full w-full overflow-hidden" />
+        {scrollState && scrollState.history > 0 && (
+          <TerminalScrollbar state={scrollState} onScrollTo={scrollSessionTo} />
+        )}
         {(isViewScrolledBack || isSessionScrolledBack) && (
           <Button
             variant="secondary"

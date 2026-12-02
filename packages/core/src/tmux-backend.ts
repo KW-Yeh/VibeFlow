@@ -6,6 +6,7 @@ import type { EventSink } from './events'
 import { buildPtyEnv, defaultShell } from './pty'
 import {
   safeSessionName,
+  type ScrollState,
   type SessionBackend,
   type SessionStartOptions,
   type StartResult,
@@ -249,6 +250,28 @@ export class TmuxBackend implements SessionBackend {
   async scrollToBottom(key: string): Promise<void> {
     // Fails harmlessly ("not in a mode") when already live; never reaches the pane's program.
     await this.tmux('send-keys', '-t', `=${this.sessionName(key)}:`, '-X', 'cancel')
+  }
+
+  async scrollState(key: string): Promise<ScrollState | null> {
+    const { code, stdout } = await this.tmux(
+      'display-message', '-p', '-t', `=${this.sessionName(key)}:`,
+      '#{pane_in_mode} #{scroll_position} #{history_size} #{pane_height}'
+    )
+    if (code !== 0) return null
+    const [mode, position, history, rows] = stdout.trim().split(' ')
+    const h = Number(history)
+    const r = Number(rows)
+    if (!Number.isFinite(h) || !Number.isFinite(r)) return null
+    // scroll_position is empty outside copy-mode.
+    return { inMode: mode === '1', history: h, position: Number(position) || 0, rows: r }
+  }
+
+  async scrollTo(key: string, position: number): Promise<void> {
+    if (position <= 0) return this.scrollToBottom(key)
+    const target = `=${this.sessionName(key)}:`
+    await this.tmux('copy-mode', '-t', target)
+    // goto-line counts lines up from the live screen and clamps to the history.
+    await this.tmux('send-keys', '-t', target, '-X', 'goto-line', String(Math.floor(position)))
   }
 
   attachArgs(key: string): string[] {

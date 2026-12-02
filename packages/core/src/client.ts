@@ -45,7 +45,7 @@ import type { JiraInbox, JiraRef, JiraScope } from './jira'
 import type { JiraAuthEvent, JiraAuthStatus } from './jira-auth'
 import type { LaunchIntent, TaskSummary } from './service'
 import type { JevKeyStatus } from './jev-credentials'
-import type { StartResult } from './session-backend'
+import type { ScrollState, StartResult } from './session-backend'
 
 export interface ProgressUpdatePayload {
   taskId: string
@@ -469,6 +469,12 @@ export function createBridge(t: BridgeTransport) {
     /** Return the session's own history view to the live output. */
     scrollToBottom: (sessionKey: string): Promise<void> =>
       t.invoke('pty:scroll-bottom', sessionKey),
+    /** The session's own history view for a scrollbar; null where the frontend's terminal holds the history. */
+    scrollState: (sessionKey: string): Promise<ScrollState | null> =>
+      t.invoke('pty:scroll-state', sessionKey),
+    /** Put the session's own history view `position` lines above the live output; 0 returns to it. */
+    scrollTo: (sessionKey: string, position: number): Promise<void> =>
+      t.invoke('pty:scroll-to', { sessionKey, position }),
     /** Whether the task's pinned Claude conversation already exists on disk. */
     sessionExists: (taskId: string): Promise<boolean> =>
       t.invoke('claude:sessionExists', taskId),

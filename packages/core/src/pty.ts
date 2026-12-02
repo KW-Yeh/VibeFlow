@@ -199,6 +199,12 @@ export class PtyBackend implements SessionBackend {
 
   async scrollToBottom(): Promise<void> {}
 
+  async scrollState(): Promise<null> {
+    return null
+  }
+
+  async scrollTo(): Promise<void> {}
+
   shutdown(): void {
     for (const key of Array.from(this.sessions.keys())) this.killNow(key)
   }

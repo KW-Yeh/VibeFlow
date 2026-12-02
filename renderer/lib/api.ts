@@ -1,4 +1,5 @@
 import type {
+  ScrollState,
   AvailableUpdate,
   CardMessage,
   CardMessageThreadSummary,
@@ -690,6 +691,17 @@ export async function termIsScrolledBack(sessionKey: string): Promise<boolean> {
 /** Return the session's own history view to the live output. */
 export async function termScrollToBottom(sessionKey: string): Promise<void> {
   await bridge()?.term.scrollToBottom(sessionKey)
+}
+
+/** The session's own history view for a scrollbar; null where the terminal holds the history itself. */
+export async function termScrollState(sessionKey: string): Promise<ScrollState | null> {
+  const b = bridge()
+  return b ? b.term.scrollState(sessionKey) : null
+}
+
+/** Put the session's own history view `position` lines above the live output; 0 returns to it. */
+export async function termScrollTo(sessionKey: string, position: number): Promise<void> {
+  await bridge()?.term.scrollTo(sessionKey, position)
 }
 
 /** Whether the task's pinned Claude conversation already exists on disk. */

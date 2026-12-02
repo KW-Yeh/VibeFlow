@@ -62,6 +62,13 @@ export interface SessionBackend {
   isScrolledBack(key: string): Promise<boolean>
   /** Return the session's history view to the live output. */
   scrollToBottom(key: string): Promise<void>
+  /**
+   * Where the session's own history view stands, for a scrollbar. Null where the
+   * frontend's terminal holds the history (pty) or the session cannot be read.
+   */
+  scrollState(key: string): Promise<ScrollState | null>
+  /** Put the session's history view `position` lines above the live output; 0 returns to it. */
+  scrollTo(key: string, position: number): Promise<void>
   /** Keys of the sessions currently running. */
   list(): Promise<string[]>
   /**
@@ -69,6 +76,14 @@ export interface SessionBackend {
    * detaches, so agents keep running.
    */
   shutdown(): void
+}
+
+/** `history` lines sit above the live screen of `rows`; `position` of them are scrolled past. */
+export interface ScrollState {
+  inMode: boolean
+  history: number
+  position: number
+  rows: number
 }
 
 /** Session keys are task ids, `<taskId>:<tab>`, or `terminal_<uuid>`. Safe for tmux names and file names. */

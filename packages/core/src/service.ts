@@ -1989,6 +1989,12 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     // History a frontend cannot scroll itself (tmux copy-mode).
     'pty:scrolled': (sessionKey) => sessions.isScrolledBack(requireSessionKey(sessionKey)),
     'pty:scroll-bottom': (sessionKey) => sessions.scrollToBottom(requireSessionKey(sessionKey)),
+    'pty:scroll-state': (sessionKey) => sessions.scrollState(requireSessionKey(sessionKey)),
+    'pty:scroll-to': (payload) => {
+      const p = obj<{ sessionKey: unknown; position: unknown }>(payload, 'payload')
+      if (typeof p.position !== 'number' || !Number.isFinite(p.position)) invalid('position must be a number')
+      return sessions.scrollTo(requireSessionKey(p.sessionKey), p.position)
+    },
 
     // Does the task's pinned Claude conversation exist on disk? Used to decide
     // whether selecting a task may auto-resume (session present) or should
