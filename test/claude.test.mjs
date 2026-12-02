@@ -388,6 +388,14 @@ test('buildAgentCommand — Claude launches turn on the todo tools card progress
   assert.ok(!buildAgentCommand(CODEX_TASK).includes('CLAUDE_CODE_ENABLE_TODO_TOOLS'))
 })
 
+test('buildAgentCommand — Claude launches stay off the alternate screen so tmux keeps history', () => {
+  for (const task of [TASK, { ...TASK, worktreePath: undefined }]) {
+    const settings = claudeSettings(buildAgentCommand(task))
+    assert.equal(settings.env.CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN, '1')
+  }
+  assert.ok(!buildAgentCommand(CODEX_TASK).includes('CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN'))
+})
+
 /** Claude Code runs hooks with sh; on Windows that is Git's bash. */
 const HOOK_SHELL = process.platform === 'win32' ? 'C:\\Program Files\\Git\\bin\\bash.exe' : '/bin/sh'
 

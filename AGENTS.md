@@ -541,6 +541,11 @@ docs/                      everything that is not code (index: docs/README.md)
   pages switch with `hidden`, never by unmounting. A running card's workspace stays
   mounted once opened; any other card's only while selected, so deselecting it kills
   its shell.
+  The terminal scrollbar (`TerminalScrollbar`) reads tmux history (`pty:scroll-state`),
+  so Claude launches carry `CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1` in their session
+  settings (`buildClaudeSettings`): fullscreen draws on the alternate screen and leaves
+  no history. The cost is that the input box follows the content height instead of
+  being pinned to the bottom of the pane.
 - **Branch/worktree naming**: branch `vf-<id>`, worktree `<project>/.vibeflow/vf-<id>`,
   where `<id>` is the first 8 chars of a UUID. `ensureGitignore` adds `.vibeflow/` to
   the target project's `.gitignore`.

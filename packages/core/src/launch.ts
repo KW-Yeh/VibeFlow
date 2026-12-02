@@ -235,9 +235,11 @@ const TODO_TOOLS = 'TodoWrite|TaskCreate|TaskUpdate'
 function buildClaudeSettings(worktreePath?: string): string {
   // Card progress is read from the todo tools, which Claude Code withholds from
   // newer models unless this undocumented switch is on (checked in 2.1.305).
+  // The alternate screen is off so the conversation lands in tmux history,
+  // which the terminal scrollbar reads; fullscreen leaves none.
   const settings: Record<string, unknown> = {
     theme: 'dark',
-    env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' },
+    env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN: '1' },
   }
   if (worktreePath) {
     const dir = `${toShellPath(worktreePath)}/${SUBAGENTS_DIR}`
