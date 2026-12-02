@@ -47,7 +47,7 @@
 | `renderer/components/task-progress.tsx`、`board-columns.tsx`、`message-dialog.tsx` | 改用 `card-state` | AC-5a |
 | `renderer/components/workspace-task-rail.tsx` | 寬度 320px；每張卡兩行；卡住與未讀標示；「N 張卡住 · M 張未讀」；待辦區（拖曳開始、排序、準備開工、master 子卡不重複） | AC-5、AC-6、AC-7 |
 | `renderer/components/backlog-task-pane.tsx`（新增） | 待辦卡內容，有「編輯」「開始」 | AC-8 |
-| `renderer/components/resume-summary.tsx`（新增） | 接續摘要，可收合（localStorage `vibeflow:resume-summary-collapsed`） | AC-3、AC-4 |
+| `renderer/components/resume-summary.tsx`（新增） | 接續摘要，單行狀態句 | AC-3 |
 | `renderer/components/task-workspace-panel.tsx`、`task-terminal.tsx` | 工具列改顯示標題、「完成」加「⋯」選單；摘要放在 terminal 上方 | AC-2、AC-3 |
 | `renderer/components/kanban-board.tsx` | 傳待辦與開始、編輯的 handler 給清單；選中待辦卡時顯示 `BacklogTaskPane` | AC-6、AC-7、AC-8 |
 | `renderer/components/app-header-actions.tsx`（新增）、`board-columns.tsx`、`kanban-board.tsx`、`inbox-view.tsx`、`terminal-grid.tsx` | 共用頂列右側按鈕 | AC-1 |

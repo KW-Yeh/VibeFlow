@@ -1590,14 +1590,7 @@ export function TaskWorkspacePanel({
             {tagAnchor && <TagPicker task={task} anchor={tagAnchor} onClose={() => setTagAnchor(null)} />}
             <TaskTerminal
               taskId={task.id}
-              belowToolbar={
-                <ResumeSummary
-                  task={task}
-                  progress={progress ?? null}
-                  pr={pr}
-                  slaves={isMaster ? { done: slaves.filter((s) => s.column === 'done').length, total: slaves.length } : undefined}
-                />
-              }
+              belowToolbar={<ResumeSummary task={task} progress={progress ?? null} />}
               cwd={cwd}
               launchCommand={launchCommand}
               launchNonce={launchNonce}

@@ -433,7 +433,7 @@ renderer/                  Next.js app (Pages Router)
 │   ├── diff-file.tsx      shared diff pieces: file viewer, modal, layout toggles, entry row
 │   ├── commit-diff.tsx    the Git diff tab grouped by commit (running) and a done card's commit view
 │   ├── workspace-task-rail.tsx   the workspace page's foldable list: running cards, then Backlog (drag up to start)
-│   ├── resume-summary.tsx        above a running card's terminal: state, last prompt / reply, todos, branch and PR
+│   ├── resume-summary.tsx        one line above a running card's terminal: its state and the reason behind it
 │   ├── backlog-task-pane.tsx     a Backlog card picked in the workspace: its content, 編輯 and 開始
 │   └── ui/button.tsx      shadcn button
 ├── lib/
