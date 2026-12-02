@@ -1230,6 +1230,9 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   // One provisioning per card at a time: the agent launch and a shell tab can
   // both ask while `fetch` is still running.
   const provisioning = new Map<string, Promise<Task>>()
+  // The board shows a card in Done before its cleanup has removed the worktree,
+  // so a card dragged straight back must not reset a worktree being removed.
+  const cleaningUp = new Map<string, Promise<unknown>>()
 
   /**
    * A card's branch is cut from its base when it first runs, so the start point
@@ -1254,6 +1257,37 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     })().finally(() => provisioning.delete(task.id))
     provisioning.set(task.id, run)
     return run
+  }
+
+  async function cleanUpTask(taskId: string): Promise<VibeFlowState> {
+    const task = requireTask(taskId)
+    await teardownTask(task.id)
+    cancelChatSend(task.id)
+    // Snapshot what the branch changed before the worktree that holds it is
+    // removed, so a done card can still account for the work.
+    let outcome: TaskOutcome | undefined
+    const worktree = gitWorktree(task)
+    if (worktree) {
+      outcome = (await captureTaskOutcome(worktree, task.baseBranch ?? 'main')) ?? undefined
+    }
+    // Last read of the run's transcripts while the worktree they are keyed by still exists.
+    const usage = usageThroughCurrentRun(task)
+    progress.untrack(task.id)
+    if (task.projectPath && task.worktreePath) {
+      await removeTaskWorktree(task)
+      if (!task.inPlace) await syncBaseBranch(task.projectPath, task.baseBranch ?? 'main')
+    }
+    // Only write the outcome when this call actually captured one. Completing
+    // an already-completed card (done -> in_progress -> done) has no worktree
+    // left to read, and must not blank the snapshot taken the first time.
+    updateTask(task.id, {
+      worktreePath: undefined,
+      ...(outcome ? { outcome } : {}),
+      ...(usage ? { usage } : {}),
+    })
+    await carryOnAfterDone(task.id)
+    scheduleRelease()
+    return getState()
   }
 
   function returnUnstarted(taskId: string, launchError: string): void {
@@ -1610,6 +1644,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     // and its legacy decision record — so the next launch starts over as if the card
     // were new. Launching again is the caller's decision.
     'vibeflow:resetTaskRun': async (taskId) => {
+      await cleaningUp.get(requireTask(taskId).id)?.catch(() => undefined)
       const task = requireTask(taskId)
       if ((isMasterTask(task) || task.inPlace) && task.worktreePath) {
         // A master's or in-place card's folder is not under version control: only the run's
@@ -2234,35 +2269,17 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     // Cleanup: finalize a card moved to Done. Tear down the PTY, remove the
     // worktree, delete the local branch, then bring the main working tree back to
     // the task's base branch and fast-forward it. Git sync steps are best-effort.
-    'vibeflow:cleanupTask': async (taskId) => {
-      const task = requireTask(taskId)
-      await teardownTask(task.id)
-      cancelChatSend(task.id)
-      // Snapshot what the branch changed before the worktree that holds it is
-      // removed, so a done card can still account for the work.
-      let outcome: TaskOutcome | undefined
-      const worktree = gitWorktree(task)
-      if (worktree) {
-        outcome = (await captureTaskOutcome(worktree, task.baseBranch ?? 'main')) ?? undefined
-      }
-      // Last read of the run's transcripts while the worktree they are keyed by still exists.
-      const usage = usageThroughCurrentRun(task)
-      progress.untrack(task.id)
-      if (task.projectPath && task.worktreePath) {
-        await removeTaskWorktree(task)
-        if (!task.inPlace) await syncBaseBranch(task.projectPath, task.baseBranch ?? 'main')
-      }
-      // Only write the outcome when this call actually captured one. Completing
-      // an already-completed card (done -> in_progress -> done) has no worktree
-      // left to read, and must not blank the snapshot taken the first time.
-      updateTask(task.id, {
-        worktreePath: undefined,
-        ...(outcome ? { outcome } : {}),
-        ...(usage ? { usage } : {}),
+    'vibeflow:cleanupTask': (taskId) => {
+      const id = requireTask(taskId).id
+      const previous = cleaningUp.get(id)
+      const run = (async () => {
+        await previous?.catch(() => undefined)
+        return cleanUpTask(id)
+      })().finally(() => {
+        if (cleaningUp.get(id) === run) cleaningUp.delete(id)
       })
-      await carryOnAfterDone(task.id)
-      scheduleRelease()
-      return getState()
+      cleaningUp.set(id, run)
+      return run
     },
 
     // Delete: cleanup (PTY + worktree) AND drop the card from the board.
