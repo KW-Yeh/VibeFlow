@@ -738,7 +738,7 @@ export function TaskTerminal({
       }}
       className={cn(
         'flex min-h-36 flex-1 flex-col overflow-hidden rounded-md border border-border transition-colors',
-        flush ? 'm-3 bg-background' : 'w-full bg-card',
+        flush ? 'bg-background' : 'w-full bg-card',
         isDraggingFile && (flush ? 'bg-primary/5 ring-1 ring-inset ring-primary' : 'border-primary bg-primary/5')
       )}
     >

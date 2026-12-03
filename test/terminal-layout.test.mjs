@@ -60,16 +60,32 @@ test('dropping on a taken cell swaps place and size', () => {
   assert.equal(layoutProblem(next), null)
 })
 
-test('dropping on an edge spans both cells only when they are free or already its own', () => {
+test('dropping on an edge spans both cells and makes room for what was there', () => {
   let cells = placeInWorkspace(undefined, 'task', 'f1')
   cells = placeInWorkspace(cells, 'task', 'f2')
-  assert.equal(moveCell(cells, 'f2', { group: 0, edge: 'bottom' }), null)
+  const top = moveCell(cells, 'f1', { group: 0, edge: 'top' })
+  assert.deepEqual(at(top, 'f1'), { group: 0, cell: 0, span: 'row' })
+  assert.deepEqual(at(top, 'task'), { group: 0, cell: 2, span: 'one' })
+  assert.deepEqual(at(top, 'f2'), { group: 0, cell: 3, span: 'one' })
+  assert.equal(layoutProblem(top), null)
+
+  const mainTop = moveCell(cells, 'task', { group: 0, edge: 'top' })
+  assert.deepEqual(at(mainTop, 'task'), { group: 0, cell: 0, span: 'row' })
+  assert.deepEqual(at(mainTop, 'f1'), { group: 0, cell: 2, span: 'one' })
+  assert.deepEqual(at(mainTop, 'f2'), { group: 0, cell: 3, span: 'one' })
+  assert.equal(layoutProblem(mainTop), null)
+
   const right = moveCell(cells, 'f2', { group: 0, edge: 'right' })
-  assert.equal(right, null)
-  const removed = removeFromWorkspace(cells, 'task', 'f1')
-  const grown = moveCell(removed, 'f2', { group: 0, edge: 'right' })
-  assert.deepEqual(at(grown, 'f2'), { group: 0, cell: 1, span: 'col' })
-  assert.equal(layoutProblem(grown), null)
+  assert.deepEqual(at(right, 'f2'), { group: 0, cell: 1, span: 'col' })
+  assert.deepEqual(at(right, 'task'), { group: 0, cell: 0, span: 'one' })
+  assert.deepEqual(at(right, 'f1'), { group: 0, cell: 2, span: 'one' })
+  assert.equal(layoutProblem(right), null)
+})
+
+test('an edge drop is refused when the displaced terminals cannot fit', () => {
+  let page = []
+  for (const key of ['a', 'b', 'c', 'd']) page = placeInPage(page, key)
+  assert.equal(moveCell(page, 'd', { group: 0, edge: 'top' }), null)
 })
 
 test('the page fills groups of four and opens a new group when all are full', () => {

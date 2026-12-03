@@ -7,6 +7,7 @@ import { DialogShell } from '@/components/ui/dialog-shell'
 import { IconButton } from '@/components/ui/icon-button'
 import type { Task } from '@/lib/types'
 import { WORKSPACE_LIMIT } from '@/lib/terminal-layout'
+import { cn } from '@/lib/utils'
 
 /** A card's terminal and its forks, in the card's quadrant layout. */
 export function WorkspaceTerminals({
@@ -42,7 +43,7 @@ export function WorkspaceTerminals({
         <QuadrantGrid
           cells={cells}
           order={[task.id, ...forks.map((t) => t.sessionKey)]}
-          className={split ? 'p-2' : 'gap-0'}
+          className={cn('p-3', split ? 'gap-3' : 'gap-0')}
           onChange={(next) => host.saveLayout(task.id, next)}
           renderPane={(sessionKey, handle) => {
             if (sessionKey === task.id) {
@@ -54,7 +55,7 @@ export function WorkspaceTerminals({
                 aria-label={`分岔對話：${fork.title}`}
                 className="flex h-full min-w-0 flex-col overflow-hidden rounded-md border border-border bg-card"
               >
-                <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1.5">
+                <div className="flex shrink-0 items-center gap-2 h-10 border-b border-border px-3">
                   <DragGrip handle={handle} label={`移動分岔對話：${fork.title}`} />
                   <Split className="size-3.5 shrink-0 text-muted-foreground" />
                   <span className="min-w-0 flex-1 truncate text-sm font-medium" title={fork.title}>{fork.title}</span>

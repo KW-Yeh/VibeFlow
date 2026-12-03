@@ -142,11 +142,56 @@ export function removeFromWorkspace(cells: LayoutCell[], taskId: string, key: st
   return rest.length === 1 && rest[0].sessionKey === taskId ? soloWorkspace(taskId) : rest
 }
 
+/** The placement covering exactly `covered`, if one exists. */
+function placementOf(covered: CellIndex[]): { cell: CellIndex; span: CellSpan } | null {
+  const sorted = [...covered].sort((a, b) => a - b)
+  if (sorted.length === 1) return { cell: sorted[0], span: 'one' }
+  if (sorted.length === 4) return { cell: 0, span: 'all' }
+  if (sorted.length !== 2) return null
+  const [a, b] = sorted
+  if (b === a + 1 && a % 2 === 0) return { cell: a, span: 'row' }
+  if (b === a + 2) return { cell: a, span: 'col' }
+  return null
+}
+
+/**
+ * `key` spans `region`. Terminals partly inside it keep the part outside;
+ * terminals wholly inside it move to a free cell of the group, shrinking a
+ * spanning terminal for room when none is free. Null when they do not fit.
+ */
+function spanTo(cells: LayoutCell[], key: string, group: number, region: { cell: CellIndex; span: CellSpan }): LayoutCell[] | null {
+  const moving = cells.find((c) => c.sessionKey === key)!
+  const taken = coveredCells(region.cell, region.span)
+  const next: LayoutCell[] = [{ ...moving, group, cell: region.cell, span: region.span }]
+  const displaced: LayoutCell[] = []
+  for (const c of cells) {
+    if (c.sessionKey === key) continue
+    if (c.group !== group) { next.push(c); continue }
+    const rest = coveredCells(c.cell, c.span).filter((i) => !taken.includes(i))
+    if (!rest.length) { displaced.push(c); continue }
+    const kept = placementOf(rest)
+    if (!kept) return null
+    next.push({ ...c, ...kept })
+  }
+  for (const c of displaced) {
+    let free = firstFreeCell(next, group)
+    if (free === undefined) {
+      const wide = next.find((n) => n.group === group && n.sessionKey !== key && n.span !== 'one')
+      if (!wide) return null
+      const [kept, freed] = coveredCells(wide.cell, wide.span)
+      next[next.indexOf(wide)] = { ...wide, cell: kept, span: 'one' }
+      free = freed
+    }
+    next.push({ ...c, group, cell: free, span: 'one' })
+  }
+  return next
+}
+
 /**
  * Drop `key` on `target`. A cell taken by another terminal swaps the two
  * (place and size); a free cell takes `key` at one cell; an edge makes `key`
- * span both cells beside it if they are free or its own. Null when the drop is
- * not allowed.
+ * span both cells beside it, making room for whatever was there. Null when the
+ * drop is not allowed.
  */
 export function moveCell(cells: LayoutCell[], key: string, target: DropTarget): LayoutCell[] | null {
   const moving = cells.find((c) => c.sessionKey === key)
@@ -168,13 +213,9 @@ export function moveCell(cells: LayoutCell[], key: string, target: DropTarget): 
   } else {
     const region = EDGE_REGION[target.edge]
     if (!region) return null
-    const taken = occupants(cells, target.group)
-    const blocked = coveredCells(region.cell, region.span).some((i) => {
-      const owner = taken.get(i)
-      return owner !== undefined && owner !== key
-    })
-    if (blocked) return null
-    next = cells.map((c) => (c.sessionKey === key ? { ...c, group: target.group, cell: region.cell, span: region.span } : c))
+    const spanned = spanTo(cells, key, target.group, region)
+    if (!spanned) return null
+    next = spanned
   }
   return compactGroups(next)
 }
