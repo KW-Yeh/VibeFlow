@@ -127,3 +127,13 @@ test('resolveAutonomousSettings falls back on junk and keeps valid values', () =
   assert.equal('inventoryCommands' in s, false, 'an old setting is no longer read')
   assert.equal(resolveAutonomousSettings({ autonomous: { reportAgent: 'codex' } }).reportModel, undefined)
 })
+
+test('a store without terminal layouts lays its terminals out four to a group in saved order', async () => {
+  const keys = ['t1', 't2', 't3', 't4', 't5'].map((k) => `terminal_${k}`)
+  const store = getStoreAtPath(await storeDirWith({ ...v4(), terminals: keys.map((sessionKey) => ({ sessionKey, title: sessionKey })) }))
+  const layouts = store.get('terminalLayouts')
+  assert.deepEqual(layouts.workspace, {})
+  assert.deepEqual(layouts.page.map((c) => [c.sessionKey, c.group, c.cell, c.span]), [
+    [keys[0], 0, 0, 'one'], [keys[1], 0, 1, 'one'], [keys[2], 0, 2, 'one'], [keys[3], 0, 3, 'one'], [keys[4], 1, 0, 'one'],
+  ])
+})

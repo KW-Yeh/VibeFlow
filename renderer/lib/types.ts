@@ -46,6 +46,8 @@ export type {
   TaskArtifact,
 } from '../../packages/core/src/artifacts'
 export type { BoardCliLaunchInfo } from '../../packages/core/src/board-cli'
+export type { ForkResult, TerminalForkedPayload } from '../../packages/core/src/client'
+export type { CellIndex, CellSpan, DropTarget, LayoutCell, TerminalLayouts } from '../../packages/core/src/terminal-layout'
 export type {
   RecentProject,
   RecentProjectEntry,

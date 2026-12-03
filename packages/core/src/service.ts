@@ -12,6 +12,10 @@ import {
   isMasterTask,
   COLUMN_IDS,
   listTerminals,
+  forkTerminals,
+  getTerminalLayouts,
+  setPageLayout,
+  setWorkspaceLayout,
   removeTask,
   removeTerminals,
   resolveNotificationSettings,
@@ -27,6 +31,7 @@ import {
   type TaskOutcome,
   type VibeFlowState,
 } from './store'
+import { WORKSPACE_LIMIT, layoutProblem, placeInWorkspace, type LayoutCell } from './terminal-layout'
 import { projectWorkstationPath, taskAttachmentStagingPath } from './workspace'
 import { AGENT_EFFORTS, detectAgents, type AgentCliId, type AgentEffort } from './agents'
 import { createModelCatalog, type ModelCatalog } from './agent-models'
@@ -432,6 +437,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   const home = homeDir ?? os.homedir()
   const progress = createProgressTracker({
     homeDir: home,
+    ignoredSessions: (taskId) => forkTerminals(taskId).map((t) => t.forkSessionId!),
     codexHomes: () => [path.join(home, '.codex'), ...(libraryCodexHome ? [libraryCodexHome] : [])],
     onUpdate: (taskId, value) => {
       bus.emit('progress:update', { taskId, progress: value })
@@ -1164,6 +1170,51 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       },
       task.workspacePath
     )
+  }
+
+  async function forkCommand(task: Task, forkSessionId: string): Promise<string> {
+    const settings = getSettings()
+    const route = settledRoute(task)
+    return buildAgentCommand(
+      { ...task, model: launchModel(task, route), effort: launchEffort(task, route) },
+      settings.systemPrompt ?? '',
+      {
+        resume: true,
+        forkSessionId,
+        library: (await libraryLaunchInfo(task.worktreePath)) ?? undefined,
+        boardCli: await boardCliLaunchInfo(),
+        autoMode: task.autoMode ?? settings.autoMode,
+        masterContext: masterContextOf(task),
+      },
+      task.workspacePath
+    ).replace(/\r$/, '')
+  }
+
+  async function forkConversation(taskId: string): Promise<{ sessionKey: string; forkSessionId: string; inWorkspace: boolean }> {
+    const task = requireTask(taskId)
+    if (taskAgent(task) !== 'claude') throw coded('NOT_SUPPORTED', '只有 Claude 卡片可以分岔對話')
+    const cwd = task.worktreePath
+    const mainSession = executorSessionId(task.id, task.runId)
+    const ran = columnOf(task.id) === 'in_progress' && task.launchedAt != null && cwd
+      && fs.existsSync(path.join(claudeProjectDir(home, cwd), `${mainSession}.jsonl`))
+    if (!ran || !cwd) throw coded('NOT_RUNNING', '只有已經跑過的對話才能分岔：這張卡的 agent 還沒在進行中跑過')
+    const forkSessionId = randomUUID()
+    const sessionKey = `terminal_${randomUUID()}`
+    const command = await forkCommand(task, forkSessionId)
+    saveTerminal({
+      sessionKey,
+      title: `分岔：${task.title} #${forkTerminals(task.id).length + 1}`,
+      ...(task.projectPath ? { projectPath: task.projectPath } : {}),
+      taskId: task.id,
+      forkSessionId,
+    })
+    const placed = placeInWorkspace(getTerminalLayouts().workspace[task.id], task.id, sessionKey)
+    if (placed) setWorkspaceLayout(task.id, placed)
+    standaloneTerminals.set(sessionKey, cwd)
+    await sessions.start(sessionKey, { cwd, command })
+    bus.emit('terminal:forked', { taskId: task.id, sessionKey, inWorkspace: Boolean(placed) })
+    bus.emit('state:changed', getState())
+    return { sessionKey, forkSessionId, inWorkspace: Boolean(placed) }
   }
 
   /**
@@ -1975,6 +2026,33 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       }
     },
 
+    'terminal:fork': (taskId) => forkConversation(str(taskId, 'taskId')),
+
+    'layout:set': (payload) => {
+      const p = obj<{ scope: unknown; cells: unknown }>(payload, 'payload')
+      const scope = str(p.scope, 'scope')
+      if (scope === 'page') {
+        const problem = layoutProblem(p.cells)
+        if (problem) invalid(problem)
+        const cells = p.cells as LayoutCell[]
+        const known = new Set(listTerminals().map((t) => t.sessionKey))
+        if (cells.some((c) => !known.has(c.sessionKey))) invalid('unknown terminal in layout')
+        setPageLayout(cells)
+      } else {
+        const task = requireTask(scope)
+        const problem = layoutProblem(p.cells, { maxTerminals: WORKSPACE_LIMIT, singleGroup: true })
+        if (problem) invalid(problem)
+        const cells = p.cells as LayoutCell[]
+        const known = new Set([task.id, ...forkTerminals(task.id).map((t) => t.sessionKey)])
+        if (cells.some((c) => !known.has(c.sessionKey))) invalid('unknown terminal in layout')
+        if (!cells.some((c) => c.sessionKey === task.id)) invalid('the card\'s own terminal must stay in its layout')
+        setWorkspaceLayout(task.id, cells)
+      }
+      const state = getState()
+      bus.emit('state:changed', state)
+      return state
+    },
+
     'terminal:rename': (payload) => {
       const p = obj<{ sessionKey: unknown; title: unknown }>(payload, 'payload')
       const key = str(p.sessionKey, 'sessionKey')
@@ -2272,6 +2350,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       await Promise.all(listTerminals()
         .filter((t) => t.taskId === task.id)
         .map((t) => teardownSession(t.sessionKey)))
+      setWorkspaceLayout(task.id, null)
       progress.untrack(task.id)
       cancelChatSend(task.id)
       if (task.workspacePath) {

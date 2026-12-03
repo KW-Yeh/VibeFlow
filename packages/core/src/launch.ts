@@ -519,6 +519,12 @@ export interface LaunchOptions {
    * interactive mode where every action waits for the user.
    */
   autoMode?: boolean
+  /**
+   * Fork the card's conversation into a new Claude session with this id instead
+   * of resuming it. The fork gets no hooks: the inbox and progress hooks belong
+   * to the card's own session, and the fork would take its messages.
+   */
+  forkSessionId?: string
 }
 
 /**
@@ -549,7 +555,7 @@ function assembleCommand(
   if (agent === 'claude') {
     // Inline --settings: dark theme always, sub-agent recording hooks only
     // when the worktree path is known (session-only, never touches the repo).
-    const settings = ` --settings ${shellQuote(buildClaudeSettings(worktreePath))}`
+    const settings = ` --settings ${shellQuote(buildClaudeSettings(opts?.forkSessionId ? undefined : worktreePath))}`
     // Grant access to the workspace folder so the agent can write artifacts
     // outside the worktree.
     const addDir = (workspacePath
@@ -571,7 +577,9 @@ function assembleCommand(
     // `--add-dir` is variadic: without `--` the prompt is taken as another directory.
     const promptArg = prompt ? ` -- ${shellQuote(prompt)}` : ''
     const tail = `${flags}${sysFlag}${promptArg}`
-    cmd = (sessionId && opts?.resume)
+    cmd = sessionId && opts?.forkSessionId
+      ? `claude --resume ${sessionId} --fork-session --session-id ${opts.forkSessionId} ${tail}; exec "$SHELL" -l\r`
+      : (sessionId && opts?.resume)
       ? claudeResumeOrFresh(sessionId, worktreePath, tail)
       : `claude ${sessionId ? `--session-id ${sessionId} ` : opts?.resume ? '--continue ' : ''}${tail}\r`
   } else {
@@ -678,7 +686,7 @@ export function buildAgentCommand(
   const includeTaskPrompt = opts?.includeTaskPrompt !== false
   // Resuming restores the existing conversation verbatim. Do not submit a new
   // user turn automatically; the user can decide what to ask next.
-  const prompt = includeTaskPrompt && !opts?.resume
+  const prompt = includeTaskPrompt && !opts?.resume && !opts?.forkSessionId
     ? opts?.continuation ?? buildPrompt(task, opts?.preface)
     : ''
   // An agent-only launch is intentionally independent from the task's pinned

@@ -188,6 +188,31 @@ test('completed-card standalone terminals use the project after worktree cleanup
   assert.equal(cardIn(core, 'done', task.id).worktreePath, undefined)
 })
 
+test('terminal page layout places new terminals, saves valid moves and forgets closed terminals', async (t) => {
+  const { core, task } = await coreWithTask(t)
+  const a = 'terminal_a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1'
+  const b = 'terminal_b2b2b2b2-b2b2-4b2b-8b2b-b2b2b2b2b2b2'
+  await core.handlers['terminal:start']({ sessionKey: a, projectPath: task.projectPath })
+  await core.handlers['terminal:start']({ sessionKey: b, projectPath: task.projectPath })
+  const page = () => core.handlers['vibeflow:getState']().terminalLayouts.page
+  const cellOf = (key) => page().find((c) => c.sessionKey === key)
+  assert.ok(cellOf(a) && cellOf(b))
+  assert.notDeepEqual([cellOf(a).group, cellOf(a).cell], [cellOf(b).group, cellOf(b).cell])
+  const swapped = page().map((c) =>
+    c.sessionKey === a ? { ...c, group: cellOf(b).group, cell: cellOf(b).cell }
+      : c.sessionKey === b ? { ...c, group: cellOf(a).group, cell: cellOf(a).cell } : c)
+  const before = { a: cellOf(a), b: cellOf(b) }
+  core.handlers['layout:set']({ scope: 'page', cells: swapped })
+  assert.deepEqual([cellOf(a).group, cellOf(a).cell], [before.b.group, before.b.cell])
+  assert.throws(() => core.handlers['layout:set']({ scope: 'page', cells: [...page(), { sessionKey: 'terminal_x', group: 9, cell: 0, span: 'one' }] }), { code: 'INVALID_REQUEST' })
+  assert.throws(() => core.handlers['layout:set']({ scope: 'page', cells: [{ ...cellOf(a) }, { ...cellOf(b), group: cellOf(a).group, cell: cellOf(a).cell }] }), { code: 'INVALID_REQUEST' })
+  assert.throws(() => core.handlers['layout:set']({ scope: task.id, cells: [] }), { code: 'INVALID_REQUEST' })
+  assert.throws(() => core.handlers['layout:set']({ scope: task.id, cells: [{ sessionKey: a, group: 0, cell: 0, span: 'all' }] }), { code: 'INVALID_REQUEST' })
+  await core.handlers['pty:kill'](a)
+  assert.equal(cellOf(a), undefined)
+  assert.ok(cellOf(b))
+})
+
 test('standalone terminals accept an existing absolute folder and reject invalid requests', async (t) => {
   const { core, sessions, task } = await coreWithTask(t)
   const sessionKey = 'terminal_aaaaaaaa-aaaa-aaaa-aaaa-aaaaaaaaaaaa'
@@ -852,6 +877,68 @@ async function launchedCard(t, coreOptions) {
 
 const newSessionTranscript = (ctx, task) =>
   path.join(claudeProjectDir(ctx.home, ctx.task.worktreePath), `${executorSessionId(task.id, task.runId)}.jsonl`)
+
+test('terminal:fork — forks the card\'s session into a terminal of its own, without hooks, beside the card', async (t) => {
+  const ctx = await launchedCard(t)
+  const { core, task, sessions, events } = ctx
+  const result = await core.handlers['terminal:fork'](task.id)
+  const start = sessions.starts.at(-1)
+  assert.equal(start.key, result.sessionKey)
+  assert.equal(start.cwd, task.worktreePath)
+  assert.match(result.sessionKey, /^terminal_[0-9a-f-]{36}$/)
+  const main = executorSessionId(task.id, task.runId)
+  assert.ok(start.command.includes(`claude --resume ${main} --fork-session --session-id ${result.forkSessionId} `), start.command)
+  assert.match(start.command, /^export VIBEFLOW_TASK_ID=/)
+  assert.ok(!start.command.includes('.vibeflow-inbox') && !start.command.includes('.vibeflow-events'), 'no hooks')
+  assert.ok(start.command.endsWith('; exec "$SHELL" -l'), start.command)
+  assert.equal(result.inWorkspace, true)
+  const state = core.handlers['vibeflow:getState']()
+  const saved = state.terminals.find((x) => x.sessionKey === result.sessionKey)
+  assert.equal(saved.taskId, task.id)
+  assert.equal(saved.forkSessionId, result.forkSessionId)
+  assert.deepEqual(state.terminalLayouts.workspace[task.id].map((c) => [c.sessionKey, c.cell, c.span]), [
+    [task.id, 0, 'col'], [result.sessionKey, 1, 'col'],
+  ])
+  assert.ok(state.terminalLayouts.page.some((c) => c.sessionKey === result.sessionKey))
+  assert.ok(events.some((e) => e.channel === 'terminal:forked' && e.payload.sessionKey === result.sessionKey && e.payload.inWorkspace))
+
+  // The fork copies the card's history, usage included: none of it is the card's.
+  const forkTranscript = path.join(claudeProjectDir(ctx.home, task.worktreePath), `${result.forkSessionId}.jsonl`)
+  await writeLines(forkTranscript, ctx.lines)
+  const progress = await core.handlers['progress:get'](task.id)
+  assert.equal(progress.totalUsage.output, 2364)
+  assert.equal(progress.todos.length, 3)
+
+  // A fourth fork does not fit the workspace and lives on the 終端機 page only.
+  await core.handlers['terminal:fork'](task.id)
+  await core.handlers['terminal:fork'](task.id)
+  const fourth = await core.handlers['terminal:fork'](task.id)
+  assert.equal(fourth.inWorkspace, false)
+  const layouts = core.handlers['vibeflow:getState']().terminalLayouts
+  assert.equal(layouts.workspace[task.id].length, 4)
+  assert.ok(!layouts.workspace[task.id].some((c) => c.sessionKey === fourth.sessionKey))
+  assert.ok(layouts.page.some((c) => c.sessionKey === fourth.sessionKey))
+
+  // Closing a fork frees its cell; deleting the card forgets the workspace.
+  await core.handlers['pty:kill'](result.sessionKey)
+  assert.ok(!core.handlers['vibeflow:getState']().terminalLayouts.workspace[task.id].some((c) => c.sessionKey === result.sessionKey))
+  await core.handlers['vibeflow:deleteTask'](task.id)
+  const after = core.handlers['vibeflow:getState']()
+  assert.equal(after.terminalLayouts.workspace[task.id], undefined)
+  assert.ok(!after.terminals.some((x) => x.taskId === task.id))
+})
+
+test('terminal:fork — refuses cards that never ran and Codex cards, and opens nothing', async (t) => {
+  const ctx = await coreWithProgress(t)
+  const { core, task, sessions } = ctx
+  await assert.rejects(core.handlers['terminal:fork'](task.id), { code: 'NOT_RUNNING' })
+  const { task: codex } = await createTaskFromInput({ projectPath: task.projectPath, title: 'Codex card', status: 'in_progress', agentCli: 'codex' })
+  await assert.rejects(core.handlers['terminal:fork'](codex.id), { code: 'NOT_SUPPORTED' })
+  const { task: backlog } = await createTaskFromInput({ projectPath: task.projectPath, title: 'Backlog card' })
+  await assert.rejects(core.handlers['terminal:fork'](backlog.id), { code: 'NOT_RUNNING' })
+  assert.equal(sessions.starts.length, 0)
+  assert.ok(!core.handlers['vibeflow:getState']().terminals.some((x) => [task.id, codex.id, backlog.id].includes(x.taskId)))
+})
 
 test('continueTask — a new session on the same worktree: usage folded, the brief as its first message', async (t) => {
   const ctx = await launchedCard(t)

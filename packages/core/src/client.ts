@@ -24,6 +24,20 @@ import type { ArtifactContent, TaskArtifact } from './artifacts'
 import type { BranchCommits, CommitDiff } from './commit-diff'
 import type { BoardCliLaunchInfo } from './board-cli'
 import type { RecentProjectEntry } from './recent-projects'
+import type { LayoutCell } from './terminal-layout'
+
+export interface ForkResult {
+  sessionKey: string
+  forkSessionId: string
+  /** False when the card's workspace already holds four terminals: the fork is on the 終端機 page only. */
+  inWorkspace: boolean
+}
+
+export interface TerminalForkedPayload {
+  taskId: string
+  sessionKey: string
+  inWorkspace: boolean
+}
 import type { SubAgentRun } from './subagents'
 import type { DeliveryVia } from './mailbox'
 import type { CardMessage, CardMessageThreadSummary } from './card-messages'
@@ -371,6 +385,12 @@ export function createBridge(t: BridgeTransport) {
   },
   deleteTask: (taskId: string): Promise<VibeFlowState> =>
     t.invoke('vibeflow:deleteTask', taskId),
+  /** Fork a running Claude card's conversation into a new terminal. */
+  forkTask: (taskId: string): Promise<ForkResult> =>
+    t.invoke('terminal:fork', taskId),
+  onTerminalForked: (callback: (payload: TerminalForkedPayload) => void): (() => void) => {
+    return t.on('terminal:forked', (payload) => callback(payload as never))
+  },
 
   /** A running card's progress now (todos, usage, activity); null = nothing to show yet. */
   getProgress: (taskId: string): Promise<TaskProgress | null> =>
@@ -454,6 +474,9 @@ export function createBridge(t: BridgeTransport) {
     /** Rename a 終端機-page shell; a blank title is ignored. */
     renameStandalone: (sessionKey: string, title: string): Promise<VibeFlowState> =>
       t.invoke('terminal:rename', { sessionKey, title }),
+    /** `scope` is 'page' for the 終端機 page or a task id for that card's workspace. */
+    setLayout: (scope: string, cells: LayoutCell[]): Promise<VibeFlowState> =>
+      t.invoke('layout:set', { scope, cells }),
     /** Join a running session without restarting it. */
     peek: (sessionKey: string): Promise<{ alive: boolean; scrollback: string | null }> =>
       t.invoke('pty:peek', sessionKey),

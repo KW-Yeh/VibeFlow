@@ -48,6 +48,8 @@ export interface ProgressTrackerOptions {
   codexHomes?: () => string[]
   /** Transcript poll interval. Hook events trigger a sync on their own. */
   pollMs?: number
+  /** Claude sessions in the card's worktree that are not part of its run (forks of its conversation). */
+  ignoredSessions?: (taskId: string) => readonly string[]
 }
 
 export interface ProgressTracker {
@@ -215,6 +217,10 @@ export function createProgressTracker(opts: ProgressTrackerOptions): ProgressTra
     for (const file of dirs.flatMap((dir) => listFiles(dir, (n) => n.endsWith('.jsonl')))) {
       if (entry.claude.has(file) || entry.rejected.has(file)) continue
       const session = path.basename(file, '.jsonl')
+      if (opts.ignoredSessions?.(target.taskId).includes(session)) {
+        entry.rejected.add(file)
+        continue
+      }
       if (session !== target.sessionId) {
         const head = firstLine(file)
         if (head == null) continue // not even one line yet — look again next time

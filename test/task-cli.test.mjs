@@ -50,6 +50,15 @@ test('task send needs a running host and says so', async () => {
   await fs.rm(storeDir, { recursive: true, force: true })
 })
 
+test('task fork needs a running host and a card, taking it from VIBEFLOW_TASK_ID', async (t) => {
+  const { storeDir } = await makeStore('vf-task-cli-')
+  t.after(() => fs.rm(storeDir, { recursive: true, force: true }))
+  const store = ['--store-path', storeDir]
+  assert.equal((await task(['fork', ...store], { VIBEFLOW_TASK_ID: 'abc' })).error.code, 'HOST_NOT_RUNNING')
+  assert.equal((await task(['fork', '--task', 'abc', ...store])).error.code, 'HOST_NOT_RUNNING')
+  assert.equal((await task(['fork', ...store], { VIBEFLOW_TASK_ID: '' })).error.code, 'MISSING_ARGUMENT')
+})
+
 test('task start --new-session needs a running host; a misplaced flag fails before it', async (t) => {
   const { storeDir } = await makeStore('vf-task-cli-')
   t.after(() => fs.rm(storeDir, { recursive: true, force: true }))

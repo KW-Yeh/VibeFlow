@@ -10,6 +10,15 @@ import { recentProjectsFromBoard, type RecentProject } from './recent-projects'
 import type { TagColor } from './tag-colors'
 import type { ManualEffort } from './effort'
 import type { StatusKey } from './status-keys'
+import {
+  reconcilePage,
+  reconcileWorkspace,
+  placeInPage,
+  removeFromPage,
+  removeFromWorkspace,
+  type LayoutCell,
+  type TerminalLayouts,
+} from './terminal-layout'
 export { moveTaskInColumn } from './board-order'
 export type ColumnId = 'backlog' | 'in_progress' | 'done'
 
@@ -381,6 +390,8 @@ export interface VibeFlowState {
   recentProjects?: RecentProject[]
   /** The 終端機 page's shells, in grid order. They outlive a page reload and are shared by every frontend. */
   terminals?: StandaloneTerminalEntry[]
+  /** Where each terminal sits on the 終端機 page and in each card's workspace. */
+  terminalLayouts?: TerminalLayouts
   /** Every tag the user has made, offered to every card. */
   tags?: TagDef[]
   /** The release switch. */
@@ -441,6 +452,8 @@ export interface StandaloneTerminalEntry {
   /** Absent = no project: the shell opens in the home directory, like a default terminal. */
   projectPath?: string
   taskId?: string
+  /** Set on a fork of the card's conversation: the Claude session id the fork was started with. */
+  forkSessionId?: string
 }
 
 const DEFAULT_BOARD: BoardState = {
@@ -557,6 +570,12 @@ function migrateStore(store: JsonStore<VibeFlowState>): void {
     store.set('recentProjects', recentProjectsFromBoard(store.get('board')))
   }
   if (!store.has('terminals')) store.set('terminals', [])
+  if (!store.has('terminalLayouts')) {
+    store.set('terminalLayouts', {
+      page: reconcilePage(undefined, (store.get('terminals') ?? []).map((t) => t.sessionKey)),
+      workspace: {},
+    })
+  }
   if (!store.has('tags')) store.set('tags', [])
   retireInventory(store)
   if (!store.has('release')) store.set('release', { enabled: false })
@@ -584,6 +603,7 @@ export function getState(): VibeFlowState {
     // fall back to defaults so the renderer always receives a value.
     settings: store.get('settings') ?? DEFAULT_SETTINGS,
     terminals: store.get('terminals') ?? [],
+    terminalLayouts: getTerminalLayouts(),
     tags: store.get('tags') ?? [],
     release: store.get('release') ?? { enabled: false },
     batches: store.get('batches') ?? [],
@@ -602,6 +622,10 @@ export function saveTerminal(entry: StandaloneTerminalEntry): void {
   getStore().set('terminals', index === -1
     ? [...current, entry]
     : current.map((t, i) => (i === index ? entry : t)))
+  if (index === -1) {
+    const layouts = storedLayouts()
+    writeLayouts({ ...layouts, page: placeInPage(layouts.page, entry.sessionKey) })
+  }
 }
 
 export function removeTerminals(sessionKeys: Iterable<string>): void {
@@ -610,6 +634,53 @@ export function removeTerminals(sessionKeys: Iterable<string>): void {
   if (current.some((t) => removing.has(t.sessionKey))) {
     getStore().set('terminals', current.filter((t) => !removing.has(t.sessionKey)))
   }
+  const layouts = storedLayouts()
+  let page = layouts.page
+  const workspace: Record<string, LayoutCell[]> = {}
+  for (const key of removing) page = removeFromPage(page, key)
+  for (const [taskId, cells] of Object.entries(layouts.workspace)) {
+    let next = cells
+    for (const key of removing) next = removeFromWorkspace(next, taskId, key)
+    workspace[taskId] = next
+  }
+  writeLayouts({ page, workspace })
+}
+
+export function forkTerminals(taskId: string): StandaloneTerminalEntry[] {
+  return listTerminals().filter((t) => t.taskId === taskId && t.forkSessionId)
+}
+
+function storedLayouts(): TerminalLayouts {
+  const stored = getStore().get('terminalLayouts')
+  return { page: stored?.page ?? [], workspace: stored?.workspace ?? {} }
+}
+
+function writeLayouts(next: TerminalLayouts): void {
+  const current = getStore().get('terminalLayouts')
+  if (JSON.stringify(current) !== JSON.stringify(next)) getStore().set('terminalLayouts', next)
+}
+
+/** Layouts matched to the terminals that exist, whatever an older binary left behind. */
+export function getTerminalLayouts(): TerminalLayouts {
+  const stored = storedLayouts()
+  const workspace: Record<string, LayoutCell[]> = {}
+  for (const [taskId, cells] of Object.entries(stored.workspace)) {
+    workspace[taskId] = reconcileWorkspace(cells, taskId, forkTerminals(taskId).map((t) => t.sessionKey))
+  }
+  return { page: reconcilePage(stored.page, listTerminals().map((t) => t.sessionKey)), workspace }
+}
+
+export function setPageLayout(cells: LayoutCell[]): void {
+  writeLayouts({ ...storedLayouts(), page: cells })
+}
+
+/** Null forgets the card's workspace layout (the card is gone). */
+export function setWorkspaceLayout(taskId: string, cells: LayoutCell[] | null): void {
+  const layouts = storedLayouts()
+  const workspace = { ...layouts.workspace }
+  if (cells) workspace[taskId] = cells
+  else delete workspace[taskId]
+  writeLayouts({ ...layouts, workspace })
 }
 
 export function getSettings(): AppSettings {

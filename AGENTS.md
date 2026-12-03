@@ -250,6 +250,7 @@ npm run vibeflow -- task start --task <id> --new-session [--force]   # In Progre
 npm run vibeflow -- task list [--master <id>]       # column, running, todos x/y, activity, PR
 npm run vibeflow -- task show --task <id>
 npm run vibeflow -- task send --task <id> --text "…" [--force]   # type a message into that card's agent
+npm run vibeflow -- task fork [--task <id>]           # side chat: fork a running Claude card's conversation
 ```
 
 - A master keeps its folder in `worktreePath` (default `<storeDir>/masters/<id>/work`,
@@ -271,6 +272,12 @@ npm run vibeflow -- task send --task <id> --text "…" [--force]   # type a mess
   folds the usage so far into `Task.usage` and swaps `runId` / `launchedAt`; worktree,
   branch and artifacts stay. A working agent is refused (`AGENT_BUSY`) unless `--force`.
   The client sends only the id and `force`, never the brief's text.
+- `task fork` (`terminal:fork`, spec: `docs/features/side-chat-fork/`) forks an In Progress
+  Claude card's conversation into a standalone terminal in its worktree:
+  `claude --resume <executor> --fork-session --session-id <new>`, the card's board env, **no
+  hooks** (the inbox and progress hooks belong to the card's own session). The terminal entry
+  keeps `forkSessionId`; the progress tracker ignores those sessions, since a fork copies the
+  card's history and usage. The built-in `side-chat` skill runs it when the person asks.
 - `task create` run from a master's shell (`VIBEFLOW_TASK_ID` is a master) puts the
   new card under it without `--master`.
 - `--night-prep` on a master (`Task.nightPrep`, the card form's 今晚派工) makes its prompt follow the
@@ -540,6 +547,11 @@ docs/                      everything that is not code (index: docs/README.md)
   CLI's `task update` is the exception). Editing a Backlog card's project, base or
   branch only rewrites the store; one that already has a clean worktree gives it
   (and its local branch) up, one with changes is refused.
+- **Terminal layouts** (`terminal-layout.ts`, spec: `docs/features/terminal-quadrants/`):
+  `VibeFlowState.terminalLayouts` holds the 終端機 page (groups of four cells) and each card's
+  workspace (its own terminal, key = task id, plus at most three forks). The pure functions in
+  `terminal-layout.ts` place, move and validate for core and renderer alike; read layouts through
+  `getTerminalLayouts()`, which reconciles them with the terminals that exist.
 - **Each Task carries its own `projectPath`/`projectName`.** Anything touching a
   worktree (cleanup, delete, diff, terminal cwd) resolves it from the task, not a global.
 - **Terminal**: `task-terminal.tsx` dynamically imports xterm inside `useEffect`

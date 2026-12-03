@@ -15,7 +15,7 @@ import { TAG_COLORS } from '../../core/src/tag-colors'
 
 const AGENT_IDS: string[] = AGENT_CLIS.map((agent) => agent.id)
 const STATUSES = ['backlog', 'in_progress', 'done']
-const SUBCOMMANDS = ['create', 'update', 'tag', 'status', 'move', 'start', 'list', 'show', 'send', 'artifact']
+const SUBCOMMANDS = ['create', 'update', 'tag', 'status', 'move', 'start', 'list', 'show', 'send', 'fork', 'artifact']
 /** Write the store directly, so they work without a host — and default to the calling card's store. */
 const SHELL_COMMANDS = ['artifact', 'tag', 'status', 'move']
 const ROLES = ['slave', 'master']
@@ -35,6 +35,7 @@ Usage:
   vibeflow task list [--master <id>] [options]
   vibeflow task show --task <id> [options]
   vibeflow task send --task <id> --text <text> [options]
+  vibeflow task fork [--task <id>] [options]
   vibeflow task artifact add --file <path> [options]
 
 task create options:
@@ -133,6 +134,9 @@ task start / list / show / send (need the running VibeFlow host):
                          sender. Only a master and its own cards can message each
                          other. --from defaults to VIBEFLOW_TASK_ID; --force types
                          even into a permission dialog
+  fork [--task <id>]     Fork a running Claude card's conversation into a new
+                         terminal (side chat) beside the card's own, in its
+                         worktree. --task defaults to VIBEFLOW_TASK_ID
 
 task artifact add options:
   --file <path>         Copy a file into the card's user-facing Artifacts folder
@@ -445,7 +449,7 @@ async function taskCommand(argv: string[]): Promise<Record<string, unknown> | nu
   }
 }
 
-const HOST_COMMANDS = ['start', 'list', 'show', 'send']
+const HOST_COMMANDS = ['start', 'list', 'show', 'send', 'fork']
 
 /**
  * Starting a card runs its agent, and only the host owns sessions; summaries
@@ -457,6 +461,7 @@ async function hostCommand(
   values: { task?: string; master?: string; text?: string; from?: string; force?: boolean; 'new-session'?: boolean },
   storePath: string
 ): Promise<Record<string, unknown>> {
+  if (sub === 'fork') values = { ...values, task: values.task ?? process.env.VIBEFLOW_TASK_ID }
   if (sub !== 'list' && !values.task) fail('MISSING_ARGUMENT', 'Missing required arguments: --task')
   const from = values.from ?? process.env.VIBEFLOW_TASK_ID
   if (sub === 'send' && (!values.text || !from)) {
@@ -485,6 +490,14 @@ async function hostCommand(
         return await remote.api.sendMessage({ from: from!, to: values.task!, text: values.text!, force: values.force === true })
       } catch (err) {
         // The agent acts on why it was refused (blocked, not running, …).
+        const e = err as { code?: string; message?: string }
+        fail(e.code ?? 'HOST_ERROR', e.message ?? String(err))
+      }
+    }
+    if (sub === 'fork') {
+      try {
+        return { ...(await remote.api.forkTask(values.task!)) }
+      } catch (err) {
         const e = err as { code?: string; message?: string }
         fail(e.code ?? 'HOST_ERROR', e.message ?? String(err))
       }

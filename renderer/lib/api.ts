@@ -49,6 +49,9 @@ import type {
   VibeFlowState,
   LaunchIntent,
   StartResult,
+  LayoutCell,
+  ForkResult,
+  TerminalForkedPayload,
 } from '@/lib/types'
 
 /**
@@ -680,6 +683,21 @@ export async function standaloneTermStart(payload: {
 export async function standaloneTermRename(sessionKey: string, title: string): Promise<VibeFlowState | null> {
   const b = bridge()
   return b ? b.term.renameStandalone(sessionKey, title) : null
+}
+
+export async function forkTask(taskId: string): Promise<ForkResult | null> {
+  const b = bridge()
+  return b ? b.forkTask(taskId) : null
+}
+
+export function onTerminalForked(callback: (payload: TerminalForkedPayload) => void): () => void {
+  const b = bridge()
+  return b ? b.onTerminalForked(callback) : () => {}
+}
+
+export async function setTerminalLayout(scope: string, cells: LayoutCell[]): Promise<VibeFlowState | null> {
+  const b = bridge()
+  return b ? b.term.setLayout(scope, cells) : null
 }
 
 /** Send keystrokes to the session identified by `sessionKey`. */
