@@ -84,4 +84,10 @@
 
 ## 實作與驗證紀錄
 
-尚未實作。
+2026-12-03 實作完成。
+
+- 完成內容：`terminal:fork` handler 與 `terminal:forked` 事件、`launch.ts` 的 `forkSessionId` 選項（不帶 hooks、結尾 `exec "$SHELL" -l`）、追蹤器的 `ignoredSessions`、`vibeflow task fork`、內建 skill `side-chat`、工作區選單的「分岔對話」、`AGENTS.md` 與 `IPC_API_MAP.md`。
+- 實作中發現的 bug：前端接上分岔窗格時，`terminal:start` 重寫終端機紀錄並弄丟 `forkSessionId`，工作區因此不分割。已改成保留這個欄位，並在 service 測試加上這個情況。
+- 檢查結果：`npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json` 無錯誤；`npm test` 770 個全過；`npm run build:web` 成功；`npm run test:e2e` 5 個全過。把追蹤器的排除拿掉時，用量測試會得到 4728（重複一倍），確認測試能抓到重複計算。
+- 瀏覽器實測：用 CLI `task fork` 與選單的「分岔對話」各分岔一次，工作區分割、焦點移到新窗格、第 4 個分岔回傳 `inWorkspace: false`。
+- 未驗證：沒有用真的 Claude 對話跑完 AC-1、AC-2、AC-6、AC-8、AC-9。測試資料夾跳出 Claude Code 的資料夾信任提示，這屬於權限提示，不能代為同意，所以主線 transcript 是用 fixture 假造的，分岔窗格停在信任提示。`--fork-session` 搭配 `--session-id` 的行為已在 2.1.335 用 `claude -p` 單獨確認過。

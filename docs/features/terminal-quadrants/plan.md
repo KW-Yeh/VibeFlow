@@ -98,4 +98,11 @@ interface TerminalLayouts { page: LayoutCell[]; workspace: Record<string, Layout
 
 ## 實作與驗證紀錄
 
-尚未實作。
+2026-12-03 實作完成。
+
+- 完成內容：`packages/core/src/terminal-layout.ts`、store 的 `terminalLayouts` 與 migration、`layout:set`；renderer 新增 `terminal-host.tsx`（單一實體加 portal，由目前看得到的 slot 接手容器）、`quadrant-grid.tsx`（格子與交界放置區、原生拖拉）、`workspace-terminals.tsx`；終端機頁和工作區都改成四象限。
+- 與 plan 的差異：工作區提示依實際情況顯示「已達 4 個，N 個分岔只在終端機頁」或「N 個分岔只在終端機頁」（關掉分岔後有空位，但沒放進工作區的分岔不會自動搬進來）。
+- 檢查結果：`npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json` 無錯誤；`npm test` 770 個全過；`npm run build:web` 成功；`npm run test:e2e` 5 個全過（終端機頁的斷言改成四象限的尺寸，並加上拖拉交換的檢查）。
+- 瀏覽器實測（暫存 store）：終端機頁開 5 個時第 5 個進入第二組；拖拉交換與佔兩格都能保存，xterm 不重建；重新整理後版面與終端機內容都還在；工作區第一個分岔分成左右兩半，第 2、3 個依序補位，第 4 個只在終端機頁並顯示提示；拖拉主線交換位置；關到只剩主線時主線佔滿；分岔在工作區與終端機頁之間切換時是同一個 xterm 實體，尺寸跟著重算；重新整理後工作區版面還在。
+- 未驗證：AC-8 的「未送出的輸入保留」只用 xterm 實體不變間接確認（session 停在 Claude 的資料夾信任提示，沒有輸入框可以打字），沒有從 host log 計算 `pty:start` 次數。拖拉用合成的 DragEvent 驅動，沒有用真的滑鼠拖。
+- 已知限制：窄寬度（約 480px）時仍是兩欄，舊版會改成單欄；主線工具列在四分之一格裡會很擠。

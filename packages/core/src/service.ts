@@ -1990,6 +1990,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         title,
         ...(projectPath ? { projectPath } : {}),
         ...(p.taskId ? { taskId: p.taskId } : {}),
+        ...(saved?.forkSessionId ? { forkSessionId: saved.forkSessionId } : {}),
       })
       standaloneTerminals.set(key, cwd)
       if (!p.taskId && projectPath) recordRecentProject(getStore(), cwd)

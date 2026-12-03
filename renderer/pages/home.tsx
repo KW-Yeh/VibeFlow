@@ -4,6 +4,7 @@ import { AnimatePresence } from 'motion/react'
 
 import { KanbanBoard } from '@/components/kanban-board'
 import { TerminalGrid, type GridTerminal } from '@/components/terminal-grid'
+import { TerminalHostProvider, type TerminalSurface } from '@/components/terminal-host'
 import type { SlaveEntry } from '@/components/board-columns'
 import { DoneTaskSheet } from '@/components/done-task-sheet'
 import { EditTaskDialog, type EditTaskPayload } from '@/components/edit-task-dialog'
@@ -38,7 +39,9 @@ import {
   onUpdateAvailable,
   openUpdateTerminal,
   onStateChanged,
+  onTerminalForked,
   persistBoard,
+  setTerminalLayout,
   pickFolder,
   setSettings,
   standaloneTermRename,
@@ -66,6 +69,8 @@ import {
 } from '@/lib/view-persistence'
 import type {
   AvailableUpdate,
+  LayoutCell,
+  TerminalLayouts,
   BoardState,
   ColumnId,
   GithubItem,
@@ -187,6 +192,8 @@ export default function HomePage() {
   const gridTerminalsRef = useRef(gridTerminals)
   gridTerminalsRef.current = gridTerminals
   const [focusedGridTerminal, setFocusedGridTerminal] = useState<string | null>(null)
+  const [terminalLayouts, setTerminalLayouts] = useState<TerminalLayouts>({ page: [], workspace: {} })
+  const [terminalFocus, setTerminalFocus] = useState<{ sessionKey: string; nonce: number } | null>(null)
   const [newTaskOpen, setNewTaskOpen] = useState(false)
   /** Set when the sheet was opened from an inbox item. */
   const [newTaskInitial, setNewTaskInitial] = useState<NewTaskInitial | null>(null)
@@ -216,6 +223,7 @@ export default function HomePage() {
         setNotificationSettings(withNotificationDefaults(state.settings.notifications))
         setAppearance(resolveAppearanceSettings(state.settings))
         setGridTerminals((prev) => withStoredTerminals(prev, state.terminals ?? []))
+        if (state.terminalLayouts) setTerminalLayouts(state.terminalLayouts)
       }
       const where = readViewUrl()
       setView(where.view)
@@ -245,7 +253,23 @@ export default function HomePage() {
       setNotificationSettings(withNotificationDefaults(state.settings.notifications))
       setAppearance(resolveAppearanceSettings(state.settings))
       setGridTerminals((prev) => withStoredTerminals(prev, state.terminals ?? []))
+      if (state.terminalLayouts) setTerminalLayouts(state.terminalLayouts)
     })
+  }, [])
+
+  useEffect(() => onTerminalForked(({ taskId, sessionKey, inWorkspace }) => {
+    if (inWorkspace && viewRef.current === 'workspace' && selectedRef.current === taskId) {
+      setTerminalFocus({ sessionKey, nonce: Date.now() })
+    }
+  }), [])
+
+  const saveTerminalLayout = useCallback((scope: string, cells: LayoutCell[]) => {
+    setTerminalLayouts((current) => scope === 'page'
+      ? { ...current, page: cells }
+      : { ...current, workspace: { ...current.workspace, [scope]: cells } })
+    void setTerminalLayout(scope, cells).catch(() => loadState().then((state) => {
+      if (state?.terminalLayouts) setTerminalLayouts(state.terminalLayouts)
+    }))
   }, [])
 
   // Written only once restored, so the first render cannot overwrite what a reload should bring back.
@@ -332,6 +356,15 @@ export default function HomePage() {
     setFocusedGridTerminal(sessionKey)
     setView('terminals')
   }
+
+  const activeTerminalSurface: TerminalSurface | null = view === 'terminals'
+    ? 'terminals'
+    : view === 'workspace' && selectedTaskId ? `workspace:${selectedTaskId}` : null
+  const worktreeKey = [...board.in_progress, ...board.done].map((task) => `${task.id}=${task.worktreePath ?? ''}`).join('\n')
+  const taskWorktreePaths = React.useMemo(() => Object.fromEntries([...board.in_progress, ...board.done]
+    .filter((task) => task.worktreePath)
+    .map((task) => [task.id, task.worktreePath!])),
+  [worktreeKey])
 
   const handleBoardChange = (next: BoardState) => {
     setBoard(next)
@@ -639,6 +672,16 @@ export default function HomePage() {
                   </div>
                 )}
                 <div className="min-h-0 flex-1">
+                <TerminalHostProvider
+                  terminals={gridTerminals}
+                  layouts={terminalLayouts}
+                  activeSurface={activeTerminalSurface}
+                  taskWorktreePaths={taskWorktreePaths}
+                  focusRequest={terminalFocus}
+                  onStarted={gridTerminalStarted}
+                  onSaveLayout={saveTerminalLayout}
+                  onClose={closeGridTerminal}
+                >
                 <div className={view === 'terminals' ? 'hidden' : 'h-full'}>
                 <KanbanBoard
                   onSelectTask={selectInWorkspace}
@@ -697,19 +740,16 @@ export default function HomePage() {
                     view={view}
                     onViewChange={selectView}
                     terminals={gridTerminals}
-                    taskWorktreePaths={Object.fromEntries([...board.in_progress, ...board.done]
-                      .filter((task) => task.worktreePath)
-                      .map((task) => [task.id, task.worktreePath!]))}
                     focusedSessionKey={focusedGridTerminal}
                     recentProjects={recentProjects}
                     onCreate={(projectPath) => openGridTerminal(projectPath)}
                     onRename={renameGridTerminal}
-                    onStarted={gridTerminalStarted}
                     onClose={closeGridTerminal}
                     onBrowse={pickProjectFolder}
                     onNewTask={handleOpenNewTask}
                   />
                 </div>
+                </TerminalHostProvider>
                 </div>
               </div>
             </div>

@@ -1,0 +1,101 @@
+import { useState, type ReactNode } from 'react'
+import { Split, X } from 'lucide-react'
+import { DragGrip, QuadrantGrid } from '@/components/quadrant-grid'
+import { TerminalSlot, useTerminalHost } from '@/components/terminal-host'
+import { Button } from '@/components/ui/button'
+import { DialogShell } from '@/components/ui/dialog-shell'
+import { IconButton } from '@/components/ui/icon-button'
+import type { Task } from '@/lib/types'
+import { WORKSPACE_LIMIT } from '@/lib/terminal-layout'
+
+/** A card's terminal and its forks, in the card's quadrant layout. */
+export function WorkspaceTerminals({
+  task,
+  notice,
+  main,
+}: {
+  task: Task
+  notice: string | null
+  main: (grip: ReactNode) => ReactNode
+}) {
+  const host = useTerminalHost()
+  const [closingKey, setClosingKey] = useState<string | null>(null)
+  const cells = host.workspaceCells(task.id)
+  const forks = host.terminals.filter((t) => t.taskId === task.id && t.forkSessionId)
+  const shown = new Set(cells.map((c) => c.sessionKey))
+  const offWorkspace = forks.filter((t) => !shown.has(t.sessionKey)).length
+  const split = cells.length > 1
+  const closing = forks.find((t) => t.sessionKey === closingKey)
+  const offLabel = offWorkspace === 1 ? '1 個分岔' : `${offWorkspace} 個分岔`
+  const message = notice ?? (!offWorkspace ? null : cells.length >= WORKSPACE_LIMIT
+    ? `已達 ${WORKSPACE_LIMIT} 個，${offLabel}只在終端機頁`
+    : `${offLabel}只在終端機頁`)
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {message && (
+        <div role="status" className="shrink-0 border-b border-border px-3 py-1 text-xs text-muted-foreground">
+          {message}
+        </div>
+      )}
+      <div className="flex min-h-0 flex-1">
+        <QuadrantGrid
+          cells={cells}
+          order={[task.id, ...forks.map((t) => t.sessionKey)]}
+          className={split ? 'p-2' : 'gap-0'}
+          onChange={(next) => host.saveLayout(task.id, next)}
+          renderPane={(sessionKey, handle) => {
+            if (sessionKey === task.id) {
+              return main(split ? <DragGrip handle={handle} label="移動主線終端機" /> : null)
+            }
+            const fork = forks.find((t) => t.sessionKey === sessionKey)!
+            return (
+              <section
+                aria-label={`分岔對話：${fork.title}`}
+                className="flex h-full min-w-0 flex-col overflow-hidden rounded-md border border-border bg-card"
+              >
+                <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-1.5">
+                  <DragGrip handle={handle} label={`移動分岔對話：${fork.title}`} />
+                  <Split className="size-3.5 shrink-0 text-muted-foreground" />
+                  <span className="min-w-0 flex-1 truncate text-sm font-medium" title={fork.title}>{fork.title}</span>
+                  <IconButton
+                    aria-label={`關閉分岔對話：${fork.title}`}
+                    title="關閉並結束這個分岔"
+                    onClick={() => setClosingKey(fork.sessionKey)}
+                    className="size-7 shrink-0"
+                  >
+                    <X className="size-4" />
+                  </IconButton>
+                </div>
+                <TerminalSlot sessionKey={fork.sessionKey} surface={`workspace:${task.id}`} />
+              </section>
+            )
+          }}
+        />
+      </div>
+      {closing && (
+        <DialogShell title="關閉分岔對話" onClose={() => setClosingKey(null)} contentClassName="max-w-md rounded-lg p-5">
+          <div className="space-y-4">
+            <h2 className="text-lg font-semibold">關閉「{closing.title}」？</h2>
+            <p className="text-sm text-muted-foreground">
+              關閉會結束這個分岔的 session，主線對話不受影響。
+            </p>
+            <div className="flex justify-end gap-2">
+              <Button variant="ghost" size="sm" onClick={() => setClosingKey(null)}>取消</Button>
+              <Button
+                variant="destructive"
+                size="sm"
+                onClick={() => {
+                  host.closeTerminal(closing.sessionKey)
+                  setClosingKey(null)
+                }}
+              >
+                確認關閉
+              </Button>
+            </div>
+          </div>
+        </DialogShell>
+      )}
+    </div>
+  )
+}

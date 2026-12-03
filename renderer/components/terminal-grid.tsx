@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { Plus, X } from 'lucide-react'
-import { StandaloneTerminal } from '@/components/standalone-terminal'
+import { TerminalSlot, useTerminalHost } from '@/components/terminal-host'
+import { DragGrip, QuadrantGrid } from '@/components/quadrant-grid'
 import { ProjectFolderPicker, isProjectMissing } from '@/components/project-folder-picker'
 import { DialogShell } from '@/components/ui/dialog-shell'
 import { ViewTabs, type BoardView } from '@/components/ui/view-tabs'
@@ -17,12 +18,10 @@ export function TerminalGrid({
   view,
   onViewChange,
   terminals,
-  taskWorktreePaths,
   focusedSessionKey,
   recentProjects,
   onCreate,
   onRename,
-  onStarted,
   onClose,
   onBrowse,
   onNewTask,
@@ -31,14 +30,11 @@ export function TerminalGrid({
   view: BoardView
   onViewChange: (view: BoardView) => void
   terminals: GridTerminal[]
-  taskWorktreePaths: Record<string, string>
   focusedSessionKey: string | null
   recentProjects: RecentProjectEntry[]
   /** No folder = a shell in the home directory. */
   onCreate: (projectPath?: string) => void
   onRename: (sessionKey: string, title: string) => void
-  /** Core has saved this pane: its start returned. */
-  onStarted: (sessionKey: string) => void
   onClose: (sessionKey: string) => void
   onBrowse: () => Promise<string | null>
 }) {
@@ -47,6 +43,8 @@ export function TerminalGrid({
   const [terminalToCloseKey, setTerminalToCloseKey] = useState<string | null>(null)
   const terminalToClose = terminals.find((terminal) => terminal.sessionKey === terminalToCloseKey)
   const terminalRefs = useRef(new Map<string, HTMLElement>())
+  const host = useTerminalHost()
+  const byKey = new Map(terminals.map((terminal) => [terminal.sessionKey, terminal]))
 
   useEffect(() => {
     if (view !== 'terminals' || !focusedSessionKey) return
@@ -73,54 +71,52 @@ export function TerminalGrid({
           <p className="text-sm">選擇專案或資料夾，即可在該目錄開啟獨立終端機；不選則在家目錄開啟。</p>
         </div>
       ) : (
-        <div className="terminal-grid-scroll grid min-h-0 w-full flex-1 auto-rows-[640px] grid-cols-1 content-start gap-4 overflow-y-auto p-4 @min-[728px]:grid-cols-2">
-          {terminals.map((terminal) => {
-            const directory = terminal.taskId
-              ? taskWorktreePaths[terminal.taskId] ?? terminal.projectPath
-              : terminal.projectPath ?? '~'
-            return (
-              <section
-                key={terminal.sessionKey}
-                ref={(node) => {
-                  if (node) terminalRefs.current.set(terminal.sessionKey, node)
-                  else terminalRefs.current.delete(terminal.sessionKey)
-                }}
-                tabIndex={-1}
-                aria-label={`Terminal：${terminal.title}`}
-                className={cn(
-                  'flex h-[640px] w-full min-w-0 flex-col overflow-hidden rounded-md border bg-card outline-none',
-                  focusedSessionKey === terminal.sessionKey ? 'border-primary ring-2 ring-primary/30' : 'border-border'
-                )}
-              >
-                <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
-                  <TerminalTitleInput
-                    title={terminal.title}
-                    fallback={terminal.projectPath ? basenameFromPath(terminal.projectPath) : '~'}
-                    onCommit={(title) => onRename(terminal.sessionKey, title)}
-                  />
-                  <IconButton
-                    aria-label={`關閉 Terminal：${terminal.title}`}
-                    title="關閉並釋放 Terminal"
-                    onClick={() => setTerminalToCloseKey(terminal.sessionKey)}
-                    className="size-7 shrink-0"
-                  >
-                    <X className="size-4" />
-                  </IconButton>
-                </div>
-                <div className="truncate border-b border-border px-3 py-1 font-mono text-xs text-muted-foreground" title={directory}>
-                  {directory}
-                </div>
-                <StandaloneTerminal
-                  sessionKey={terminal.sessionKey}
-                  title={terminal.title}
-                  onStarted={() => onStarted(terminal.sessionKey)}
-                  projectPath={terminal.projectPath}
-                  displayPath={directory}
-                  taskId={terminal.taskId}
-                />
-              </section>
-            )
-          })}
+        <div className="terminal-grid-scroll min-h-0 w-full flex-1 overflow-y-auto p-4">
+          <QuadrantGrid
+            cells={host.pageCells}
+            order={terminals.map((terminal) => terminal.sessionKey)}
+            rowHeight={316}
+            onChange={(cells) => host.saveLayout('page', cells)}
+            renderPane={(sessionKey, handle) => {
+              const terminal = byKey.get(sessionKey)!
+              const directory = host.directoryOf(terminal)
+              return (
+                <section
+                  ref={(node) => {
+                    if (node) terminalRefs.current.set(terminal.sessionKey, node)
+                    else terminalRefs.current.delete(terminal.sessionKey)
+                  }}
+                  tabIndex={-1}
+                  aria-label={`Terminal：${terminal.title}`}
+                  className={cn(
+                    'flex h-full w-full min-w-0 flex-col overflow-hidden rounded-md border bg-card outline-none',
+                    focusedSessionKey === terminal.sessionKey ? 'border-primary ring-2 ring-primary/30' : 'border-border'
+                  )}
+                >
+                  <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
+                    <DragGrip handle={handle} label={`移動 Terminal：${terminal.title}`} />
+                    <TerminalTitleInput
+                      title={terminal.title}
+                      fallback={terminal.projectPath ? basenameFromPath(terminal.projectPath) : '~'}
+                      onCommit={(title) => onRename(terminal.sessionKey, title)}
+                    />
+                    <IconButton
+                      aria-label={`關閉 Terminal：${terminal.title}`}
+                      title="關閉並釋放 Terminal"
+                      onClick={() => setTerminalToCloseKey(terminal.sessionKey)}
+                      className="size-7 shrink-0"
+                    >
+                      <X className="size-4" />
+                    </IconButton>
+                  </div>
+                  <div className="truncate border-b border-border px-3 py-1 font-mono text-xs text-muted-foreground" title={directory}>
+                    {directory}
+                  </div>
+                  <TerminalSlot sessionKey={terminal.sessionKey} surface="terminals" />
+                </section>
+              )
+            }}
+          />
         </div>
       )}
 

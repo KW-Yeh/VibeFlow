@@ -1,5 +1,7 @@
 # Terminal grid
 
+> Status (2026-12-03): the grid's layout (columns, 640px panes, single column on narrow pages) is replaced by [terminal-quadrants](../terminal-quadrants/spec.md). Everything else here still holds.
+
 The top view switch includes a **終端機** page for multiple independent shells. Its terminals appear in a responsive grid and remain running while the user visits the board or work items.
 
 - The user chooses a recent project or any existing folder before opening a terminal. The shell starts in that directory.

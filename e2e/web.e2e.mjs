@@ -1100,15 +1100,17 @@ test('Web UI: terminal grid opens the card column directory and selected folders
       const screenBounds = screen.getBoundingClientRect()
       return screenBounds.bottom <= hostBounds.bottom + 1 && screenBounds.right <= hostBounds.right + 1
     }), null, { timeout: 5000 })
+  // Quadrants: two columns at every width, each group of four is two 316px rows.
   const wideBoxes = await Promise.all([0, 1, 2].map((index) => panes.nth(index).boundingBox()))
-  assert.ok(wideBoxes.every((box) => box && box.width > 340 && box.height === 640))
+  assert.ok(wideBoxes.every((box) => box && box.width > 340 && box.height === 316))
   assert.equal(wideBoxes[0].y, wideBoxes[1].y)
   assert.ok(wideBoxes[2].y > wideBoxes[0].y && wideBoxes[2].x === wideBoxes[0].x)
   const scrollback = panes.first().locator('.xterm-viewport')
   assert.equal(await scrollback.evaluate((element) => getComputedStyle(element).scrollbarWidth), 'thin')
   assert.equal(await scrollback.evaluate((element) => getComputedStyle(element).overflowY), 'scroll')
-  assert.equal(await panes.first().locator('..').evaluate((element) => getComputedStyle(element).scrollbarWidth), 'thin')
-  const gridBox = await panes.first().locator('..').boundingBox()
+  const gridScroll = page.locator('.terminal-grid-scroll')
+  assert.equal(await gridScroll.evaluate((element) => getComputedStyle(element).scrollbarWidth), 'thin')
+  const gridBox = await gridScroll.boundingBox()
   assert.ok(gridBox && Math.abs(wideBoxes[1].x + wideBoxes[1].width - (gridBox.x + gridBox.width - 16)) < 1)
   await page.setViewportSize({ width: 1600, height: 800 })
   const extraWideBoxes = await Promise.all([0, 1, 2].map((index) => panes.nth(index).boundingBox()))
@@ -1116,14 +1118,32 @@ test('Web UI: terminal grid opens the card column directory and selected folders
   assert.ok(extraWideBoxes[2].y > extraWideBoxes[0].y)
   assert.ok(extraWideBoxes.every((box) => box.width > wideBoxes[0].width))
   await assertTerminalContentFits()
-  await page.setViewportSize({ width: 800, height: 800 })
-  const mediumBoxes = await Promise.all([0, 1, 2].map((index) => panes.nth(index).boundingBox()))
-  assert.equal(mediumBoxes[0].y, mediumBoxes[1].y)
-  assert.ok(mediumBoxes[2].y > mediumBoxes[0].y)
   await page.setViewportSize({ width: 480, height: 800 })
   const narrowBoxes = await Promise.all([0, 1, 2].map((index) => panes.nth(index).boundingBox()))
-  assert.ok(narrowBoxes[0].y < narrowBoxes[1].y && narrowBoxes[1].y < narrowBoxes[2].y)
+  assert.equal(narrowBoxes[0].y, narrowBoxes[1].y)
+  assert.ok(narrowBoxes[2].y > narrowBoxes[0].y)
   await assertTerminalContentFits()
+  await page.setViewportSize({ width: 1280, height: 800 })
+
+  // Dragging the third terminal onto the second cell swaps them, and core keeps the move.
+  const thirdKey = starts[2].key
+  const secondKey = core.handlers['vibeflow:getState']().terminalLayouts.page.find((c) => c.group === 0 && c.cell === 1).sessionKey
+  await page.evaluate((key) => {
+    const grip = document.querySelector(`[data-quadrant-pane="${key}"] [aria-label^="移動 Terminal"]`)
+    const transfer = new DataTransfer()
+    grip.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: transfer }))
+    return new Promise((resolve) => setTimeout(() => {
+      const zone = document.querySelector('[aria-label="放到第 2 格"]')
+      zone.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: transfer }))
+      zone.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))
+      grip.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: transfer }))
+      resolve()
+    }, 50))
+  }, thirdKey)
+  await page.waitForFunction((key) => document.querySelector(`[data-quadrant-pane="${key}"]`)?.style.gridColumn.startsWith('2'), thirdKey)
+  const moved = core.handlers['vibeflow:getState']().terminalLayouts.page
+  assert.deepEqual([moved.find((c) => c.sessionKey === thirdKey).cell, moved.find((c) => c.sessionKey === secondKey).cell], [1, 2])
+  assert.equal(starts.length, 3, 'moving a terminal does not restart it')
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.getByText(runningCard.worktreePath).waitFor()
   const titles = page.getByRole('textbox', { name: /編輯 Terminal 標題/ })

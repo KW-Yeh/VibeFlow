@@ -900,6 +900,9 @@ test('terminal:fork — forks the card\'s session into a terminal of its own, wi
     [task.id, 0, 'col'], [result.sessionKey, 1, 'col'],
   ])
   assert.ok(state.terminalLayouts.page.some((c) => c.sessionKey === result.sessionKey))
+  // A frontend attaching to the fork must not turn it into a plain terminal.
+  await core.handlers['terminal:start']({ sessionKey: result.sessionKey, taskId: task.id })
+  assert.equal(listTerminals().find((x) => x.sessionKey === result.sessionKey).forkSessionId, result.forkSessionId)
   assert.ok(events.some((e) => e.channel === 'terminal:forked' && e.payload.sessionKey === result.sessionKey && e.payload.inWorkspace))
 
   // The fork copies the card's history, usage included: none of it is the card's.
