@@ -20,9 +20,10 @@ export type PrPanelHandle = PrPanelState & { refresh: () => void }
 
 const INITIAL: PrPanelState = { status: null, pr: null, fetchedAt: null, error: null, loading: false }
 
+// Without a PR the summary waits for the person to ask again, so idle cards send no requests.
 function polls(state: PrPanelState): boolean {
-  if (state.status === 'gh-missing' || state.status === 'unauthenticated') return false
-  return !(state.pr && (state.pr.state === 'merged' || state.pr.state === 'closed'))
+  if (state.pr) return state.pr.state === 'open' || state.pr.state === 'draft'
+  return state.status === 'error'
 }
 
 export function usePrPanel(taskId: string): PrPanelHandle {
@@ -48,7 +49,7 @@ export function usePrPanel(taskId: string): PrPanelHandle {
             case 'no-pr':
               return { status: 'no-pr', pr: null, fetchedAt: result.fetchedAt, error: null, loading: false }
             case 'error':
-              return { ...s, status: s.status ?? 'error', error: { message: result.error, at: result.fetchedAt }, loading: false }
+              return { ...s, status: s.pr ? s.status : 'error', error: { message: result.error, at: result.fetchedAt }, loading: false }
             default:
               return { ...INITIAL, status: result.status }
           }

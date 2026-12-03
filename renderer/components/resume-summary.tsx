@@ -53,7 +53,13 @@ export function ResumeSummary({ task, progress }: { task: Task; progress: TaskPr
         </span>
         {detail && <span className="min-w-0 truncate text-xs text-muted-foreground" title={detail}>{detail}</span>}
         {note && <span className="min-w-0 truncate text-xs text-muted-foreground" title={note}>· {note}</span>}
-        <PrChip panel={pr} seen={seen} expanded={prOpen} onToggle={() => setPrOpen((open) => !open)} />
+        <PrChip
+          panel={pr}
+          seen={seen}
+          expanded={prOpen}
+          onToggle={() => setPrOpen((open) => !open)}
+          canHavePr={task.role !== 'master' && !task.noBranch && !task.inPlace}
+        />
       </div>
       {prOpen && <PrDetails taskId={task.id} panel={pr} seen={seen} />}
     </section>

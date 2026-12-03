@@ -90,13 +90,26 @@ export function PrChip({
   seen,
   expanded,
   onToggle,
+  canHavePr,
 }: {
   panel: PrPanelHandle
   seen: SeenPr | undefined
   expanded: boolean
   onToggle: () => void
+  canHavePr: boolean
 }) {
   const pr = panel.pr
+  if (!pr && canHavePr && (panel.status === 'no-pr' || panel.status === 'not-applicable')) {
+    return (
+      <span className="ml-auto flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground">
+        沒有找到 PR
+        <Button size="sm" variant="ghost" className="h-7 px-2.5 text-xs" disabled={panel.loading} onClick={panel.refresh}>
+          {panel.loading ? <Loader2 className="size-3.5 animate-spin" /> : <GitPullRequest className="size-3.5" />}
+          查看 PR
+        </Button>
+      </span>
+    )
+  }
   if (!pr) {
     const reason =
       panel.status === 'gh-missing'
