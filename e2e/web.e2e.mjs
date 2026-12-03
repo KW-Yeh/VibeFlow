@@ -664,6 +664,32 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
     assert.deepEqual(await listed(), [107])
     await page.getByRole('button', { name: '清除篩選' }).click()
     assert.deepEqual(await listed(), [107, 105, 103])
+
+    // PR panel: a running card whose branch has a PR shows it above its terminal.
+    const { task: prCard } = await page.evaluate(
+      (projectPath) => window.vibeflow.createTask({ title: 'PR panel card', projectPath, baseBranch: null }),
+      gh.projectPath
+    )
+    await page.evaluate((id) => window.vibeflow.startTask(id), prCard.id)
+    await sidebar.getByRole('button', { name: '任務詳情' }).click()
+    await page.getByRole('navigation', { name: '進行中的任務' }).getByRole('button', { name: /PR panel card/ }).click()
+    const summary = page.getByRole('region', { name: '接續摘要' }).filter({ hasText: 'PR #105' })
+    await summary.waitFor()
+    await summary.getByText('1 則未讀').waitFor()
+    await summary.getByText('Draft', { exact: true }).waitFor()
+    await summary.getByRole('button', { name: '展開 PR 狀態' }).click()
+    await summary.getByRole('link', { name: 'build' }).waitFor()
+    await summary.getByText('dev-amy').waitFor()
+    assert.equal(await summary.getByText('已補上').count(), 0, "the viewer's own comment is left out")
+    await summary.getByRole('button', { name: '已讀' }).click()
+    assert.equal(await summary.getByText('1 則未讀').count(), 0)
+    await summary.getByRole('button', { name: 'Ready for review' }).click()
+    await summary.getByRole('button', { name: 'Ready for review' }).waitFor({ state: 'detached' })
+    await summary.getByText('Ready for review', { exact: true }).waitFor()
+    await page.reload()
+    const reloaded = page.getByRole('region', { name: '接續摘要' }).filter({ hasText: 'PR #105' })
+    await reloaded.waitFor()
+    assert.equal(await reloaded.getByText('1 則未讀').count(), 0, 'read state survives a reload')
   }
 
   // Dragging a card starts its real agent; opening the card afterwards keeps

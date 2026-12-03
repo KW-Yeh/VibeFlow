@@ -7,6 +7,12 @@
 //   gh issue list -R <repo> …        → open issues (assignee / author filters)
 //   gh pr list -R <repo> --state open → open PRs (assignee / author / review-requested / reviewed-by)
 //   gh pr list -R <repo> --state all  → the PR index cards are linked through
+//   gh api graphql (PR panel)        → PR #105 of <anything>/VibeFlow for any branch
+//   gh pr ready <n> -R <repo>        → marks it ready, remembered in $HOME
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
+
 const args = process.argv.slice(2)
 const DAY = 24 * 60 * 60 * 1000
 const ago = (days) => new Date(Date.now() - days * DAY).toISOString()
@@ -119,6 +125,8 @@ const INDEX = {
   ],
 }
 
+const readyMark = path.join(process.env.HOME || os.tmpdir(), 'fake-gh-pr-105-ready')
+
 function out(value) {
   process.stdout.write(JSON.stringify(value))
 }
@@ -186,6 +194,35 @@ if (args[0] === 'auth' && args[1] === 'status') {
               : true
     )
   )
+} else if (args[0] === 'api' && args[1] === 'graphql') {
+  const field = (key) => args.find((a) => a.startsWith(`${key}=`))?.slice(key.length + 1)
+  const pr = field('name') === 'VibeFlow' ? {
+    number: 105,
+    title: '說明延遲建立分支',
+    url: `https://github.com/${field('owner')}/VibeFlow/pull/105`,
+    state: 'OPEN',
+    isDraft: !fs.existsSync(readyMark),
+    headRefName: field('branch') ?? 'docs/lazy-provisioning',
+    baseRefName: 'main',
+    mergeable: 'MERGEABLE',
+    mergeStateStatus: 'CLEAN',
+    reviews: { nodes: [] },
+    comments: { nodes: [
+      { author: amy, body: '這段要補上 Windows 的說明', url: 'https://github.com/e2e/VibeFlow/pull/105#issuecomment-1', createdAt: '2026-11-30T01:00:00Z' },
+      { author: me, body: '已補上', url: 'https://github.com/e2e/VibeFlow/pull/105#issuecomment-2', createdAt: '2026-11-30T02:00:00Z' },
+    ] },
+    reviewThreads: { nodes: [] },
+    commits: { nodes: [{ commit: { statusCheckRollup: { contexts: { nodes: [
+      { __typename: 'CheckRun', name: 'test (ubuntu-latest)', status: 'COMPLETED', conclusion: 'SUCCESS', detailsUrl: 'https://github.com/e2e/VibeFlow/actions/runs/1' },
+      { __typename: 'CheckRun', name: 'build', status: 'COMPLETED', conclusion: 'FAILURE', detailsUrl: 'https://github.com/e2e/VibeFlow/actions/runs/2' },
+    ] } } } }] },
+  } : null
+  const repository = field('number') !== undefined
+    ? { pullRequest: pr }
+    : { pullRequests: { nodes: pr ? [pr] : [] } }
+  out({ data: { viewer: { login: me.login }, repository } })
+} else if (args[0] === 'pr' && args[1] === 'ready') {
+  fs.writeFileSync(readyMark, '')
 } else {
   process.stderr.write(`fake gh: unsupported command: ${args.join(' ')}\n`)
   process.exit(1)

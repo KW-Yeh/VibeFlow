@@ -26,6 +26,7 @@ import {
 import { cardMove } from '@/lib/board-moves'
 import { cardState } from '@/lib/card-state'
 import { markStopSeen, pruneSeenStops } from '@/lib/seen-stops'
+import { pruneSeenPrComments } from '@/lib/seen-pr-comments'
 import { createEnterVariants } from '@/lib/motion'
 import { useCardMessages } from '@/lib/use-card-messages'
 import { cn } from '@/lib/utils'
@@ -392,6 +393,7 @@ export function KanbanBoard({
     [board]
   )
   useEffect(() => pruneSeenStops(boardIds), [boardIds])
+  useEffect(() => pruneSeenPrComments(boardIds), [boardIds])
 
   const selectedBacklog = selectedTaskId ? board.backlog.find((t) => t.id === selectedTaskId) ?? null : null
   const startFromWorkspace = (taskId: string) => {

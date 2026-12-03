@@ -1556,6 +1556,12 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       const p = payload === undefined ? {} : obj<{ force?: unknown }>(payload, 'payload')
       return github.taskLinks(getState().board, { force: p.force === true })
     },
+    // A running card's PR for its workspace panel; the frontend decides when to ask.
+    'github:prPanel': async (payload) => {
+      const p = obj<{ taskId?: unknown; force?: unknown }>(payload, 'payload')
+      return github.prPanel(requireTask(p.taskId), { force: p.force === true })
+    },
+    'github:markPrReady': async (taskId) => github.markPrReady(requireTask(taskId)),
     'jira:authStatus': () => (jiraAuthStatus ?? (() => getJiraAuthStatus(acliRunner)))(),
     'settings:startJiraAuthLogin': () => {
       startJiraLogin((event) => {

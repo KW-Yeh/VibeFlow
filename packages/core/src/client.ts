@@ -55,6 +55,7 @@ import type {
   GitHubCliAuthStatus,
 } from './github-auth'
 import type { GithubInbox, GithubRef, GithubTaskLinks } from './github'
+import type { PrPanelResult } from './pr-panel'
 import type { JiraInbox, JiraRef, JiraScope } from './jira'
 import type { JiraAuthEvent, JiraAuthStatus } from './jira-auth'
 import type { LaunchIntent, TaskSummary } from './service'
@@ -165,6 +166,10 @@ export function createBridge(t: BridgeTransport) {
     /** The Issue/PR each card belongs to, keyed by task id. */
     getGithubTaskLinks: (opts?: { force?: boolean }): Promise<Record<string, GithubTaskLinks>> =>
       t.invoke('github:taskLinks', opts ?? {}),
+    /** The card's PR with its checks and comments; shared for 30 s across tabs unless `force`. */
+    getPrPanel: (taskId: string, opts?: { force?: boolean }): Promise<PrPanelResult> =>
+      t.invoke('github:prPanel', { taskId, force: opts?.force === true }),
+    markPrReady: (taskId: string): Promise<void> => t.invoke('github:markPrReady', taskId),
     onGithubAuthEvent: (
       callback: (payload: GitHubCliAuthEvent) => void
     ): (() => void) => {

@@ -1157,6 +1157,35 @@ test('github:inbox discovers related repos and maps board projects through the i
   await assert.rejects(core.handlers['github:inbox']('force'), { code: 'INVALID_REQUEST' })
 })
 
+test('github:prPanel answers not-applicable for unstarted and master cards without calling gh, and validates its input', async (t) => {
+  const { projectPath, cleanup } = await makeRepo({ withRemote: false })
+  t.after(cleanup)
+  await git(projectPath, 'remote', 'add', 'origin', 'https://github.com/acme/demo.git')
+  const calls = []
+  const core = createCore({
+    sessions: fakeSessions(),
+    bus: new EventBus(),
+    version: '9.9.9',
+    githubAuthStatus: async () => ({ installed: true, authenticated: true, login: 'me' }),
+    ghRunner: async (args) => {
+      calls.push(args)
+      return '{}'
+    },
+  })
+  t.after(() => core.shutdown())
+  const { task: card } = await core.handlers['vibeflow:createTask']({ title: 'Card', projectPath, baseBranch: null })
+  const { task: master } = await core.handlers['vibeflow:createTask']({ title: 'Plan', role: 'master' })
+
+  assert.deepEqual(await core.handlers['github:prPanel']({ taskId: card.id }), { status: 'not-applicable' })
+  assert.deepEqual(await core.handlers['github:prPanel']({ taskId: master.id, force: true }), { status: 'not-applicable' })
+  assert.equal(calls.length, 0)
+
+  await assert.rejects(core.handlers['github:prPanel']({ taskId: 'nope' }), { code: 'INVALID_REQUEST' })
+  await assert.rejects(core.handlers['github:prPanel'](card.id), { code: 'INVALID_REQUEST' })
+  await assert.rejects(core.handlers['github:markPrReady'](card.id))
+  assert.equal(calls.length, 0)
+})
+
 test('jira:inbox uses injected acli and a Jira-sourced card persists its ref', async (t) => {
   const { projectPath, cleanup } = await makeRepo({ withRemote: false })
   t.after(cleanup)

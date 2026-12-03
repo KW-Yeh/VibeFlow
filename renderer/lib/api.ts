@@ -27,6 +27,7 @@ import type {
   GitHubCliAuthEvent,
   GitHubCliAuthStatus,
   GithubInbox,
+  PrPanelResult,
   GithubRef,
   JiraInbox,
   JiraAuthStatus,
@@ -200,6 +201,16 @@ export async function getGithubTaskLinks(
 ): Promise<Record<string, GithubTaskLinks>> {
   const b = bridge()
   return b ? b.getGithubTaskLinks(opts) : {}
+}
+
+export async function getPrPanel(taskId: string, opts?: { force?: boolean }): Promise<PrPanelResult | null> {
+  const b = bridge()
+  return b ? b.getPrPanel(taskId, opts) : null
+}
+
+export async function markPrReady(taskId: string): Promise<void> {
+  const b = bridge()
+  if (b) await b.markPrReady(taskId)
 }
 
 export async function startGithubAuthLogin(): Promise<void> {

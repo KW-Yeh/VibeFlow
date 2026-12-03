@@ -172,6 +172,8 @@ are.
 | `settings:logoutGithubAuth` | core | `github.logout()` | | |
 | event `github-auth:event` | core | `on('github:auth')` | | |
 | `github:inbox` | core | `getGithubInbox({ force? })` | | Account-wide search discovers GitHub repos with open Issues/PRs involving the `gh` user, even without board cards; results cached 5 min, with board `origin`s used only to map a local project path |
+| `github:prPanel` | core | `getPrPanel(taskId, { force? })` | | A card's PR (by `Task.github` PR, else newest PR whose head is its branch): state, merge state, checks, comments except the viewer's, in one `gh api graphql` call; answer shared per card for 30 s, in-flight calls shared even when forced; master / no-branch / unstarted / non-GitHub cards answer `not-applicable` without calling `gh` |
+| `github:markPrReady` | core | `markPrReady(taskId)` | | `gh pr ready` on the card's PR (resolved by core), then drops that card's cached panel |
 | `github:taskLinks` | core | `getGithubTaskLinks({ force? })` | | Task id → linked Issue/PR (card's `github` source, PR by branch, `outcome.pr`, closing issues) |
 
 ## Host-specific

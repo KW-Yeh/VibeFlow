@@ -1,5 +1,9 @@
+import { useState } from 'react'
+import { PrChip, PrDetails } from '@/components/pr-status-panel'
 import { StatusMark } from '@/components/task-progress'
 import { ago, cardState, cardStateMark, type CardState } from '@/lib/card-state'
+import { useSeenPrComments } from '@/lib/seen-pr-comments'
+import { usePrPanel } from '@/lib/use-pr-panel'
 import { cn } from '@/lib/utils'
 import type { Task, TaskProgress } from '@/lib/types'
 
@@ -36,6 +40,9 @@ export function ResumeSummary({ task, progress }: { task: Task; progress: TaskPr
   const mark = cardStateMark(state)
   const detail = stateDetail(state, progress)
   const note = state.kind !== 'stuck' ? task.statusNote?.reason : undefined
+  const pr = usePrPanel(task.id)
+  const seen = useSeenPrComments()[task.id]
+  const [prOpen, setPrOpen] = useState(false)
 
   return (
     <section aria-label="接續摘要" className="shrink-0 border-b border-border bg-card/60">
@@ -46,7 +53,9 @@ export function ResumeSummary({ task, progress }: { task: Task; progress: TaskPr
         </span>
         {detail && <span className="min-w-0 truncate text-xs text-muted-foreground" title={detail}>{detail}</span>}
         {note && <span className="min-w-0 truncate text-xs text-muted-foreground" title={note}>· {note}</span>}
+        <PrChip panel={pr} seen={seen} expanded={prOpen} onToggle={() => setPrOpen((open) => !open)} />
       </div>
+      {prOpen && <PrDetails taskId={task.id} panel={pr} seen={seen} />}
     </section>
   )
 }

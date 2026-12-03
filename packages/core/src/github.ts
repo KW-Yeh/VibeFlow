@@ -2,6 +2,7 @@ import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { execEnv } from './env'
 import type { GitHubCliAuthStatus } from './github-auth'
+import { canHavePr, fetchPrPanel, markPrReady, type PrPanelResult } from './pr-panel'
 import type { BoardState, Task } from './store'
 
 const pexec = promisify(execFile)
@@ -382,6 +383,8 @@ function errorText(err: unknown): string {
 }
 
 export const GITHUB_CACHE_TTL_MS = 5 * 60 * 1000
+/** Several tabs on the same card share one answer within this window. */
+export const PR_PANEL_TTL_MS = 30 * 1000
 
 interface CacheEntry<T> {
   at: number
@@ -399,6 +402,9 @@ export interface GithubServiceOptions {
 export interface GithubService {
   inbox(board: BoardState, opts?: { force?: boolean }): Promise<GithubInbox>
   taskLinks(board: BoardState, opts?: { force?: boolean }): Promise<Record<string, GithubTaskLinks>>
+  prPanel(task: Task, opts?: { force?: boolean }): Promise<PrPanelResult>
+  /** `gh pr ready` on the card's PR; throws when the card has none. */
+  markPrReady(task: Task): Promise<void>
 }
 
 function boardTasks(board: BoardState): Task[] {
@@ -434,6 +440,7 @@ export function createGithubService(options: GithubServiceOptions): GithubServic
   const indexes = new Map<string, CacheEntry<PrIndexEntry[]>>()
   const repos = new Map<string, CacheEntry<string | null>>()
   const discovery = new Map<string, CacheEntry<string[]>>()
+  const panels = new Map<string, { at: number; value: Promise<PrPanelResult>; settled: boolean }>()
 
   function cached<T>(map: Map<string, CacheEntry<T>>, key: string, force: boolean, load: () => Promise<T>): CacheEntry<T> {
     const hit = map.get(key)
@@ -457,7 +464,47 @@ export function createGithubService(options: GithubServiceOptions): GithubServic
     return out
   }
 
+  async function taskRepo(task: Task): Promise<string | null> {
+    if (task.github?.kind === 'pr') return task.github.repo
+    if (!task.projectPath) return null
+    return cached(repos, task.projectPath, false, () => options.repoOf(task.projectPath!)).value.catch(() => null)
+  }
+
+  async function loadPanel(task: Task): Promise<PrPanelResult> {
+    const repo = await taskRepo(task)
+    if (!repo) return { status: 'not-applicable' }
+    const target = task.github?.kind === 'pr' ? { number: task.github.number } : { branch: task.branch }
+    try {
+      const pr = await fetchPrPanel(run, repo, target)
+      return pr ? { status: 'ok', fetchedAt: now(), pr } : { status: 'no-pr', fetchedAt: now() }
+    } catch (err) {
+      const auth = await authStatus().catch(() => null)
+      if (auth && !auth.installed) return { status: 'gh-missing' }
+      if (auth && !auth.authenticated) return { status: 'unauthenticated' }
+      return { status: 'error', fetchedAt: now(), error: errorText(err) }
+    }
+  }
+
+  function prPanel(task: Task, opts: { force?: boolean } = {}): Promise<PrPanelResult> {
+    if (!canHavePr(task)) return Promise.resolve({ status: 'not-applicable' })
+    const hit = panels.get(task.id)
+    if (hit && (!hit.settled || (!opts.force && now() - hit.at < PR_PANEL_TTL_MS))) return hit.value
+    const entry = { at: now(), value: loadPanel(task), settled: false }
+    entry.value.finally(() => { entry.settled = true }).catch(() => {})
+    panels.set(task.id, entry)
+    return entry.value
+  }
+
   return {
+    prPanel,
+
+    async markPrReady(task) {
+      const result = await prPanel(task)
+      if (result.status !== 'ok') throw new Error('這張卡沒有可用的 PR')
+      await markPrReady(run, result.pr.repo, result.pr.number)
+      panels.delete(task.id)
+    },
+
     async inbox(board, opts = {}) {
       const force = opts.force === true
       const auth = await authStatus()
