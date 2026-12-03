@@ -21,7 +21,7 @@ export type PrPanelHandle = PrPanelState & { refresh: () => void }
 const INITIAL: PrPanelState = { status: null, pr: null, fetchedAt: null, error: null, loading: false }
 
 function polls(state: PrPanelState): boolean {
-  if (state.status === 'not-applicable' || state.status === 'gh-missing' || state.status === 'unauthenticated') return false
+  if (state.status === 'gh-missing' || state.status === 'unauthenticated') return false
   return !(state.pr && (state.pr.state === 'merged' || state.pr.state === 'closed'))
 }
 

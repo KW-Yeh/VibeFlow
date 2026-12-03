@@ -466,8 +466,13 @@ export function createGithubService(options: GithubServiceOptions): GithubServic
 
   async function taskRepo(task: Task): Promise<string | null> {
     if (task.github?.kind === 'pr') return task.github.repo
-    if (!task.projectPath) return null
-    return cached(repos, task.projectPath, false, () => options.repoOf(task.projectPath!)).value.catch(() => null)
+    const path = task.projectPath
+    if (!path) return null
+    const entry = cached(repos, path, false, () => options.repoOf(path))
+    const repo = await entry.value.catch(() => null)
+    // getGitInfo reports a failed git call as "no remote", so a miss is asked again instead of cached.
+    if (!repo && repos.get(path) === entry) repos.delete(path)
+    return repo
   }
 
   async function loadPanel(task: Task): Promise<PrPanelResult> {

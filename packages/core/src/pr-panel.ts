@@ -42,7 +42,7 @@ export interface PrPanel {
 }
 
 export type PrPanelResult =
-  /** The card can never have a PR here: master, no branch, not started, or not on github.com. */
+  /** No PR for now: master, no branch, not started, or no github.com remote found (which may change). */
   | { status: 'not-applicable' }
   | { status: 'gh-missing' }
   | { status: 'unauthenticated' }

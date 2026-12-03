@@ -147,6 +147,27 @@ test('prPanel: not applicable cards never reach gh; others are cached, forced, a
   assert.equal(calls.length, 4)
 })
 
+test('prPanel: a project whose remote was not found is looked up again, not cached as not-applicable', async () => {
+  let clock = 1000
+  const remotes = [null, 'acme/demo']
+  let lookups = 0
+  const svc = createGithubService({
+    run: async () => answer(rawPr()),
+    authStatus: authed,
+    repoOf: async () => remotes[Math.min(lookups++, remotes.length - 1)],
+    now: () => clock,
+  })
+  assert.equal((await svc.prPanel(task('a'))).status, 'not-applicable')
+  clock += PR_PANEL_TTL_MS
+  const again = await svc.prPanel(task('a'))
+  assert.equal(again.status, 'ok')
+  assert.equal(lookups, 2)
+
+  clock += PR_PANEL_TTL_MS
+  await svc.prPanel(task('a'))
+  assert.equal(lookups, 2, 'a found repo stays cached')
+})
+
 test('prPanel: no PR, a repo off github.com, and a failing gh', async () => {
   const none = createGithubService({ run: async () => answer(null), authStatus: authed, repoOf: async () => 'acme/demo' })
   assert.equal((await none.prPanel(task('a'))).status, 'no-pr')
