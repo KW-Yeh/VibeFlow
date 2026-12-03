@@ -1,7 +1,7 @@
 import { useEffect, useState, type DragEvent } from 'react'
 import { ChevronDown, ChevronRight, Network, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 
-import { branchLabel, SlaveList, TaskId, type SlaveEntry } from '@/components/board-columns'
+import { SlaveList, TaskId, type SlaveEntry } from '@/components/board-columns'
 import { StatusMark } from '@/components/task-progress'
 import { IconButton } from '@/components/ui/icon-button'
 import { SECTION_LABEL } from '@/components/ui/section-label'
@@ -266,14 +266,8 @@ export function WorkspaceTaskRail({
   }
 
   const details = (task: Task) =>
-    (task.role !== 'master' || (task.tags?.length ?? 0) > 0) && (
+    (task.tags?.length ?? 0) > 0 && (
     <span className="flex flex-col gap-1 pl-[22px]">
-      {task.role !== 'master' && (
-        <span className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
-          <span className="min-w-0 truncate" title={task.projectPath}>{task.projectName ?? ''}</span>
-          <span className="min-w-0 truncate font-mono" title={task.branch || undefined}>{branchLabel(task)}</span>
-        </span>
-      )}
       <TagChips task={task} />
     </span>
   )
@@ -419,9 +413,11 @@ export function WorkspaceTaskRail({
             {ready && <span className="shrink-0 rounded-xs bg-success/15 px-1.5 py-px text-[11px] text-success">準備開工</span>}
             <TaskId id={task.id} className="font-normal" />
           </span>
-          <span className={cn('min-w-0 truncate pl-[22px] text-xs', task.launchError ? 'text-warning' : 'text-muted-foreground')}>
-            {task.launchError ? `開始失敗：${task.launchError}` : isMaster ? 'Master' : task.projectName ?? ''}
-          </span>
+          {(task.launchError || isMaster) && (
+            <span className={cn('min-w-0 truncate pl-[22px] text-xs', task.launchError ? 'text-warning' : 'text-muted-foreground')}>
+              {task.launchError ? `開始失敗：${task.launchError}` : 'Master'}
+            </span>
+          )}
         </button>
         {lineAfter && <span aria-hidden="true" className="pointer-events-none absolute -bottom-[3px] inset-x-0 h-0.5 rounded-full bg-primary" />}
       </div>
