@@ -1,4 +1,5 @@
 import { createContext, useContext, useMemo, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { Check, Pencil, Plus, Tag, Trash2, X } from 'lucide-react'
 
 import { MENU_ITEM, useDismissible } from '@/components/board-columns'
@@ -211,7 +212,9 @@ export function TagPicker({
     }
   }
 
-  return (
+  // Portaled: opened from a [data-glass] card, whose backdrop-filter would
+  // otherwise become this fixed picker's containing block.
+  return createPortal(
     <div
       ref={ref}
       role="dialog"
@@ -283,7 +286,8 @@ export function TagPicker({
       </div>
 
       {error && <p className="px-2 text-xs text-destructive" role="alert">{error}</p>}
-    </div>
+    </div>,
+    document.body
   )
 }
 

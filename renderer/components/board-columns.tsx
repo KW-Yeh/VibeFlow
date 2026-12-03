@@ -21,6 +21,7 @@ import {
   Search,
 } from 'lucide-react'
 import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion, type Variants } from 'motion/react'
 import { jevResultLabel, jevRoutingLabel } from '@/lib/jev'
 
@@ -143,7 +144,9 @@ function CardMenu({
   const left = Math.max(8, Math.min(anchor.right - MENU_WIDTH, window.innerWidth - MENU_WIDTH - 8))
   const top = Math.max(8, Math.min(anchor.top, window.innerHeight - MENU_HEIGHT))
 
-  return (
+  // Portaled: the card is a [data-glass] surface, and its backdrop-filter makes
+  // it the containing block of a fixed descendant.
+  return createPortal(
     <div
       ref={ref}
       role="menu"
@@ -223,7 +226,8 @@ function CardMenu({
         <Trash2 className="size-3.5 shrink-0" />
         按住刪除任務
       </HoldButton>
-    </div>
+    </div>,
+    document.body
   )
 }
 
