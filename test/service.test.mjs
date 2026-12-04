@@ -1285,6 +1285,21 @@ test('workspaceGrid:set stores the order of running cards and rejects anything e
   assert.throws(() => core.handlers['workspaceGrid:set']({ order: running, groups: ['bogus'] }), { code: 'INVALID_REQUEST' })
 })
 
+test('the Claude fullscreen setting is a boolean that reaches the next launch', async (t) => {
+  const { core, sessions, task } = await coreWithTask(t)
+  assert.throws(() => core.handlers['vibeflow:setSettings']({ claudeFullscreen: 'yes' }), { code: 'INVALID_REQUEST' })
+  await core.handlers['pty:start']({ taskId: task.id, launch: {} })
+  assert.ok(sessions.starts[0].command.includes('CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN'))
+  assert.ok(!sessions.starts[0].command.includes('"tui"'))
+  const state = core.handlers['vibeflow:setSettings']({ claudeFullscreen: true })
+  assert.equal(state.settings.claudeFullscreen, true)
+  await core.handlers['pty:kill'](task.id)
+  await core.handlers['pty:start']({ taskId: task.id, launch: { resume: true } })
+  const resumed = sessions.starts.at(-1).command
+  assert.ok(!resumed.includes('CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN'))
+  assert.ok(resumed.includes('"tui":"fullscreen"'))
+})
+
 test('the multi-card workspace switch is a boolean setting that merges with the rest', async (t) => {
   const { core } = await coreWithTask(t)
   const state = core.handlers['vibeflow:setSettings']({ experimental: { multiCardWorkspace: true } })

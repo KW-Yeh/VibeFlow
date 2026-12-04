@@ -9,6 +9,7 @@ import {
   LayoutGrid,
   Loader2,
   LogOut,
+  Maximize2,
   RefreshCw,
 } from 'lucide-react'
 
@@ -77,6 +78,8 @@ interface SettingsDialogProps {
   workstationPath: string
   /** Board-wide Auto Mode: the value new cards start with. */
   autoMode: boolean
+  /** Launch Claude with its fullscreen renderer. */
+  claudeFullscreen: boolean
   /** Stage notification preferences (defaults already applied). */
   notifications: NotificationSettings
   jiraStoryPointsFields: string[]
@@ -87,13 +90,14 @@ interface SettingsDialogProps {
   onMultiCardWorkspaceChange: (value: boolean) => void
   saving: boolean
   error: string | null
-  /** Called with the new custom prompt ('' = default), workstation path ('' = default), Auto Mode and notifications. */
+  /** Called with the new custom prompt ('' = default), workstation path ('' = default), Auto Mode, notifications, Jira fields and Claude fullscreen. */
   onSave: (
     systemPrompt: string,
     workstationPath: string,
     autoMode: boolean,
     notifications: NotificationSettings,
-    jiraStoryPointsFields: string[]
+    jiraStoryPointsFields: string[],
+    claudeFullscreen: boolean
   ) => void
   /** Native folder picker — returns the chosen absolute path, or null. */
   onPickFolder: () => Promise<string | null>
@@ -105,6 +109,7 @@ export function SettingsDialog({
   systemPrompt,
   workstationPath,
   autoMode,
+  claudeFullscreen,
   notifications,
   jiraStoryPointsFields,
   appearance,
@@ -120,6 +125,7 @@ export function SettingsDialog({
   const [appVersion, setAppVersion] = useState<string | null | undefined>(undefined)
   const [workstation, setWorkstation] = useState('')
   const [auto, setAuto] = useState(true)
+  const [fullscreen, setFullscreen] = useState(false)
   const [notif, setNotif] = useState<NotificationSettings>(notifications)
   const [pointFieldsText, setPointFieldsText] = useState('')
   const [desktopBlocked, setDesktopBlocked] = useState(false)
@@ -154,6 +160,7 @@ export function SettingsDialog({
       setText(systemPrompt)
       setWorkstation(workstationPath)
       setAuto(autoMode)
+      setFullscreen(claudeFullscreen)
       setNotif(notifications)
       setPointFieldsText(jiraStoryPointsFields.join(', '))
       setDesktopBlocked(desktopPermission() === 'denied' || desktopPermission() === 'unsupported')
@@ -307,11 +314,12 @@ export function SettingsDialog({
     general: trimmed !== systemPrompt.trim() || workstation.trim() !== workstationPath || auto !== autoMode,
     notifications: JSON.stringify(notif) !== JSON.stringify(notifications),
     accounts: pointFields.join(',') !== jiraStoryPointsFields.join(','),
+    models: fullscreen !== claudeFullscreen,
   }
 
   const handleSubmit = () => {
     if (!canSubmit) return
-    onSave(trimmed, workstation.trim(), auto, notif, pointFields)
+    onSave(trimmed, workstation.trim(), auto, notif, pointFields, fullscreen)
   }
 
   const handlePickWorkstation = async () => {
@@ -727,6 +735,18 @@ export function SettingsDialog({
     ),
     models: (
         <div className="space-y-6">
+          <section className="space-y-2.5 rounded-lg border border-border/50 p-4">
+            <div className="flex items-center justify-between gap-3">
+              <span className="flex items-center gap-1.5 text-base font-medium">
+                <Maximize2 className="size-4 text-muted-foreground" />
+                Claude Code 全螢幕
+              </span>
+              <AutoModeSwitch label="Claude Code 全螢幕" value={fullscreen} onChange={setFullscreen} />
+            </div>
+            <p className="text-sm text-muted-foreground">
+              用 Claude Code 的全螢幕畫面啟動，輸入框固定在底部。開啟後，終端機右側的捲軸看不到對話，請用滑鼠滾輪捲動 Claude 自己的畫面。下一次啟動 Claude 時生效，執行中的卡片不受影響。
+            </p>
+          </section>
           <section className="space-y-3">
             <div>
               <h3 className="text-base font-medium">Jev 自動選擇模型與 effort</h3>

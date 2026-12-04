@@ -16,7 +16,7 @@ export const SETTINGS_CATEGORIES: SettingsCategoryDef[] = [
   { id: 'appearance', label: '外觀', description: '背景圖與玻璃效果，改動立即生效。', icon: Palette },
   { id: 'notifications', label: '通知', description: '卡片到哪些階段時提醒你。', icon: Bell },
   { id: 'autonomous', label: '下班派工', description: '同時執行數、額度等待與晨報。', icon: Moon },
-  { id: 'models', label: '模型與 Agent', description: 'Jev 自動選擇與各 Agent CLI 的 model 清單。', icon: Bot },
+  { id: 'models', label: '模型與 Agent', description: 'Claude Code 全螢幕、Jev 自動選擇與各 Agent CLI 的 model 清單。', icon: Bot },
   { id: 'accounts', label: '帳號連線', description: 'GitHub CLI 與 Atlassian（Jira）登入。', icon: Link2 },
   { id: 'library', label: 'Library', description: 'VibeFlow 自有的 skill / prompt / script，啟動任務時投遞給 Claude 與 Codex。', icon: Library },
   { id: 'experimental', label: '實驗功能', description: '還在試用的功能，開關立即生效。', icon: FlaskConical },

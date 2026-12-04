@@ -158,6 +158,7 @@ export default function HomePage() {
   const [updateLaunchError, setUpdateLaunchError] = useState<string | null>(null)
   const [openingUpdateTerminal, setOpeningUpdateTerminal] = useState(false)
   const [autoMode, setAutoMode] = useState(true)
+  const [claudeFullscreen, setClaudeFullscreen] = useState(false)
   // Custom system prompt ('' = no additional system prompt).
   const [systemPrompt, setSystemPrompt] = useState('')
   // Global workstation path ('' = the ~/Desktop default is in effect).
@@ -221,6 +222,7 @@ export default function HomePage() {
         setReleaseState(state.release)
         setConcurrency(state.settings.autonomous?.concurrency ?? 2)
         setAutoMode(state.settings.autoMode)
+        setClaudeFullscreen(state.settings.claudeFullscreen === true)
         setSystemPrompt(state.settings.systemPrompt ?? '')
         setWorkstationPath(state.settings.workstationPath ?? '')
         setJiraStoryPointsFields(state.settings.jira?.storyPointsFields ?? [])
@@ -253,6 +255,7 @@ export default function HomePage() {
       setReleaseState(state.release)
       setConcurrency(state.settings.autonomous?.concurrency ?? 2)
       setAutoMode(state.settings.autoMode)
+      setClaudeFullscreen(state.settings.claudeFullscreen === true)
       setSystemPrompt(state.settings.systemPrompt ?? '')
       setWorkstationPath(state.settings.workstationPath ?? '')
       setJiraStoryPointsFields(state.settings.jira?.storyPointsFields ?? [])
@@ -502,7 +505,8 @@ export default function HomePage() {
     nextWorkstation: string,
     nextAutoMode: boolean,
     nextNotifications: NotificationSettings,
-    nextJiraStoryPointsFields: string[]
+    nextJiraStoryPointsFields: string[],
+    nextClaudeFullscreen: boolean
   ) => {
     setSavingSettings(true)
     setSettingsError(null)
@@ -513,10 +517,12 @@ export default function HomePage() {
         autoMode: nextAutoMode,
         notifications: nextNotifications,
         jira: { storyPointsFields: nextJiraStoryPointsFields },
+        claudeFullscreen: nextClaudeFullscreen,
       })
       setSystemPrompt(nextPrompt)
       setWorkstationPath(nextWorkstation)
       setAutoMode(nextAutoMode)
+      setClaudeFullscreen(nextClaudeFullscreen)
       setNotificationSettings(nextNotifications)
       setJiraStoryPointsFields(nextJiraStoryPointsFields)
       setSettingsOpen(false)
@@ -850,6 +856,7 @@ export default function HomePage() {
               systemPrompt={systemPrompt}
               workstationPath={workstationPath}
               autoMode={autoMode}
+              claudeFullscreen={claudeFullscreen}
               notifications={notificationSettings}
               jiraStoryPointsFields={jiraStoryPointsFields}
               appearance={appearance}

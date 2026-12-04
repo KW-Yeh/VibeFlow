@@ -291,6 +291,8 @@ export interface AppSettings {
   autonomous?: Partial<AutonomousSettings>
   /** Background image and glass look. Absent = DEFAULT_APPEARANCE. Written only by the appearance:* handlers. */
   appearance?: AppearanceSettings
+  /** Launch Claude with its fullscreen renderer. Absent = off. Spec: docs/features/claude-fullscreen/. */
+  claudeFullscreen?: boolean
   /** Features people opt into before they become the default. Absent = all off. */
   experimental?: ExperimentalSettings
 }

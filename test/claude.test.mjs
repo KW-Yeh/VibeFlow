@@ -394,6 +394,30 @@ test('buildAgentCommand — Claude launches stay off the alternate screen so tmu
     assert.equal(settings.env.CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN, '1')
   }
   assert.ok(!buildAgentCommand(CODEX_TASK).includes('CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN'))
+  assert.equal(claudeSettings(buildAgentCommand(TASK, undefined, { claudeFullscreen: false })).tui, undefined)
+})
+
+test('buildAgentCommand — the fullscreen setting asks Claude for its fullscreen renderer', () => {
+  const off = claudeSettings(buildAgentCommand(TASK))
+  const launches = [
+    buildAgentCommand(TASK, undefined, { claudeFullscreen: true }),
+    buildAgentCommand(TASK, undefined, { claudeFullscreen: true, resume: true }),
+    buildAgentCommand(TASK, undefined, { claudeFullscreen: true, includeTaskPrompt: false }),
+    buildAgentCommand(TASK, undefined, { claudeFullscreen: true, resume: true, forkSessionId: '11111111-2222-4333-8444-555555555555' }),
+  ]
+  for (const cmd of launches) {
+    assert.ok(!cmd.includes('CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN'))
+    const settings = claudeSettings(cmd)
+    assert.equal(settings.tui, 'fullscreen')
+    assert.equal(settings.theme, off.theme)
+    assert.equal(settings.env.CLAUDE_CODE_ENABLE_TODO_TOOLS, '1')
+  }
+  assert.deepEqual(claudeSettings(launches[0]).hooks, off.hooks)
+  assert.equal(claudeSettings(launches[3]).hooks, undefined, 'a fork still gets no hooks')
+  assert.equal(
+    buildAgentCommand(CODEX_TASK, undefined, { claudeFullscreen: true }),
+    buildAgentCommand(CODEX_TASK)
+  )
 })
 
 /** Claude Code runs hooks with sh; on Windows that is Git's bash. */

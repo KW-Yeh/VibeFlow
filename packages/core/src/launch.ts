@@ -232,15 +232,14 @@ const TODO_TOOLS = 'TodoWrite|TaskCreate|TaskUpdate'
  * this session, so the host never leaves a message for a session that has no
  * such hook.
  */
-function buildClaudeSettings(worktreePath?: string): string {
+function buildClaudeSettings(worktreePath?: string, fullscreen = false): string {
   // Card progress is read from the todo tools, which Claude Code withholds from
   // newer models unless this undocumented switch is on (checked in 2.1.305).
-  // The alternate screen is off so the conversation lands in tmux history,
-  // which the terminal scrollbar reads; fullscreen leaves none.
-  const settings: Record<string, unknown> = {
-    theme: 'dark',
-    env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN: '1' },
-  }
+  // Fullscreen is opt-in because it draws on the alternate screen and leaves no
+  // tmux history for the terminal scrollbar to read.
+  const settings: Record<string, unknown> = fullscreen
+    ? { theme: 'dark', tui: 'fullscreen', env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' } }
+    : { theme: 'dark', env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN: '1' } }
   if (worktreePath) {
     const dir = `${toShellPath(worktreePath)}/${SUBAGENTS_DIR}`
     const command = `mkdir -p "${dir}" && cat > "${dir}/$(date +%s)-$$-$RANDOM.json"`
@@ -525,6 +524,8 @@ export interface LaunchOptions {
    * to the card's own session, and the fork would take its messages.
    */
   forkSessionId?: string
+  /** Launch Claude with its fullscreen renderer (`settings.claudeFullscreen`). Codex ignores it. */
+  claudeFullscreen?: boolean
 }
 
 /**
@@ -555,7 +556,7 @@ function assembleCommand(
   if (agent === 'claude') {
     // Inline --settings: dark theme always, sub-agent recording hooks only
     // when the worktree path is known (session-only, never touches the repo).
-    const settings = ` --settings ${shellQuote(buildClaudeSettings(opts?.forkSessionId ? undefined : worktreePath))}`
+    const settings = ` --settings ${shellQuote(buildClaudeSettings(opts?.forkSessionId ? undefined : worktreePath, opts?.claudeFullscreen === true))}`
     // Grant access to the workspace folder so the agent can write artifacts
     // outside the worktree.
     const addDir = (workspacePath

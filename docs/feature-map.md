@@ -91,10 +91,12 @@
 | 外觀 | 背景圖與玻璃效果 | [settings-glass](features/settings-glass/spec.md) |
 | 通知 | 卡片到哪些階段時提醒 | [task-progress](features/task-progress/spec.md) |
 | 下班派工 | 並行數、額度等待、晨報的 agent、model、effort | [night-shift](features/night-shift/spec.md) |
-| 模型與 Agent | Jev 自動選擇、各 CLI 的 model 清單與重新整理 | [agent-model-catalog](features/agent-model-catalog/spec.md) |
+| 模型與 Agent | Claude Code 全螢幕開關、Jev 自動選擇、各 CLI 的 model 清單與重新整理 | [claude-fullscreen](features/claude-fullscreen/spec.md)、[agent-model-catalog](features/agent-model-catalog/spec.md) |
 | 帳號連線 | GitHub CLI 與 Atlassian（Jira）登入 | [jira-inbox](features/jira-inbox/spec.md) |
 | Library | skill／prompt／script 的新增、編輯、匯入，以及還原內建版本 | [builtin-skills](features/builtin-skills/spec.md) |
 | 實驗功能 | 多卡工作區等開關 | [multi-card-workspace](features/multi-card-workspace/spec.md) |
+
+- **07.1｜Claude Code 全螢幕**：設定 › 模型與 Agent → 打開「Claude Code 全螢幕」→ 儲存設定 → 啟動或 resume 一張 Claude 卡片。**預期：** 預設是關閉；開啟後下一次啟動的 Claude 使用全螢幕畫面（輸入框固定在底部，對話要用滑鼠滾輪捲動 Claude 自己的畫面，終端機右側的捲軸看不到對話）；關閉後的下一次啟動回到一般模式。執行中的卡片不受影響，Codex 也不受影響。
 
 元件：`settings-dialog.tsx`、`settings-nav.tsx`、`appearance-settings.tsx`、`notification-settings.tsx`、`library-panel.tsx`、`update-check-section.tsx`。
 

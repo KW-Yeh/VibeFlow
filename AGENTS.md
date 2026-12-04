@@ -576,7 +576,9 @@ docs/                      everything that is not code (index: docs/README.md)
   so Claude launches carry `CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1` in their session
   settings (`buildClaudeSettings`): fullscreen draws on the alternate screen and leaves
   no history. The cost is that the input box follows the content height instead of
-  being pinned to the bottom of the pane.
+  being pinned to the bottom of the pane. `settings.claudeFullscreen` (Settings ›
+  模型與 Agent, off by default) swaps that for `tui: "fullscreen"` and gives up the
+  scrollbar's history (spec: `docs/features/claude-fullscreen/`).
 - **Branch/worktree naming**: branch `vf-<id>`, worktree `<project>/.vibeflow/vf-<id>`,
   where `<id>` is the first 8 chars of a UUID. `ensureGitignore` adds `.vibeflow/` to
   the target project's `.gitignore`.
