@@ -38,8 +38,8 @@ import {
   termSessionExists,
 } from '@/lib/api'
 import { cardMove } from '@/lib/board-moves'
-import { cardState } from '@/lib/card-state'
-import { markStopSeen, pruneSeenStops } from '@/lib/seen-stops'
+import { cardState, needsAttention } from '@/lib/card-state'
+import { isStopUnread, markStopSeen, pruneSeenStops, useSeenStops } from '@/lib/seen-stops'
 import { pruneSeenPrComments } from '@/lib/seen-pr-comments'
 import { createEnterVariants } from '@/lib/motion'
 import { useCardMessages } from '@/lib/use-card-messages'
@@ -152,6 +152,7 @@ function WorkspaceSurface({
   onDragOver,
   onDrop,
   onFocus,
+  waiting,
 }: {
   active: boolean
   children: ReactNode
@@ -162,6 +163,7 @@ function WorkspaceSurface({
   onDragOver?: (event: DragEvent) => void
   onDrop?: (event: DragEvent) => void
   onFocus?: () => void
+  waiting?: boolean
 }) {
   const controls = useAnimationControls()
   const reducedMotion = useReducedMotion() ?? false
@@ -193,6 +195,7 @@ function WorkspaceSurface({
       className={cn(
         placement ? 'relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border border-border' : 'h-full',
         !active && 'hidden pointer-events-none',
+        waiting && 'border-warning/70',
         dropTarget && 'ring-2 ring-primary'
       )}
     >
@@ -474,6 +477,18 @@ export function KanbanBoard({
     for (const group of groups) for (const pane of group.panes) map.set(pane.taskId, { group, area: pane.area })
     return map
   }, [groups])
+  const seenStops = useSeenStops()
+  const waitingOnPerson = useMemo(() => new Set(board.in_progress
+    .filter((task) => task.role !== 'master')
+    .filter((task) => {
+      const state = cardState(task, progress[task.id])
+      return needsAttention(state) || (state.kind === 'stopped' && task.id !== selectedTaskId && isStopUnread(seenStops, task.id, state.at))
+    })
+    .map((task) => task.id)), [board.in_progress, progress, seenStops, selectedTaskId])
+  const positions = useMemo(() => Object.fromEntries(
+    [...paneOf].map(([taskId, { group, area }]) => [taskId, `${group.index + 1}·${area.label}`])
+  ), [paneOf])
+  const [onScreen, setOnScreen] = useState<ReadonlySet<string>>(new Set())
   const [paneDrag, setPaneDrag] = useState<string | null>(null)
   const [paneDropOn, setPaneDropOn] = useState<string | null>(null)
   const workspaceMainRef = useRef<HTMLElement>(null)
@@ -485,6 +500,26 @@ export function KanbanBoard({
       ?.querySelector(`[data-workspace-group="${place.group.index}"]`)
       ?.scrollIntoView({ block: 'start', behavior: 'smooth' })
   }
+
+  const measureOnScreen = () => {
+    const main = workspaceMainRef.current
+    if (!main) return
+    const box = main.getBoundingClientRect()
+    const shown = new Set<string>()
+    for (const pane of main.querySelectorAll<HTMLElement>('[data-workspace-pane]')) {
+      const r = pane.getBoundingClientRect()
+      if (r.height > 0 && r.bottom > box.top + 40 && r.top < box.bottom - 40) shown.add(pane.dataset.workspacePane!)
+    }
+    setOnScreen((prev) => (prev.size === shown.size && [...shown].every((id) => prev.has(id)) ? prev : shown))
+  }
+  useEffect(() => {
+    if (!multiCard) return
+    measureOnScreen()
+    window.addEventListener('resize', measureOnScreen)
+    return () => window.removeEventListener('resize', measureOnScreen)
+  }, [multiCard, groups, view]) // eslint-disable-line react-hooks/exhaustive-deps
+  const waitingOffScreen = [...waitingOnPerson].filter((id) => paneOf.has(id) && !onScreen.has(id))
+  const firstWaitingGroup = waitingOffScreen.length ? Math.min(...waitingOffScreen.map((id) => paneOf.get(id)!.group.index)) : -1
 
   const paneMenu = (taskId: string, group: GridGroup) => (
     <LayoutMenu
@@ -590,11 +625,23 @@ export function KanbanBoard({
                   </button>
                 ))}
               </div>
+              {multiShown && waitingOffScreen.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => scrollToPane(waitingOffScreen.find((id) => paneOf.get(id)!.group.index === firstWaitingGroup)!)}
+                  className="flex h-7 items-center gap-1.5 rounded-sm bg-warning/15 px-2.5 text-xs text-warning outline-none transition-colors motion-reduce:transition-none hover:bg-warning/25 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                >
+                  <AlertTriangle className="size-3.5" />
+                  第 {firstWaitingGroup + 1} 組有 {waitingOffScreen.filter((id) => paneOf.get(id)!.group.index === firstWaitingGroup).length} 張卡等你確認
+                  {waitingOffScreen.some((id) => paneOf.get(id)!.group.index !== firstWaitingGroup) && '（其他組還有）'}
+                </button>
+              )}
               <div className="ml-auto">{messageCenter}</div>
               <AppHeaderActions onNewTask={onNewTask} className="ml-0" />
             </div>
             <div className="flex min-h-0 min-w-0 flex-1">
             <WorkspaceTaskRail
+              positions={multiShown ? positions : undefined}
               running={board.in_progress}
               backlog={board.backlog}
               done={board.done}
@@ -613,6 +660,7 @@ export function KanbanBoard({
             <main
               ref={workspaceMainRef}
               className={cn('min-h-0 min-w-0 flex-1', multiShown && 'snap-y snap-proximity overflow-y-auto overscroll-contain')}
+              onScroll={multiShown ? measureOnScreen : undefined}
               onDragOver={(event) => {
                 if (!paneDrag || !workspaceMainRef.current) return
                 const box = workspaceMainRef.current.getBoundingClientRect()
@@ -636,6 +684,11 @@ export function KanbanBoard({
                   <span className="font-medium text-foreground">第 {group.index + 1} 組</span>
                   <span>{group.panes.length} 張</span>
                   <span>{group.auto ? '自動' : GRID_PRESETS[group.preset].name}</span>
+                  {group.panes.some((p) => waitingOnPerson.has(p.taskId)) && (
+                    <span className="text-warning">
+                      {group.panes.filter((p) => waitingOnPerson.has(p.taskId)).length} 張等你確認
+                    </span>
+                  )}
                 </div>
               ))}
               {Array.from(renderIds).map((taskId) => {
@@ -654,6 +707,7 @@ export function KanbanBoard({
                     active={place ? true : isSelected && !multiCard}
                     placement={placement}
                     dropTarget={paneDropOn === taskId}
+                    waiting={Boolean(place) && waitingOnPerson.has(taskId)}
                     onFocus={place && !isSelected ? () => onSelectTask(taskId) : undefined}
                     onDragOver={place && paneDrag && paneDrag !== taskId ? (event) => {
                       event.preventDefault()
