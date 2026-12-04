@@ -195,12 +195,18 @@ export function PrDetails({ taskId, panel, seen }: { taskId: string; panel: PrPa
 
   const fetched = ago(panel.fetchedAt ?? undefined)
   return (
-    <div className="max-h-72 overflow-y-auto border-t border-border px-4 py-2 text-xs">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="min-w-0 flex-1 truncate text-muted-foreground" title={pr.title}>
-          {pr.title} · {pr.headRefName} → {pr.baseRefName}
-        </span>
-        <span className="shrink-0 text-muted-foreground">{fetched ? `上次刷新：${fetched}` : null}</span>
+    <div
+      className={cn(
+        'absolute right-0 top-full z-30 mt-1.5 max-h-80 w-96 max-w-[calc(100vw-2rem)] overflow-y-auto rounded-lg border bg-popover px-3 py-2 text-xs text-popover-foreground shadow-lg',
+        frameTone(pr)
+      )}
+    >
+      <p className="truncate font-medium text-foreground" title={pr.title}>{pr.title}</p>
+      <p className="truncate text-muted-foreground" title={`${pr.headRefName} → ${pr.baseRefName}`}>
+        {pr.headRefName} → {pr.baseRefName}
+      </p>
+      <div className="mt-1.5 flex flex-wrap items-center gap-2">
+        <span className="min-w-0 flex-1 truncate text-muted-foreground">{fetched ? `上次刷新：${fetched}` : null}</span>
         <IconButton aria-label="刷新 PR 狀態" onClick={panel.refresh} disabled={panel.loading}>
           <RefreshCw className={cn('size-3.5', panel.loading && 'animate-spin')} />
         </IconButton>
