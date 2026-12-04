@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { useCallback, useState } from 'react'
+import { useDismissible } from '@/components/board-columns'
 import { PrChip, PrDetails } from '@/components/pr-status-panel'
 import { StatusMark } from '@/components/task-progress'
 import { ago, cardState, cardStateMark, type CardState } from '@/lib/card-state'
@@ -43,6 +44,8 @@ export function ResumeSummary({ task, progress }: { task: Task; progress: TaskPr
   const pr = usePrPanel(task.id)
   const seen = useSeenPrComments()[task.id]
   const [prOpen, setPrOpen] = useState(false)
+  const closePr = useCallback(() => setPrOpen(false), [])
+  const prRef = useDismissible(prOpen, closePr)
 
   return (
     <section aria-label="接續摘要" className="shrink-0 border-b border-border bg-card/60">
@@ -53,15 +56,17 @@ export function ResumeSummary({ task, progress }: { task: Task; progress: TaskPr
         </span>
         {detail && <span className="min-w-0 truncate text-xs text-muted-foreground" title={detail}>{detail}</span>}
         {note && <span className="min-w-0 truncate text-xs text-muted-foreground" title={note}>· {note}</span>}
-        <PrChip
-          panel={pr}
-          seen={seen}
-          expanded={prOpen}
-          onToggle={() => setPrOpen((open) => !open)}
-          canHavePr={task.role !== 'master' && !task.noBranch && !task.inPlace}
-        />
+        <div ref={prRef} className="relative ml-auto flex min-w-0">
+          <PrChip
+            panel={pr}
+            seen={seen}
+            expanded={prOpen}
+            onToggle={() => setPrOpen((open) => !open)}
+            canHavePr={task.role !== 'master' && !task.noBranch && !task.inPlace}
+          />
+          {prOpen && <PrDetails taskId={task.id} panel={pr} seen={seen} />}
+        </div>
       </div>
-      {prOpen && <PrDetails taskId={task.id} panel={pr} seen={seen} />}
     </section>
   )
 }
