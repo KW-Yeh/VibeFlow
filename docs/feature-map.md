@@ -1,0 +1,120 @@
+# VibeFlow｜功能地圖與驗證路徑
+
+**範圍：** Web UI（4 個頁面與頂列入口）、TUI、CLI。**盤點日期：** 2026-12-04（v4.20.1）。
+
+從使用者能操作的畫面出發。每條路徑寫入口、操作與預期；後面附上相關的 spec 與元件，給設計或修改時用來找起點。設計任何畫面之前，先用這份地圖找到受影響的路徑，在 dev UI 實際走一遍，再動手。
+
+## 怎麼用
+
+1. 用頁面名稱或功能詞找到條目。先準備好測試環境：一個臨時 store，以及指向臨時資料夾的 `settings.workstationPath`（做法見 [AGENTS.md › Runtime verification](../AGENTS.md#runtime-verification-how-this-repo-is-tested)）。
+2. 先走一條會碰到這次修改的路徑，再走一條對照路徑：空狀態、失敗、不同卡片狀態（待辦／進行中／已完成，一般卡／Master）。
+3. 測完刪除所有測試用的資料夾和內容：臨時 store、臨時 repo、worktree、`tmux -L vibeflow` 裡的 `vf-<id>` session，以及 `~/Desktop` 底下這次產生的東西。
+
+**盤點與實測分開：** 標 ✅ 的路徑在盤點當天的 dev UI 實際打開過；其他路徑是從程式碼整理的，主要是需要先啟動 agent 的流程（進行中卡片、派工、分岔）。「預期」是驗收目標，不代表已經驗證通過。
+
+**快速定位：** 新增／編輯卡片 → 01.2＋01.3＋02.1；卡片狀態顯示 → 01.5＋02.2；終端機與版面 → 02.2＋02.7＋04；收件匣轉卡片 → 03.2＋01.2；夜間流程 → 05；卡片之間的訊息 → 06。
+
+## 頂列（每個頁面都有）
+
+頁籤：**看板**／**任務詳情**／**收件匣**／**終端機**，網址會記錄 `?view=board|workspace|github|terminals&task=<id>`，重新整理後仍停在同一個畫面（[view-persistence](features/view-persistence/spec.md)）。右側按鈕依頁面不同（盤點時實測）：
+
+| 頁面 | 右側按鈕 |
+|---|---|
+| 看板 | 下班派工 (N)、晨報、訊息、設定、新增任務 |
+| 任務詳情 | 單卡／多卡、訊息、設定、新增任務 |
+| 收件匣 | 設定、新增任務 |
+| 終端機 | 新增 Terminal、設定、新增任務 |
+
+元件：`renderer/components/ui/view-tabs.tsx`、`app-header-actions.tsx`、`pages/home.tsx`。
+
+## 01｜看板
+
+**入口：** 頂列「看板」。三欄：待辦、進行中、已完成（名稱來自 `column-labels.ts`）。
+
+- **01.1｜搜尋與篩選** ✅：在搜尋框輸入標題、描述、分支、id 或 PR，再用「專案篩選」「標籤篩選」做多選。**預期：** 三欄同時套用篩選；篩選條件在重新整理後保留。規格：[board-filters](features/board-filters/spec.md)。元件：`board-columns.tsx`。
+- **01.2｜新增任務** ✅：按頂列或待辦欄底部的「新增任務」→ 選「一般任務」或「Master」→ 填標題、描述（可以直接拖檔案進來當附件）→ 選專案資料夾（從最近使用的清單、資料夾選擇器，或輸入路徑後按 Enter）→「建立分支」開關、Agent、Model（不指定時由 Jev 選擇）、推理強度、Auto Mode → 按「建立任務」。**預期：** 卡片出現在待辦欄最上方，顯示分支名稱，並標註「（開始時建立）」；這時還不會建立 worktree。規格：[task-form-layout](features/task-form-layout/spec.md)、[no-branch-cards](features/no-branch-cards/spec.md)、[jev-routing](features/jev-routing/spec.md)、[master-cards](features/master-cards/spec.md)。元件：`new-task-dialog.tsx`、`task-form-layout.tsx`、`project-folder-picker.tsx`。
+- **01.3｜開啟待辦卡** ✅：點擊待辦卡 → 右側出現 sheet，可以修改標題、描述、專案、分支、Agent、Model、推理強度、Auto Mode →「儲存變更」或「開始執行」；按住垃圾桶可以刪除。**預期：** 只有待辦卡可以編輯；開始後卡片移到進行中，agent 開始執行。規格：[task-sheet](features/task-sheet/spec.md)。元件：`edit-task-dialog.tsx`。
+- **01.4｜卡片選單** ✅：點卡片上的「⋯」，選項有：編輯任務、排進今晚／取消排進今晚、標籤…、按住刪除（會清理 worktree）。在派工中的進行中卡片上，還會多出「改方向重派…」。**預期：** 排進今晚後卡片出現「準備開工」標籤；完成卡片不會有標籤。規格：[card-tags-reorder](features/card-tags-reorder/spec.md)、[night-shift](features/night-shift/spec.md)。元件：`board-columns.tsx`、`task-tags.tsx`。
+- **01.5｜拖曳與換欄**：抓住卡片的把手，在同一欄內拖曳排序，或拖到其他欄。拖到進行中會建立分支與 worktree，然後啟動 agent；拖到已完成會清理 PTY 與 worktree。**預期：** 欄內順序和任務詳情頁的清單一致；建立失敗的卡片退回待辦，並在卡片上顯示原因。允許哪些移動：`renderer/lib/board-moves.ts`。規格：[lazy-branch-provisioning](features/lazy-branch-provisioning/spec.md)。
+- **01.6｜在專案目錄開 Terminal** ✅（按鈕）：點卡片上的「>_」。**預期：** 在卡片的專案目錄開一個獨立的 Terminal（到終端機頁可以看到）。元件：`board-columns.tsx`、`terminal-grid.tsx`。
+- **01.7｜已完成卡**：點擊已完成卡 → sheet 有「描述／成果」兩個頁籤，還有位置、所屬 Master、用量，以及按 commit 分組的 Git diff。**預期：** 卡片唯讀；diff 先讀本機的 base，讀不到時改用 PR（`gh`），再讀不到就顯示原因。規格：[commit-diff](features/commit-diff/spec.md)。元件：`done-task-sheet.tsx`、`commit-diff.tsx`。
+- **01.8｜Master 卡**：Master 卡在看板上會列出它的 Slave 卡片；它的所有卡片都完成後，把 Master 拖到已完成，會依序清理每張卡片。規格：[master-cards](features/master-cards/spec.md)。
+
+## 02｜任務詳情（工作區）
+
+**入口：** 頂列「任務詳情」，或在看板點進行中的卡片。左側是可以收合的清單：上半是進行中，下半是待辦，從待辦往上拖就會開始執行。
+
+- **02.1｜選一張待辦卡** ✅：在清單點擊待辦卡。**預期：** 右側顯示描述、專案、基準分支、分支（標註「開始時建立」）、Agent，以及「編輯」「開始」按鈕。沒有進行中的卡片時，主區域會顯示空狀態，並提供「新增任務」。元件：`workspace-task-rail.tsx`、`backlog-task-pane.tsx`。
+- **02.2｜進行中卡片的工作區**：點擊進行中的卡片 → 左邊是終端機（上方有一行接續摘要，顯示目前狀態和原因），右邊是可以停靠或收合的 inspector。一般卡的頁籤是「任務／Artifacts／Git diff」，Master 是「Slaves／任務／Artifacts」。任務頁籤裡有 todo 進度、用量和 PR 狀態（CI、留言、合併狀態、Ready for review、手動刷新）。**預期：** 卡片狀態分成執行中、卡住、等待額度、已停止四種；PR 狀態每 60 秒更新一次。規格：[workspace-layout](features/workspace-layout/spec.md)、[workspace-hub](features/workspace-hub/spec.md)、[task-progress](features/task-progress/spec.md)、[pr-status-panel](features/pr-status-panel/spec.md)、[commit-diff](features/commit-diff/spec.md)。元件：`task-workspace-panel.tsx`、`resume-summary.tsx`、`task-progress.tsx`、`pr-status-panel.tsx`。
+- **02.3｜按住新 Session 接續**：在工作區長按「新 Session 接續」。**預期：** 結束目前的 agent，改開一個新 session，只帶卡片內容、分支與 PR 狀態、todo 和上一次的最後回覆；程式碼和用量都保留。agent 正在工作時會被拒絕。規格：[fresh-session-continuation](features/fresh-session-continuation/spec.md)。
+- **02.4｜分岔對話**：在 Claude 卡片上選「分岔對話」。**預期：** 終端機旁多出一格分岔出來的 session（每張卡最多三格），可以移動或關閉；分岔不計入卡片用量。Codex 卡片或還沒執行過的卡片會說明為什麼不能分岔。規格：[side-chat-fork](features/side-chat-fork/spec.md)、[terminal-quadrants](features/terminal-quadrants/spec.md)。元件：`workspace-terminals.tsx`、`quadrant-grid.tsx`。
+- **02.5｜終端機裡的檔案路徑**：在終端機輸出中點擊本機檔案路徑。**預期：** 圖片和文字檔會在預覽中打開。規格：[terminal-file-preview](features/terminal-file-preview/spec.md)。元件：`terminal-file-preview.tsx`。
+- **02.6｜單卡／多卡** ✅（切換按鈕）：頂列切到「多卡」（實驗功能，也可以在設定裡開啟）。**預期：** 每四張進行中的卡片排成一組，每格有自己的 inspector 和版面選單；切換模式時終端機不會重新掛載。規格：[multi-card-workspace](features/multi-card-workspace/spec.md)。元件：`kanban-board.tsx`、`layout-menu.tsx`。
+- **02.7｜送訊息給卡片**：從卡片的訊息泡泡打字送出（見 06）。
+
+## 03｜收件匣
+
+**入口：** 頂列「收件匣」。三個頁籤：Jira、Issues、Pull Requests。資料來自使用者自己登入的 `gh` 和 `acli`，所以內容是使用者帳號下的真實資料，截圖或寫進文件前要先去識別化。
+
+- **03.1｜瀏覽與篩選** ✅：切換頁籤 → Issues 和 PR 依 repo 分欄（Jira 分成四欄），可以用專案、指派對象、作者篩選 → 按「重新整理」強制重新抓取。**預期：** 快取 5 分鐘；沒有登入時提示到設定的「帳號連線」。規格：[github-issues-prs](features/github-issues-prs/spec.md)、[github-filters](features/github-filters/spec.md)、[jira-inbox](features/jira-inbox/spec.md)、[jira-board-scope](features/jira-board-scope/spec.md)、[work-order-page](features/work-order-page/spec.md)。元件：`github-view.tsx`、`github-filter-menu.tsx`、`jira-panel.tsx`、`inbox-view.tsx`。
+- **03.2｜轉成卡片** ✅（按鈕）：點擊項目 → 詳情 modal →「建立卡片」。**預期：** 打開已經預先填好內容的新增任務表單（只引用該項目，也可以建成 Master）；建立後，卡片會連結到那個 Issue 或 PR。規格：[task-sheet](features/task-sheet/spec.md)。
+
+## 04｜終端機
+
+**入口：** 頂列「終端機」。
+
+- **04.1｜獨立終端機** ✅（空狀態）：「新增 Terminal」→ 選專案或資料夾。**預期：** 在那個目錄開一個不屬於任何卡片的 shell；畫面每四格成一組，可以拖曳位置、一格可以佔兩格寬；重新整理後還在。沒有開任何 Terminal 時顯示「尚未開啟 Terminal」。規格：[terminal-grid](features/terminal-grid/spec.md)、[terminal-quadrants](features/terminal-quadrants/spec.md)。元件：`terminal-grid.tsx`、`standalone-terminal.tsx`、`terminal-host.tsx`。
+
+## 05｜下班派工與晨報
+
+**入口：** 看板頂列的「下班派工 (N)」「晨報」，以及卡片選單的「排進今晚」。
+
+- **05.1｜排進今晚** ✅：卡片選單 →「排進今晚」。**預期：** 卡片加上「準備開工」標籤，頂列的 N 加一。
+- **05.2｜下班派工／停止派工**：按「下班派工」。**預期：** 在並行上限內依序派出卡片，按鈕顯示「執行中名額／並行上限」；按「停止派工」後不再派出新卡片，並產生晨報。沒有準備開工的卡片時，會提示怎麼排卡片。⚠️ 會真的啟動 agent，只在臨時 store 上測試。
+- **05.3｜晨報** ✅（空狀態）：按「晨報」。**預期：** 顯示報告列表和內容（需要你處理／等你驗收／已完成／沒有派出）；還沒有報告時說明停止派工後才會產生。
+- **05.4｜改方向重派**：在派工中的進行中卡片選「改方向重派…」→ 填寫修正方向。**預期：** 卡片帶著這段修正開一個新 session 繼續工作。
+- 規格：[night-shift](features/night-shift/spec.md)、[autonomous-run](features/autonomous-run/spec.md)。元件：`autonomous.tsx`。
+
+## 06｜訊息
+
+- **06.1｜訊息中心** ✅（空狀態）：頂列「訊息」。**預期：** 列出卡片之間的對話；沒有對話時顯示空狀態。
+- **06.2｜對話與送出**：打開一段對話 → 閱讀訊息泡泡 → 以本人身分打字送給卡片，或把未讀的訊息立刻送進 session。**預期：** 收件卡片停在權限對話框、輸入框裡有沒送出的文字，或 agent 沒在執行時，各自顯示原因，訊息維持未讀。
+- 規格：[card-messages](features/card-messages/spec.md)。元件：`message-center.tsx`、`message-dialog.tsx`、`message-bubbles.tsx`、`message-layer.tsx`。
+
+## 07｜設定
+
+**入口：** 頂列齒輪。左側導覽列有 8 個分類：
+
+| 分類 | 內容 | 規格 |
+|---|---|---|
+| 一般 | 版本與更新提示、Auto Mode 預設、工作站資料夾、System Prompt | [npm-update-notice](features/npm-update-notice/spec.md) |
+| 外觀 | 背景圖與玻璃效果 | [settings-glass](features/settings-glass/spec.md) |
+| 通知 | 卡片到哪些階段時提醒 | [task-progress](features/task-progress/spec.md) |
+| 下班派工 | 並行數、額度等待、晨報的 agent、model、effort | [night-shift](features/night-shift/spec.md) |
+| 模型與 Agent | Jev 自動選擇、各 CLI 的 model 清單與重新整理 | [agent-model-catalog](features/agent-model-catalog/spec.md) |
+| 帳號連線 | GitHub CLI 與 Atlassian（Jira）登入 | [jira-inbox](features/jira-inbox/spec.md) |
+| Library | skill／prompt／script 的新增、編輯、匯入，以及還原內建版本 | [builtin-skills](features/builtin-skills/spec.md) |
+| 實驗功能 | 多卡工作區等開關 | [multi-card-workspace](features/multi-card-workspace/spec.md) |
+
+元件：`settings-dialog.tsx`、`settings-nav.tsx`、`appearance-settings.tsx`、`notification-settings.tsx`、`library-panel.tsx`、`update-check-section.tsx`。
+
+**沒有入口的功能：** 遠端控制（`remote-share-dialog.tsx`）目前沒有任何地方會打開它（見 `pages/home.tsx`），所以不列入路徑。
+
+## 08｜TUI
+
+**入口：** `vibeflow tui`（或 `npm start -- tui`）。按 `?` 打開說明。
+
+- **08.1｜看板操作**：`h/l` 切換欄、`j/k` 選擇卡片、`H/L` 移動卡片（待辦 → 進行中會啟動 agent；→ 已完成會清理 worktree）。
+- **08.2｜卡片**：`Enter` 進入卡片的終端（tmux 用 `Ctrl+b d` 回到看板，pty 用 `Ctrl+]`）、`n` 新增、`e` 編輯、`d` 看 diff、`w` 在瀏覽器開啟 Web UI。
+- 元件：`packages/tui/src/index.ts`、`task-form.ts`。
+
+## 09｜CLI
+
+沒有畫面的入口。完整說明在 [AGENTS.md](../AGENTS.md) 的 Commands 各節和 `vibeflow --help`：`task create|update|start|list|show|send|fork|tag|move|status|artifact`、`tag …`、`dispatch`、`report …`、`status|stop|shutdown|open|doctor|update|tui`。驗證 CLI 時，確認看板（01）上看到的結果和 CLI 印出的一致。
+
+## 維護方式
+
+- 路徑 ID 不改號。新增或改變畫面、入口、按鈕名稱時，在同一個 PR 更新對應條目（前置、步驟、預期、規格連結）。
+- 新功能加在它所屬的頁面底下；新頁面新增一個章節。
+- 實際在 dev UI 走過的路徑才標 ✅，並更新盤點日期；沒有實測過就不標。
+- 這份文件只寫使用者看得到的導覽和結果；資料流和 handler 寫在 `packages/core/IPC_API_MAP.md`，設計 token 寫在 `DESIGN.md`。

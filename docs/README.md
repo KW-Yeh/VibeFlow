@@ -10,6 +10,7 @@ or with `AGENTS.md`, the code and `AGENTS.md` are right.
 
 | Document | What it is |
 |---|---|
+| [feature-map.md](feature-map.md) | 功能地圖與驗證路徑：Web UI 每個頁面、TUI 與 CLI 的入口 → 操作 → 預期，附對應的 spec 與元件。設計或驗證畫面前先從這裡找路徑。 |
 | [DESIGN.md](DESIGN.md) | Design-system reference (colors, type, radius, components). `renderer/styles/globals.css` derives its tokens from it; `test/ui-consistency.test.mjs` enforces the radius ladder. |
 
 ## Plans (decision records)

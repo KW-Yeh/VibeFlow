@@ -476,6 +476,11 @@ docs/                      everything that is not code (index: docs/README.md)
 - **`docs/plans/` is history.** Those plans predate `docs/features/` and several
   describe the Electron app; the status note at the top of each says what is
   still true. The code and this file win when they disagree.
+- **`docs/feature-map.md` is live**: every user-facing path (entry → action →
+  expected) in the Web UI, TUI and CLI, with its spec and components. Before
+  designing or changing a screen, find its paths there and walk them in the dev
+  Web UI first. A change that adds, renames or moves an entry point updates the
+  map in the same change.
 - **`docs/DESIGN.md` is live**: `renderer/styles/globals.css` derives its tokens
   from it and `test/ui-consistency.test.mjs` enforces its radius ladder.
 - Docs that sit next to code stay there: `packages/core/IPC_API_MAP.md` (update it
@@ -676,6 +681,11 @@ the Web UI is driven in a browser against a real host.
   Renderer changes need `npm run build:web` before the host serves them — there is
   no hot-reload dev server.
 - Stop a `vibeflow` host with `vibeflow shutdown` (same `--store-path` / `--profile`).
+- **Delete everything a test created once the test is done** — throwaway store
+  dirs, temp repos, worktrees and branches, `tmux -L vibeflow` sessions
+  (`vf-<id>`), screenshots not delivered as Artifacts, and anything that landed
+  under `~/Desktop` or another default `workstationPath`. Check those places
+  before reporting, and say in the report what was removed and what could not be.
 - Clean build artifacts before committing: `rm -rf app renderer/.next` (both gitignored).
 
 ---
