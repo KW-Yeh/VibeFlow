@@ -81,30 +81,28 @@ export function WorkspaceTerminals({
           }}
         />
       </div>
-      {closing && (
-        <DialogShell title="關閉分岔對話" onClose={() => setClosingKey(null)} contentClassName="max-w-md rounded-lg p-5">
-          <div className="space-y-4">
-            <h2 className="text-lg font-semibold">關閉「{closing.title}」？</h2>
-            <p className="text-sm text-muted-foreground">
-              關閉會結束這個分岔的 session，主線對話不受影響。
-            </p>
-            <div className="flex justify-end gap-2">
-              <Button variant="ghost" size="sm" onClick={() => setClosingKey(null)}>取消</Button>
-              <Button
-                variant="destructive"
-                size="sm"
-                onClick={() => {
-                  host.closeTerminal(closing.sessionKey)
-                  setClosingKey(null)
-                }}
-              >
-                確認關閉
-              </Button>
-            </div>
-          </div>
-        </DialogShell>
-      )}
+      {closing && <CloseForkDialog title={closing.title} onCancel={() => setClosingKey(null)} onConfirm={() => {
+        host.closeTerminal(closing.sessionKey)
+        setClosingKey(null)
+      }} />}
     </div>
+  )
+}
+
+function CloseForkDialog({ title, onCancel, onConfirm }: { title: string; onCancel: () => void; onConfirm: () => void }) {
+  return (
+    <DialogShell title="關閉分岔對話" onClose={onCancel} contentClassName="max-w-md rounded-lg p-5">
+      <div className="space-y-4">
+        <h2 className="text-lg font-semibold">關閉「{title}」？</h2>
+        <p className="text-sm text-muted-foreground">
+          關閉會結束這個分岔的 session，主線對話不受影響。
+        </p>
+        <div className="flex justify-end gap-2">
+          <Button variant="ghost" size="sm" onClick={onCancel}>取消</Button>
+          <Button variant="destructive" size="sm" onClick={onConfirm}>確認關閉</Button>
+        </div>
+      </div>
+    </DialogShell>
   )
 }
 
@@ -113,8 +111,10 @@ export function PaneTerminals({ task, notice, main }: { task: Task; notice: stri
   const host = useTerminalHost()
   const forks = host.terminals.filter((t) => t.taskId === task.id && t.forkSessionId)
   const [shownKey, setShownKey] = useState<string>(task.id)
+  const [closingKey, setClosingKey] = useState<string | null>(null)
   const fork = forks.find((t) => t.sessionKey === shownKey)
   const shown = fork ? fork.sessionKey : task.id
+  const closing = forks.find((t) => t.sessionKey === closingKey)
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -126,25 +126,43 @@ export function PaneTerminals({ task, notice, main }: { task: Task; notice: stri
       {forks.length > 0 && (
         <div role="tablist" aria-label="終端機" className="flex h-8 shrink-0 items-center gap-1 overflow-x-auto border-b border-border px-2">
           {[{ key: task.id, label: '主線' }, ...forks.map((t, i) => ({ key: t.sessionKey, label: `分岔 ${i + 1}`, title: t.title }))].map((tab) => (
-            <button
+            <div
               key={tab.key}
-              type="button"
-              role="tab"
-              aria-selected={shown === tab.key}
-              title={'title' in tab ? tab.title : undefined}
-              onClick={() => setShownKey(tab.key)}
               className={cn(
-                'flex h-6 shrink-0 items-center gap-1 rounded-sm px-2 text-xs outline-none transition-colors motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                'flex h-6 shrink-0 items-center rounded-sm transition-colors motion-reduce:transition-none',
                 shown === tab.key ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground'
               )}
             >
-              {tab.key !== task.id && <Split className="size-3" />}
-              {tab.label}
-            </button>
+              <button
+                type="button"
+                role="tab"
+                aria-selected={shown === tab.key}
+                title={'title' in tab ? tab.title : undefined}
+                onClick={() => setShownKey(tab.key)}
+                className="flex h-full items-center gap-1 rounded-sm px-2 text-xs outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+              >
+                {tab.key !== task.id && <Split className="size-3" />}
+                {tab.label}
+              </button>
+              {'title' in tab && (
+                <IconButton
+                  aria-label={`關閉分岔對話：${tab.title}`}
+                  title="關閉並結束這個分岔"
+                  onClick={() => setClosingKey(tab.key)}
+                  className="-ml-1 mr-0.5 size-5 shrink-0 p-0"
+                >
+                  <X className="size-3" />
+                </IconButton>
+              )}
+            </div>
           ))}
         </div>
       )}
       {fork ? <TerminalSlot key={fork.sessionKey} sessionKey={fork.sessionKey} surface={`workspace:${task.id}`} /> : main}
+      {closing && <CloseForkDialog title={closing.title} onCancel={() => setClosingKey(null)} onConfirm={() => {
+        host.closeTerminal(closing.sessionKey)
+        setClosingKey(null)
+      }} />}
     </div>
   )
 }

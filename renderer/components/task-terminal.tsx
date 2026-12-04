@@ -145,6 +145,8 @@ interface TaskTerminalProps {
   actionsMenu?: { menuItems?: (close: () => void) => ReactNode }
   /** Shown between the toolbar and the terminal. */
   belowToolbar?: ReactNode
+  /** The container already draws the frame (a multi-card pane), so the terminal draws none. */
+  frameless?: boolean
 }
 
 function writeProvisionNotice(term: XTerm, notice: string | null | undefined) {
@@ -172,6 +174,7 @@ export function TaskTerminal({
   toolbarEnd,
   actionsMenu,
   belowToolbar,
+  frameless = false,
 }: TaskTerminalProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   const closeMenu = useCallback(() => setMenuOpen(false), [])
@@ -737,7 +740,8 @@ export function TaskTerminal({
         void handleFileDrop(event.dataTransfer.files)
       }}
       className={cn(
-        'flex min-h-36 flex-1 flex-col overflow-hidden rounded-md border border-border transition-colors',
+        'flex min-h-36 flex-1 flex-col overflow-hidden transition-colors',
+        !frameless && 'rounded-md border border-border',
         flush ? 'bg-background' : 'w-full bg-card',
         isDraggingFile && (flush ? 'bg-primary/5 ring-1 ring-inset ring-primary' : 'border-primary bg-primary/5')
       )}

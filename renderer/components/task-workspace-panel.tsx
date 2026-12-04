@@ -1627,6 +1627,7 @@ export function TaskWorkspacePanel({
       onLaunchAgent={() => onLaunchAgent(task)}
       onContinueSession={task.launchedAt != null ? () => onContinueSession(task) : undefined}
       active={active}
+      frameless={pane}
       toolbarStart={
         <>
           {grip}

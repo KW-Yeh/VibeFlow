@@ -660,7 +660,7 @@ export function KanbanBoard({
             />
             <main
               ref={workspaceMainRef}
-              className={cn('min-h-0 min-w-0 flex-1', multiShown && 'snap-y snap-proximity overflow-y-auto overscroll-contain')}
+              className={cn('min-h-0 min-w-0 flex-1', multiShown && 'workspace-grid-scroll snap-y snap-proximity overflow-y-auto overscroll-contain')}
               onScroll={multiShown ? measureOnScreen : undefined}
               onDragOver={(event) => {
                 if (!paneDrag || !workspaceMainRef.current) return

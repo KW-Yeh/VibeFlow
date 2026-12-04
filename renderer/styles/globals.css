@@ -64,8 +64,9 @@
 
 /* Show the terminal page's own scrollbar and each xterm scrollback track. */
 .terminal-grid-scroll,
-.terminal-grid-scroll .xterm-viewport {
-  scrollbar-color: var(--muted-foreground) var(--background);
+.terminal-grid-scroll .xterm-viewport,
+.workspace-grid-scroll {
+  scrollbar-color: var(--muted-foreground) transparent;
   scrollbar-width: thin;
 }
 
