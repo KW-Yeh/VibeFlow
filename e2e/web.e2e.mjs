@@ -1357,3 +1357,56 @@ test('Web UI: cards reorder within a column and carry tags until Done', { skip: 
   await chips('Bravo').getByText('等待 PL review PR').waitFor()
   assert.equal(core.handlers['vibeflow:getState']().tags.length, 1)
 })
+
+test('Web UI: multi-card workspace groups running cards, moves one to a half and keeps it across a reload', { skip: !hasWeb && 'run npm run build:web first', timeout: 90_000 }, async (t) => {
+  const browser = await launchBrowser()
+  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
+  t.after(() => browser.close())
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-multi-card-e2e-'))
+  const { projectPath, cleanup } = await makeRepo({ withRemote: false })
+  setPlatform(createNodePlatform({ userDataDir: tmp }))
+  getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws') })
+  const bus = new EventBus()
+  const sessions = {
+    kind: 'pty', start: async () => ({ pid: 1, scrollback: null }), write() {}, resize() {},
+    kill: async () => {}, isAlive: async () => false, scrollback: () => null,
+    list: async () => [], shutdown() {},
+  }
+  const core = createCore({ sessions, bus, version: '9.9.9' })
+  core.handlers['vibeflow:setBoard']({ backlog: [], in_progress: [], done: [] })
+  const tasks = []
+  for (const title of ['Card 1', 'Card 2', 'Card 3', 'Card 4', 'Card 5', 'Card 6']) {
+    tasks.push((await core.handlers['vibeflow:createTask']({ title, projectPath, baseBranch: null })).task)
+  }
+  core.handlers['vibeflow:setBoard']({ backlog: [], in_progress: tasks, done: [] })
+  const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'multi-card-e2e' })
+  t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  await page.goto(server.loginUrl())
+  const state = () => core.handlers['vibeflow:getState']()
+  const groups = () => page.locator('[data-workspace-group]').allTextContents()
+  const pane = (title) => page.locator('[data-workspace-pane]', { has: page.locator('h1', { hasText: title }) })
+
+  await page.getByRole('tab', { name: '任務詳情', exact: true }).filter({ visible: true }).click()
+  await page.getByRole('radio', { name: '多卡', exact: true }).click()
+  await page.locator('[data-workspace-group]').nth(1).waitFor()
+  assert.deepEqual(await groups(), ['第 1 組4 張自動', '第 2 組2 張自動'])
+  assert.equal(state().settings.experimental.multiCardWorkspace, true)
+
+  await pane('Card 3').getByRole('button', { name: '版面', exact: true }).click()
+  await page.getByRole('menuitem', { name: '靠左', exact: true }).click()
+  await page.waitForFunction(() => document.querySelector('[data-workspace-group]')?.textContent.includes('左一右二'))
+  assert.deepEqual(state().workspaceGrid, { order: ['Card 3', 'Card 1', 'Card 2', 'Card 4', 'Card 5', 'Card 6'].map((title) => tasks.find((task) => task.title === title).id), groups: ['l1r2'] })
+  const box = await pane('Card 3').boundingBox()
+  const small = await pane('Card 1').boundingBox()
+  assert.ok(box.height > small.height * 1.8, 'the card moved to the left half spans both rows')
+
+  await page.reload()
+  await page.locator('[data-workspace-group]').nth(1).waitFor()
+  assert.deepEqual(await groups(), ['第 1 組3 張左一右二', '第 2 組3 張自動'])
+  assert.equal(await page.getByRole('radio', { name: '多卡', exact: true }).getAttribute('aria-checked'), 'true')
+
+  await page.getByRole('radio', { name: '單卡', exact: true }).click()
+  await page.locator('[data-workspace-group]').first().waitFor({ state: 'detached' })
+  assert.equal(state().settings.experimental.multiCardWorkspace, false)
+})

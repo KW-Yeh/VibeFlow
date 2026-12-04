@@ -285,6 +285,8 @@ interface TaskWorkspacePanelProps {
   /** A pane's drag handle and layout menu, shown in its toolbar. */
   paneGrip?: React.ReactNode
   paneMenu?: React.ReactNode
+  /** Off = stop polling artifacts and the diff, for a pane scrolled out of view. */
+  polling?: boolean
 }
 
 function InfoSection({
@@ -1316,6 +1318,7 @@ export function TaskWorkspacePanel({
   dockInspector = false,
   paneGrip,
   paneMenu,
+  polling = true,
 }: TaskWorkspacePanelProps) {
   const pane = variant === 'pane'
   const isMaster = task.role === 'master'
@@ -1338,15 +1341,20 @@ export function TaskWorkspacePanel({
   const artifactsDir = taskArtifactsDir(task.worktreePath, task.workspacePath)
   // Polled at the panel so the tab's changed-file count stays live while
   // another tab is showing — same reason the artifact list is polled here.
-  const diff = useTaskDiff(task.id, !isMaster)
+  const diff = useTaskDiff(task.id, !isMaster && polling)
   // Badge counts verification screenshots only — a count that included the
   // agent's scripts and logs said nothing about whether there was anything to see.
   const shotCount = artifacts.filter(isVerificationShot).length
 
   // Polled here rather than inside ArtifactsContent so the tab's count stays
   // live while the tab is closed.
-  useEffect(() => {
+  const [artifactsTaskId, setArtifactsTaskId] = useState(task.id)
+  if (artifactsTaskId !== task.id) {
+    setArtifactsTaskId(task.id)
     setArtifacts([])
+  }
+  useEffect(() => {
+    if (!polling) return
     let active = true
     let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -1373,7 +1381,7 @@ export function TaskWorkspacePanel({
       active = false
       if (timer) clearTimeout(timer)
     }
-  }, [task.id])
+  }, [task.id, polling])
 
   const launchCommand = launch?.launch
   const launchNonce = launch?.nonce ?? 0

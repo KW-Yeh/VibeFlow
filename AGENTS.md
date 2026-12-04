@@ -552,6 +552,14 @@ docs/                      everything that is not code (index: docs/README.md)
   workspace (its own terminal, key = task id, plus at most three forks). The pure functions in
   `terminal-layout.ts` place, move and validate for core and renderer alike; read layouts through
   `getTerminalLayouts()`, which reconciles them with the terminals that exist.
+- **Multi-card workspace** (`workspace-grid.ts`, spec: `docs/features/multi-card-workspace/`):
+  an experimental mode (`settings.experimental.multiCardWorkspace`, Settings › 實驗功能 or the
+  workspace's 單卡／多卡 switch) that shows every In Progress card, four to a group.
+  `VibeFlowState.workspaceGrid` (`order` of task ids, `groups` presets) is its own field, never
+  `terminalLayouts`; `writeBoard` keeps it matched to In Progress (cards that leave drop out, new
+  ones join the end). Both modes render the same `WorkspaceSurface` list under one parent and the
+  panel portals its `TaskTerminal` into a container it owns, so switching modes never remounts a
+  terminal — keep it that way when touching `kanban-board.tsx` or `task-workspace-panel.tsx`.
 - **Each Task carries its own `projectPath`/`projectName`.** Anything touching a
   worktree (cleanup, delete, diff, terminal cwd) resolves it from the task, not a global.
 - **Terminal**: `task-terminal.tsx` dynamically imports xterm inside `useEffect`
