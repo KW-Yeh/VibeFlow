@@ -54,7 +54,7 @@ import { MENU_ITEM } from '@/components/board-columns'
 import { SECTION_LABEL } from '@/components/ui/section-label'
 import { ZoomableImage } from '@/components/zoomable-image'
 import { taskAgent, taskArtifactsDir } from '@/lib/claude'
-import { WorkspaceTerminals } from '@/components/workspace-terminals'
+import { PaneTerminals, WorkspaceTerminals } from '@/components/workspace-terminals'
 import { DragGrip, dragHandleFor } from '@/components/quadrant-grid'
 import { PortalSlot, useDetachedContainer } from '@/components/portal-slot'
 import { useTerminalHost } from '@/components/terminal-host'
@@ -278,6 +278,13 @@ interface TaskWorkspacePanelProps {
   onSelectTask?: (taskId: string) => void
   /** The card's pull request, when GitHub knows one. */
   pr?: GithubLink
+  /** 'pane' = one cell of the multi-card workspace: forks as tabs, the inspector inside the pane. */
+  variant?: 'single' | 'pane'
+  /** A pane that fills its group may dock its inspector beside the terminal. */
+  dockInspector?: boolean
+  /** A pane's drag handle and layout menu, shown in its toolbar. */
+  paneGrip?: React.ReactNode
+  paneMenu?: React.ReactNode
 }
 
 function InfoSection({
@@ -1305,7 +1312,12 @@ export function TaskWorkspacePanel({
   master = null,
   onSelectTask,
   pr,
+  variant = 'single',
+  dockInspector = false,
+  paneGrip,
+  paneMenu,
 }: TaskWorkspacePanelProps) {
+  const pane = variant === 'pane'
   const isMaster = task.role === 'master'
   const [activeTaskTab, setActiveTaskTab] = useState<TaskTab | null>(null)
   const [artifacts, setArtifacts] = useState<TaskArtifact[]>([])
@@ -1405,7 +1417,7 @@ export function TaskWorkspacePanel({
   // ── Inspector: docked beside the terminal, or a rail that opens a drawer ──
   const inspectorMode = useInspectorMode()
   const dockable = useDockable()
-  const docked = dockable && inspectorMode === 'docked'
+  const docked = dockable && inspectorMode === 'docked' && (!pane || dockInspector)
   const [drawerOpen, setDrawerOpen] = useState(false)
   const inspectorShown = docked || drawerOpen
 
@@ -1444,7 +1456,7 @@ export function TaskWorkspacePanel({
             </IconButton>
           ) : (
             <>
-              {dockable && (
+              {dockable && (!pane || dockInspector) && (
                 <IconButton
                   aria-label="固定側欄"
                   title="固定在終端機旁"
@@ -1591,7 +1603,9 @@ export function TaskWorkspacePanel({
   const split = host.workspaceCells(task.id).length > 1
   const [dragKey, setDragKey] = useState<string | null>(null)
   const mainContainer = useDetachedContainer('flex min-h-0 min-w-0 flex-1 flex-col')
-  const grip = split ? <DragGrip handle={dragHandleFor(task.id, setDragKey)} label="移動主線終端機" /> : null
+  const grip = pane
+    ? paneGrip
+    : split ? <DragGrip handle={dragHandleFor(task.id, setDragKey)} label="移動主線終端機" /> : null
   const mainTerminal = (
     <TaskTerminal
       taskId={task.id}
@@ -1631,6 +1645,8 @@ export function TaskWorkspacePanel({
         </>
       }
       toolbarEnd={
+        <>
+        {pane && paneMenu}
         <Button
           size="sm"
           className="h-7 shrink-0 px-2.5 text-xs"
@@ -1642,6 +1658,7 @@ export function TaskWorkspacePanel({
           <Check className="size-3.5" />
           完成
         </Button>
+        </>
       }
       actionsMenu={{
         menuItems: (close) => (
@@ -1703,13 +1720,21 @@ export function TaskWorkspacePanel({
             onPointerDown={() => setDrawerOpen(false)}
           >
             {tagAnchor && <TagPicker task={task} anchor={tagAnchor} onClose={() => setTagAnchor(null)} />}
-            <WorkspaceTerminals
-              task={task}
-              notice={forkError ? `無法分岔：${forkError}` : null}
-              main={<PortalSlot container={mainContainer} />}
-              dragKey={dragKey}
-              onDragKeyChange={setDragKey}
-            />
+            {pane ? (
+              <PaneTerminals
+                task={task}
+                notice={forkError ? `無法分岔：${forkError}` : null}
+                main={<PortalSlot container={mainContainer} />}
+              />
+            ) : (
+              <WorkspaceTerminals
+                task={task}
+                notice={forkError ? `無法分岔：${forkError}` : null}
+                main={<PortalSlot container={mainContainer} />}
+                dragKey={dragKey}
+                onDragKeyChange={setDragKey}
+              />
+            )}
             {mainContainer && createPortal(mainTerminal, mainContainer)}
           </div>
           {!docked && drawerOpen && (

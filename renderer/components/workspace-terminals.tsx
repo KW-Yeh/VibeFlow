@@ -107,3 +107,44 @@ export function WorkspaceTerminals({
     </div>
   )
 }
+
+/** A card's terminals in one pane of the multi-card workspace: its own terminal, and its forks as tabs. */
+export function PaneTerminals({ task, notice, main }: { task: Task; notice: string | null; main: ReactNode }) {
+  const host = useTerminalHost()
+  const forks = host.terminals.filter((t) => t.taskId === task.id && t.forkSessionId)
+  const [shownKey, setShownKey] = useState<string>(task.id)
+  const fork = forks.find((t) => t.sessionKey === shownKey)
+  const shown = fork ? fork.sessionKey : task.id
+
+  return (
+    <div className="flex min-h-0 flex-1 flex-col">
+      {notice && (
+        <div role="status" className="shrink-0 border-b border-border px-3 py-1 text-xs text-muted-foreground">
+          {notice}
+        </div>
+      )}
+      {forks.length > 0 && (
+        <div role="tablist" aria-label="終端機" className="flex h-8 shrink-0 items-center gap-1 overflow-x-auto border-b border-border px-2">
+          {[{ key: task.id, label: '主線' }, ...forks.map((t, i) => ({ key: t.sessionKey, label: `分岔 ${i + 1}`, title: t.title }))].map((tab) => (
+            <button
+              key={tab.key}
+              type="button"
+              role="tab"
+              aria-selected={shown === tab.key}
+              title={'title' in tab ? tab.title : undefined}
+              onClick={() => setShownKey(tab.key)}
+              className={cn(
+                'flex h-6 shrink-0 items-center gap-1 rounded-sm px-2 text-xs outline-none transition-colors motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                shown === tab.key ? 'bg-accent text-foreground' : 'text-muted-foreground hover:text-foreground'
+              )}
+            >
+              {tab.key !== task.id && <Split className="size-3" />}
+              {tab.label}
+            </button>
+          ))}
+        </div>
+      )}
+      {fork ? <TerminalSlot key={fork.sessionKey} sessionKey={fork.sessionKey} surface={`workspace:${task.id}`} /> : main}
+    </div>
+  )
+}

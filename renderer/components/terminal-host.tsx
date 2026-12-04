@@ -9,7 +9,7 @@ export type TerminalSurface = 'terminals' | `workspace:${string}`
 
 interface TerminalHostValue {
   terminals: StandaloneTerminalEntry[]
-  activeSurface: TerminalSurface | null
+  activeSurfaces: ReadonlySet<TerminalSurface>
   containerFor: (sessionKey: string) => HTMLDivElement
   pageCells: LayoutCell[]
   workspaceCells: (taskId: string) => LayoutCell[]
@@ -36,7 +36,7 @@ export function useTerminalHost(): TerminalHostValue {
 export function TerminalHostProvider({
   terminals,
   layouts,
-  activeSurface,
+  activeSurfaces,
   taskWorktreePaths,
   focusRequest,
   onStarted,
@@ -46,7 +46,8 @@ export function TerminalHostProvider({
 }: {
   terminals: (StandaloneTerminalEntry & { pending?: true })[]
   layouts: TerminalLayouts
-  activeSurface: TerminalSurface | null
+  /** Surfaces on screen: one, or every running card's in the multi-card workspace. */
+  activeSurfaces: ReadonlySet<TerminalSurface>
   taskWorktreePaths: Record<string, string>
   focusRequest: { sessionKey: string; nonce: number } | null
   onStarted: (sessionKey: string) => void
@@ -83,7 +84,7 @@ export function TerminalHostProvider({
 
   const value = useMemo<TerminalHostValue>(() => ({
     terminals,
-    activeSurface,
+    activeSurfaces,
     containerFor,
     pageCells: reconcilePage(layouts.page, terminals.map((t) => t.sessionKey)),
     workspaceCells: (taskId) => reconcileWorkspace(
@@ -95,7 +96,7 @@ export function TerminalHostProvider({
     closeTerminal: onClose,
     directoryOf,
     focusRequest,
-  }), [terminals, activeSurface, layouts, onSaveLayout, onClose, taskWorktreePaths, focusRequest])
+  }), [terminals, activeSurfaces, layouts, onSaveLayout, onClose, taskWorktreePaths, focusRequest])
 
   return (
     <TerminalHostContext.Provider value={value}>
@@ -120,7 +121,7 @@ export function TerminalHostProvider({
 export function TerminalSlot({ sessionKey, surface }: { sessionKey: string; surface: TerminalSurface }) {
   const host = useTerminalHost()
   const ref = useRef<HTMLDivElement>(null)
-  const active = host.activeSurface === surface
+  const active = host.activeSurfaces.has(surface)
 
   useLayoutEffect(() => {
     const slot = ref.current

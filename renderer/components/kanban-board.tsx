@@ -5,7 +5,7 @@ import {
   useReducedMotion,
 } from 'motion/react'
 import { AlertTriangle, Loader2, Plus } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
 
 import { BacklogTaskPane } from '@/components/backlog-task-pane'
 import { BoardColumns } from '@/components/board-columns'
@@ -14,6 +14,20 @@ import { MessageLayer } from '@/components/message-layer'
 import { AppHeaderActions } from '@/components/app-header-actions'
 import type { GridTerminal } from '@/components/terminal-grid'
 import { TaskWorkspacePanel } from '@/components/task-workspace-panel'
+import { LayoutMenu } from '@/components/layout-menu'
+import { DragGrip, dragHandleFor } from '@/components/quadrant-grid'
+import {
+  GRID_PRESETS,
+  applyPreset,
+  applyToAll,
+  groupCards,
+  moveToHalf,
+  reconcileGrid,
+  runningOrder,
+  swapCards,
+  type GridArea,
+  type GridGroup,
+} from '@/lib/workspace-grid'
 import { WorkspaceTaskRail } from '@/components/workspace-task-rail'
 import { ViewTabs, type BoardView } from '@/components/ui/view-tabs'
 import { Button } from '@/components/ui/button'
@@ -39,6 +53,7 @@ import type {
   ColumnId,
   GithubTaskLinks,
   LaunchIntent,
+  WorkspaceGrid,
   Task,
   TaskProgress,
 } from '@/lib/types'
@@ -76,6 +91,11 @@ interface KanbanBoardProps {
   githubView: ReactNode
   /** Each card's Issue/PR, keyed by task id. */
   taskLinks: Record<string, GithubTaskLinks>
+  /** The workspace shows every running card at once (an experimental switch). */
+  multiCard: boolean
+  onMultiCardChange: (next: boolean) => void
+  workspaceGrid: WorkspaceGrid
+  onWorkspaceGridChange: (grid: WorkspaceGrid) => void
 }
 
 interface LaunchEntry {
@@ -126,9 +146,22 @@ function initialRailCollapsed(): boolean {
 function WorkspaceSurface({
   active,
   children,
+  placement,
+  taskId,
+  dropTarget,
+  onDragOver,
+  onDrop,
+  onFocus,
 }: {
   active: boolean
   children: ReactNode
+  /** Set in the multi-card workspace: where this pane sits in the grid. */
+  placement?: CSSProperties
+  taskId: string
+  dropTarget?: boolean
+  onDragOver?: (event: DragEvent) => void
+  onDrop?: (event: DragEvent) => void
+  onFocus?: () => void
 }) {
   const controls = useAnimationControls()
   const reducedMotion = useReducedMotion() ?? false
@@ -152,7 +185,16 @@ function WorkspaceSurface({
       variants={variants}
       inert={!active}
       aria-hidden={!active || undefined}
-      className={cn('h-full', !active && 'hidden pointer-events-none')}
+      data-workspace-pane={taskId}
+      style={placement}
+      onDragOver={onDragOver}
+      onDrop={onDrop}
+      onFocusCapture={onFocus}
+      className={cn(
+        placement ? 'relative flex min-h-0 min-w-0 flex-col overflow-hidden rounded-md border border-border' : 'h-full',
+        !active && 'hidden pointer-events-none',
+        dropTarget && 'ring-2 ring-primary'
+      )}
     >
       {children}
     </motion.div>
@@ -181,6 +223,10 @@ export function KanbanBoard({
   githubView,
   taskLinks,
   boardToolbar,
+  multiCard,
+  onMultiCardChange,
+  workspaceGrid,
+  onWorkspaceGridChange,
 }: KanbanBoardProps) {
   // Tasks whose terminal has ever been opened. A mounted TaskTerminal stays in
   // the DOM (just hidden) while the card is in progress, so PTY state survives
@@ -222,30 +268,47 @@ export function KanbanBoard({
     }))
   }
 
+  // Resume in-progress tasks that were previously launched (app restart recovery).
+  // Only arm a resume if the terminal hasn't already received a pending command
+  // in this session — avoids double-sending on re-selection.
+  const resumeIfLaunched = (taskId: string, cancelled: () => boolean) => {
+    if (terminalLaunchRef.current[taskId]) return
+    const task = board.in_progress.find((t) => t.id === taskId)
+    if (!task || !wasLaunched(task) || !task.worktreePath) return
+    // Selecting a task must not start a fresh run. Auto-resume only when the
+    // pinned conversation actually exists on disk; otherwise leave it for the
+    // user with an interactive terminal for manual commands.
+    void termSessionExists(task.id).then((exists) => {
+      if (cancelled() || !exists || terminalLaunchRef.current[task.id]) return
+      void armLaunch(task, { resume: true })
+    })
+  }
+
   // Auto-mount the selected task terminal so TaskWorkspacePanel renders it immediately.
   useEffect(() => {
     if (!selectedTaskId) return
     markMounted(selectedTaskId)
-    // Resume in-progress tasks that were previously launched (app restart recovery).
-    // Only arm a resume if the terminal hasn't already received a pending command
-    // in this session — avoids double-sending on re-selection.
-    if (terminalLaunch[selectedTaskId]) return
-    const task = board.in_progress.find((t) => t.id === selectedTaskId)
-    if (!task || !wasLaunched(task)) return
-    const cwd = task.worktreePath
-    if (!cwd) return
-    // Selecting a task must not start a fresh run. Auto-resume only when the
-    // pinned conversation actually exists on disk; otherwise leave it for the
-    // user with an interactive terminal for manual commands.
     let cancelled = false
-    void termSessionExists(task.id).then((exists) => {
-      if (cancelled || !exists || terminalLaunchRef.current[task.id]) return
-      void armLaunch(task, { resume: true })
-    })
+    resumeIfLaunched(selectedTaskId, () => cancelled)
     return () => {
       cancelled = true
     }
   }, [selectedTaskId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const runningKey = board.in_progress.map((t) => t.id).join('\n')
+  const multiOnScreen = multiCard && view === 'workspace'
+  // The multi-card workspace shows every running card, so each mounts (and resumes) once it is on screen.
+  useEffect(() => {
+    if (!multiOnScreen) return
+    let cancelled = false
+    for (const task of board.in_progress) {
+      markMounted(task.id)
+      resumeIfLaunched(task.id, () => cancelled)
+    }
+    return () => {
+      cancelled = true
+    }
+  }, [multiOnScreen, runningKey]) // eslint-disable-line react-hooks/exhaustive-deps
 
   const moveTask = (task: Task, to: ColumnId) => {
     const next: BoardState = {
@@ -401,6 +464,40 @@ export function KanbanBoard({
     onStartRequest(taskId)
   }
 
+  const grid = useMemo(
+    () => reconcileGrid(workspaceGrid, runningOrder(board.in_progress)),
+    [workspaceGrid, board.in_progress]
+  )
+  const groups = useMemo(() => groupCards(grid), [grid])
+  const paneOf = useMemo(() => {
+    const map = new Map<string, { group: GridGroup; area: GridArea }>()
+    for (const group of groups) for (const pane of group.panes) map.set(pane.taskId, { group, area: pane.area })
+    return map
+  }, [groups])
+  const [paneDrag, setPaneDrag] = useState<string | null>(null)
+  const [paneDropOn, setPaneDropOn] = useState<string | null>(null)
+  const workspaceMainRef = useRef<HTMLElement>(null)
+
+  const scrollToPane = (taskId: string) => {
+    const place = paneOf.get(taskId)
+    if (!place) return
+    workspaceMainRef.current
+      ?.querySelector(`[data-workspace-group="${place.group.index}"]`)
+      ?.scrollIntoView({ block: 'start', behavior: 'smooth' })
+  }
+
+  const paneMenu = (taskId: string, group: GridGroup) => (
+    <LayoutMenu
+      groupNumber={group.index + 1}
+      preset={group.preset}
+      auto={group.auto}
+      onMove={(side) => onWorkspaceGridChange(moveToHalf(grid, taskId, side))}
+      onPreset={(preset) => onWorkspaceGridChange(applyPreset(grid, group.index, preset))}
+      onApplyAll={() => onWorkspaceGridChange(applyToAll(grid, group.auto ? null : group.preset))}
+      onResetAuto={() => onWorkspaceGridChange(applyToAll(grid, null))}
+    />
+  )
+
   const messages = useCardMessages()
   const messageTasks = useMemo(() => {
     const map = new Map<string, { task: Task; running: boolean }>()
@@ -470,11 +567,29 @@ export function KanbanBoard({
           if (entry?.column === 'in_progress') renderIds.add(taskId)
         }
         if (selected) renderIds.add(selected.task.id)
+        if (multiCard) for (const task of board.in_progress) renderIds.add(task.id)
+        const multiShown = multiCard && !selectedBacklog && groups.length > 0
 
         return (
           <div className={cn('min-h-0 min-w-0 flex-1 flex-col', onWorkspace ? 'flex' : 'hidden')}>
             <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-5">
               <ViewTabs value={view} onChange={onViewChange} />
+              <div role="group" aria-label="工作區模式" className="flex items-center gap-0.5 rounded-md bg-muted p-0.5">
+                {([false, true] as const).map((value) => (
+                  <button
+                    key={String(value)}
+                    type="button"
+                    aria-pressed={multiCard === value}
+                    onClick={() => onMultiCardChange(value)}
+                    className={cn(
+                      'h-7 rounded-sm px-2.5 text-xs outline-none transition-colors motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                      multiCard === value ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'
+                    )}
+                  >
+                    {value ? '多卡' : '單卡'}
+                  </button>
+                ))}
+              </div>
               <div className="ml-auto">{messageCenter}</div>
               <AppHeaderActions onNewTask={onNewTask} className="ml-0" />
             </div>
@@ -486,22 +601,87 @@ export function KanbanBoard({
               selectedTaskId={selectedTaskId ?? null}
               progress={progress}
               unreadByTask={messages.unreadByTask}
-              onSelect={onSelectTask}
+              onSelect={(taskId) => {
+                onSelectTask(taskId)
+                if (multiCard) scrollToPane(taskId)
+              }}
               onMoveTask={onMoveTask}
               onStartTask={startFromWorkspace}
               collapsed={railCollapsed}
               onCollapsedChange={changeRailCollapsed}
             />
-            <main className="min-h-0 min-w-0 flex-1">
+            <main
+              ref={workspaceMainRef}
+              className={cn('min-h-0 min-w-0 flex-1', multiShown && 'snap-y snap-proximity overflow-y-auto overscroll-contain')}
+              onDragOver={(event) => {
+                if (!paneDrag || !workspaceMainRef.current) return
+                const box = workspaceMainRef.current.getBoundingClientRect()
+                if (event.clientY < box.top + 64) workspaceMainRef.current.scrollBy({ top: -24 })
+                else if (event.clientY > box.bottom - 64) workspaceMainRef.current.scrollBy({ top: 24 })
+              }}
+            >
+              <div
+                className={cn(multiShown ? 'grid grid-cols-2 gap-x-2 px-2 pb-2' : multiCard ? 'hidden' : 'contents')}
+                style={multiShown
+                  ? { height: `calc(${groups.length} * 100%)`, gridTemplateRows: `repeat(${groups.length}, 2.25rem minmax(0, 1fr) minmax(0, 1fr))`, rowGap: '0.5rem' }
+                  : undefined}
+              >
+              {multiShown && groups.map((group) => (
+                <div
+                  key={`group-${group.index}`}
+                  data-workspace-group={group.index}
+                  className="flex snap-start items-end gap-2 text-xs text-muted-foreground"
+                  style={{ gridColumn: '1 / span 2', gridRow: `${group.index * 3 + 1}` }}
+                >
+                  <span className="font-medium text-foreground">第 {group.index + 1} 組</span>
+                  <span>{group.panes.length} 張</span>
+                  <span>{group.auto ? '自動' : GRID_PRESETS[group.preset].name}</span>
+                </div>
+              ))}
               {Array.from(renderIds).map((taskId) => {
                 const entry = allTasks.find(({ task }) => task.id === taskId)
                 if (!entry) return null
                 const isSelected = taskId === selectedTaskId
+                const place = multiShown ? paneOf.get(taskId) : undefined
+                const placement: CSSProperties | undefined = place && {
+                  gridColumn: `${place.area.col} / span ${place.area.cols}`,
+                  gridRow: `${place.group.index * 3 + 1 + place.area.row} / span ${place.area.rows}`,
+                }
                 return (
-                  <WorkspaceSurface key={taskId} active={isSelected}>
+                  <WorkspaceSurface
+                    key={taskId}
+                    taskId={taskId}
+                    active={place ? true : isSelected && !multiCard}
+                    placement={placement}
+                    dropTarget={paneDropOn === taskId}
+                    onFocus={place && !isSelected ? () => onSelectTask(taskId) : undefined}
+                    onDragOver={place && paneDrag && paneDrag !== taskId ? (event) => {
+                      event.preventDefault()
+                      event.dataTransfer.dropEffect = 'move'
+                      if (paneDropOn !== taskId) setPaneDropOn(taskId)
+                    } : undefined}
+                    onDrop={place && paneDrag && paneDrag !== taskId ? (event) => {
+                      event.preventDefault()
+                      onWorkspaceGridChange(swapCards(grid, paneDrag, taskId))
+                      setPaneDrag(null)
+                      setPaneDropOn(null)
+                    } : undefined}
+                  >
                     <TaskWorkspacePanel
                       task={entry.task}
                       active={isSelected && onWorkspace}
+                      variant={place ? 'pane' : 'single'}
+                      dockInspector={place?.group.panes.length === 1 && place.group.preset === 'full'}
+                      paneGrip={place && (
+                        <DragGrip
+                          handle={dragHandleFor(taskId, (key) => {
+                            setPaneDrag(key)
+                            if (!key) setPaneDropOn(null)
+                          })}
+                          label={`移動卡片：${entry.task.title}`}
+                        />
+                      )}
+                      paneMenu={place && paneMenu(taskId, place.group)}
                       progress={progress[entry.task.id] ?? null}
                       progressById={progress}
                       slaves={
@@ -526,6 +706,7 @@ export function KanbanBoard({
                   </WorkspaceSurface>
                 )
               })}
+              </div>
 
               {selectedBacklog && (
                 <BacklogTaskPane
@@ -539,7 +720,7 @@ export function KanbanBoard({
                 />
               )}
 
-              {!selected && !selectedBacklog && (
+              {!selectedBacklog && (multiCard ? groups.length === 0 : !selected) && (
                 <motion.div
                   initial="hidden"
                   animate="visible"
@@ -550,6 +731,8 @@ export function KanbanBoard({
                     <p className="text-base text-muted-foreground">
                       {board.in_progress.length > 0
                         ? '從左側選一張執行中的卡片。'
+                        : multiCard
+                          ? '目前沒有執行中的卡片。卡片開始後會自動出現在這裡。'
                         : '目前沒有執行中的卡片，到看板開始一個任務，或建立新的任務。'}
                     </p>
                     <Button size="sm" onClick={onNewTask} className="rounded-full px-4">

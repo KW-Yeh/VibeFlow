@@ -6,6 +6,7 @@ import {
   CheckCircle2,
   Clipboard,
   ExternalLink,
+  LayoutGrid,
   Loader2,
   LogOut,
   RefreshCw,
@@ -15,7 +16,7 @@ import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog-shell'
 import { LibraryPanel } from '@/components/library-panel'
 import { JiraAuthTerminal } from '@/components/jira-auth-terminal'
-import { TaskAutoModeToggle } from '@/components/task-auto-mode-toggle'
+import { AutoModeSwitch, TaskAutoModeToggle } from '@/components/task-auto-mode-toggle'
 import { UpdateCheckSection } from '@/components/update-check-section'
 import { AutonomousSettingsSection } from '@/components/autonomous'
 import { NotificationSettingsSection, desktopPermission } from '@/components/notification-settings'
@@ -81,6 +82,9 @@ interface SettingsDialogProps {
   jiraStoryPointsFields: string[]
   /** Applied as soon as it changes; not part of the save. */
   appearance: ResolvedAppearance
+  /** Applied as soon as it changes; not part of the save. */
+  multiCardWorkspace: boolean
+  onMultiCardWorkspaceChange: (value: boolean) => void
   saving: boolean
   error: string | null
   /** Called with the new custom prompt ('' = default), workstation path ('' = default), Auto Mode and notifications. */
@@ -104,6 +108,8 @@ export function SettingsDialog({
   notifications,
   jiraStoryPointsFields,
   appearance,
+  multiCardWorkspace,
+  onMultiCardWorkspaceChange,
   saving,
   error,
   onSave,
@@ -596,6 +602,20 @@ export function SettingsDialog({
     )
 
   const content: Record<SettingsCategory, React.ReactNode> = {
+    experimental: (
+      <section className="space-y-2.5 rounded-lg border border-border/50 p-4">
+        <div className="flex items-center justify-between gap-3">
+          <span className="flex items-center gap-1.5 text-base font-medium">
+            <LayoutGrid className="size-4 text-muted-foreground" />
+            多卡工作區
+          </span>
+          <AutoModeSwitch label="多卡工作區" value={multiCardWorkspace} onChange={onMultiCardWorkspaceChange} />
+        </div>
+        <p className="text-sm text-muted-foreground">
+          工作區同時顯示所有進行中的卡片，每四張一組往下捲；每一格有自己的任務、Artifacts 與 Git diff。關閉後回到一次看一張卡。
+        </p>
+      </section>
+    ),
     general: (
         <div className="space-y-6">
           <UpdateCheckSection appVersion={appVersion} />

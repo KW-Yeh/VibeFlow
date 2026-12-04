@@ -42,6 +42,7 @@ import {
   onTerminalForked,
   persistBoard,
   setTerminalLayout,
+  setWorkspaceGrid,
   pickFolder,
   setSettings,
   standaloneTermRename,
@@ -71,6 +72,7 @@ import type {
   AvailableUpdate,
   LayoutCell,
   TerminalLayouts,
+  WorkspaceGrid,
   BoardState,
   ColumnId,
   GithubItem,
@@ -193,6 +195,8 @@ export default function HomePage() {
   gridTerminalsRef.current = gridTerminals
   const [focusedGridTerminal, setFocusedGridTerminal] = useState<string | null>(null)
   const [terminalLayouts, setTerminalLayouts] = useState<TerminalLayouts>({ page: [], workspace: {} })
+  const [multiCard, setMultiCard] = useState(false)
+  const [workspaceGrid, setWorkspaceGridState] = useState<WorkspaceGrid>({ order: [], groups: [] })
   const [terminalFocus, setTerminalFocus] = useState<{ sessionKey: string; nonce: number } | null>(null)
   const [newTaskOpen, setNewTaskOpen] = useState(false)
   /** Set when the sheet was opened from an inbox item. */
@@ -224,6 +228,8 @@ export default function HomePage() {
         setAppearance(resolveAppearanceSettings(state.settings))
         setGridTerminals((prev) => withStoredTerminals(prev, state.terminals ?? []))
         if (state.terminalLayouts) setTerminalLayouts(state.terminalLayouts)
+        setMultiCard(state.settings.experimental?.multiCardWorkspace === true)
+        if (state.workspaceGrid) setWorkspaceGridState(state.workspaceGrid)
       }
       const where = readViewUrl()
       setView(where.view)
@@ -254,6 +260,8 @@ export default function HomePage() {
       setAppearance(resolveAppearanceSettings(state.settings))
       setGridTerminals((prev) => withStoredTerminals(prev, state.terminals ?? []))
       if (state.terminalLayouts) setTerminalLayouts(state.terminalLayouts)
+      setMultiCard(state.settings.experimental?.multiCardWorkspace === true)
+      if (state.workspaceGrid) setWorkspaceGridState(state.workspaceGrid)
     })
   }, [])
 
@@ -269,6 +277,20 @@ export default function HomePage() {
       : { ...current, workspace: { ...current.workspace, [scope]: cells } })
     void setTerminalLayout(scope, cells).catch(() => loadState().then((state) => {
       if (state?.terminalLayouts) setTerminalLayouts(state.terminalLayouts)
+    }))
+  }, [])
+
+  const changeMultiCard = useCallback((next: boolean) => {
+    setMultiCard(next)
+    void setSettings({ experimental: { multiCardWorkspace: next } }).catch(() => setMultiCard(!next))
+  }, [])
+
+  const saveWorkspaceGrid = useCallback((grid: WorkspaceGrid) => {
+    setWorkspaceGridState(grid)
+    void setWorkspaceGrid(grid).then((state) => {
+      if (state?.workspaceGrid) setWorkspaceGridState(state.workspaceGrid)
+    }, () => loadState().then((state) => {
+      if (state?.workspaceGrid) setWorkspaceGridState(state.workspaceGrid)
     }))
   }, [])
 
@@ -357,9 +379,13 @@ export default function HomePage() {
     setView('terminals')
   }
 
-  const activeTerminalSurface: TerminalSurface | null = view === 'terminals'
-    ? 'terminals'
-    : view === 'workspace' && selectedTaskId ? `workspace:${selectedTaskId}` : null
+  const runningKey = board.in_progress.map((task) => task.id).join('\n')
+  const activeTerminalSurfaces = React.useMemo<ReadonlySet<TerminalSurface>>(() => {
+    if (view === 'terminals') return new Set(['terminals'])
+    if (view !== 'workspace') return new Set()
+    if (multiCard) return new Set(runningKey ? runningKey.split('\n').map((id) => `workspace:${id}` as const) : [])
+    return new Set(selectedTaskId ? [`workspace:${selectedTaskId}` as const] : [])
+  }, [view, multiCard, runningKey, selectedTaskId])
   const worktreeKey = [...board.in_progress, ...board.done].map((task) => `${task.id}=${task.worktreePath ?? ''}`).join('\n')
   const taskWorktreePaths = React.useMemo(() => Object.fromEntries([...board.in_progress, ...board.done]
     .filter((task) => task.worktreePath)
@@ -675,7 +701,7 @@ export default function HomePage() {
                 <TerminalHostProvider
                   terminals={gridTerminals}
                   layouts={terminalLayouts}
-                  activeSurface={activeTerminalSurface}
+                  activeSurfaces={activeTerminalSurfaces}
                   taskWorktreePaths={taskWorktreePaths}
                   focusRequest={terminalFocus}
                   onStarted={gridTerminalStarted}
@@ -700,6 +726,10 @@ export default function HomePage() {
                   onShowTaskTerminal={showGridTerminal}
                   progress={progress}
                   selectedTaskId={selectedTaskId}
+                  multiCard={multiCard}
+                  onMultiCardChange={changeMultiCard}
+                  workspaceGrid={workspaceGrid}
+                  onWorkspaceGridChange={saveWorkspaceGrid}
                   view={view}
                   onViewChange={selectView}
                   taskLinks={taskLinks.links}
@@ -823,6 +853,8 @@ export default function HomePage() {
               notifications={notificationSettings}
               jiraStoryPointsFields={jiraStoryPointsFields}
               appearance={appearance}
+              multiCardWorkspace={multiCard}
+              onMultiCardWorkspaceChange={changeMultiCard}
               saving={savingSettings}
               error={settingsError}
               onSave={handleSaveSettings}
