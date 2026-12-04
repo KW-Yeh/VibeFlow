@@ -51,6 +51,7 @@ import type {
   LaunchIntent,
   StartResult,
   LayoutCell,
+  WorkspaceGrid,
   ForkResult,
   TerminalForkedPayload,
 } from '@/lib/types'
@@ -709,6 +710,11 @@ export function onTerminalForked(callback: (payload: TerminalForkedPayload) => v
 export async function setTerminalLayout(scope: string, cells: LayoutCell[]): Promise<VibeFlowState | null> {
   const b = bridge()
   return b ? b.term.setLayout(scope, cells) : null
+}
+
+export async function setWorkspaceGrid(grid: WorkspaceGrid): Promise<VibeFlowState | null> {
+  const b = bridge()
+  return b ? b.term.setGrid(grid) : null
 }
 
 /** Send keystrokes to the session identified by `sessionKey`. */

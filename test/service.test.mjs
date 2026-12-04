@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { createCore } from '../packages/core/src/service.ts'
 import { EventBus } from '../packages/core/src/events.ts'
 import { createNodePlatform, setPlatform } from '../packages/core/src/platform.ts'
-import { findTask, getStore, listTerminals } from '../packages/core/src/store.ts'
+import { findTask, getStore, listTerminals, setBoard } from '../packages/core/src/store.ts'
 import { createTaskFromInput } from '../packages/core/src/tasks.ts'
 import { executorSessionId } from '../packages/core/src/launch.ts'
 import { agentArtifactsPath } from '../packages/core/src/artifacts.ts'
@@ -1270,4 +1270,26 @@ test('moveTask reorders within a column and refuses an anchor elsewhere', async 
   const board = getStore().get('board')
   core.handlers['vibeflow:setBoard']({ ...board, backlog: board.backlog.filter((c) => c.id !== first.id), in_progress: [first, ...board.in_progress] })
   assert.throws(() => core.handlers['vibeflow:moveTask']({ taskId: second.id, beforeId: first.id }), { code: 'INVALID_MOVE' })
+})
+
+test('workspaceGrid:set stores the order of running cards and rejects anything else', async (t) => {
+  const { core, task } = await coreWithTask(t)
+  const board = getStore().get('board')
+  setBoard({ ...board, backlog: board.backlog.filter((x) => x.id !== task.id), in_progress: [...board.in_progress, board.backlog.find((x) => x.id === task.id)] })
+  const running = getStore().get('board').in_progress.map((x) => x.id)
+  assert.ok(running.includes(task.id))
+  const state = core.handlers['workspaceGrid:set']({ order: [...running].reverse(), groups: ['full'] })
+  assert.deepEqual(state.workspaceGrid.order, [...running].reverse())
+  assert.deepEqual(state.workspaceGrid.groups, ['full'])
+  assert.throws(() => core.handlers['workspaceGrid:set']({ order: ['not-running'], groups: [] }), { code: 'INVALID_REQUEST' })
+  assert.throws(() => core.handlers['workspaceGrid:set']({ order: running, groups: ['bogus'] }), { code: 'INVALID_REQUEST' })
+})
+
+test('the multi-card workspace switch is a boolean setting that merges with the rest', async (t) => {
+  const { core } = await coreWithTask(t)
+  const state = core.handlers['vibeflow:setSettings']({ experimental: { multiCardWorkspace: true } })
+  assert.equal(state.settings.experimental.multiCardWorkspace, true)
+  assert.throws(() => core.handlers['vibeflow:setSettings']({ experimental: { multiCardWorkspace: 'yes' } }), { code: 'INVALID_REQUEST' })
+  core.handlers['vibeflow:setSettings']({ experimental: { multiCardWorkspace: false } })
+  assert.equal(getStore().get('settings').experimental.multiCardWorkspace, false)
 })

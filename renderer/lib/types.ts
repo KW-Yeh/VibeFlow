@@ -48,6 +48,7 @@ export type {
 export type { BoardCliLaunchInfo } from '../../packages/core/src/board-cli'
 export type { ForkResult, TerminalForkedPayload } from '../../packages/core/src/client'
 export type { CellIndex, CellSpan, DropTarget, LayoutCell, TerminalLayouts } from '../../packages/core/src/terminal-layout'
+export type { GridArea, GridGroup, GridPreset, HalfSide, WorkspaceGrid } from '../../packages/core/src/workspace-grid'
 export type {
   RecentProject,
   RecentProjectEntry,

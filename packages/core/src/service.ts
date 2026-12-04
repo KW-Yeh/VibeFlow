@@ -16,6 +16,7 @@ import {
   getTerminalLayouts,
   setPageLayout,
   setWorkspaceLayout,
+  setWorkspaceGrid,
   removeTask,
   removeTerminals,
   resolveNotificationSettings,
@@ -32,6 +33,7 @@ import {
   type VibeFlowState,
 } from './store'
 import { WORKSPACE_LIMIT, layoutProblem, placeInWorkspace, type LayoutCell } from './terminal-layout'
+import { gridProblem, type WorkspaceGrid } from './workspace-grid'
 import { projectWorkstationPath, taskAttachmentStagingPath } from './workspace'
 import { AGENT_EFFORTS, detectAgents, type AgentCliId, type AgentEffort } from './agents'
 import { createModelCatalog, type ModelCatalog } from './agent-models'
@@ -1499,6 +1501,10 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
 
     'vibeflow:setSettings': (patch) => {
       const { appearance: _appearance, ...value } = obj<Partial<AppSettings>>(patch, 'patch')
+      if (value.experimental !== undefined) {
+        const flag = obj<{ multiCardWorkspace?: unknown }>(value.experimental, 'experimental').multiCardWorkspace
+        if (flag !== undefined && typeof flag !== 'boolean') invalid('experimental.multiCardWorkspace must be a boolean')
+      }
       if (value.jira !== undefined) {
         const fields = obj<{ storyPointsFields?: unknown }>(value.jira, 'jira')?.storyPointsFields
         if (fields !== undefined && (!Array.isArray(fields) || !fields.every((field) => typeof field === 'string' && /^customfield_\d+$/.test(field)))) invalid('jira.storyPointsFields must contain customfield IDs')
@@ -2055,6 +2061,18 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         if (!cells.some((c) => c.sessionKey === task.id)) invalid('the card\'s own terminal must stay in its layout')
         setWorkspaceLayout(task.id, cells)
       }
+      const state = getState()
+      bus.emit('state:changed', state)
+      return state
+    },
+
+    'workspaceGrid:set': (payload) => {
+      const problem = gridProblem(payload)
+      if (problem) invalid(problem)
+      const grid = payload as WorkspaceGrid
+      const running = new Set(getState().board.in_progress.map((t) => t.id))
+      if (grid.order.some((id) => !running.has(id))) invalid('order lists a card that is not running')
+      setWorkspaceGrid({ order: [...grid.order], groups: [...grid.groups] })
       const state = getState()
       bus.emit('state:changed', state)
       return state

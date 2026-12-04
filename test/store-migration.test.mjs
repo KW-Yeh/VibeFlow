@@ -137,3 +137,13 @@ test('a store without terminal layouts lays its terminals out four to a group in
     [keys[0], 0, 0, 'one'], [keys[1], 0, 1, 'one'], [keys[2], 0, 2, 'one'], [keys[3], 0, 3, 'one'], [keys[4], 1, 0, 'one'],
   ])
 })
+
+test('a store without a workspace grid gets an empty one, and board writes keep it matched to the running cards', async () => {
+  const store = getStoreAtPath(await storeDirWith(v4()))
+  assert.deepEqual(store.get('workspaceGrid'), { order: ['b'], groups: [] })
+  const board = normalizeBoard(store.get('board'))
+  writeBoard(store, { ...board, in_progress: [{ id: 'n', title: 'N', branch: 'vf-n' }, ...board.in_progress] })
+  assert.deepEqual(store.get('workspaceGrid').order, ['b', 'n'])
+  writeBoard(store, { ...board, in_progress: [{ id: 'n', title: 'N', branch: 'vf-n' }], done: [...board.done, ...board.in_progress] })
+  assert.deepEqual(store.get('workspaceGrid').order, ['n'])
+})

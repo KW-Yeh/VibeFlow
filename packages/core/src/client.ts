@@ -25,6 +25,7 @@ import type { BranchCommits, CommitDiff } from './commit-diff'
 import type { BoardCliLaunchInfo } from './board-cli'
 import type { RecentProjectEntry } from './recent-projects'
 import type { LayoutCell } from './terminal-layout'
+import type { WorkspaceGrid } from './workspace-grid'
 
 export interface ForkResult {
   sessionKey: string
@@ -482,6 +483,8 @@ export function createBridge(t: BridgeTransport) {
     /** `scope` is 'page' for the 終端機 page or a task id for that card's workspace. */
     setLayout: (scope: string, cells: LayoutCell[]): Promise<VibeFlowState> =>
       t.invoke('layout:set', { scope, cells }),
+    /** The multi-card workspace's card order and group presets. */
+    setGrid: (grid: WorkspaceGrid): Promise<VibeFlowState> => t.invoke('workspaceGrid:set', grid),
     /** Join a running session without restarting it. */
     peek: (sessionKey: string): Promise<{ alive: boolean; scrollback: string | null }> =>
       t.invoke('pty:peek', sessionKey),
