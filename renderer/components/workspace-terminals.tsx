@@ -14,10 +14,15 @@ export function WorkspaceTerminals({
   task,
   notice,
   main,
+  dragKey,
+  onDragKeyChange,
 }: {
   task: Task
   notice: string | null
-  main: (grip: ReactNode) => ReactNode
+  /** Where the card's own terminal shows; the panel renders the terminal itself. */
+  main: ReactNode
+  dragKey: string | null
+  onDragKeyChange: (key: string | null) => void
 }) {
   const host = useTerminalHost()
   const [closingKey, setClosingKey] = useState<string | null>(null)
@@ -45,9 +50,11 @@ export function WorkspaceTerminals({
           order={[task.id, ...forks.map((t) => t.sessionKey)]}
           className={cn('p-3', split ? 'gap-3' : 'gap-0')}
           onChange={(next) => host.saveLayout(task.id, next)}
+          dragKey={dragKey}
+          onDragKeyChange={onDragKeyChange}
           renderPane={(sessionKey, handle) => {
             if (sessionKey === task.id) {
-              return main(split ? <DragGrip handle={handle} label="移動主線終端機" /> : null)
+              return main
             }
             const fork = forks.find((t) => t.sessionKey === sessionKey)!
             return (

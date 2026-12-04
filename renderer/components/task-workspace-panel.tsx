@@ -55,6 +55,10 @@ import { SECTION_LABEL } from '@/components/ui/section-label'
 import { ZoomableImage } from '@/components/zoomable-image'
 import { taskAgent, taskArtifactsDir } from '@/lib/claude'
 import { WorkspaceTerminals } from '@/components/workspace-terminals'
+import { DragGrip, dragHandleFor } from '@/components/quadrant-grid'
+import { PortalSlot, useDetachedContainer } from '@/components/portal-slot'
+import { useTerminalHost } from '@/components/terminal-host'
+import { createPortal } from 'react-dom'
 import { jevResultLabel, jevRoutingLabel } from '@/lib/jev'
 import {
   retainExistingDiffContents,
@@ -1583,6 +1587,111 @@ export function TaskWorkspacePanel({
   const canFork = taskAgent(task) === 'claude' && task.launchedAt != null
   const forkUnavailableReason = taskAgent(task) !== 'claude' ? '只有 Claude 卡片可以分岔對話' : 'agent 還沒跑過，沒有對話可以分岔'
 
+  const host = useTerminalHost()
+  const split = host.workspaceCells(task.id).length > 1
+  const [dragKey, setDragKey] = useState<string | null>(null)
+  const mainContainer = useDetachedContainer('flex min-h-0 min-w-0 flex-1 flex-col')
+  const grip = split ? <DragGrip handle={dragHandleFor(task.id, setDragKey)} label="移動主線終端機" /> : null
+  const mainTerminal = (
+    <TaskTerminal
+      taskId={task.id}
+      belowToolbar={<ResumeSummary task={task} progress={progress ?? null} />}
+      cwd={cwd}
+      launchCommand={launchCommand}
+      launchNonce={launchNonce}
+      provisionNotice={provisionNotice}
+      readOnly={false}
+      onReturnToBacklog={() => onReturnToBacklog(task)}
+      onLaunchAgent={() => onLaunchAgent(task)}
+      onContinueSession={task.launchedAt != null ? () => onContinueSession(task) : undefined}
+      active={active}
+      toolbarStart={
+        <>
+          {grip}
+          {isMaster && <Network aria-label="Master" className="size-3.5 shrink-0 text-master" />}
+          <h1 title={task.title} className="m-0 min-w-0 truncate text-sm font-semibold text-foreground">
+            {task.title}
+          </h1>
+          <TaskId id={task.id} className="shrink-0" />
+          <IconButton
+            aria-label={
+              pathCopy === 'copied'
+                ? '已複製 worktree 路徑'
+                : pathCopy === 'error'
+                  ? '複製 worktree 路徑失敗'
+                  : '複製 worktree 路徑'
+            }
+            title={cwd ?? undefined}
+            className="p-1"
+            disabled={!cwd}
+            onClick={copyPath}
+          >
+            <CopyFeedbackIcon copied={pathCopy === 'copied'} />
+          </IconButton>
+        </>
+      }
+      toolbarEnd={
+        <Button
+          size="sm"
+          className="h-7 shrink-0 px-2.5 text-xs"
+          onClick={() => {
+            onComplete(task)
+          }}
+          title="標記完成後會清理 PTY 與 worktree"
+        >
+          <Check className="size-3.5" />
+          完成
+        </Button>
+      }
+      actionsMenu={{
+        menuItems: (close) => (
+          <>
+            <button
+              type="button"
+              role="menuitem"
+              disabled={!canFork}
+              title={canFork ? '在旁邊開一個從目前對話分岔出來的 Claude session' : forkUnavailableReason}
+              onClick={() => {
+                close()
+                setForkError(null)
+                void forkTask(task.id).catch((error) => setForkError(error instanceof Error ? error.message : String(error)))
+              }}
+              className={cn(MENU_ITEM, 'hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50')}
+            >
+              <Split className="size-3.5 shrink-0" />
+              分岔對話
+            </button>
+            <button
+              type="button"
+              role="menuitem"
+              onClick={(event) => {
+                const rect = event.currentTarget.getBoundingClientRect()
+                close()
+                setTagAnchor({ top: rect.top, right: rect.right })
+              }}
+              className={cn(MENU_ITEM, 'hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50')}
+            >
+              <Tag className="size-3.5 shrink-0" />
+              標籤…
+            </button>
+            <HoldButton
+              role="menuitem"
+              title="按住以刪除任務（清理 worktree）"
+              onConfirm={() => {
+                close()
+                onDelete(task.id)
+              }}
+              className={cn(MENU_ITEM, 'relative overflow-hidden text-destructive hover:bg-destructive/10 focus-visible:ring-[3px] focus-visible:ring-ring/50')}
+            >
+              <Trash2 className="size-3.5 shrink-0" />
+              按住刪除任務
+            </HoldButton>
+          </>
+        ),
+      }}
+/>
+  )
+
   // No header: the title is the rail entry, and the actions share one
   // toolbar with the terminal they act on.
   return (
@@ -1597,106 +1706,11 @@ export function TaskWorkspacePanel({
             <WorkspaceTerminals
               task={task}
               notice={forkError ? `無法分岔：${forkError}` : null}
-              main={(grip) => (
-                <TaskTerminal
-                  taskId={task.id}
-                  belowToolbar={<ResumeSummary task={task} progress={progress ?? null} />}
-                  cwd={cwd}
-                  launchCommand={launchCommand}
-                  launchNonce={launchNonce}
-                  provisionNotice={provisionNotice}
-                  readOnly={false}
-                  onReturnToBacklog={() => onReturnToBacklog(task)}
-                  onLaunchAgent={() => onLaunchAgent(task)}
-                  onContinueSession={task.launchedAt != null ? () => onContinueSession(task) : undefined}
-                  active={active}
-                  toolbarStart={
-                    <>
-                      {grip}
-                      {isMaster && <Network aria-label="Master" className="size-3.5 shrink-0 text-master" />}
-                      <h1 title={task.title} className="m-0 min-w-0 truncate text-sm font-semibold text-foreground">
-                        {task.title}
-                      </h1>
-                      <TaskId id={task.id} className="shrink-0" />
-                      <IconButton
-                        aria-label={
-                          pathCopy === 'copied'
-                            ? '已複製 worktree 路徑'
-                            : pathCopy === 'error'
-                              ? '複製 worktree 路徑失敗'
-                              : '複製 worktree 路徑'
-                        }
-                        title={cwd ?? undefined}
-                        className="p-1"
-                        disabled={!cwd}
-                        onClick={copyPath}
-                      >
-                        <CopyFeedbackIcon copied={pathCopy === 'copied'} />
-                      </IconButton>
-                    </>
-                  }
-                  toolbarEnd={
-                    <Button
-                      size="sm"
-                      className="h-7 shrink-0 px-2.5 text-xs"
-                      onClick={() => {
-                        onComplete(task)
-                      }}
-                      title="標記完成後會清理 PTY 與 worktree"
-                    >
-                      <Check className="size-3.5" />
-                      完成
-                    </Button>
-                  }
-                  actionsMenu={{
-                    menuItems: (close) => (
-                      <>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          disabled={!canFork}
-                          title={canFork ? '在旁邊開一個從目前對話分岔出來的 Claude session' : forkUnavailableReason}
-                          onClick={() => {
-                            close()
-                            setForkError(null)
-                            void forkTask(task.id).catch((error) => setForkError(error instanceof Error ? error.message : String(error)))
-                          }}
-                          className={cn(MENU_ITEM, 'hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:pointer-events-none disabled:opacity-50')}
-                        >
-                          <Split className="size-3.5 shrink-0" />
-                          分岔對話
-                        </button>
-                        <button
-                          type="button"
-                          role="menuitem"
-                          onClick={(event) => {
-                            const rect = event.currentTarget.getBoundingClientRect()
-                            close()
-                            setTagAnchor({ top: rect.top, right: rect.right })
-                          }}
-                          className={cn(MENU_ITEM, 'hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50')}
-                        >
-                          <Tag className="size-3.5 shrink-0" />
-                          標籤…
-                        </button>
-                        <HoldButton
-                          role="menuitem"
-                          title="按住以刪除任務（清理 worktree）"
-                          onConfirm={() => {
-                            close()
-                            onDelete(task.id)
-                          }}
-                          className={cn(MENU_ITEM, 'relative overflow-hidden text-destructive hover:bg-destructive/10 focus-visible:ring-[3px] focus-visible:ring-ring/50')}
-                        >
-                          <Trash2 className="size-3.5 shrink-0" />
-                          按住刪除任務
-                        </HoldButton>
-                      </>
-                    ),
-                  }}
-                />
-              )}
+              main={<PortalSlot container={mainContainer} />}
+              dragKey={dragKey}
+              onDragKeyChange={setDragKey}
             />
+            {mainContainer && createPortal(mainTerminal, mainContainer)}
           </div>
           {!docked && drawerOpen && (
             <aside

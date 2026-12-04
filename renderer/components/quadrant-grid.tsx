@@ -1,4 +1,4 @@
-import { useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
+import { useEffect, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react'
 import { GripVertical } from 'lucide-react'
 import type { CellIndex, DropTarget, LayoutCell } from '@/lib/types'
 import { moveCell } from '@/lib/terminal-layout'
@@ -34,6 +34,19 @@ const EDGE_ZONES: Array<{ edge: 'top' | 'bottom' | 'left' | 'right'; label: stri
   { edge: 'right', label: '佔滿右側兩格', style: { left: '50%', top: 'calc(50% - 20px)', width: '50%', height: 40 } },
 ]
 
+/** A drag handle for one pane; `onDragKey` hears which pane is being dragged. */
+export function dragHandleFor(sessionKey: string, onDragKey: (key: string | null) => void): DragHandleProps {
+  return {
+    draggable: true,
+    onDragStart: (event) => {
+      event.dataTransfer.setData(DRAG_TYPE, sessionKey)
+      event.dataTransfer.effectAllowed = 'move'
+      onDragKey(sessionKey)
+    },
+    onDragEnd: () => onDragKey(null),
+  }
+}
+
 const sameTarget = (a: DropTarget | null, b: DropTarget) =>
   !!a && a.group === b.group && ('cell' in a ? 'cell' in b && a.cell === b.cell : 'edge' in b && a.edge === b.edge)
 
@@ -48,6 +61,8 @@ export function QuadrantGrid({
   renderPane,
   onChange,
   className,
+  dragKey: controlledDragKey,
+  onDragKeyChange,
 }: {
   cells: LayoutCell[]
   /** Session keys in a stable order: the order children are rendered in. */
@@ -57,24 +72,21 @@ export function QuadrantGrid({
   renderPane: (sessionKey: string, handle: DragHandleProps) => ReactNode
   onChange: (cells: LayoutCell[]) => void
   className?: string
+  /** The pane being dragged, when its handle lives outside `renderPane`. */
+  dragKey?: string | null
+  onDragKeyChange?: (key: string | null) => void
 }) {
-  const [dragKey, setDragKey] = useState<string | null>(null)
+  const [ownDragKey, setOwnDragKey] = useState<string | null>(null)
+  const dragKey = controlledDragKey !== undefined ? controlledDragKey : ownDragKey
+  const setDragKey = onDragKeyChange ?? setOwnDragKey
   const [hover, setHover] = useState<DropTarget | null>(null)
+  useEffect(() => {
+    if (!dragKey) setHover(null)
+  }, [dragKey])
   const groups = Math.max(1, ...cells.map((c) => c.group + 1))
   const byKey = new Map(cells.map((c) => [c.sessionKey, c]))
 
-  const handle = (sessionKey: string): DragHandleProps => ({
-    draggable: true,
-    onDragStart: (event) => {
-      event.dataTransfer.setData(DRAG_TYPE, sessionKey)
-      event.dataTransfer.effectAllowed = 'move'
-      setDragKey(sessionKey)
-    },
-    onDragEnd: () => {
-      setDragKey(null)
-      setHover(null)
-    },
-  })
+  const handle = (sessionKey: string): DragHandleProps => dragHandleFor(sessionKey, setDragKey)
 
   const zoneEvents = (target: DropTarget) => {
     const next = dragKey ? moveCell(cells, dragKey, target) : null
