@@ -483,6 +483,11 @@ export function projectSkillsDir(worktreePath: string): string {
   return path.join(worktreePath, '.claude', 'skills')
 }
 
+/** Skills codex discovers by itself, whatever CODEX_HOME says. */
+export function userAgentsSkillsDir(home = os.homedir()): string {
+  return path.join(home, '.agents', 'skills')
+}
+
 /** Skills claude discovers from the user's own setup, e.g. a harness linked in. */
 export function userClaudeSkillsDir(home = os.homedir()): string {
   return path.join(home, '.claude', 'skills')
@@ -635,8 +640,12 @@ export interface CodexHomeResult {
   project: string[]
   user: string[]
   library: string[]
-  /** Names dropped because a higher-priority source already claimed them. */
-  shadowed: { name: string; keptFrom: 'project' | 'user'; dropped: 'user' | 'library' }[]
+  /** Names dropped because another source serves them. */
+  shadowed: {
+    name: string
+    keptFrom: 'project' | 'user' | 'agents' | 'library'
+    dropped: 'user' | 'library'
+  }[]
 }
 
 /**
@@ -651,11 +660,15 @@ export interface CodexHomeResult {
  * `codex resume` still finds prior work.
  *
  * On a name collision the closer source wins: project over user over library.
+ * Codex reads `~/.agents/skills` on its own, so those are never linked here, but
+ * they too replace a library skill. A user copy replaces a library skill only
+ * when it meets `SKILL_CONTRACTS`; otherwise the library's copy takes the name.
  */
 export function buildCodexHome(
   root: string,
   worktreePath?: string,
-  userCodexHome = path.join(os.homedir(), '.codex')
+  userCodexHome = path.join(os.homedir(), '.codex'),
+  userAgentsSkills = userAgentsSkillsDir()
 ): CodexHomeResult {
   const paths = libraryPaths(root)
   const skillsDir = path.join(paths.codexHome, 'skills')
@@ -686,10 +699,28 @@ export function buildCodexHome(
   }
 
   const userDir = path.join(userCodexHome, 'skills')
+  const library = listLibrary(root).filter((e) => e.kind === 'skill' && e.enabled)
+  const libraryNames = library.map((e) => e.name)
+  const userShadows = userSkillShadows(libraryNames, userDir)
+  const agentsShadows = userSkillShadows(libraryNames, userAgentsSkills)
+  const complete = (shadow: UserSkillShadow | undefined) => shadow?.missing.length === 0
+  const libraryKeeps = new Set(
+    libraryNames.filter(
+      (name) =>
+        !claimed.has(name) &&
+        !complete(userShadows.get(name)) &&
+        !complete(agentsShadows.get(name))
+    )
+  )
+
   for (const name of skillNamesIn(userDir)) {
     const owner = claimed.get(name)
     if (owner) {
       result.shadowed.push({ name, keptFrom: owner, dropped: 'user' })
+      continue
+    }
+    if (libraryKeeps.has(name)) {
+      result.shadowed.push({ name, keptFrom: 'library', dropped: 'user' })
       continue
     }
     if (linkOrSkip(path.join(userDir, name), path.join(skillsDir, name))) {
@@ -698,9 +729,10 @@ export function buildCodexHome(
     }
   }
 
-  for (const entry of listLibrary(root)) {
-    if (entry.kind !== 'skill' || !entry.enabled) continue
-    const owner = claimed.get(entry.name)
+  for (const entry of library) {
+    const owner =
+      claimed.get(entry.name) ??
+      (complete(agentsShadows.get(entry.name)) ? ('agents' as const) : undefined)
     if (owner) {
       result.shadowed.push({ name: entry.name, keptFrom: owner, dropped: 'library' })
       continue
@@ -742,13 +774,14 @@ export function libraryLaunchInfoAt(
   root: string,
   worktreePath?: string,
   userCodexHome?: string,
-  userClaudeSkills?: string
+  userClaudeSkills?: string,
+  userAgentsSkills?: string
 ): LibraryLaunchInfo | null {
   const entries = listLibrary(root).filter((e) => e.enabled)
   if (entries.length === 0) return null
 
   const { pluginDir } = buildPluginDir(root, userClaudeSkills)
-  const { codexHome } = buildCodexHome(root, worktreePath, userCodexHome)
+  const { codexHome } = buildCodexHome(root, worktreePath, userCodexHome, userAgentsSkills)
 
   const scripts = entries
     .filter((e) => e.kind === 'script')

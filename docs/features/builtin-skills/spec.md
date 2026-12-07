@@ -23,7 +23,8 @@
 - harness 以 symlink 掛載，所以 harness 一更新，下一張卡片就拿到新版，不必等 VibeFlow 發版。
 - **契約**：VibeFlow 自己的流程會依賴某些 skill 的檔案。目前只有 `work-mode`：夜班派工的提示要 agent「照對應的 playbook 做」，所以使用者的 `work-mode` 必須有 `playbooks/{bug-fix,feature,refactor,investigation,babysit-pr}.md`。缺任何一份就不取代，照常遞送 Library 版。
 - 只比對 `~/.claude/skills`，不比對專案的 `.claude/skills`：plugin 目錄是所有卡片共用的，依專案篩選會讓同時執行的卡片互相影響。
-- Codex 不變：`buildCodexHome` 原本就是「近的來源優先」（專案 > `~/.codex/skills` > Library）。
+- Codex（`buildCodexHome`）：原本就是「近的來源優先」（專案 > `~/.codex/skills` > Library）。另外，Codex 不論 `CODEX_HOME` 設成什麼，都會自己讀 `~/.agents/skills`（2026-12-07 用 `codex app-server` 的 `skills/list` 實測，codex-cli 0.174.0）。harness 把 skill 連到這裡，Codex 桌面 app 才會再鏡像到 `~/.codex/skills`，所以只裝 CLI 的機器以前會同時拿到 harness 版和 Library 版。現在 `~/.agents/skills` 裡符合契約的同名 skill 也會取代 Library 版；它本身不連進 codex-home，因為 Codex 已經會讀到。
+- 契約在 Codex 端同樣適用：使用者的版本不完整時，codex-home 裡的名稱交給 Library 版，`~/.codex/skills` 的那份不連進來。`~/.agents/skills` 的不完整版本 VibeFlow 擋不掉，會和 Library 版同時出現，跟 Claude 端一樣。
 - Library 面板：被取代的項目標「由你的 skill 取代」；同名但缺契約檔的標「你的同名 skill 不完整」，hover 顯示缺的檔案。
 
 ### 不包含
@@ -36,6 +37,7 @@
 - [ ] PREC-1：`~/.claude/skills` 有同名且符合契約的 skill 時，`buildPluginDir` 不帶該 skill，並回報在 `shadowed`。
 - [ ] PREC-2：使用者的 `work-mode` 缺 playbook 時仍遞送 Library 版。
 - [ ] PREC-3：`library:list` 帶出 `shadowedBy`，面板顯示對應標籤。
+- [ ] PREC-5：只裝 Codex CLI（`~/.codex/skills` 沒有鏡像）時，`skills/list` 沒有重複的名稱。
 - [ ] PREC-4：`npx tsc` 兩組、`npm test`、`npm run build:web` 通過；以拋棄式 store 啟動卡片確認 plugin 目錄內容。
 
 ## 2026-11-25 同步：依本機 global skill 更新內建版，新增 work-mode

@@ -83,7 +83,8 @@ sends, the launch environment). The invariants to keep when changing that code:
   `VIBEFLOW_CLI` absent = the board is read-only, and card-writing code must degrade.
 - Library skills reach cards as a session-only plugin (`--plugin-dir`), except those the
   user's own `~/.claude/skills` already holds (`SKILL_CONTRACTS` in `library.ts`); Codex gets
-  `CODEX_HOME=<library>/codex-home`. Artifact instructions are never injected.
+  `CODEX_HOME=<library>/codex-home` and also reads `~/.agents/skills` by itself, which
+  likewise keeps a same-name Library copy out. Artifact instructions are never injected.
 
 ## Project structure
 

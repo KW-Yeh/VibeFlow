@@ -520,6 +520,61 @@ test('buildCodexHome — closer source wins and the shadowed one is reported', a
   )
 })
 
+test('buildCodexHome — a skill in ~/.agents/skills drops the library copy without being linked', async () => {
+  const root = await tmpDir()
+  const userHome = await makeFakeCodexHome()
+  const agentsDir = await tmpDir('vf-agentsskills-')
+  createEntry(root, 'skill', 'pr', SKILL_MD)
+  createEntry(root, 'skill', 'side-chat', SKILL_MD)
+  await makeSkillDir(agentsDir, 'pr')
+
+  const res = buildCodexHome(root, undefined, userHome, agentsDir)
+  assert.deepEqual(res.library, ['side-chat'])
+  assert.deepEqual(res.user, [])
+  assert.deepEqual(
+    res.shadowed.map((s) => `${s.name}:${s.dropped}<${s.keptFrom}`),
+    ['pr:library<agents']
+  )
+  assert.ok(
+    !fsSync.existsSync(path.join(res.codexHome, 'skills', 'pr')),
+    'codex reads ~/.agents/skills itself; a link here would be a second copy'
+  )
+})
+
+test('buildCodexHome — an incomplete user work-mode gives the name to the library copy', async () => {
+  const root = await tmpDir()
+  const userHome = await makeFakeCodexHome()
+  const agentsDir = await tmpDir('vf-agentsskills-')
+  createEntry(root, 'skill', 'work-mode', '---\nname: work-mode\ndescription: from-library\n---\n')
+  await makeUserWorkMode(path.join(userHome, 'skills'), ['feature'])
+
+  const res = buildCodexHome(root, undefined, userHome, agentsDir)
+  assert.deepEqual(res.user, [])
+  assert.deepEqual(res.library, ['work-mode'])
+  assert.deepEqual(
+    res.shadowed.map((s) => `${s.dropped}<${s.keptFrom}`),
+    ['user<library']
+  )
+  assert.equal(
+    readSkillDescription(path.join(res.codexHome, 'skills', 'work-mode', 'SKILL.md')),
+    'from-library'
+  )
+})
+
+test('buildCodexHome — a complete user work-mode in either place replaces the library one', async () => {
+  for (const place of ['codex', 'agents']) {
+    const root = await tmpDir()
+    const userHome = await makeFakeCodexHome()
+    const agentsDir = await tmpDir('vf-agentsskills-')
+    createEntry(root, 'skill', 'work-mode', SKILL_MD)
+    await makeUserWorkMode(place === 'codex' ? path.join(userHome, 'skills') : agentsDir)
+
+    const res = buildCodexHome(root, undefined, userHome, agentsDir)
+    assert.deepEqual(res.library, [], place)
+    assert.deepEqual(res.user, place === 'codex' ? ['work-mode'] : [], place)
+  }
+})
+
 test('buildCodexHome — rebuilding skills does not wipe what codex writes there', async () => {
   const root = await tmpDir()
   const userHome = await makeFakeCodexHome()

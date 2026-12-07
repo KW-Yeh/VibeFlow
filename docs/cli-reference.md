@@ -296,7 +296,9 @@ Codex through `CODEX_HOME=<library>/codex-home`, whose `skills/` merges the proj
 `.claude/skills`, `~/.codex/skills` and the Library (closer source wins) with `auth.json`
 and `config.toml` linked back. Nothing enabled → no Library flag. Skills the agent CLIs
 discover on their own (`~/.claude/skills`, the project's `.claude/skills`,
-`~/.codex/skills`) are the user's own setup and are untouched. Artifact instructions
+`~/.codex/skills`, and `~/.agents/skills`, which codex reads whatever `CODEX_HOME` says)
+are the user's own setup and are untouched; a same-name one that meets
+`SKILL_CONTRACTS` keeps the Library copy out of both agents. Artifact instructions
 are not injected — `VIBEFLOW_ARTIFACTS_DIR` replaces them.
 
 ## Launch environment

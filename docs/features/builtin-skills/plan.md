@@ -6,6 +6,7 @@
 2. `service.ts` 的 `library:list` 附上 `shadowedBy`。
 3. `library-panel.tsx` 顯示兩種標籤。
 4. 測試：`test/library.test.mjs` 加取代、契約不符、`listLibrary` 不受影響的案例。
+5. `buildCodexHome` 加 `userAgentsSkills`（預設 `~/.agents/skills`）：符合契約就讓 Library 版退出、自己不連結；`~/.codex/skills` 的不完整版本把名稱讓給 Library 版。`shadowed.keptFrom` 多了 `agents` 和 `library`。
 
 取捨：plugin 目錄是所有卡片共用的，所以只比對使用者層級的 `~/.claude/skills`，不比對專案層級，避免一張卡片啟動時改掉另一張正在執行卡片的 skill 集合。
 
