@@ -195,7 +195,7 @@ export function LibraryPanel({
     <div className="space-y-5">
       <p className="text-sm text-muted-foreground">
         啟用的項目會在每次啟動任務時自動投遞：Claude 以 session-only plugin 載入，Codex 以
-        VibeFlow 組出的 CODEX_HOME 載入。本機與專案自己的 skill 仍會照常載入，這裡的項目是額外加上去的。
+        VibeFlow 組出的 CODEX_HOME 載入。本機與專案自己的 skill 仍會照常載入；~/.claude/skills 已有同名 skill 時，Claude 改用你的那一份。
       </p>
 
       {error && <p className="text-sm text-destructive">{error}</p>}
