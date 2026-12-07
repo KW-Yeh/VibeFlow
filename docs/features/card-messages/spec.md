@@ -1,5 +1,7 @@
 # Spec：卡片訊息泡泡
 
+> 狀態備註（2026-12）：訊息 UI 與紀錄已移除，改由 [text-drag-and-pane-identity](../text-drag-and-pane-identity/spec.md) 取代；`task send` 與 mailbox 保留。本文只作決策紀錄。
+
 - 狀態：已確認
 - Ticket：尚無
 - 需求來源：使用者在 2026-11-27 對話中的需求與兩次回覆；UI 設計稿 https://claude.ai/artifact/DF1wZdkEcctJQQFARnvY6W

@@ -6,7 +6,6 @@ import { StatusMark } from '@/components/task-progress'
 import { IconButton } from '@/components/ui/icon-button'
 import { SECTION_LABEL } from '@/components/ui/section-label'
 import { TagChips } from '@/components/task-tags'
-import { UnreadBadge } from '@/components/message-bubbles'
 import { cardState, cardStateLine, cardStateMark, needsAttention, type CardState } from '@/lib/card-state'
 import { isStopUnread, useSeenStops } from '@/lib/seen-stops'
 import { taskStatus } from '@/lib/status'
@@ -22,7 +21,6 @@ interface WorkspaceTaskRailProps {
   selectedTaskId: string | null
   progress: Record<string, TaskProgress>
   /** Unread card messages waiting for each card. */
-  unreadByTask?: Record<string, number>
   onSelect: (taskId: string) => void
   /** Reorder a card within its column; `beforeId` null = the column's end. */
   onMoveTask: (taskId: string, beforeId: string | null) => void
@@ -105,7 +103,6 @@ export function WorkspaceTaskRail({
   done,
   selectedTaskId,
   progress,
-  unreadByTask = {},
   onSelect,
   onMoveTask,
   onStartTask,
@@ -210,7 +207,7 @@ export function WorkspaceTaskRail({
     const dot = (task: Task) => {
       const state = stateOf(task)
       const selected = task.id === selectedTaskId
-      const unread = Boolean(unreadByTask[task.id]) || unreadStop(task, state)
+      const unread = unreadStop(task, state)
       return (
         <button
           key={task.id}
@@ -310,9 +307,6 @@ export function WorkspaceTaskRail({
             {task.title}
           </span>
           {unread && <span role="img" aria-label="有新的回覆" className="size-1.5 shrink-0 rounded-full bg-primary" />}
-          {unreadByTask[task.id] ? (
-            <UnreadBadge count={unreadByTask[task.id]} className="h-[18px] min-w-[18px] px-1 text-[11px]" />
-          ) : null}
           {positions?.[task.id] ? (
             <span title="在多卡工作區的位置" className="shrink-0 text-xs tabular-nums text-muted-foreground">{positions[task.id]}</span>
           ) : (

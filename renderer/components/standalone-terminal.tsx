@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from 'react'
 import type { Terminal as XTerm } from '@xterm/xterm'
 import { standaloneTermStart, termInput, termKill, termResize } from '@/lib/api'
 import { fitColumnsWithinViewport, waitForLayoutBox } from '@/lib/terminal-fit'
+import { acceptsTextDrop, droppedText, enableSelectionDrag } from '@/lib/terminal-text-drag'
 import { hideTerminalLink, openTerminalLink, registerTerminalFiles, showTerminalLink } from '@/lib/terminal-links'
 
 const TerminalFilePreview = dynamic(() => import('@/components/terminal-file-preview').then((m) => m.TerminalFilePreview), { ssr: false })
@@ -29,6 +30,7 @@ export function StandaloneTerminal({
 }) {
   const [previewPath, setPreviewPath] = useState<string | null>(null)
   const hostRef = useRef<HTMLDivElement>(null)
+  const termRef = useRef<XTerm | null>(null)
   const titleRef = useRef(title)
   titleRef.current = title
   const onStartedRef = useRef(onStarted)
@@ -39,6 +41,7 @@ export function StandaloneTerminal({
     let term: XTerm | null = null
     let offData: (() => void) | undefined
     let offExit: (() => void) | undefined
+    let offTextDrag: (() => void) | undefined
     let observer: ResizeObserver | undefined
     let resizeTimer: ReturnType<typeof setTimeout> | undefined
     const waitingForLayout = new AbortController()
@@ -62,6 +65,7 @@ export function StandaloneTerminal({
         },
       })
       term = instance
+      termRef.current = instance
       const fit = new FitAddon()
       instance.loadAddon(fit)
       registerTerminalFiles(instance, sessionKey, setPreviewPath)
@@ -70,6 +74,7 @@ export function StandaloneTerminal({
         leave: () => hideTerminalLink(instance),
       }))
       instance.open(hostRef.current)
+      offTextDrag = enableSelectionDrag(instance, hostRef.current, sessionKey)
 
       const fitTerminal = () => {
         if (!hostRef.current || hostRef.current.clientWidth === 0 || hostRef.current.clientHeight === 0) return
@@ -142,6 +147,8 @@ export function StandaloneTerminal({
       waitingForLayout.abort()
       offData?.()
       offExit?.()
+      offTextDrag?.()
+      termRef.current = null
       observer?.disconnect()
       clearTimeout(resizeTimer)
       term?.dispose()
@@ -149,7 +156,22 @@ export function StandaloneTerminal({
   }, [sessionKey, projectPath, taskId])
 
   return (
-    <div className="min-h-0 min-w-0 flex-1 overflow-hidden p-2">
+    <div
+      className="min-h-0 min-w-0 flex-1 overflow-hidden p-2"
+      onDragOver={(event) => {
+        if (!acceptsTextDrop(event.dataTransfer, sessionKey)) return
+        event.preventDefault()
+        event.dataTransfer.dropEffect = 'copy'
+      }}
+      onDrop={(event) => {
+        if (!acceptsTextDrop(event.dataTransfer, sessionKey)) return
+        event.preventDefault()
+        const text = droppedText(event.dataTransfer.getData('text/plain'))
+        if (text === null) return
+        termRef.current?.paste(text)
+        termRef.current?.focus()
+      }}
+    >
       <div ref={hostRef} className="h-full w-full overflow-hidden" aria-label={`終端機：${displayPath ?? projectPath ?? '~'}`} />
       {previewPath !== null && <TerminalFilePreview key={previewPath} sessionKey={sessionKey} path={previewPath} onClose={() => setPreviewPath(null)} />}
     </div>

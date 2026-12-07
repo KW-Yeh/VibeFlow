@@ -1617,7 +1617,23 @@ export function TaskWorkspacePanel({
   const mainTerminal = (
     <TaskTerminal
       taskId={task.id}
-      belowToolbar={<ResumeSummary task={task} progress={progress ?? null} />}
+      belowToolbar={
+        <>
+          {pane && master && (
+            <button
+              type="button"
+              onClick={() => onSelectTask?.(master.id)}
+              title="切到 master 卡片"
+              className="flex w-full shrink-0 items-center gap-1.5 border-b border-border bg-master/5 px-3 py-1 text-left text-xs text-master outline-none transition-colors motion-reduce:transition-none hover:bg-master/10 focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            >
+              <Network aria-hidden className="size-3 shrink-0" />
+              <span className="shrink-0">Master</span>
+              <span className="min-w-0 truncate font-medium">{master.title}</span>
+            </button>
+          )}
+          <ResumeSummary task={task} progress={progress ?? null} />
+        </>
+      }
       cwd={cwd}
       launchCommand={launchCommand}
       launchNonce={launchNonce}
@@ -1631,7 +1647,11 @@ export function TaskWorkspacePanel({
       toolbarStart={
         <>
           {grip}
-          {isMaster && <Network aria-label="Master" className="size-3.5 shrink-0 text-master" />}
+          {isMaster && (
+            <span title="Master" className="flex shrink-0 items-center rounded-xs bg-master/15 p-1 text-master">
+              <Network aria-label="Master" className="size-3.5" />
+            </span>
+          )}
           <h1 title={task.title} className="m-0 min-w-0 truncate text-sm font-semibold text-foreground">
             {task.title}
           </h1>

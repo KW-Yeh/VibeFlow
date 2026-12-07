@@ -584,7 +584,7 @@ function migrateStore(store: JsonStore<VibeFlowState>): void {
   if (!store.has('terminals')) store.set('terminals', [])
   if (!store.has('terminalLayouts')) {
     store.set('terminalLayouts', {
-      page: reconcilePage(undefined, (store.get('terminals') ?? []).map((t) => t.sessionKey)),
+      page: reconcilePage(undefined, (store.get('terminals') ?? []).map((t) => t.sessionKey), 'one'),
       workspace: {},
     })
   }

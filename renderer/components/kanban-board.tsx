@@ -9,8 +9,6 @@ import { useEffect, useMemo, useRef, useState, type CSSProperties, type DragEven
 
 import { BacklogTaskPane } from '@/components/backlog-task-pane'
 import { BoardColumns } from '@/components/board-columns'
-import { MessageCenter } from '@/components/message-center'
-import { MessageLayer } from '@/components/message-layer'
 import { AppHeaderActions } from '@/components/app-header-actions'
 import type { GridTerminal } from '@/components/terminal-grid'
 import { TaskWorkspacePanel } from '@/components/task-workspace-panel'
@@ -42,7 +40,6 @@ import { cardState, needsAttention } from '@/lib/card-state'
 import { isStopUnread, markStopSeen, pruneSeenStops, useSeenStops } from '@/lib/seen-stops'
 import { pruneSeenPrComments } from '@/lib/seen-pr-comments'
 import { createEnterVariants } from '@/lib/motion'
-import { useCardMessages } from '@/lib/use-card-messages'
 import { cn } from '@/lib/utils'
 import {
   readWorkspaceRailCollapsed,
@@ -153,6 +150,7 @@ function WorkspaceSurface({
   onDrop,
   onFocus,
   waiting,
+  family,
 }: {
   active: boolean
   children: ReactNode
@@ -164,6 +162,8 @@ function WorkspaceSurface({
   onDrop?: (event: DragEvent) => void
   onFocus?: () => void
   waiting?: boolean
+  /** A master, or a card its master dispatched: the pane gets that master's accent bar. */
+  family?: 'master' | 'slave'
 }) {
   const controls = useAnimationControls()
   const reducedMotion = useReducedMotion() ?? false
@@ -199,6 +199,13 @@ function WorkspaceSurface({
         dropTarget && 'ring-2 ring-primary'
       )}
     >
+      {placement && family && (
+        <span
+          aria-hidden
+          data-family={family}
+          className={cn('pointer-events-none absolute inset-x-0 top-0 z-10 h-0.5', family === 'master' ? 'bg-master' : 'bg-master/45')}
+        />
+      )}
       {children}
     </motion.div>
   )
@@ -533,18 +540,6 @@ export function KanbanBoard({
     />
   )
 
-  const messages = useCardMessages()
-  const messageTasks = useMemo(() => {
-    const map = new Map<string, { task: Task; running: boolean }>()
-    for (const column of ['backlog', 'in_progress', 'done'] as const) {
-      for (const task of board[column]) map.set(task.id, { task, running: column === 'in_progress' })
-    }
-    return map
-  }, [board])
-  const messageCenter = (
-    <MessageCenter threads={messages.threads} totalUnread={messages.totalUnread} onOpen={messages.setOpen} />
-  )
-
   return (
     <div className="relative flex h-full overflow-hidden text-foreground">
       <div className={cn('min-h-0 min-w-0 flex-1 overflow-hidden', onWorkspace && 'hidden')}>
@@ -567,7 +562,7 @@ export function KanbanBoard({
             view={view}
             onViewChange={onViewChange}
             taskLinks={taskLinks}
-            toolbar={<>{boardToolbar}{messageCenter}</>}
+            toolbar={boardToolbar}
           />
         )}
       </div>
@@ -637,7 +632,7 @@ export function KanbanBoard({
                   {waitingOffScreen.some((id) => paneOf.get(id)!.group.index !== firstWaitingGroup) && '（其他組還有）'}
                 </button>
               )}
-              <div className="ml-auto">{messageCenter}</div>
+              <div className="ml-auto" />
               <AppHeaderActions onNewTask={onNewTask} className="ml-0" />
             </div>
             <div className="flex min-h-0 min-w-0 flex-1">
@@ -648,7 +643,6 @@ export function KanbanBoard({
               done={board.done}
               selectedTaskId={selectedTaskId ?? null}
               progress={progress}
-              unreadByTask={messages.unreadByTask}
               onSelect={(taskId) => {
                 onSelectTask(taskId)
                 if (multiCard) scrollToPane(taskId)
@@ -709,6 +703,13 @@ export function KanbanBoard({
                     placement={placement}
                     dropTarget={paneDropOn === taskId}
                     waiting={Boolean(place) && waitingOnPerson.has(taskId)}
+                    family={
+                      entry.task.role === 'master'
+                        ? 'master'
+                        : entry.task.masterId && allTasks.some(({ task }) => task.id === entry.task.masterId)
+                          ? 'slave'
+                          : undefined
+                    }
                     onFocus={place && !isSelected ? () => onSelectTask(taskId) : undefined}
                     onDragOver={place && paneDrag && paneDrag !== taskId ? (event) => {
                       event.preventDefault()
@@ -944,14 +945,6 @@ export function KanbanBoard({
           </DialogShell>
         )}
       </AnimatePresence>
-
-      <MessageLayer
-        messages={messages}
-        onWorkspace={onWorkspace}
-        focusTaskId={selectedTaskId ?? null}
-        tasks={messageTasks}
-        progress={progress}
-      />
     </div>
   )
 }

@@ -1126,10 +1126,10 @@ test('Web UI: terminal grid opens the card column directory and selected folders
       const screenBounds = screen.getBoundingClientRect()
       return screenBounds.bottom <= hostBounds.bottom + 1 && screenBounds.right <= hostBounds.right + 1
     }), null, { timeout: 5000 })
-  // Quadrants: two columns at every width, each group of four is two 316px rows.
+  // Quadrants: a new terminal takes a full-width row, two to a group; each row is 316px high.
   const wideBoxes = await Promise.all([0, 1, 2].map((index) => panes.nth(index).boundingBox()))
   assert.ok(wideBoxes.every((box) => box && box.width > 340 && box.height === 316))
-  assert.equal(wideBoxes[0].y, wideBoxes[1].y)
+  assert.ok(wideBoxes[1].y > wideBoxes[0].y && wideBoxes[1].x === wideBoxes[0].x)
   assert.ok(wideBoxes[2].y > wideBoxes[0].y && wideBoxes[2].x === wideBoxes[0].x)
   const scrollback = panes.first().locator('.xterm-viewport')
   assert.equal(await scrollback.evaluate((element) => getComputedStyle(element).scrollbarWidth), 'thin')
@@ -1140,20 +1140,20 @@ test('Web UI: terminal grid opens the card column directory and selected folders
   assert.ok(gridBox && Math.abs(wideBoxes[1].x + wideBoxes[1].width - (gridBox.x + gridBox.width - 16)) < 1)
   await page.setViewportSize({ width: 1600, height: 800 })
   const extraWideBoxes = await Promise.all([0, 1, 2].map((index) => panes.nth(index).boundingBox()))
-  assert.equal(extraWideBoxes[0].y, extraWideBoxes[1].y)
+  assert.ok(extraWideBoxes[1].y > extraWideBoxes[0].y)
   assert.ok(extraWideBoxes[2].y > extraWideBoxes[0].y)
   assert.ok(extraWideBoxes.every((box) => box.width > wideBoxes[0].width))
   await assertTerminalContentFits()
   await page.setViewportSize({ width: 480, height: 800 })
   const narrowBoxes = await Promise.all([0, 1, 2].map((index) => panes.nth(index).boundingBox()))
-  assert.equal(narrowBoxes[0].y, narrowBoxes[1].y)
+  assert.ok(narrowBoxes[1].y > narrowBoxes[0].y)
   assert.ok(narrowBoxes[2].y > narrowBoxes[0].y)
   await assertTerminalContentFits()
   await page.setViewportSize({ width: 1280, height: 800 })
 
-  // Dragging the third terminal onto the second cell swaps them, and core keeps the move.
+  // Dragging the third terminal (next group) onto the second cell of the first group swaps it with the row that spans it, and core keeps the move.
   const thirdKey = starts[2].key
-  const secondKey = core.handlers['vibeflow:getState']().terminalLayouts.page.find((c) => c.group === 0 && c.cell === 1).sessionKey
+  const firstKey = core.handlers['vibeflow:getState']().terminalLayouts.page.find((c) => c.group === 0 && c.cell === 0).sessionKey
   await page.evaluate((key) => {
     const grip = document.querySelector(`[data-quadrant-pane="${key}"] [aria-label^="移動 Terminal"]`)
     const transfer = new DataTransfer()
@@ -1166,9 +1166,12 @@ test('Web UI: terminal grid opens the card column directory and selected folders
       resolve()
     }, 50))
   }, thirdKey)
-  await page.waitForFunction((key) => document.querySelector(`[data-quadrant-pane="${key}"]`)?.style.gridColumn.startsWith('2'), thirdKey)
+  for (let attempt = 0; core.handlers['vibeflow:getState']().terminalLayouts.page.find((c) => c.sessionKey === thirdKey).group !== 0 && attempt < 50; attempt++) {
+    await new Promise((resolve) => setTimeout(resolve, 100))
+  }
   const moved = core.handlers['vibeflow:getState']().terminalLayouts.page
-  assert.deepEqual([moved.find((c) => c.sessionKey === thirdKey).cell, moved.find((c) => c.sessionKey === secondKey).cell], [1, 2])
+  const placeOf = (key) => { const c = moved.find((x) => x.sessionKey === key); return [c.group, c.cell, c.span] }
+  assert.deepEqual([placeOf(thirdKey), placeOf(firstKey)], [[0, 0, 'row'], [1, 0, 'row']])
   assert.equal(starts.length, 3, 'moving a terminal does not restart it')
   await page.setViewportSize({ width: 1280, height: 800 })
   await page.getByText(runningCard.worktreePath).waitFor()

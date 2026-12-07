@@ -17,6 +17,7 @@ import {
 import type { LaunchIntent, ScrollState } from '@/lib/types'
 import { osc52Text } from '@/lib/terminal-clipboard'
 import { fitColumnsWithinViewport, waitForLayoutBox } from '@/lib/terminal-fit'
+import { acceptsTextDrop, droppedText, enableSelectionDrag, textDrag } from '@/lib/terminal-text-drag'
 import { hideTerminalLink, openTerminalLink, registerTerminalFiles, showTerminalLink } from '@/lib/terminal-links'
 import { cn } from '@/lib/utils'
 import { HoldButton } from '@/components/ui/hold-button'
@@ -377,6 +378,7 @@ export function TaskTerminal({
     let offData: (() => void) | undefined
     let offExit: (() => void) | undefined
     let resizeObs: ResizeObserver | undefined
+    let offTextDrag: (() => void) | undefined
     let resizeTimer: ReturnType<typeof setTimeout> | undefined
     let scrollCheckTimer: ReturnType<typeof setTimeout> | undefined
     let dataRefreshTimer: ReturnType<typeof setTimeout> | undefined
@@ -441,6 +443,7 @@ export function TaskTerminal({
         leave: () => hideTerminalLink(term),
       }))
       term.open(containerRef.current)
+      offTextDrag = enableSelectionDrag(term, containerRef.current, sessionKey)
       term.parser.registerOscHandler(52, (data) => {
         const text = osc52Text(data)
         if (text !== null) void navigator.clipboard?.writeText(text).catch(() => {})
@@ -642,6 +645,7 @@ export function TaskTerminal({
       readyRef.current = false
       offData?.()
       offExit?.()
+      offTextDrag?.()
       resizeObs?.disconnect()
       clearTimeout(resizeTimer)
       clearTimeout(scrollCheckTimer)
@@ -661,6 +665,15 @@ export function TaskTerminal({
     if (launchCommand) stopWaitingForLayoutRef.current?.()
     maybeLaunch()
   }, [launchCommand, launchNonce, maybeLaunch])
+
+  const acceptsDrop = (data: DataTransfer) => data.types.includes('Files') || acceptsTextDrop(data, sessionKey)
+
+  const handleTextDrop = (raw: string) => {
+    const text = droppedText(raw)
+    if (text === null || textDrag.from === sessionKey) return
+    termRef.current?.paste(text)
+    termRef.current?.focus()
+  }
 
   const handleFileDrop = async (files: FileList) => {
     if (readOnlyRef.current || !readyRef.current || files.length === 0) return
@@ -714,19 +727,19 @@ export function TaskTerminal({
     // terminal fills whatever space is left after the steps/description block.
     <div
       onDragEnter={(event) => {
-        if (!event.dataTransfer.types.includes('Files')) return
+        if (!acceptsDrop(event.dataTransfer)) return
         event.preventDefault()
         if (readOnly || !readyRef.current) return
         dragDepthRef.current += 1
         setIsDraggingFile(true)
       }}
       onDragOver={(event) => {
-        if (!event.dataTransfer.types.includes('Files')) return
+        if (!acceptsDrop(event.dataTransfer)) return
         event.preventDefault()
         event.dataTransfer.dropEffect = readOnly || !readyRef.current ? 'none' : 'copy'
       }}
       onDragLeave={(event) => {
-        if (!event.dataTransfer.types.includes('Files')) return
+        if (!acceptsDrop(event.dataTransfer)) return
         event.preventDefault()
         if (readOnly || !readyRef.current) return
         dragDepthRef.current = Math.max(0, dragDepthRef.current - 1)
@@ -737,7 +750,8 @@ export function TaskTerminal({
         dragDepthRef.current = 0
         setIsDraggingFile(false)
         if (readOnly || !readyRef.current) return
-        void handleFileDrop(event.dataTransfer.files)
+        if (event.dataTransfer.files.length > 0) void handleFileDrop(event.dataTransfer.files)
+        else handleTextDrop(event.dataTransfer.getData('text/plain'))
       }}
       className={cn(
         'flex min-h-36 flex-1 flex-col overflow-hidden transition-colors',

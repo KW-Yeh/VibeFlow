@@ -12,7 +12,7 @@
 
 **盤點與實測分開：** 標 ✅ 的路徑在盤點當天的 dev UI 實際打開過；其他路徑是從程式碼整理的，主要是需要先啟動 agent 的流程（進行中卡片、派工、分岔）。「預期」是驗收目標，不代表已經驗證通過。
 
-**快速定位：** 新增／編輯卡片 → 01.2＋01.3＋02.1；卡片狀態顯示 → 01.5＋02.2；終端機與版面 → 02.2＋02.7＋04；收件匣轉卡片 → 03.2＋01.2；夜間流程 → 05；卡片之間的訊息 → 06。
+**快速定位：** 新增／編輯卡片 → 01.2＋01.3＋02.1；卡片狀態顯示 → 01.5＋02.2；終端機與版面 → 02.2＋02.7＋04；收件匣轉卡片 → 03.2＋01.2；夜間流程 → 05；卡片之間傳資訊 → 04.2。
 
 ## 頂列（每個頁面都有）
 
@@ -20,8 +20,8 @@
 
 | 頁面 | 右側按鈕 |
 |---|---|
-| 看板 | 下班派工 (N)、晨報、訊息、設定、新增任務 |
-| 任務詳情 | 單卡／多卡、訊息、設定、新增任務 |
+| 看板 | 下班派工 (N)、晨報、設定、新增任務 |
+| 任務詳情 | 單卡／多卡、設定、新增任務 |
 | 收件匣 | 設定、新增任務 |
 | 終端機 | 新增 Terminal、設定、新增任務 |
 
@@ -50,7 +50,7 @@
 - **02.4｜分岔對話**：在 Claude 卡片上選「分岔對話」。**預期：** 終端機旁多出一格分岔出來的 session（每張卡最多三格），可以移動或關閉；分岔不計入卡片用量。Codex 卡片或還沒執行過的卡片會說明為什麼不能分岔。規格：[side-chat-fork](features/side-chat-fork/spec.md)、[terminal-quadrants](features/terminal-quadrants/spec.md)。元件：`workspace-terminals.tsx`、`quadrant-grid.tsx`。
 - **02.5｜終端機裡的檔案路徑**：在終端機輸出中點擊本機檔案路徑。**預期：** 圖片和文字檔會在預覽中打開。規格：[terminal-file-preview](features/terminal-file-preview/spec.md)。元件：`terminal-file-preview.tsx`。
 - **02.6｜單卡／多卡** ✅（切換按鈕）：頂列切到「多卡」（實驗功能，也可以在設定裡開啟）。**預期：** 每四張進行中的卡片排成一組，每格有自己的 inspector 和版面選單；切換模式時終端機不會重新掛載。規格：[multi-card-workspace](features/multi-card-workspace/spec.md)。元件：`kanban-board.tsx`、`layout-menu.tsx`。
-- **02.7｜送訊息給卡片**：從卡片的訊息泡泡打字送出（見 06）。
+- **02.7｜多卡的 master／slave 辨識**：多卡模式下，master 的標題列有「Master」標籤，它派出的卡有「Master 標題」標籤（點一下切到 master），兩者 pane 頂端有 master 色的細條。元件：`task-workspace-panel.tsx`、`kanban-board.tsx`。規格：[text-drag-and-pane-identity](features/text-drag-and-pane-identity/spec.md)。
 
 ## 03｜收件匣
 
@@ -63,7 +63,8 @@
 
 **入口：** 頂列「終端機」。
 
-- **04.1｜獨立終端機** ✅（空狀態）：「新增 Terminal」→ 選專案或資料夾。**預期：** 在那個目錄開一個不屬於任何卡片的 shell；畫面每四格成一組，可以拖曳位置、一格可以佔兩格寬；重新整理後還在。沒有開任何 Terminal 時顯示「尚未開啟 Terminal」。規格：[terminal-grid](features/terminal-grid/spec.md)、[terminal-quadrants](features/terminal-quadrants/spec.md)。元件：`terminal-grid.tsx`、`standalone-terminal.tsx`、`terminal-host.tsx`。
+- **04.1｜獨立終端機** ✅（空狀態）：「新增 Terminal」→ 選專案或資料夾。**預期：** 在那個目錄開一個不屬於任何卡片的 shell；畫面每四格成一組，新開的 Terminal 預設佔滿左右整排（一組兩個），可以拖曳位置、改成一格寬；重新整理後還在。沒有開任何 Terminal 時顯示「尚未開啟 Terminal」。規格：[terminal-grid](features/terminal-grid/spec.md)、[terminal-quadrants](features/terminal-quadrants/spec.md)。元件：`terminal-grid.tsx`、`standalone-terminal.tsx`、`terminal-host.tsx`。
+- **04.2｜拖曳文字到另一個 Terminal**：在一個 Terminal 選取文字 → 按住選取區拖到另一個 Terminal 放開（全螢幕 Claude 要先按住 Shift 才能選取）。**預期：** 文字以貼上（bracketed paste）的方式進入目標，不會自動按 Enter；拖回同一個 Terminal 沒有作用；只點一下選取區會取消選取。規格：[text-drag-and-pane-identity](features/text-drag-and-pane-identity/spec.md)。元件：`task-terminal.tsx`、`terminal-text-drag.ts`。
 
 ## 05｜下班派工與晨報
 
@@ -74,12 +75,6 @@
 - **05.3｜晨報** ✅（空狀態）：按「晨報」。**預期：** 顯示報告列表和內容（需要你處理／等你驗收／已完成／沒有派出）；還沒有報告時說明停止派工後才會產生。
 - **05.4｜改方向重派**：在派工中的進行中卡片選「改方向重派…」→ 填寫修正方向。**預期：** 卡片帶著這段修正開一個新 session 繼續工作。
 - 規格：[night-shift](features/night-shift/spec.md)、[autonomous-run](features/autonomous-run/spec.md)。元件：`autonomous.tsx`。
-
-## 06｜訊息
-
-- **06.1｜訊息中心** ✅（空狀態）：頂列「訊息」。**預期：** 列出卡片之間的對話；沒有對話時顯示空狀態。
-- **06.2｜對話與送出**：打開一段對話 → 閱讀訊息泡泡 → 以本人身分打字送給卡片，或把未讀的訊息立刻送進 session。**預期：** 收件卡片停在權限對話框、輸入框裡有沒送出的文字，或 agent 沒在執行時，各自顯示原因，訊息維持未讀。
-- 規格：[card-messages](features/card-messages/spec.md)。元件：`message-center.tsx`、`message-dialog.tsx`、`message-bubbles.tsx`、`message-layer.tsx`。
 
 ## 07｜設定
 

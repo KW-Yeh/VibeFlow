@@ -98,16 +98,28 @@ function firstFreeCell(cells: LayoutCell[], group: number): CellIndex | undefine
   return CELLS.find((i) => !taken.has(i))
 }
 
-/** A new terminal on the 終端機 page: the first free cell, else a new group. */
-export function placeInPage(page: LayoutCell[], key: string): LayoutCell[] {
+/**
+ * A new terminal on the 終端機 page. By default it takes a whole free row (full
+ * width), else any free cell, else a new group. `size: 'one'` is the layout
+ * stores had before rows were the default: the first free cell, four to a group.
+ */
+export function placeInPage(page: LayoutCell[], key: string, size: 'row' | 'one' = 'row'): LayoutCell[] {
   if (page.some((c) => c.sessionKey === key)) return page
   const groups = Array.from(new Set(page.map((c) => c.group))).sort((a, b) => a - b)
+  if (size === 'row') {
+    for (const group of groups) {
+      const taken = occupants(page, group)
+      for (const cell of [0, 2] as const) {
+        if (!taken.has(cell) && !taken.has((cell + 1) as CellIndex)) return [...page, { sessionKey: key, group, cell, span: 'row' }]
+      }
+    }
+  }
   for (const group of groups) {
     const free = firstFreeCell(page, group)
     if (free !== undefined) return [...page, { sessionKey: key, group, cell: free, span: 'one' }]
   }
   const next = groups.length ? groups[groups.length - 1] + 1 : 0
-  return [...page, { sessionKey: key, group: next, cell: 0, span: 'one' }]
+  return [...page, { sessionKey: key, group: next, cell: 0, span: size === 'row' ? 'row' : 'one' }]
 }
 
 /** The workspace of a card with only its own terminal. */
@@ -246,13 +258,13 @@ export function layoutProblem(cells: unknown, opts: { maxTerminals?: number; sin
 
 /**
  * The page layout matched to the terminals that exist: unknown keys dropped,
- * missing ones placed in order. Older stores have no layout and get one cell
- * per terminal in their saved order.
+ * missing ones placed in order. Stores migrated from before layouts existed pass
+ * `size: 'one'` and get one cell per terminal in their saved order.
  */
-export function reconcilePage(page: LayoutCell[] | undefined, keys: string[]): LayoutCell[] {
+export function reconcilePage(page: LayoutCell[] | undefined, keys: string[], size: 'row' | 'one' = 'row'): LayoutCell[] {
   const known = new Set(keys)
   let next = compactGroups((page ?? []).filter((c) => known.has(c.sessionKey)))
-  for (const key of keys) next = placeInPage(next, key)
+  for (const key of keys) next = placeInPage(next, key, size)
   return next
 }
 
