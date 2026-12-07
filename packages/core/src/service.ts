@@ -751,7 +751,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
           } catch (err) {
             // The start put it back with its reason; the batch keeps the attempt.
             const stillThere = findTask(card.id)
-            if (stillThere && columnOf(card.id) !== 'done') {
+            if (stillThere && columnOf(card.id) !== 'done' && (err as { code?: string }).code !== 'LAUNCH_SUPERSEDED') {
               setTaskStatus(getStore(), { taskId: card.id, status: 'stuck', reason: `派工失敗：${(err as Error).message.slice(0, 300)}`, source: 'host' })
             }
           }
@@ -1169,6 +1169,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       } catch (err) {
         // Nobody is waiting on this call: the card goes back to Backlog with
         // the reason, and its master hears of it, unless provisioning did so.
+        if ((err as { code?: string }).code === 'LAUNCH_SUPERSEDED') continue
         if (!findTask(next.id)?.launchError) returnUnstarted(next.id, (err as Error).message)
       }
     }
@@ -1208,6 +1209,22 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   // One provisioning per card at a time: the agent launch and a shell tab can
   // both ask while `fetch` is still running.
   const provisioning = new Map<string, Promise<Task>>()
+  // The board shows a card in Done before its cleanup has removed the worktree,
+  // so a card dragged straight back must not reset a worktree being removed.
+  const cleaningUp = new Map<string, Promise<unknown>>()
+  // Completing a card or resetting its run bumps this, so a launch still
+  // provisioning for it gives up instead of starting an agent on a card that moved on.
+  const launchEpochs = new Map<string, number>()
+  const launchEpoch = (taskId: string) => launchEpochs.get(taskId) ?? 0
+  function supersedeLaunch(taskId: string): void {
+    launchEpochs.set(taskId, launchEpoch(taskId) + 1)
+  }
+  function assertLaunchCurrent(taskId: string, epoch: number): void {
+    if (launchEpoch(taskId) !== epoch) throw coded('LAUNCH_SUPERSEDED', '卡片已完成或重置，取消這次啟動')
+  }
+  function settleLaunch(taskId: string): Promise<unknown> {
+    return Promise.allSettled([provisioning.get(taskId)])
+  }
 
   /**
    * A card's branch is cut from its base when it first runs, so the start point
@@ -1218,12 +1235,13 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     if (task.worktreePath) return Promise.resolve(task)
     const pending = provisioning.get(task.id)
     if (pending) return pending
+    const epoch = launchEpoch(task.id)
     const run = (async () => {
       try {
         updateTask(task.id, { ...(await provisionTaskWorktree(task)), launchError: undefined })
         bus.emit('state:changed', getState())
       } catch (err) {
-        returnUnstarted(task.id, (err as Error).message)
+        if (launchEpoch(task.id) === epoch) returnUnstarted(task.id, (err as Error).message)
         throw err
       }
       const provisioned = findTask(task.id)
@@ -1232,6 +1250,37 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     })().finally(() => provisioning.delete(task.id))
     provisioning.set(task.id, run)
     return run
+  }
+
+  async function cleanUpTask(taskId: string): Promise<VibeFlowState> {
+    const task = requireTask(taskId)
+    await teardownTask(task.id)
+    cancelChatSend(task.id)
+    // Snapshot what the branch changed before the worktree that holds it is
+    // removed, so a done card can still account for the work.
+    let outcome: TaskOutcome | undefined
+    const worktree = gitWorktree(task)
+    if (worktree) {
+      outcome = (await captureTaskOutcome(worktree, task.baseBranch ?? 'main')) ?? undefined
+    }
+    // Last read of the run's transcripts while the worktree they are keyed by still exists.
+    const usage = usageThroughCurrentRun(task)
+    progress.untrack(task.id)
+    if (task.projectPath && task.worktreePath) {
+      await removeTaskWorktree(task)
+      if (!task.inPlace) await syncBaseBranch(task.projectPath, task.baseBranch ?? 'main')
+    }
+    // Only write the outcome when this call actually captured one. Completing
+    // an already-completed card (done -> in_progress -> done) has no worktree
+    // left to read, and must not blank the snapshot taken the first time.
+    updateTask(task.id, {
+      worktreePath: undefined,
+      ...(outcome ? { outcome } : {}),
+      ...(usage ? { usage } : {}),
+    })
+    await carryOnAfterDone(task.id)
+    scheduleRelease()
+    return getState()
   }
 
   function returnUnstarted(taskId: string, launchError: string): void {
@@ -1269,6 +1318,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     // shell must never fall back to the project checkout — work done there
     // would land on whatever branch the project has out.
     const pending = provisioning.get(requested.id)
+    const epoch = launchEpoch(requested.id)
     const task = p.launch ? await ensureProvisioned(requested) : pending ? await pending : requested
     const cwd = task.worktreePath
     if (!cwd) throw new Error('任務尚未開始執行，還沒有 worktree')
@@ -1286,7 +1336,10 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         if (key === task.id) prepareInbox(inboxDir(cwd))
       }
     }
-    if (p.launch) ensureTaskArtifactDirs(task)
+    if (p.launch) {
+      assertLaunchCurrent(task.id, epoch)
+      ensureTaskArtifactDirs(task)
+    }
     const result = await sessions.start(key, {
       cwd,
       command,
@@ -1599,7 +1652,11 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     // and its legacy decision record — so the next launch starts over as if the card
     // were new. Launching again is the caller's decision.
     'vibeflow:resetTaskRun': async (taskId) => {
-      const task = requireTask(taskId)
+      const id = requireTask(taskId).id
+      supersedeLaunch(id)
+      await settleLaunch(id)
+      await cleaningUp.get(id)?.catch(() => undefined)
+      const task = requireTask(id)
       if ((isMasterTask(task) || task.inPlace) && task.worktreePath) {
         // A master's or in-place card's folder is not under version control: only the run's
         // by-products are discarded, never files the user keeps there.
@@ -2216,35 +2273,19 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     // Cleanup: finalize a card moved to Done. Tear down the PTY, remove the
     // worktree, delete the local branch, then bring the main working tree back to
     // the task's base branch and fast-forward it. Git sync steps are best-effort.
-    'vibeflow:cleanupTask': async (taskId) => {
-      const task = requireTask(taskId)
-      await teardownTask(task.id)
-      cancelChatSend(task.id)
-      // Snapshot what the branch changed before the worktree that holds it is
-      // removed, so a done card can still account for the work.
-      let outcome: TaskOutcome | undefined
-      const worktree = gitWorktree(task)
-      if (worktree) {
-        outcome = (await captureTaskOutcome(worktree, task.baseBranch ?? 'main')) ?? undefined
-      }
-      // Last read of the run's transcripts while the worktree they are keyed by still exists.
-      const usage = usageThroughCurrentRun(task)
-      progress.untrack(task.id)
-      if (task.projectPath && task.worktreePath) {
-        await removeTaskWorktree(task)
-        if (!task.inPlace) await syncBaseBranch(task.projectPath, task.baseBranch ?? 'main')
-      }
-      // Only write the outcome when this call actually captured one. Completing
-      // an already-completed card (done -> in_progress -> done) has no worktree
-      // left to read, and must not blank the snapshot taken the first time.
-      updateTask(task.id, {
-        worktreePath: undefined,
-        ...(outcome ? { outcome } : {}),
-        ...(usage ? { usage } : {}),
+    'vibeflow:cleanupTask': (taskId) => {
+      const id = requireTask(taskId).id
+      supersedeLaunch(id)
+      const previous = cleaningUp.get(id)
+      const run = (async () => {
+        await settleLaunch(id)
+        await previous?.catch(() => undefined)
+        return cleanUpTask(id)
+      })().finally(() => {
+        if (cleaningUp.get(id) === run) cleaningUp.delete(id)
       })
-      await carryOnAfterDone(task.id)
-      scheduleRelease()
-      return getState()
+      cleaningUp.set(id, run)
+      return run
     },
 
     // Delete: cleanup (PTY + worktree) AND drop the card from the board.
