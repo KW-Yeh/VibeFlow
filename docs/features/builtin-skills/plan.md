@@ -1,5 +1,14 @@
 # Library 內建 skill Implementation Plan
 
+## 2026-12-07：使用者的同名 skill 優先
+
+1. `library.ts`：新增 `userClaudeSkillsDir()`、`SKILL_CONTRACTS`、`userSkillShadows()`；`buildPluginDir(root, userSkillsDir)` 跳過被取代的項目並回傳 `shadowed`；`libraryLaunchInfoAt` 多一個 `userClaudeSkills` 參數（預設 `~/.claude/skills`，測試傳暫存目錄）。`LibraryEntry` 加 `shadowedBy`。
+2. `service.ts` 的 `library:list` 附上 `shadowedBy`。
+3. `library-panel.tsx` 顯示兩種標籤。
+4. 測試：`test/library.test.mjs` 加取代、契約不符、`listLibrary` 不受影響的案例。
+
+取捨：plugin 目錄是所有卡片共用的，所以只比對使用者層級的 `~/.claude/skills`，不比對專案層級，避免一張卡片啟動時改掉另一張正在執行卡片的 skill 集合。
+
 ## 2026-11-25：同步本機 global skill 與新增 work-mode
 
 1. 盤點：`diff -r packages/core/builtin-skills/<name> ~/.claude/skills/<name>`；本機 visual-parity 是 git repo，用 `git log` 找出內建版分出時的共同祖先 `a816f1b`。

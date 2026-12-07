@@ -6,9 +6,37 @@
 - 更新日期：2026-10-21
 - 後續變更（2026-10-20）：Library 不再於啟動任務時投遞，內建 skill 只保存在 Library 供編輯，見 [prompt-free-artifacts](../prompt-free-artifacts/spec.md)。
 - 後續變更（2026-11-05）：Library 投遞恢復，並新增內建 `pr-watch`、通用版 `address-review`，見 [pr-watch](../pr-watch/spec.md)。
+- 後續變更（2026-12-07）：`~/.claude/skills` 有同名 skill 時，卡片改用使用者的版本，見下方「2026-12-07 使用者的同名 skill 優先」。
 - 後續變更（2026-11-25）：依本機 global skill 同步 `visual-parity`、`pr`、`pr-watch`，新增 `work-mode`，見下方「2026-11-25 同步」。
 - 確認紀錄：2026-10-03 對話中確認——隨 npm 出貨給所有用戶；pr 改寫成通用版再出貨；
   用戶沒改過的內建項目隨版本自動更新，改過的保留並提示；設計整體確認。
+
+## 2026-12-07 使用者的同名 skill 優先
+
+- 狀態：實作中。
+- 需求來源：使用者要求移除 VibeFlow 與本機 harness（`~/.claude/skills` 由個人 harness repo 以 symlink 掛載）重複的 skill，讓 harness 更新時，VibeFlow 使用者只更新 harness 就好。
+- 決定：內建 skill 留在 VibeFlow 出貨，作為沒有自己版本的使用者的 fallback；有同名版本的使用者，卡片只看到自己的那一份。
+
+### 行為
+
+- 卡片啟動時（`buildPluginDir`），Library 裡啟用的 skill 若在 `~/.claude/skills/<name>/SKILL.md` 有同名版本，就不放進 `--plugin-dir` 的 plugin；Claude 會自己載入使用者的那份。
+- harness 以 symlink 掛載，所以 harness 一更新，下一張卡片就拿到新版，不必等 VibeFlow 發版。
+- **契約**：VibeFlow 自己的流程會依賴某些 skill 的檔案。目前只有 `work-mode`：夜班派工的提示要 agent「照對應的 playbook 做」，所以使用者的 `work-mode` 必須有 `playbooks/{bug-fix,feature,refactor,investigation,babysit-pr}.md`。缺任何一份就不取代，照常遞送 Library 版。
+- 只比對 `~/.claude/skills`，不比對專案的 `.claude/skills`：plugin 目錄是所有卡片共用的，依專案篩選會讓同時執行的卡片互相影響。
+- Codex 不變：`buildCodexHome` 原本就是「近的來源優先」（專案 > `~/.codex/skills` > Library）。
+- Library 面板：被取代的項目標「由你的 skill 取代」；同名但缺契約檔的標「你的同名 skill 不完整」，hover 顯示缺的檔案。
+
+### 不包含
+
+- 不刪除 `packages/core/builtin-skills/` 的任何 skill，也不改 Library 的啟用狀態。
+- 不讓 VibeFlow 主動 clone 或更新 harness。
+
+### 驗收條件
+
+- [ ] PREC-1：`~/.claude/skills` 有同名且符合契約的 skill 時，`buildPluginDir` 不帶該 skill，並回報在 `shadowed`。
+- [ ] PREC-2：使用者的 `work-mode` 缺 playbook 時仍遞送 Library 版。
+- [ ] PREC-3：`library:list` 帶出 `shadowedBy`，面板顯示對應標籤。
+- [ ] PREC-4：`npx tsc` 兩組、`npm test`、`npm run build:web` 通過；以拋棄式 store 啟動卡片確認 plugin 目錄內容。
 
 ## 2026-11-25 同步：依本機 global skill 更新內建版，新增 work-mode
 

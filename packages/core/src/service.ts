@@ -100,6 +100,7 @@ import {
   libraryPaths,
   libraryRoot,
   listLibrary,
+  withUserShadows,
   readEntryContent as readLibraryEntry,
   setEntryDescription as setLibraryEntryDescription,
   setEntryEnabled as setLibraryEntryEnabled,
@@ -2238,7 +2239,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
 
     'board:getCliLaunchInfo': () => boardCliLaunchInfo(),
 
-    'library:list': async () => listLibrary(await libraryRoot(), builtinSkillsDir()),
+    'library:list': async () =>
+      withUserShadows(listLibrary(await libraryRoot(), builtinSkillsDir())),
     // The source path was picked by the user (native picker or typed path).
     'library:import': async (payload) => {
       const p = obj<{ kind: unknown; sourcePath: unknown }>(payload, 'payload')

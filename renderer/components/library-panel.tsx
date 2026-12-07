@@ -339,6 +339,22 @@ export function LibraryPanel({
                             已修改
                           </span>
                         ) : null}
+                        {entry.shadowedBy &&
+                          (entry.shadowedBy.missing.length === 0 ? (
+                            <span
+                              className="shrink-0 rounded-sm bg-muted px-1.5 font-sans text-xs text-muted-foreground"
+                              title={`卡片會改用 ${entry.shadowedBy.path}`}
+                            >
+                              由你的 skill 取代
+                            </span>
+                          ) : (
+                            <span
+                              className="shrink-0 rounded-sm bg-primary/15 px-1.5 font-sans text-xs text-primary"
+                              title={`${entry.shadowedBy.path} 缺少：${entry.shadowedBy.missing.join('、')}，卡片仍使用這一份`}
+                            >
+                              你的同名 skill 不完整
+                            </span>
+                          ))}
                       </p>
                       {entry.description && (
                         <p

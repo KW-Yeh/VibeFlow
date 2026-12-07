@@ -23,6 +23,8 @@ import {
   setEntryEnabled,
   skillNamesIn,
   updateEntry,
+  userSkillShadows,
+  withUserShadows,
 } from '../packages/core/src/library.ts'
 
 async function tmpDir(prefix = 'vf-library-') {
@@ -352,6 +354,75 @@ test('buildPluginDir — a disabled skill disappears on the next rebuild', async
   const { pluginDir, skills } = buildPluginDir(root)
   assert.deepEqual(skills, [])
   assert.ok(!fsSync.existsSync(path.join(pluginDir, 'skills', 'temp')))
+})
+
+const WORK_MODE_PLAYBOOKS = ['bug-fix', 'feature', 'refactor', 'investigation', 'babysit-pr']
+
+async function makeUserWorkMode(userDir, playbooks = WORK_MODE_PLAYBOOKS) {
+  const dir = await makeSkillDir(userDir, 'work-mode')
+  await fs.mkdir(path.join(dir, 'playbooks'))
+  for (const name of playbooks) await fs.writeFile(path.join(dir, 'playbooks', `${name}.md`), name)
+  return dir
+}
+
+test('buildPluginDir — leaves out a skill the user already has', async () => {
+  const root = await tmpDir()
+  const userDir = await tmpDir('vf-userskills-')
+  createEntry(root, 'skill', 'pr', SKILL_MD)
+  createEntry(root, 'skill', 'side-chat', SKILL_MD)
+  await makeSkillDir(userDir, 'pr')
+
+  const { pluginDir, skills, shadowed } = buildPluginDir(root, userDir)
+  assert.deepEqual(skills, ['side-chat'])
+  assert.deepEqual(shadowed, ['pr'])
+  assert.ok(!fsSync.existsSync(path.join(pluginDir, 'skills', 'pr')))
+})
+
+test('buildPluginDir — a user work-mode missing a playbook does not replace the library one', async () => {
+  const root = await tmpDir()
+  const userDir = await tmpDir('vf-userskills-')
+  createEntry(root, 'skill', 'work-mode', SKILL_MD)
+  await makeUserWorkMode(userDir, ['bug-fix', 'feature'])
+
+  const { skills, shadowed } = buildPluginDir(root, userDir)
+  assert.deepEqual(skills, ['work-mode'])
+  assert.deepEqual(shadowed, [])
+  const shadow = userSkillShadows(['work-mode'], userDir).get('work-mode')
+  assert.deepEqual(shadow.missing, [
+    'playbooks/refactor.md',
+    'playbooks/investigation.md',
+    'playbooks/babysit-pr.md',
+  ])
+})
+
+test('buildPluginDir — a complete user work-mode replaces the library one, through a symlink too', async () => {
+  const root = await tmpDir()
+  const harness = await tmpDir('vf-harness-')
+  const userDir = await tmpDir('vf-userskills-')
+  createEntry(root, 'skill', 'work-mode', SKILL_MD)
+  const real = await makeUserWorkMode(harness)
+  await fs.symlink(real, path.join(userDir, 'work-mode'), 'junction')
+
+  const { skills, shadowed } = buildPluginDir(root, userDir)
+  assert.deepEqual(skills, [])
+  assert.deepEqual(shadowed, ['work-mode'])
+})
+
+test('withUserShadows — marks shadowed skills only; listLibrary itself is unchanged', async () => {
+  const root = await tmpDir()
+  const userDir = await tmpDir('vf-userskills-')
+  createEntry(root, 'skill', 'pr', SKILL_MD)
+  createEntry(root, 'skill', 'mine', SKILL_MD)
+  const prompt = createEntry(root, 'prompt', 'pr', 'text')
+  assert.equal(prompt.kind, 'prompt')
+  const userPr = await makeSkillDir(userDir, 'pr')
+
+  const listed = withUserShadows(listLibrary(root), userDir)
+  const byKey = Object.fromEntries(listed.map((e) => [e.key, e]))
+  assert.deepEqual(byKey['skill/pr'].shadowedBy, { path: userPr, missing: [] })
+  assert.equal(byKey['skill/mine'].shadowedBy, undefined)
+  assert.equal(byKey['prompt/pr'].shadowedBy, undefined)
+  assert.ok(listLibrary(root).every((e) => e.shadowedBy === undefined))
 })
 
 async function makeFakeCodexHome() {

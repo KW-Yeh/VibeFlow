@@ -44,6 +44,8 @@ export interface LibraryEntry {
     /** Modified, and the shipped version moved on since — "restore" would update it. */
     updateAvailable: boolean
   }
+  /** A same-name skill in the user's own `~/.claude/skills`; see `userSkillShadows`. */
+  shadowedBy?: UserSkillShadow
 }
 
 /** Provenance + enablement. Disk decides what exists; this only annotates it. */
@@ -481,6 +483,65 @@ export function projectSkillsDir(worktreePath: string): string {
   return path.join(worktreePath, '.claude', 'skills')
 }
 
+/** Skills claude discovers from the user's own setup, e.g. a harness linked in. */
+export function userClaudeSkillsDir(home = os.homedir()): string {
+  return path.join(home, '.claude', 'skills')
+}
+
+/**
+ * Files VibeFlow's own prompts rely on in a skill. A user's same-name skill
+ * replaces the library's only when it has all of them.
+ */
+export const SKILL_CONTRACTS: Readonly<Record<string, readonly string[]>> = {
+  // The night-shift brief tells the agent to follow work-mode's playbook for the task's kind.
+  'work-mode': [
+    'playbooks/bug-fix.md',
+    'playbooks/feature.md',
+    'playbooks/refactor.md',
+    'playbooks/investigation.md',
+    'playbooks/babysit-pr.md',
+  ],
+}
+
+export interface UserSkillShadow {
+  /** The user's skill directory that holds the same name. */
+  path: string
+  /** Contract files it lacks; empty = it replaces the library's copy. */
+  missing: string[]
+}
+
+/** Library skill names that the user's own skills directory also holds. */
+export function userSkillShadows(
+  names: string[],
+  userSkillsDir: string
+): Map<string, UserSkillShadow> {
+  const shadows = new Map<string, UserSkillShadow>()
+  for (const name of names) {
+    const dir = path.join(userSkillsDir, name)
+    if (!fs.existsSync(path.join(dir, 'SKILL.md'))) continue
+    const missing = (SKILL_CONTRACTS[name] ?? []).filter(
+      (file) => !fs.existsSync(path.join(dir, file))
+    )
+    shadows.set(name, { path: dir, missing })
+  }
+  return shadows
+}
+
+/** `entries` with `shadowedBy` set on the skills the user's own directory also holds. */
+export function withUserShadows(
+  entries: LibraryEntry[],
+  userSkillsDir = userClaudeSkillsDir()
+): LibraryEntry[] {
+  const shadows = userSkillShadows(
+    entries.filter((e) => e.kind === 'skill').map((e) => e.name),
+    userSkillsDir
+  )
+  return entries.map((e) => {
+    const shadow = e.kind === 'skill' ? shadows.get(e.name) : undefined
+    return shadow ? { ...e, shadowedBy: shadow } : e
+  })
+}
+
 
 /** Rebuilt from `skills/` on every launch, so it is never hand-edited. */
 const PLUGIN_MANIFEST_DIR = '.claude-plugin'
@@ -488,11 +549,23 @@ const PLUGIN_MANIFEST_DIR = '.claude-plugin'
 /**
  * Regenerate the claude plugin that `--plugin-dir` loads. Only the plugin's own
  * `skills/` tree is replaced: claude discovers the project's and the user's
- * skills by itself, so the plugin carries the library and nothing else.
+ * skills by itself, so the plugin carries the library and nothing else — minus
+ * the skills the user's own `~/.claude/skills` already provides (see
+ * `SKILL_CONTRACTS`). Only the user's directory counts, not the project's: this
+ * plugin directory is shared by every card, so it must not vary by project.
  */
-export function buildPluginDir(root: string): { pluginDir: string; skills: string[] } {
+export function buildPluginDir(
+  root: string,
+  userSkillsDir = userClaudeSkillsDir()
+): { pluginDir: string; skills: string[]; shadowed: string[] } {
   const paths = libraryPaths(root)
-  const enabled = listLibrary(root).filter((e) => e.kind === 'skill' && e.enabled)
+  const candidates = listLibrary(root).filter((e) => e.kind === 'skill' && e.enabled)
+  const shadows = userSkillShadows(
+    candidates.map((e) => e.name),
+    userSkillsDir
+  )
+  const replaced = (name: string) => shadows.get(name)?.missing.length === 0
+  const enabled = candidates.filter((e) => !replaced(e.name))
 
   fs.rmSync(path.join(paths.plugin, 'skills'), { recursive: true, force: true })
   fs.mkdirSync(path.join(paths.plugin, PLUGIN_MANIFEST_DIR), { recursive: true })
@@ -515,7 +588,11 @@ export function buildPluginDir(root: string): { pluginDir: string; skills: strin
       dereference: true,
     })
   }
-  return { pluginDir: paths.plugin, skills: enabled.map((e) => e.name) }
+  return {
+    pluginDir: paths.plugin,
+    skills: enabled.map((e) => e.name),
+    shadowed: candidates.filter((e) => replaced(e.name)).map((e) => e.name),
+  }
 }
 
 /**
@@ -664,12 +741,13 @@ export interface LibraryLaunchInfo {
 export function libraryLaunchInfoAt(
   root: string,
   worktreePath?: string,
-  userCodexHome?: string
+  userCodexHome?: string,
+  userClaudeSkills?: string
 ): LibraryLaunchInfo | null {
   const entries = listLibrary(root).filter((e) => e.enabled)
   if (entries.length === 0) return null
 
-  const { pluginDir } = buildPluginDir(root)
+  const { pluginDir } = buildPluginDir(root, userClaudeSkills)
   const { codexHome } = buildCodexHome(root, worktreePath, userCodexHome)
 
   const scripts = entries
