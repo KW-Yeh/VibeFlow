@@ -11,6 +11,8 @@ or with `AGENTS.md`, the code and `AGENTS.md` are right.
 | Document | What it is |
 |---|---|
 | [feature-map.md](feature-map.md) | 功能地圖與驗證路徑：Web UI 每個頁面、TUI 與 CLI 的入口 → 操作 → 預期，附對應的 spec 與元件。設計或驗證畫面前先從這裡找路徑。 |
+| [cli-reference.md](cli-reference.md) | `vibeflow` CLI 與看板操作細節：建卡／改卡、標籤、狀態標籤與下班派工、master 卡片、`task send` 與 mailbox、artifact、launch 送出的內容與環境變數。從 AGENTS.md 搬出；不變式仍留在 AGENTS.md。 |
+| [architecture-notes.md](architecture-notes.md) | 依功能整理的架構決策：外觀、終端機版面與多卡工作區、進度與用量、模型清單、Issues & PRs、依 commit 看 diff、Markdown／mermaid。從 AGENTS.md 搬出。 |
 | [DESIGN.md](DESIGN.md) | Design-system reference (colors, type, radius, components). `renderer/styles/globals.css` derives its tokens from it; `test/ui-consistency.test.mjs` enforces the radius ladder. |
 
 ## Plans (decision records)

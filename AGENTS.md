@@ -60,330 +60,30 @@ Jest/Vitest). Run it for any change under `packages/core/` — that is where the
 coverage lives. See "Runtime verification" below for what belongs in a test versus what
 has to be checked in the live app.
 
-### CLI task creation
+### Board CLI, night shift, masters and launches
 
-Create a VibeFlow task without opening the UI:
+Details live in [docs/cli-reference.md](docs/cli-reference.md) (CLI flags, tags, status
+tags and the night shift, master cards, `task send` / mailbox, artifacts, what a launch
+sends, the launch environment). The invariants to keep when changing that code:
 
-```sh
-npm run vibeflow -- task create \
-  --project /path/to/project \
-  --title "Fix login bug" \
-  --prompt "Investigate and fix the login failure" \
-  --status backlog \
-  --effort high \
-  --attach ./screenshot.png \
-  --profile dev
-```
-
-- Required flags: `--project`, `--title`, and `--prompt`.
-- `--status` accepts `backlog`, `in_progress`, or `done`; it defaults to `backlog`.
-  `--ready` marks a backlog card 準備開工 so the next 下班派工 sends it out.
-  A card written straight into `in_progress` does **not** auto-launch — that only
-  happens when a card is moved in the app — so leave CLI-created cards in backlog
-  unless you intend to start them from the UI.
-- Every other creation option the new-task dialog offers has a flag:
-  `--base-branch`, `--branch`, `--mode existing|new` (`new` runs `git init` first),
-  `--agent` / `--model`, `--effort auto|low|medium|high|xhigh|max|ultra`, and
-  `--attach <path>` (repeat per file; the CLI reads the bytes and infers the mime).
-- `--branch` is the branch the task runs on. Left out, the name is derived from
-  the card (`branch-name.ts`) and quietly de-duplicated when it is created; given
-  explicitly, it is created verbatim or the call fails (`INVALID_BRANCH_NAME`,
-  `BRANCH_ALREADY_EXISTS` for a local collision, `WORKTREE_DIR_EXISTS`) — checked
-  at creation and again when the branch is actually created. A name
-  that already exists **on origin only** is not an error: the branch is fetched
-  and checked out so the card continues that work instead of starting a new
-  branch off the base. Same field, same rules, in the new-task dialog.
-- `--no-branch` (the dialog's 「建立分支」 switch, off) makes a card that never gets
-  a branch (`Task.noBranch`, `branch: ''`): a git project gets a detached worktree
-  cut from the base and nothing is pushed; a folder that is not a git repo is
-  accepted and used as is (`Task.inPlace`, `worktreePath === projectPath`).
-  Cannot be combined with `--branch`. Spec: `docs/features/no-branch-cards/`.
-- `--effort` defaults to `auto`, matching the UI. The default lives in
-  `packages/core/src/agents.ts` (`DEFAULT_TASK_EFFORT`) and is applied in
-  `createTaskFromInput`, so both entry points produce identical cards.
-- Leave `--model` out to let Jev pick one at launch (spec: `docs/features/jev-routing/`):
-  a card without a model asks Jev for complexity, model and effort; when Jev cannot
-  judge, the strongest catalog model reads the worktree read-only first and its
-  analysis joins the prompt. The choice lives in `jevRoute`, never in `Task.model`,
-  so a restart routes again and a resume reuses it. Masters are never scouted.
-- Unknown flags are rejected, so a typo fails loudly instead of being ignored.
-- `--profile dev` writes to `<appData>/vibeflow (development)/vibeflow-state.json`,
-  which is what `npm start -- --profile dev` uses. Omitting `--profile` writes to the
-  default store at `<appData>/vibeflow/vibeflow-state.json`. `<appData>` (the same
-  directories the former Electron app used) is:
-  `~/Library/Application Support` on macOS, `%APPDATA%` on Windows,
-  `$XDG_CONFIG_HOME` (or `~/.config`) on Linux.
-- `--store-path <dir>` can override the store directory explicitly.
-- A `backlog` card (the default) only records its branch name: no branch,
-  worktree or push until the card first starts in the app (see "Provisioning at
-  launch" below). `--status in_progress|done` provisions at creation instead,
-  since those columns never auto-launch. The JSON output's `worktreePath` is
-  `null` for an unprovisioned card.
-- Verify a provisioned task with `git worktree list --porcelain`, and any task by
-  reading the selected store JSON.
-
-### CLI task update
-
-Rewrite an existing card's text or move it between columns:
-
-```sh
-npm run vibeflow -- task update \
-  --task abc12345 \
-  --title "[索引] Fix login bug" \
-  --prompt "本卡已拆成 3 張子卡" \
-  --status backlog \
-  --profile dev
-```
-
-- `--task` is required, plus at least one of `--title` / `--prompt` / `--status` / `--master`.
-- `--prompt` with an empty string clears the description; omitting it leaves the
-  description untouched. A blank `--title` is ignored rather than blanking the card.
-- Only text and column are editable. Branch, worktree and project path are
-  provisioned on disk, so `updateTaskFromInput` refuses to touch them — a card must
-  not be able to claim a different worktree without re-provisioning.
-- `--status` moves the card to the head of the target column. It does **not**
-  launch anything — use `task start` for that.
-- `--master <id>` puts the card under a master card; `--master none` takes it out.
-- A running app picks the change up on its own — `main.ts` watches the store file's
-  directory and pushes fresh state to the renderer.
-
-### CLI tags and card order
-
-Tags say what a card is waiting on (spec: `docs/features/card-tags-reorder/`).
-The board keeps one list (`VibeFlowState.tags`, each `{ id, name, color }`);
-a card stores tag ids in `Task.tags`. These commands write the store directly,
-so they need no host, and in a task shell `--task` / the store default to
-`VIBEFLOW_TASK_ID` / `VIBEFLOW_STORE_DIR`:
-
-```sh
-npm run vibeflow -- task tag --add "等待 PL review PR" [--add …] [--remove …] [--color amber]
-npm run vibeflow -- task move --task <id> (--before <id> | --after <id> | --top | --bottom)
-npm run vibeflow -- tag list | create --name … [--color …] | update --tag … [--name …] [--color …] | delete --tag …
-```
-
-- Tags are named by id or by name ignoring case; names are unique ignoring case.
-  `task tag --add` with a name no tag has yet creates it (least-used colour unless
-  `--color`). Colours are `TAG_COLORS` in `packages/core/src/tag-colors.ts`.
-- **A Done card never has tags.** `writeBoard` (`store.ts`) strips them from the
-  Done column on every board write, so no path into Done can skip it. Every board
-  write must go through `writeBoard` / `setBoard`, never `store.set('board', …)`.
-- Tags stay editable in every column but Done (`vibeflow:setTaskTags`), unlike the
-  rest of a card. `vibeflow:setBoard` ignores tags in its payload.
-- Card order is the column array's order. `task move` / `vibeflow:moveTask` move one
-  card within its column; the board and the workspace rail show the same order.
-
-### Status tags, night shift and reports
-
-Specs: `docs/features/night-shift/` (下班派工, the night brief, the morning report;
-the 盤點 column was removed there) and `docs/features/autonomous-run/` (status tags,
-usage limits, reports). The board has three columns: Backlog, In Progress, Done.
-
-```sh
-npm run vibeflow -- task status --set <key|名稱> [--reason "…"] | --clear   # no host
-npm run vibeflow -- task create … --ready                                   # 排進今晚
-npm run vibeflow -- dispatch [--stop | --status]                             # 下班派工 (host); = release on|off|status
-npm run vibeflow -- report list | show --report <id>                       # no host
-```
-
-- **Daytime prep** is the built-in skill `night-prep` (`packages/core/builtin-skills/night-prep/`),
-  not core code: restate, classify each item with work-mode's table, gather that kind's
-  checklist (`playbooks/`), split into cards that do not share files, run the repos' own
-  install / test / registry / `gh` checks without reading secrets, write `plan.md` and wait
-  for confirmation, then `task create --ready [--after …]`. Each card's description is a
-  task sheet (背景 / 範圍 / 驗收條件 / 已定案的決定 / 資源檢查 / 不在授權內). A master
-  asked for tonight follows it instead of its own confirm / start steps.
-- **Status tags** (`status-tags.ts`, keys in `status-keys.ts`): six reserved tags
-  with fixed ids `status:<key>` (ready, running, quota_wait, needs_review, stuck,
-  pr_opened), added at host start, not deletable, one per card. Code reads the id,
-  never the name. `setTaskStatus` is the only writer; it keeps the reason in
-  `Task.statusNote` and logs a `StatusEvent` in the open batch.
-- **Night shift** (`release.ts`, `setRelease` / `dispatchCard` / `closeBatch` in
-  `service.ts`): on = 下班派工 — refused with `NOTHING_READY` when `dispatchable()` is
-  empty, else a batch, then 準備開工 cards in order (待辦, then In Progress cards marked
-  to go again; cards whose `after` is not Done wait) up to `concurrency`. Every
-  non-master In Progress card holds a slot unless its status is needs_review / stuck /
-  pr_opened / ready. A sent card gets `Task.dispatch`; its first launch sends
-  `nightShiftBrief()` once (`dispatch.briefedAt`): use work-mode, with the night's
-  overrides only — confirmations count as given, no questions, a Draft PR, report a
-  status and end the turn, never watch the PR; re-run the sheet's 資源檢查 first and
-  stop as 卡住 on a failure; a lock-file change only when the sheet records the
-  approval; work without a PR reports `needs_review` with its report's path. A card going again gets a
-  `continueTask` session with `dispatch.redo` (the reason the person wrote) first. A
-  card started by hand drops its 準備開工 and gets no brief. A sent card that ends its
-  turn with no status (and no background task of its own still running), or sits on a permission prompt, becomes 待你確認
-  (`settleIdleDispatched`). The batch stays open until the person turns it off
-  (`dispatch --stop` / 停止派工); only then does `closeBatch` record what it skipped and
-  write the report. It never closes itself. Ticks run on `state:changed`, board writes, cleanup and host start
-  (deferred to a microtask).
-- **Usage limits** (`claudeQuotaLimit` in `progress.ts`, `heartbeat.ts`): a Claude
-  transcript line with `isApiErrorMessage` + `error: 'rate_limit'` gives
-  `activity.waitingFor: 'quota'` and `resetsAt`; the host stores `Task.quotaWait`,
-  marks 等待額度, and the heartbeat probes after `resetsAt + 60 s` (else every
-  `heartbeatMinutes`), then types "continue" through `mailbox.ts` or resumes the ended
-  session. A continue that only reached the inbox does not end the wait: the card keeps
-  等待額度 until the agent works again, and later attempts wake it instead of posting
-  another. A card waiting on a person gets nothing. Codex limits are not detected.
-- **Reports** (`report.ts`): a closed batch writes its 晨報 to `<storeDir>/reports/<id>.md` —
-  a facts table from the batch's events first, grouped 需要你處理 / 等你驗收 / 已完成 plus
-  沒有派出, then an agent narrative
-  (`reportAgent` / `reportModel` / `reportEffort`, default Claude haiku low); a failed
-  narrative leaves it `pending` and retries. `reportKeep` (default 10) prunes the oldest.
-- **Settings** live in `settings.autonomous`, always read through
-  `resolveAutonomousSettings` (never written by migration, so new defaults apply).
-
-### Master cards and starting cards from the CLI
-
-A **master** card (`Task.role === 'master'`, spec: `docs/features/master-cards/`)
-belongs to no repo. It plans and dispatches: its agent reads the task (and the
-master's related `projects`, read-only), writes the split into its `plan.md`
-artifact, waits for the person unless in auto mode, creates the cards, starts
-those that wait on nothing, and ends its turn. The person then works with each
-card directly; the master is not in the loop (spec: Phase 7). A card dispatched
-by one carries `masterId`; a card has at most one master and masters do not nest.
-
-```sh
-npm run vibeflow -- task create --role master --title "…" --prompt "…" [--work-dir <dir>] [--project <repo> …]
-npm run vibeflow -- task create --project <repo> --title "…" --prompt "…" --master <masterId> [--after <id> …]
-npm run vibeflow -- task update --task <id> --after <id|none>
-npm run vibeflow -- task start --task <id>          # Backlog → In Progress + agent starts
-npm run vibeflow -- task start --task <id> --new-session [--force]   # In Progress → carry on in a new agent session
-npm run vibeflow -- task list [--master <id>]       # column, running, todos x/y, activity, PR
-npm run vibeflow -- task show --task <id>
-npm run vibeflow -- task send --task <id> --text "…" [--force]   # type a message into that card's agent
-npm run vibeflow -- task fork [--task <id>]           # side chat: fork a running Claude card's conversation
-```
-
-- A master keeps its folder in `worktreePath` (default `<storeDir>/masters/<id>/work`,
-  created at first start; `--work-dir` picks any existing folder, git or not), so
-  terminal, transcripts, progress and artifacts need no special case. **Every git
-  operation must check `isMasterTask` first** (`gitWorktree()` in `service.ts`).
-- Deleting a master removes only `<storeDir>/masters/<id>` and clears `masterId` on
-  its cards; a `--work-dir` folder is never deleted.
-- `start` / `list` / `show` / `send` talk to the running host (lock file → WebSocket),
-  because only the host owns agent sessions and live progress; without one they
-  fail with `HOST_NOT_RUNNING`. In a task shell the store defaults to
-  `VIBEFLOW_STORE_DIR`.
-- `vibeflow:startTask` does what dragging a card into In Progress does, headlessly.
-  A frontend that later opens the card re-attaches to the running session.
-- `task start --new-session` (`vibeflow:continueTask`, spec: `docs/features/fresh-session-continuation/`)
-  replaces an In Progress card's agent session with a new one that starts from a
-  brief core builds (`continuation.ts`: card text, branch / PR state, todos, the last
-  reply; a master gets its cards instead of git), so the context stops growing. It
-  folds the usage so far into `Task.usage` and swaps `runId` / `launchedAt`; worktree,
-  branch and artifacts stay. A working agent is refused (`AGENT_BUSY`) unless `--force`.
-  The client sends only the id and `force`, never the brief's text.
-- `task fork` (`terminal:fork`, spec: `docs/features/side-chat-fork/`) forks an In Progress
-  Claude card's conversation into a standalone terminal in its worktree:
-  `claude --resume <executor> --fork-session --session-id <new>`, the card's board env, **no
-  hooks** (the inbox and progress hooks belong to the card's own session). The terminal entry
-  keeps `forkSessionId`; the progress tracker ignores those sessions, since a fork copies the
-  card's history and usage. The built-in `side-chat` skill runs it when the person asks.
-- `task create` run from a master's shell (`VIBEFLOW_TASK_ID` is a master) puts the
-  new card under it without `--master`.
-- `--night-prep` on a master (`Task.nightPrep`, the card form's 今晚派工) makes its prompt follow the
-  `night-prep` skill without being asked: confirm first (auto mode included), cards created with
-  `--ready`, no `task start`, and the host no longer auto-starts its waiting cards.
-- `--project` on a master (repeatable) stores `Task.projects`: folders its launch
-  gets as `--add-dir` (Claude and Codex) for planning. `--after` stores `Task.after`:
-  cards **of the same master** this one waits on (`INVALID_DEPENDENCY` for another
-  master, itself, an unknown id or a loop). When a card reaches Done through
-  `vibeflow:cleanupTask` (base already synced), `readyDependents` (`dependencies.ts`)
-  finds the master's Backlog cards whose waits are all Done and the host starts them
-  — only while the master is In Progress with auto mode on. Deleting a card drops
-  it from its siblings' `after`.
-- **Masters and their cards talk through the host, not by polling — and rarely.**
-  `task send` (`vibeflow:sendMessage`) types a `<vibeflow from="<id> <title>">` message
-  into the other card's agent; only a master and its own cards may (`NOT_RELATED`
-  otherwise). It is optional: cards do not report to their master. `notifier.ts` tells
-  a master only two things — a card's `launchError` (it breaks the plan's order) and
-  that all its cards are Done (time to sum up) — each once, batched, held while the
-  master is on a dialog or not running, dropped once it leaves In Progress. Pending
-  notes live in host memory only.
-- **Everything handed to an agent goes through `mailbox.ts`**, a person's keys
-  (`pty:input`) included. A message must never be sent along with text the person
-  typed but has not sent (a draft lasts until Enter / Ctrl+C / Ctrl+U).
-  A Claude card whose session's `SessionStart` hook marked `<worktree>/.vibeflow-inbox/.ready`
-  gets messages through its inbox (`inbox.ts`): `PostToolUse` / `UserPromptSubmit`
-  hooks add them as context and `Stop` keeps the agent going with them, so nothing
-  is typed (`via: 'queued'` / `'hook'`). Only an idle agent with an empty input box and
-  no direct tmux client is woken by typing, retried every 5 s while a message waits
-  (an interrupt counts as idle); `task show` reports what still waits as `inbox`. Everywhere else (Codex, sessions launched
-  before the inbox): one bracketed paste + Enter, never into a permission dialog unless
-  forced (`TARGET_BLOCKED`), only once the person has no draft and stopped typing for
-  `VIBEFLOW_QUIET_MS` (3 s), never split by another write. Codex reports no permission
-  dialog, so for Codex that guard and the blocked note do not apply.
-- **Card messages are recorded** (`card-messages.ts`, `vibeflow-messages.json` in the
-  store dir; spec: `docs/features/card-messages/`). Every `vibeflow:sendMessage` and every
-  message the person writes from the Web UI (`messages:send`, framed `from="person"`) is
-  kept per conversation (source card → recipient). An inbox message is read once its file
-  leaves the inbox (`via: 'hook'`, or `'typed'` when the mailbox reports it typed it);
-  a typed delivery is read when it lands, failed with the reason otherwise; a host
-  restart fails what was still queued in memory. VibeFlow's own notes (notifier, quota
-  continue) are not recorded. `messages:sendNow` (`mailbox.sendNow`) skips the waits for
-  an idle agent and a quiet person but still refuses a draft (`DRAFT_PENDING`) or a
-  permission dialog. Deleting a card drops every conversation it is part of.
-
-### CLI artifact delivery
-
-From a running task shell, use `vibeflow task artifact add --file <path>` to copy a
-chosen report, screenshot or recording into that card's Artifacts tab. The task
-ID and store directory default to `VIBEFLOW_TASK_ID` and `VIBEFLOW_STORE_DIR`;
-outside a task shell, pass `--task <id>` and `--store-path <dir>`. Existing names
-are preserved by choosing a numbered filename. Core creates the Artifact root
-and `scratch/` at launch; agents receive their paths through the environment,
-not an injected prompt.
-
-### What a launch sends
-
-A launch's prompt is the enabled Library prompt snippets and script listing, then
-the user's custom system prompt (Settings), plus the card's title and description.
-Two additions: a master card's
-system prompt also gets `masterSystemPrompt()` (`launch.ts`): plan, write `plan.md`,
-wait for approval unless in auto mode, dispatch with `--after`, end the turn; and a
-card with a `masterId` also gets `slaveSystemPrompt()`: which master's plan it
-belongs to and what its sibling cards do (`MasterContext`, built by `service.ts`
-since `launch.ts` reads no store) — background, not orders, and no duty to report. A Jev scout
-analysis, when there is one, follows the card text in the first prompt. A continuation
-(`task start --new-session`) sends the brief instead, and never routes again. Enabled Library
-skills (`library.ts`, built-ins included) reach every card, a master's cards too: Claude
-loads them as a session-only plugin (`--plugin-dir <library>/plugin --add-dir <library>`),
-Codex through `CODEX_HOME=<library>/codex-home`, whose `skills/` merges the project's
-`.claude/skills`, `~/.codex/skills` and the Library (closer source wins) with `auth.json`
-and `config.toml` linked back. Nothing enabled → no Library flag. Skills the agent CLIs
-discover on their own (`~/.claude/skills`, the project's `.claude/skills`,
-`~/.codex/skills`) are the user's own setup and are untouched. Artifact instructions
-are not injected — `VIBEFLOW_ARTIFACTS_DIR` replaces them.
-
-### Launch environment
-
-Every launch exports the running card's identity into its shell, so an agent can
-put more cards on the board it is itself running on (see `boardEnvPrefix` in
-`packages/core/src/launch.ts` and `packages/core/src/board-cli.ts`):
-
-| Variable | Value |
-|---|---|
-| `VIBEFLOW_TASK_ID` | the card's id — what `task update --task` takes |
-| `VIBEFLOW_MASTER_ID` | only on a master's card: its master's id — what `task send --task` takes to report |
-| `VIBEFLOW_PROJECT_PATH` | the card's project — what `task create --project` takes |
-| `VIBEFLOW_BRANCH` / `VIBEFLOW_BASE_BRANCH` | the card's branch and its base |
-| `VIBEFLOW_STORE_DIR` | store dir of the **running** app — pass it as `--store-path` instead of guessing `--profile` |
-| `VIBEFLOW_CLI` / `VIBEFLOW_CLI_LOADER` | From source: `scripts/vibeflow.mjs` and the loader it needs (a `file://` URL — `node --import` rejects a bare Windows `C:/…` path). From the npm build: the bundled `dist/vibeflow.mjs`, with **no** loader. |
-| `VIBEFLOW_AUTO_MODE` | `1` / `0` |
-| `VIBEFLOW_ARTIFACTS_DIR` / `VIBEFLOW_SCRATCH_DIR` | Prepared directories for user-facing evidence and temporary working files |
-
-`VIBEFLOW_CLI` being absent is the signal that the board is read-only for the agent;
-anything that writes cards must degrade instead of emitting a command that cannot run.
-Call the CLI by absolute path — the agent's cwd is its worktree, not this repo:
-
-```sh
-if [ -n "$VIBEFLOW_CLI_LOADER" ]; then
-  node --experimental-strip-types --import "$VIBEFLOW_CLI_LOADER" "$VIBEFLOW_CLI" task create ...
-else
-  node "$VIBEFLOW_CLI" task create ...
-fi
-```
-
----
+- Every board write goes through `writeBoard` / `setBoard`, never `store.set('board', …)`
+  (it strips tags from Done and keeps `workspaceGrid` matched).
+- A `backlog` card is provisioned at first launch (`ensureProvisioned`), never at creation;
+  `--status in_progress|done` provisions at creation and does not auto-launch.
+- `task update` edits text, column and master only — never branch, worktree or project path.
+- Status tags: code reads the id `status:<key>`, never the name; `setTaskStatus` is the only writer.
+  `settings.autonomous` is read through `resolveAutonomousSettings` only.
+- **Every git operation checks `isMasterTask` first** (`gitWorktree()` in `service.ts`).
+- `start` / `list` / `show` / `send` / `dispatch` need the running host (`HOST_NOT_RUNNING` otherwise);
+  `create` / `update` / `tag` / `status` / `report` write the store directly.
+- **Everything handed to an agent goes through `mailbox.ts`**, a person's keys included; a
+  message is never sent along with an unsent draft.
+- The launch environment (`boardEnvPrefix` in `launch.ts`) exports `VIBEFLOW_TASK_ID`,
+  `VIBEFLOW_STORE_DIR`, `VIBEFLOW_CLI` / `VIBEFLOW_CLI_LOADER`, `VIBEFLOW_ARTIFACTS_DIR`, …;
+  `VIBEFLOW_CLI` absent = the board is read-only, and card-writing code must degrade.
+- Library skills reach cards as a session-only plugin (`--plugin-dir`), except those the
+  user's own `~/.claude/skills` already holds (`SKILL_CONTRACTS` in `library.ts`); Codex gets
+  `CODEX_HOME=<library>/codex-home`. Artifact instructions are never injected.
 
 ## Project structure
 
@@ -542,29 +242,12 @@ docs/                      everything that is not code (index: docs/README.md)
   準備開工 kept, the inventory statuses and limit waits dropped, the person's inventory
   context appended to the description. Read a board through `normalizeBoard` and
   iterate `COLUMN_IDS`, never a hard-coded column list.
-- **Appearance** (`appearance.ts`, `appearance-settings.ts`; spec: `docs/features/settings-glass/`):
-  `settings.appearance` is written only by the `appearance:*` handlers (`vibeflow:setSettings`
-  drops it); the image lives in `<storeDir>/appearance/background.<ext>` and the host serves
-  it at `GET /appearance/background`. Surfaces marked `data-glass` refract it in Chromium
-  (`renderer/lib/glass/surfaces.ts`) and blur elsewhere. Only mark a surface that sits directly
-  on the backdrop — a glass inside glass sees its parent, not the image. Terminals stay opaque.
+- **Appearance**: see [architecture notes](docs/architecture-notes.md); `settings.appearance` is written only by `appearance:*` handlers.
 - **Only Backlog cards are editable** (`vibeflow:updateTask` refuses others; the
   CLI's `task update` is the exception). Editing a Backlog card's project, base or
   branch only rewrites the store; one that already has a clean worktree gives it
   (and its local branch) up, one with changes is refused.
-- **Terminal layouts** (`terminal-layout.ts`, spec: `docs/features/terminal-quadrants/`):
-  `VibeFlowState.terminalLayouts` holds the 終端機 page (groups of four cells) and each card's
-  workspace (its own terminal, key = task id, plus at most three forks). The pure functions in
-  `terminal-layout.ts` place, move and validate for core and renderer alike; read layouts through
-  `getTerminalLayouts()`, which reconciles them with the terminals that exist.
-- **Multi-card workspace** (`workspace-grid.ts`, spec: `docs/features/multi-card-workspace/`):
-  an experimental mode (`settings.experimental.multiCardWorkspace`, Settings › 實驗功能 or the
-  workspace's 單卡／多卡 switch) that shows every In Progress card, four to a group.
-  `VibeFlowState.workspaceGrid` (`order` of task ids, `groups` presets) is its own field, never
-  `terminalLayouts`; `writeBoard` keeps it matched to In Progress (cards that leave drop out, new
-  ones join the end). Both modes render the same `WorkspaceSurface` list under one parent and the
-  panel portals its `TaskTerminal` into a container it owns, so switching modes never remounts a
-  terminal — keep it that way when touching `kanban-board.tsx` or `task-workspace-panel.tsx`.
+- **Terminal layouts / multi-card workspace**: see [architecture notes](docs/architecture-notes.md). Switching modes must never remount a terminal.
 - **Each Task carries its own `projectPath`/`projectName`.** Anything touching a
   worktree (cleanup, delete, diff, terminal cwd) resolves it from the task, not a global.
 - **Terminal**: `task-terminal.tsx` dynamically imports xterm inside `useEffect`
@@ -584,64 +267,7 @@ docs/                      everything that is not code (index: docs/README.md)
   the target project's `.gitignore`.
 - **Dark theme**: the app wraps content in `<div className="dark">`; style with the
   shadcn token classes (`bg-background`, `text-muted-foreground`, etc.), not raw colors.
-- **Progress and usage come from the agent's own transcript**, never from the model
-  (`progress.ts`, `progress-tracker.ts`; spec: `docs/features/task-progress/`). Claude:
-  `~/.claude/projects/<cwd→dashes>/*.jsonl` (+ `<session>/subagents/`); Codex: rollouts
-  under `~/.codex/sessions` and the library's `codex-home/sessions` (runs launched before
-  Library delivery was removed), matched by `cwd`.
-  Neither format is a public API — reducers read few fields, skip the rest, and
-  `test/fixtures/progress/` pins the shapes. Claude launches add passive hooks that drop
-  events into `<worktree>/.vibeflow-events/` (excluded from git and diffs like
-  `.vibeflow-subagents/`); they only wake the tracker and report permission prompts.
-  Codex gets **no** hook: `-c notify=…` would replace the user's own `notify`. A run's
-  usage is folded into `Task.usage` on restart and completion.
-- **Model lists come from the signed-in agent CLIs, never an API key**
-  (`packages/core/src/agent-models.ts`, spec: `docs/features/agent-model-catalog/`).
-  At host start (`startHost` → `core.warmModelCatalog()`), in the background: Claude
-  Code answers the stream-json `initialize` control request (`claude-models.ts`; no
-  prompt, no transcript, not a published interface), Codex answers `model/list` on
-  `codex app-server` (`codex-models.ts`). Answers stay in host memory; the pickers
-  only read them (`agents:listModels`), and the settings refresh asks again.
-  `createCore` never asks by itself, so tests do not start real CLIs. Fallbacks:
-  Claude → builtin aliases; Codex → `models_cache.json` → builtin. Only `models` is
-  read from either answer — account fields are dropped. Each model carries the
-  effort levels it accepts; the pickers and `launchCommand` both lower a card's
-  effort through `effort.ts` (`clampEffort`), and the launch omits it for a model
-  that takes none. `test/fixtures/agent-models/` pins both answer shapes.
-- **Issues & PRs come from the user's own `gh`** (`packages/core/src/github.ts`,
-  spec: `docs/features/github-issues-prs/`). Account-wide search discovers github.com
-  repos independently of the board; the list is the open Issues/PRs assigned to, opened by (and for PRs,
-  awaiting review from or already reviewed by) the signed-in `gh` account. Fetches
-  are cached per repo for 5 minutes; the view's refresh button forces one. A card converted from an
-  Issue/PR stores it in `Task.github`; other cards find their PR by branch
-  (`github:taskLinks`). No token is stored — `gh`'s login is the only credential.
-- **Git diff by commit** (`packages/core/src/commit-diff.ts`, spec:
-  `docs/features/commit-diff/`). A running card's tab switches between every
-  changed file and `base..HEAD` commits (plus "uncommitted"); the choice is a
-  per-viewer pref in `DiffViewPrefs.groupBy`. A done card lists the commits its
-  outcome recorded and reads one only when opened: from the project's base when
-  it contains the commit (merge / fast-forward), else from `outcome.pr` via
-  `gh api` (unified patch only), else a reason. Handlers take hex shas or
-  `'working'` only; a done card reads only shas in its outcome.
-- **No spec/decision tab.** VibeFlow does not display a branch's `spec.md`
-  (removed in `docs/features/commit-diff/`); the feature-spec-plan skill still
-  commits it to the repo. `decisions.ts` only deletes `<worktree-dir>.DECISIONS.md`
-  leftovers from older versions with their card.
-- **Markdown renders in the renderer** through
-  `components/markdown-content.tsx` → `markdown-body.tsx`. Raw HTML is disabled.
-  Verbatim text (sub-agent prompts, logs, non-`.md` artifacts) stays in a `<pre>`.
-  The single exception is a `mermaid` fence, which `markdown-body` hands to
-  `mermaid-diagram.tsx` and which reaches the DOM as markup; `securityLevel: 'strict'`
-  plus root-level `htmlLabels: false` are what keep that output inert, and
-  `ui-consistency` fails if either is relaxed. mermaid is imported dynamically, never
-  at module scope — it is the heaviest chunk in the renderer and has no place in the
-  initial bundle. An idle callback in `pages/_app.tsx` warms it once — chunk **and** a
-  throwaway render, since mermaid's first render costs more than its import. Left cold,
-  the first diagram of a session lands ~350ms after the text around it and grows its
-  panel a second time, which reads as a scrollbar flicker.
-
----
-
+- **Progress & usage, model lists, Issues & PRs, diff by commit, Markdown/mermaid**: see [architecture notes](docs/architecture-notes.md). Progress comes from the agent's transcript, model lists from the signed-in CLIs (never an API key), GitHub from the user's `gh`; mermaid stays dynamically imported with `securityLevel: 'strict'`.
 ## Definition of Done
 
 A change is done only when, on the affected scope:
