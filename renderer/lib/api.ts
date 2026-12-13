@@ -52,6 +52,12 @@ import type {
   WorkspaceGrid,
   ForkResult,
   TerminalForkedPayload,
+  SeatInput,
+  DispatchInput,
+  SkinListEntry,
+  ActiveSkin,
+  SkinSlots,
+  SkinEditResult,
 } from '@/lib/types'
 
 /**
@@ -802,4 +808,76 @@ export async function existingTerminalFiles(sessionKey: string, paths: string[])
 export async function openTerminalFile(sessionKey: string, path: string) {
   const b = bridge()
   return b ? b.term.openFile(sessionKey, path) : null
+}
+
+// --- Agent page (agent-crew) ---
+
+export async function agentRunningIds(): Promise<string[] | null> {
+  const b = bridge()
+  return b ? b.agents.runningIds() : null
+}
+export async function createAgent(input: SeatInput & { name: string }) {
+  const b = bridge()
+  return b ? b.agents.create(input) : null
+}
+export async function updateAgent(input: SeatInput & { agentId: string }): Promise<VibeFlowState | null> {
+  const b = bridge()
+  return b ? b.agents.update(input) : null
+}
+export async function removeAgent(agentId: string): Promise<VibeFlowState | null> {
+  const b = bridge()
+  return b ? b.agents.remove(agentId) : null
+}
+export async function dispatchToAgent(input: DispatchInput) {
+  const b = bridge()
+  return b ? b.agents.dispatch(input) : null
+}
+export async function restartCaptain(agentId: string): Promise<VibeFlowState | null> {
+  const b = bridge()
+  return b ? b.agents.restartCaptain(agentId) : null
+}
+export async function compactCaptain(agentId: string): Promise<{ sent: boolean } | null> {
+  const b = bridge()
+  return b ? b.agents.compactCaptain(agentId) : null
+}
+export async function restyleAgents(input: {
+  description: string
+  skin: string | { new: string }
+  agentId?: string | null
+  attachments?: AttachmentInput[]
+}) {
+  const b = bridge()
+  return b ? b.agents.restyle(input) : null
+}
+export async function listSkins(): Promise<SkinListEntry[]> {
+  const b = bridge()
+  return b ? b.skins.list() : []
+}
+export async function getActiveSkin(): Promise<ActiveSkin | null> {
+  const b = bridge()
+  return b ? b.skins.getActive() : null
+}
+export async function applySkin(name: string | null): Promise<VibeFlowState | null> {
+  const b = bridge()
+  return b ? b.skins.apply(name) : null
+}
+export async function getSkinSlots(name: string | null): Promise<SkinSlots | null> {
+  const b = bridge()
+  return b ? b.skins.slots(name) : null
+}
+export async function uploadSkinAsset(input: { skin?: string; slot: string; fileName: string; dataBase64: string; label?: string }): Promise<SkinEditResult | null> {
+  const b = bridge()
+  return b ? b.skins.uploadAsset(input) : null
+}
+export async function clearSkinSlot(input: { skin?: string; slot: string }): Promise<SkinEditResult | null> {
+  const b = bridge()
+  return b ? b.skins.clearSlot(input) : null
+}
+export async function removeSkinAvatar(input: { skin?: string; avatarId: string }): Promise<SkinEditResult | null> {
+  const b = bridge()
+  return b ? b.skins.removeAvatar(input) : null
+}
+export function onSkinsChanged(callback: () => void): () => void {
+  const b = bridge()
+  return b ? b.skins.onChanged(callback) : () => {}
 }

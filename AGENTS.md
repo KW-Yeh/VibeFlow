@@ -38,7 +38,7 @@ the project folder is chosen **per task** at creation time (there is no global
 |---|---|---|
 | One-click start | `./start.command` / `start.cmd` | macOS/Linux / Windows; a double-click works for both. Same steps: `npm ci` only when `package-lock.json` is newer than the last install, then `npm run build:web` and `npm start` (extra args pass through). |
 | Web UI from source | `npm start` | Builds `app/` once if missing, then runs the `vibeflow` CLI from source (`npm start -- tui`, `npm start -- --profile dev --no-open`). |
-| Any CLI command | `npm run vibeflow -- <command>` | `status`, `stop`, `shutdown`, `open <path>`, `doctor`, `update`, `tui`, `task …`, `tag …`, `release …`, `report …` — see `vibeflow --help` |
+| Any CLI command | `npm run vibeflow -- <command>` | `status`, `stop`, `shutdown`, `open <path>`, `doctor`, `update`, `tui`, `task …`, `tag …`, `release …`, `report …`, `skin …` — see `vibeflow --help` |
 | Build Web UI | `npm run build:web` | Static export of the renderer into `app/` (what `vibeflow` serves). `-- --webpack` on restricted runners. |
 | Build npm package | `npm run build:npm` | esbuild bundle of core+cli+tui + the Web UI into `dist-npm/`; then `npm pack ./dist-npm`. Never `npm publish` locally — CI publishes with provenance. |
 | E2E | `npm run test:e2e` | Playwright (playwright-core, the installed Edge/Chrome) drives the Web UI against a real host with a fake agent. Needs `npm run build:web` first. |
@@ -81,6 +81,14 @@ sends, the launch environment). The invariants to keep when changing that code:
 - The launch environment (`boardEnvPrefix` in `launch.ts`) exports `VIBEFLOW_TASK_ID`,
   `VIBEFLOW_STORE_DIR`, `VIBEFLOW_CLI` / `VIBEFLOW_CLI_LOADER`, `VIBEFLOW_ARTIFACTS_DIR`, …;
   `VIBEFLOW_CLI` absent = the board is read-only, and card-writing code must degrade.
+- **Agent page (experimental, `docs/features/agent-crew/`)**: seats live in `VibeFlowState.agents`
+  and every seat state is derived from the board and progress in `agent-crew.ts` (no stored status).
+  A dispatch is a normal card with `agentId`; a captain is a resident master card
+  (`captainSystemPrompt`, `SLAVE_LIMIT`, `slot_freed`); a skin card has `role: 'skin'` and, like a
+  master, no repo — git code asks `isRepolessTask`, master-only behaviour still asks `isMasterTask`.
+  A skin reaches the page only as data (`<img src="data:">`, text nodes, validated `#rrggbb` mapped to
+  `--crew-*` variables, predefined animation classes) — never as HTML; `settings.agentCrew.skin`
+  is written only by `skins:apply` / `vibeflow skin apply` after validation.
 - Library skills reach cards as a session-only plugin (`--plugin-dir`), except those the
   user's own `~/.claude/skills` already holds (`SKILL_CONTRACTS` in `library.ts`); Codex gets
   `CODEX_HOME=<library>/codex-home` and also reads `~/.agents/skills` by itself, which
@@ -116,6 +124,8 @@ packages/                  npm workspaces (see packages/core/IPC_API_MAP.md)
 │   ├── status-keys.ts / status-tags.ts  reserved status tags (`status:<key>`) and the one status writer
 │   ├── heartbeat.ts / quota-probe.ts  per-card usage-limit timers and the provider probe
 │   ├── release.ts / report.ts  release slots and order; batch reports (table, narrative, retention)
+│   ├── agent-crew.ts      Agent page: seat rules and states, dashboard — types-only (renderer-safe)
+│   ├── skins.ts           Agent page skins: schema, validation, loading, uploads (`<store>/skins/<name>/`)
 │   ├── progress-tracker.ts finds and tails each running card's transcripts + hook events
 │   └── artifacts.ts, decisions.ts, recent-projects.ts, library.ts, subagents.ts, …
 ├── core/builtin-skills/   skills VibeFlow ships (copied to dist/builtin-skills by build:npm)
@@ -143,6 +153,7 @@ renderer/                  Next.js app (Pages Router)
 │   ├── workspace-task-rail.tsx   the workspace page's foldable list: running cards, then Backlog (drag up to start)
 │   ├── resume-summary.tsx        one line above a running card's terminal: its state and the reason behind it
 │   ├── backlog-task-pane.tsx     a Backlog card picked in the workspace: its content, 編輯 and 開始
+│   ├── agent-crew/        the experimental Agent page: seats, dispatch, captains, dashboard, skin menu/editor
 │   └── ui/button.tsx      shadcn button
 ├── lib/
 │   ├── types.ts           re-exports domain types FROM core (single source of truth)

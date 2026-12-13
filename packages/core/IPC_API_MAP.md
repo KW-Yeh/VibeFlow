@@ -172,6 +172,29 @@ are.
 | `github:markPrReady` | core | `markPrReady(taskId)` | | `gh pr ready` on the card's PR (resolved by core), then drops that card's cached panel |
 | `github:taskLinks` | core | `getGithubTaskLinks({ force? })` | | Task id → linked Issue/PR (card's `github` source, PR by branch, `outcome.pr`, closing issues) |
 
+## Agent page (agent-crew)
+
+Spec: [docs/features/agent-crew](../../docs/features/agent-crew/spec.md). Seats live in `VibeFlowState.agents`;
+seat states are derived in `agent-crew.ts`, which the renderer bundles too.
+
+| Channel | Where | `VibeFlowApi` | Path in | Notes |
+|---|---|---|---|---|
+| `agents:runningIds` | core | `agents.runningIds()` | | Task ids whose session is alive (feeds the seat states) |
+| `agents:create` | core | `agents.create(input)` | `projectPath` (seat default) | `SEATS_FULL` past 12, `INVALID_NAME`; a captain also creates and starts its master card (`LAUNCH_FAILED`) |
+| `agents:update` | core | `agents.update(input)` | `projectPath` | A captain's CLI / model / effort / name also go to its master card |
+| `agents:remove` | core | `agents.remove(agentId)` | | Cards keep running and lose `agentId`; a captain's master card is deleted, slaves stay |
+| `agents:dispatch` | core | `agents.dispatch(input)` | `projectPath` (no task yet) | Worker: `SEAT_FULL` / `PROJECT_NOT_FOUND`, creates a card with `agentId` and starts it. Captain: `CAPTAIN_BUSY` unless it waits for input; the task goes through `mailbox` framed `from="agent-page"` |
+| `agents:restartCaptain` | core | `agents.restartCaptain(agentId)` | | Reset the master's run and start a new session; slaves keep running |
+| `agents:compactCaptain` | core | `agents.compactCaptain(agentId)` | | Types `/compact` into an idle master's session (`mailbox.userInput`) |
+| `agents:restyle` | core | `agents.restyle(input)` | | Skin card (`role: 'skin'`, repoless) on a skin folder, by a free worker or a temporary agent; `CAPTAIN_NOT_ALLOWED`, `SEAT_FULL`, `NO_BOARD_CLI` |
+| `skins:list` / `skins:getActive` / `skins:validate` | core | `skins.*` | | A broken active skin comes back as the default plus its error |
+| `skins:apply` | core | `skins.apply(name \| null)` | | Validates, then writes `settings.agentCrew.skin`; null = default |
+| `skins:fork` / `skins:rename` | core | `skins.fork` / `skins.rename` | | `SKIN_IN_USE` while a running skin card edits it |
+| `skins:slots` / `skins:uploadAsset` / `skins:clearSlot` / `skins:removeAvatar` | core | `skins.*` | | Uploads are sniffed and size-checked; editing the default first copies it into 「我的造型」 and applies it |
+| event `skins:changed` | core | `skins.onChanged(cb)` | | A file under `<store>/skins` changed (300 ms debounce): fetch the active skin again |
+
+`vibeflow:setSettings` accepts `agentCrew: { enabled }` only; the skin is set through `skins:apply`.
+
 ## Host-specific
 
 | Channel | Where | Replacement | Notes |

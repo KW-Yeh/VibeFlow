@@ -29,6 +29,7 @@ import {
   Loader2,
   Maximize2,
   Network,
+  Palette,
   RefreshCw,
   PanelRightClose,
   Pin,
@@ -106,6 +107,7 @@ const TAB_LABEL: Record<TaskTab, string> = {
 const TASK_TABS: readonly TaskTab[] = ['task', 'artifacts', 'diff']
 /** A master has no branch, so no diff; what it has is its slaves. */
 const MASTER_TABS: readonly TaskTab[] = ['slaves', 'task', 'artifacts']
+const SKIN_TABS: readonly TaskTab[] = ['task', 'artifacts']
 
 const ARTIFACT_KIND_LABEL: Record<ArtifactKind, string> = {
   image: '截圖',
@@ -460,6 +462,7 @@ function TaskInfo({
   onSelectTask,
 }: Pick<TaskWorkspacePanelProps, 'task' | 'progress' | 'master' | 'onSelectTask'>) {
   const isMaster = task.role === 'master'
+  const isSkin = task.role === 'skin'
   return (
     <div className="space-y-4 text-base">
       <div>
@@ -471,6 +474,12 @@ function TaskInfo({
             <span className="flex items-center gap-1 rounded-xs bg-master/15 px-1.5 py-0.5 text-xs font-medium text-master">
               <Network className="size-3" />
               Master
+            </span>
+          )}
+          {isSkin && (
+            <span className="flex items-center gap-1 rounded-xs bg-primary/15 px-1.5 py-0.5 text-xs font-medium text-primary">
+              <Palette className="size-3" />
+              造型{task.skinName ? `：${task.skinName}` : ''}
             </span>
           )}
         </div>
@@ -518,7 +527,7 @@ function TaskInfo({
         </button>
       )}
 
-      {isMaster ? (
+      {isMaster || isSkin ? (
         <div className="space-y-1.5 rounded-md bg-muted/30 p-2.5 text-sm text-muted-foreground">
           <div className="flex items-start gap-2">
             <FolderOpen className="mt-0.5 size-3.5 shrink-0" />
@@ -1322,6 +1331,9 @@ export function TaskWorkspacePanel({
 }: TaskWorkspacePanelProps) {
   const pane = variant === 'pane'
   const isMaster = task.role === 'master'
+  // A skin card has no repo either: no Diff, no PR (agent-crew D8).
+  const isSkin = task.role === 'skin'
+  const repoless = isMaster || isSkin
   const [activeTaskTab, setActiveTaskTab] = useState<TaskTab | null>(null)
   const [artifacts, setArtifacts] = useState<TaskArtifact[]>([])
   const tabBaseId = useId()
@@ -1329,19 +1341,19 @@ export function TaskWorkspacePanel({
   const tabPanelId = `${tabBaseId}-panel`
   const tabId = (tab: TaskTab) => `${tabBaseId}-tab-${tab}`
   // A master has no project; before its first run, the folder it will get stands in.
-  const cwd = task.worktreePath ?? task.projectPath ?? (isMaster ? task.workDir ?? task.workspacePath : undefined) ?? null
+  const cwd = task.worktreePath ?? task.projectPath ?? (repoless ? task.workDir ?? task.workspacePath : undefined) ?? null
   const provisionNotice =
     task.worktreePath
       ? null
-      : isMaster
-        ? '正在準備 master 的工作資料夾，完成後 agent 會自動啟動…'
+      : repoless
+        ? '正在準備工作資料夾，完成後 agent 會自動啟動…'
         : task.noBranch
           ? `正在準備工作環境：從最新的 ${task.baseBranch ?? '基準分支'} 建立 detached worktree（不建分支）。完成後 agent 會自動啟動…`
           : `正在準備工作環境：從最新的 ${task.baseBranch ?? '基準分支'} 建立分支 ${task.branch} 與 worktree（只建在本地，不推送）。第一次開始執行需要幾秒鐘，完成後 agent 會自動啟動…`
   const artifactsDir = taskArtifactsDir(task.worktreePath, task.workspacePath)
   // Polled at the panel so the tab's changed-file count stays live while
   // another tab is showing — same reason the artifact list is polled here.
-  const diff = useTaskDiff(task.id, !isMaster && polling)
+  const diff = useTaskDiff(task.id, !repoless && polling)
   // Badge counts verification screenshots only — a count that included the
   // agent's scripts and logs said nothing about whether there was anything to see.
   const shotCount = artifacts.filter(isVerificationShot).length
@@ -1387,7 +1399,7 @@ export function TaskWorkspacePanel({
   const launchNonce = launch?.nonce ?? 0
 
   // A tab outside this card's set (a master's tab on a plain card) falls back to the first one.
-  const tabs = isMaster ? MASTER_TABS : TASK_TABS
+  const tabs = isMaster ? MASTER_TABS : isSkin ? SKIN_TABS : TASK_TABS
   const activeTab = activeTaskTab && tabs.includes(activeTaskTab) ? activeTaskTab : tabs[0]
 
   const tabBadge = (tab: TaskTab) =>
@@ -1650,6 +1662,11 @@ export function TaskWorkspacePanel({
           {isMaster && (
             <span title="Master" className="flex shrink-0 items-center rounded-xs bg-master/15 p-1 text-master">
               <Network aria-label="Master" className="size-3.5" />
+            </span>
+          )}
+          {isSkin && (
+            <span title="造型卡" className="flex shrink-0 items-center rounded-xs bg-primary/15 p-1 text-primary">
+              <Palette aria-label="造型卡" className="size-3.5" />
             </span>
           )}
           <h1 title={task.title} className="m-0 min-w-0 truncate text-sm font-semibold text-foreground">

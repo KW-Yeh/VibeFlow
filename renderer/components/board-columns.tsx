@@ -11,6 +11,7 @@ import {
   Moon,
   MoreHorizontal,
   Network,
+  Palette,
   Pencil,
   Redo2,
   Plus,
@@ -468,6 +469,8 @@ function TaskCard({
         </span>
         {isMaster ? (
           <Network className="size-3 shrink-0 text-master" />
+        ) : task.role === 'skin' ? (
+          <Palette className="size-3 shrink-0 text-primary" />
         ) : (
           <Layers className="size-3 shrink-0" />
         )}

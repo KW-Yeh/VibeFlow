@@ -13,6 +13,7 @@ export const UNTAGGED = ':untagged'
 
 export function projectLabel(task: Task): string {
   if (task.role === 'master') return 'Master'
+  if (task.role === 'skin') return task.skinName ? `造型：${task.skinName}` : '造型'
   if (task.projectName) return task.projectName
   const parts = (task.projectPath ?? '').split(/[/\\]/).filter(Boolean)
   return parts[parts.length - 1] ?? '未指定專案'

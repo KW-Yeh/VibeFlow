@@ -8,7 +8,7 @@ import type { BoardFilters } from '@/lib/board-filter'
 // address names them), the rest per browser. Anything unreadable falls back
 // to the defaults instead of breaking the page.
 
-const VIEWS: BoardView[] = ['board', 'workspace', 'github', 'terminals']
+const VIEWS: BoardView[] = ['board', 'workspace', 'github', 'terminals', 'agents']
 const INBOX_TABS: InboxTab[] = ['jira', 'issues', 'prs']
 const WORKSPACE_RAIL_KEY = 'vibeflow:workspace-rail'
 const RAIL_BACKLOG_KEY = 'vibeflow:workspace-rail-backlog'

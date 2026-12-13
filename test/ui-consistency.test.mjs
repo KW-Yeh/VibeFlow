@@ -220,3 +220,10 @@ test('motion timings come from lib/motion.ts, not inline numbers', () => {
     `Inline motion timing found (add a token to renderer/lib/motion.ts):\n${violations.join('\n')}`
   )
 })
+
+test('the Agent page never renders skin data as HTML (agent-crew D6)', () => {
+  const violations = FILES.filter((f) => rel(f).startsWith('components/agent-crew/'))
+    .filter((f) => /dangerouslySetInnerHTML|innerHTML\s*=/.test(read(f)))
+    .map(rel)
+  assert.deepEqual(violations, [], `Skin data must reach the page as text and <img> only:\n${violations.join('\n')}`)
+})

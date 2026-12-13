@@ -112,3 +112,25 @@ export type {
   AgentModelSource,
 } from '../../packages/core/src/agent-models'
 export type { TerminalFileResult, TerminalFileOpenResult } from '../../packages/core/src/terminal-files'
+export type { AgentSeat, AgentCrewSettings, TaskRole } from '../../packages/core/src/store'
+export type {
+  SeatKind,
+  SeatStatus,
+  SeatStatusKind,
+  SeatWaitingFor,
+  SlaveSummary,
+  CrewDashboard,
+  SeatUsageRow,
+  UsageTotals,
+} from '../../packages/core/src/agent-crew'
+export type {
+  ActiveSkin,
+  ResolvedSkin,
+  SkinListEntry,
+  SkinProblem,
+  SkinState,
+  SkinAnimation,
+  SkinWidget,
+  PaletteKey,
+} from '../../packages/core/src/skins'
+export type { SeatInput, DispatchInput, SkinEditResult, SkinSlots } from '../../packages/core/src/client'

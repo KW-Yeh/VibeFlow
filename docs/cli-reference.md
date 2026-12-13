@@ -272,6 +272,18 @@ are preserved by choosing a numbered filename. Core creates the Artifact root
 and `scratch/` at launch; agents receive their paths through the environment,
 not an injected prompt.
 
+## CLI skin (Agent page)
+
+`vibeflow skin init <name>` writes a skeleton skin into `<store>/skins/<name>/` (`skin.json`,
+default robot images under `img/`, `GUIDE.md`); `validate <name|dir>` checks it (unknown
+fields, URLs, paths outside the folder, image type and size, 512 KB a file, 5 MB a skin;
+low-contrast colours are warnings); `apply <name>` validates and then sets
+`settings.agentCrew.skin`; `reset` goes back to the default; `list`; `schema` prints the
+format. `--json` for machine output; the store comes from `--store-path`,
+`VIBEFLOW_STORE_DIR` (set in every card) or `--profile`. A running Web UI picks up changes
+to the skin folder by itself (`skins:changed`). The `agent-skin` built-in skill teaches an
+agent this loop.
+
 ## What a launch sends
 
 A launch's prompt is the enabled Library prompt snippets and script listing, then
@@ -281,7 +293,12 @@ system prompt also gets `masterSystemPrompt()` (`launch.ts`): plan, write `plan.
 wait for approval unless in auto mode, dispatch with `--after`, end the turn; and a
 card with a `masterId` also gets `slaveSystemPrompt()`: which master's plan it
 belongs to and what its sibling cards do (`MasterContext`, built by `service.ts`
-since `launch.ts` reads no store) — background, not orders, and no duty to report. A Jev scout
+since `launch.ts` reads no store) — background, not orders, and no duty to report.
+A captain's master (Agent page) also gets `captainSystemPrompt()`: tasks framed
+`from="agent-page"` count as confirmed, at most its limit of slaves in In Progress
+(`SLAVE_LIMIT`, a `slot_freed` note when one leaves), and `VF task list --master`
+after a restart. A skin card (`role: 'skin'`) gets `skinSystemPrompt()`: the skin
+format and `VF skin validate|apply` on its own folder; it is refused without the board CLI. A Jev scout
 analysis, when there is one, follows the card text in the first prompt. A continuation
 (`task start --new-session`) sends the brief instead, and never routes again. Enabled Library
 skills (`library.ts`, built-ins included) reach every card, a master's cards too: Claude

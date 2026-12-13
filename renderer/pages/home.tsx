@@ -13,7 +13,8 @@ import { SettingsDialog } from '@/components/settings-dialog'
 import { ReleaseControl, ReportsDialog } from '@/components/autonomous'
 import { AppHeaderContext } from '@/components/app-header-actions'
 import { InboxView, type InboxTab } from '@/components/inbox-view'
-import type { BoardView } from '@/components/ui/view-tabs'
+import { AgentPageEnabledContext, type BoardView } from '@/components/ui/view-tabs'
+import { AgentCrewView } from '@/components/agent-crew/agent-crew-view'
 import { RemoteShareDialog } from '@/components/remote-share-dialog'
 import { NotificationToaster, type Toast } from '@/components/notification-toaster'
 import { withNotificationDefaults } from '@/components/notification-settings'
@@ -69,6 +70,8 @@ import {
   writeViewUrl,
 } from '@/lib/view-persistence'
 import type {
+  AgentSeat,
+  AgentCrewSettings,
   AvailableUpdate,
   LayoutCell,
   TerminalLayouts,
@@ -197,6 +200,8 @@ export default function HomePage() {
   const [focusedGridTerminal, setFocusedGridTerminal] = useState<string | null>(null)
   const [terminalLayouts, setTerminalLayouts] = useState<TerminalLayouts>({ page: [], workspace: {} })
   const [multiCard, setMultiCard] = useState(false)
+  const [seats, setSeats] = useState<AgentSeat[]>([])
+  const [agentCrew, setAgentCrew] = useState<AgentCrewSettings>({})
   const [workspaceGrid, setWorkspaceGridState] = useState<WorkspaceGrid>({ order: [], groups: [] })
   const [terminalFocus, setTerminalFocus] = useState<{ sessionKey: string; nonce: number } | null>(null)
   const [newTaskOpen, setNewTaskOpen] = useState(false)
@@ -232,9 +237,12 @@ export default function HomePage() {
         if (state.terminalLayouts) setTerminalLayouts(state.terminalLayouts)
         setMultiCard(state.settings.experimental?.multiCardWorkspace === true)
         if (state.workspaceGrid) setWorkspaceGridState(state.workspaceGrid)
+        setSeats(state.agents ?? [])
+        setAgentCrew(state.settings.agentCrew ?? {})
       }
       const where = readViewUrl()
-      setView(where.view)
+      // The Agent page is experimental: an address naming it while it is off opens the board.
+      setView(where.view === 'agents' && state?.settings.agentCrew?.enabled === false ? 'board' : where.view)
       setSelectedTaskId(where.taskId)
       clearRetiredKeys()
       setInboxTab(readInboxTab())
@@ -265,7 +273,16 @@ export default function HomePage() {
       if (state.terminalLayouts) setTerminalLayouts(state.terminalLayouts)
       setMultiCard(state.settings.experimental?.multiCardWorkspace === true)
       if (state.workspaceGrid) setWorkspaceGridState(state.workspaceGrid)
+      setSeats(state.agents ?? [])
+      setAgentCrew(state.settings.agentCrew ?? {})
     })
+  }, [])
+
+  const agentPage = agentCrew.enabled !== false
+  useEffect(() => { if (!agentPage && view === 'agents') setView('board') }, [agentPage, view])
+  const changeAgentPage = useCallback((next: boolean) => {
+    setAgentCrew((current) => ({ ...current, enabled: next }))
+    void setSettings({ agentCrew: { enabled: next } }).catch(() => setAgentCrew((current) => ({ ...current, enabled: !next })))
   }, [])
 
   useEffect(() => onTerminalForked(({ taskId, sessionKey, inWorkspace }) => {
@@ -669,6 +686,7 @@ export default function HomePage() {
       <div className="text-foreground">
         <AppBackdrop appearance={appearance} />
         {loaded ? (
+          <AgentPageEnabledContext.Provider value={agentPage}>
           <AppHeaderContext.Provider value={headerActions}>
             <div className="flex h-screen overflow-hidden">
               <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -714,7 +732,7 @@ export default function HomePage() {
                   onSaveLayout={saveTerminalLayout}
                   onClose={closeGridTerminal}
                 >
-                <div className={view === 'terminals' ? 'hidden' : 'h-full'}>
+                <div className={view === 'terminals' || view === 'agents' ? 'hidden' : 'h-full'}>
                 <KanbanBoard
                   onSelectTask={selectInWorkspace}
                   onOpenTaskSheet={handleOpenEditTask}
@@ -785,6 +803,23 @@ export default function HomePage() {
                     onNewTask={handleOpenNewTask}
                   />
                 </div>
+                {agentPage && (
+                  <div className={view === 'agents' ? 'h-full' : 'hidden'}>
+                    <AgentCrewView
+                      view={view}
+                      onViewChange={selectView}
+                      onNewTask={handleOpenNewTask}
+                      board={board}
+                      progress={progress}
+                      seats={seats}
+                      skinSetting={agentCrew.skin ?? null}
+                      recentProjects={recentProjects}
+                      pickFolder={pickProjectFolder}
+                      onOpenWorkspace={openTask}
+                      onOpenTaskSheet={handleOpenEditTask}
+                    />
+                  </div>
+                )}
                 </TerminalHostProvider>
                 </div>
               </div>
@@ -862,6 +897,8 @@ export default function HomePage() {
               appearance={appearance}
               multiCardWorkspace={multiCard}
               onMultiCardWorkspaceChange={changeMultiCard}
+              agentPage={agentPage}
+              onAgentPageChange={changeAgentPage}
               saving={savingSettings}
               error={settingsError}
               onSave={handleSaveSettings}
@@ -915,6 +952,7 @@ export default function HomePage() {
               onDismiss={dismissToast}
             />
           </AppHeaderContext.Provider>
+          </AgentPageEnabledContext.Provider>
         ) : (
           <div className="flex min-h-screen items-center justify-center bg-background text-base text-muted-foreground">
             載入中…

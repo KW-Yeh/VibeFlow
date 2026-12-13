@@ -76,6 +76,18 @@
 - **05.4｜改方向重派**：在派工中的進行中卡片選「改方向重派…」→ 填寫修正方向。**預期：** 卡片帶著這段修正開一個新 session 繼續工作。
 - 規格：[night-shift](features/night-shift/spec.md)、[autonomous-run](features/autonomous-run/spec.md)。元件：`autonomous.tsx`。
 
+## 06｜Agent（實驗）
+
+**入口：** 頂列「Agent」（標「實驗」；設定 › 實驗功能可關閉，關閉時頁籤消失、網址指到它會回到看板）。
+
+- **06.1｜新增 Agent** ✅（空狀態）：「新增 Agent」→ 選工作者或隊長、名稱、CLI、模型、effort、預設專案、形象（可上傳圖片）、同時任務上限。**預期：** 出現一張閒置的卡；名稱重複或已滿 12 個時無法新增並說明原因。新增隊長會在看板建立並啟動它的 master 卡片。
+- **06.2｜派工**：席位卡「派工」→ 標題、描述、專案、base branch、模型／effort、附件。**預期：** 看板進行中出現帶 branch／worktree 的卡片並啟動；席位顯示「x / 上限」；滿額時派工按鈕停用並說明。派給隊長時任務直接交給 master，由它開 slave 卡片。
+- **06.3｜等你處理**：席位在等輸入或權限時顯示「前往處理」，儀表板「在等你」也列出。**預期：** 跳到那張卡的工作區。
+- **06.4｜席位詳情**：點席位頭像或名稱。**預期：** 側欄列出進行中與最近完成的卡片、編輯、移除（移除時卡片留在看板上繼續執行）。
+- **06.5｜隊長**：隊長卡顯示可接任務／協調中、旗下 slave「x / 上限」、上下文用量，「壓縮」「重開隊長」。
+- **06.6｜造型**：「造型：…」選單切換、還原預設、編輯圖片；「調整風格」開一張造型卡交給 Agent。**預期：** 換造型、上傳圖片、`vibeflow skin apply` 後頁面不需重新整理就換上；壞掉的造型退回預設並提示。
+- 規格：[agent-crew](features/agent-crew/spec.md)。元件：`agent-crew/*.tsx`、`lib/use-agent-skin.ts`。CLI：`vibeflow skin init|validate|apply|reset|list|schema`。
+
 ## 07｜設定
 
 **入口：** 頂列齒輪。左側導覽列有 8 個分類：
@@ -89,7 +101,7 @@
 | 模型與 Agent | Claude Code 全螢幕開關、Jev 自動選擇、各 CLI 的 model 清單與重新整理 | [claude-fullscreen](features/claude-fullscreen/spec.md)、[agent-model-catalog](features/agent-model-catalog/spec.md) |
 | 帳號連線 | GitHub CLI 與 Atlassian（Jira）登入 | [jira-inbox](features/jira-inbox/spec.md) |
 | Library | skill／prompt／script 的新增、編輯、匯入，以及還原內建版本 | [builtin-skills](features/builtin-skills/spec.md) |
-| 實驗功能 | 多卡工作區等開關 | [multi-card-workspace](features/multi-card-workspace/spec.md) |
+| 實驗功能 | 多卡工作區、Agent 協作頁的開關 | [multi-card-workspace](features/multi-card-workspace/spec.md)、[agent-crew](features/agent-crew/spec.md) |
 
 - **07.1｜Claude Code 全螢幕**：設定 › 模型與 Agent → 打開「Claude Code 全螢幕」→ 儲存設定 → 啟動或 resume 一張 Claude 卡片。**預期：** 預設是關閉；開啟後下一次啟動的 Claude 使用全螢幕畫面（輸入框固定在底部，對話要用滑鼠滾輪捲動 Claude 自己的畫面，終端機右側的捲軸看不到對話）；關閉後的下一次啟動回到一般模式。執行中的卡片不受影響，Codex 也不受影響。
 
@@ -107,7 +119,7 @@
 
 ## 09｜CLI
 
-沒有畫面的入口。完整說明在 [AGENTS.md](../AGENTS.md) 的 Commands 各節和 `vibeflow --help`：`task create|update|start|list|show|send|fork|tag|move|status|artifact`、`tag …`、`dispatch`、`report …`、`status|stop|shutdown|open|doctor|update|tui`。驗證 CLI 時，確認看板（01）上看到的結果和 CLI 印出的一致。
+沒有畫面的入口。完整說明在 [AGENTS.md](../AGENTS.md) 的 Commands 各節和 `vibeflow --help`：`task create|update|start|list|show|send|fork|tag|move|status|artifact`、`tag …`、`dispatch`、`report …`、`skin …`、`status|stop|shutdown|open|doctor|update|tui`。驗證 CLI 時，確認看板（01）上看到的結果和 CLI 印出的一致。
 
 ## 維護方式
 

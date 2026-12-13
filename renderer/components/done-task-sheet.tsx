@@ -77,7 +77,8 @@ function DoneTaskSheetBody({
   const [picked, setPicked] = useState<DoneTab | null>(null)
   const tabBaseId = useId()
 
-  const commits = isMaster ? [] : (task.outcome?.commits ?? [])
+  // A skin card has no repo either (agent-crew D8): nothing to show by commit.
+  const commits = isMaster || task.role === 'skin' ? [] : (task.outcome?.commits ?? [])
   const tabs: DoneTab[] = isMaster
     ? slaves.length > 0 ? ['slaves', 'task'] : ['task']
     : commits.length > 0 ? ['task', 'diff'] : ['task']

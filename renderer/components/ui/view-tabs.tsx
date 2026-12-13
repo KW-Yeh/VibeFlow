@@ -1,19 +1,23 @@
-import { useLayoutEffect, useRef } from 'react'
+import { createContext, useContext, useLayoutEffect, useRef } from 'react'
 import { animate, motion, useMotionValue, useReducedMotion, type AnimationPlaybackControls } from 'motion/react'
-import { Inbox, LayoutPanelLeft, SquareKanban, Terminal, type LucideIcon } from 'lucide-react'
+import { Bot, Inbox, LayoutPanelLeft, SquareKanban, Terminal, type LucideIcon } from 'lucide-react'
 
 import { MOTION_SPRING } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
-export type BoardView = 'board' | 'workspace' | 'github' | 'terminals'
+export type BoardView = 'board' | 'workspace' | 'github' | 'terminals' | 'agents'
 
 // Same icons as the side menu, so a page reads the same in both places.
-const VIEWS: { id: BoardView; label: string; icon: LucideIcon }[] = [
+const VIEWS: { id: BoardView; label: string; icon: LucideIcon; badge?: string }[] = [
   { id: 'board', label: '看板', icon: SquareKanban },
   { id: 'workspace', label: '任務詳情', icon: LayoutPanelLeft },
   { id: 'github', label: '收件匣', icon: Inbox },
   { id: 'terminals', label: '終端機', icon: Terminal },
+  { id: 'agents', label: 'Agent', icon: Bot, badge: '實驗' },
 ]
+
+/** Whether the experimental Agent page is on (`settings.agentCrew.enabled !== false`). */
+export const AgentPageEnabledContext = createContext(true)
 
 /**
  * Where the underline last stood. Every page draws its own copy of these tabs
@@ -31,6 +35,8 @@ export function ViewTabs({
   onChange: (next: BoardView) => void
 }) {
   const reducedMotion = useReducedMotion() ?? false
+  const agentPage = useContext(AgentPageEnabledContext)
+  const views = agentPage ? VIEWS : VIEWS.filter((v) => v.id !== 'agents')
   const listRef = useRef<HTMLDivElement>(null)
   const x = useMotionValue(0)
   const width = useMotionValue(0)
@@ -74,11 +80,11 @@ export function ViewTabs({
       moves.forEach((move) => move.stop())
       observer.disconnect()
     }
-  }, [value, reducedMotion, x, width])
+  }, [value, reducedMotion, x, width, agentPage])
 
   return (
     <div ref={listRef} role="tablist" aria-label="檢視" className="relative flex h-full items-stretch gap-4">
-      {VIEWS.map((view) => {
+      {views.map((view) => {
         const active = view.id === value
         return (
           <button
@@ -94,6 +100,9 @@ export function ViewTabs({
           >
             <view.icon aria-hidden="true" className="size-4 shrink-0" />
             {view.label}
+            {view.badge && (
+              <span className="rounded-xs bg-primary/15 px-1 py-px text-[10px] font-medium leading-none text-primary">{view.badge}</span>
+            )}
           </button>
         )
       })}

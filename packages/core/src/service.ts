@@ -1671,6 +1671,12 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         const flag = obj<{ multiCardWorkspace?: unknown }>(value.experimental, 'experimental').multiCardWorkspace
         if (flag !== undefined && typeof flag !== 'boolean') invalid('experimental.multiCardWorkspace must be a boolean')
       }
+      if (value.agentCrew !== undefined) {
+        // Only the page switch is set here; the skin goes through skins:apply, which validates it.
+        const enabled = obj<{ enabled?: unknown }>(value.agentCrew, 'agentCrew').enabled
+        if (enabled !== undefined && typeof enabled !== 'boolean') invalid('agentCrew.enabled must be a boolean')
+        value.agentCrew = enabled === undefined ? undefined : { enabled }
+      }
       if (value.jira !== undefined) {
         const fields = obj<{ storyPointsFields?: unknown }>(value.jira, 'jira')?.storyPointsFields
         if (fields !== undefined && (!Array.isArray(fields) || !fields.every((field) => typeof field === 'string' && /^customfield_\d+$/.test(field)))) invalid('jira.storyPointsFields must contain customfield IDs')

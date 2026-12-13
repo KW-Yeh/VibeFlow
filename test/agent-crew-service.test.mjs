@@ -271,3 +271,12 @@ test('AC-13 via handlers: uploading on the default copies it into 「我的造�
   core.handlers['skins:apply'](null)
   assert.equal(state(core).settings.agentCrew.skin, undefined)
 })
+
+test('setSettings turns the Agent page off and on, but never picks a skin', (t) => {
+  const { core } = setup(t)
+  core.handlers['vibeflow:setSettings']({ agentCrew: { enabled: false, skin: 'sneaky' } })
+  assert.deepEqual(state(core).settings.agentCrew, { enabled: false })
+  core.handlers['vibeflow:setSettings']({ agentCrew: { enabled: true } })
+  assert.equal(state(core).settings.agentCrew.enabled, true)
+  assert.throws(() => core.handlers['vibeflow:setSettings']({ agentCrew: { enabled: 'yes' } }), /agentCrew\.enabled/)
+})
