@@ -14,6 +14,7 @@ import {
   loadActiveSkin,
   removeSkinAvatar,
   renameSkin,
+  skinSlots,
   sniffImage,
   uploadSkinAsset,
   validateSkinDir,
@@ -63,6 +64,9 @@ test('the skeleton from init validates and loads', (t) => {
   assert.equal(active.error, undefined)
   assert.equal(active.skin.name, 'sheep')
   assert.match(active.skin.avatars[0].sprites.idle, /^data:image\/svg\+xml;base64,/)
+  // The image editor gets pictures, never paths into the store.
+  const slots = skinSlots(dir, 'sheep')
+  assert.ok(Object.values(slots.avatars[0].sprites).every((src) => src.startsWith('data:image/')))
   assert.throws(() => initSkin(dir, 'sheep'), /已經存在/)
   assert.throws(() => initSkin(dir, 'Bad Name'), /a-z/)
 })

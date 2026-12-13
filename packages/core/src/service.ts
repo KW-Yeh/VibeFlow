@@ -1523,6 +1523,20 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   }
 
   /** A captain's new master card, started at once. */
+  // On Windows the agent a session just ran keeps its folder open for a few
+  // seconds after the kill; the card goes now and the folder as soon as it is free.
+  function removeFolderWhenFree(folder: string, attempt = 0): void {
+    try {
+      fs.rmSync(folder, { recursive: true, force: true })
+    } catch (error) {
+      if (attempt >= 30) {
+        console.warn(`[vibeflow] could not remove ${folder}: ${(error as Error).message}`)
+        return
+      }
+      setTimeout(() => removeFolderWhenFree(folder, attempt + 1), 1000).unref()
+    }
+  }
+
   async function startCaptain(seat: AgentSeat): Promise<void> {
     const { task: master } = await createTaskFromInput({
       role: 'master',
@@ -2513,9 +2527,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       }
       // The folder VibeFlow made for a master (or a skin card) goes with it; one
       // the user chose stays, and a skin card's skin is its workDir, never removed.
-      if (isRepolessTask(task) && task.workspacePath) {
-        fs.rmSync(task.workspacePath, { recursive: true, force: true })
-      }
+      if (isRepolessTask(task) && task.workspacePath) removeFolderWhenFree(task.workspacePath)
       clearConversation(task.id)
       removeTask(task.id)
       checkFreedSlots()

@@ -275,4 +275,64 @@ Plan 確認後、任何 renderer 實作前，先產出**設計稿**（可互動�
 
 ## 實作與驗證紀錄
 
-尚未實作。
+2026-12-13，branch `claude/agent-crew-ae916f`（Windows 11，pty 後端，Git Bash）。
+
+### Commit
+
+- `feat(core): agent crew seats, captains, skins and the skin CLI`（Phase 1、2、2a、2b）
+- `feat(web): experimental Agent page with seats, captains and skins`（Phase 3、4）
+- `fix: agent crew live-check fixes`（實際操作時找到的問題，見下）
+
+### 自動檢查
+
+| 檢查 | 結果 |
+|---|---|
+| `npx tsc --noEmit -p tsconfig.json` | 通過 |
+| `npx tsc --noEmit -p renderer/tsconfig.json` | 通過 |
+| `npm test` | 822 個測試：812 通過、0 失敗、10 略過（之後新增的 AC-12 測試單檔執行通過） |
+| `npm run build:web` | 通過 |
+| `npm run test:e2e` | 7 個測試：6 通過、1 失敗。新增的「Agent page adds a seat, dispatches to it, follows a skin and hides when switched off」通過。失敗的「board cards close gaps after completing or deleting in the workspace」（從 Done 拖回進行中按「重新執行」後卡片仍在 Done）在 main 的 13b2572（本功能之前）以同一台 Windows 機器重跑也一樣失敗，是既有問題，不在本功能範圍。 |
+
+### 實際操作（拋棄式 store，port 47831）
+
+本機的 Claude CLI 沒有登入（「Login expired · Please run /login」），卡片裡的 Codex 用的是 Library 的 `CODEX_HOME`，也沒有登入；依規定不代為登入。所以 **agent 真正跑完一回合的行為都無法實測**，下表標「受阻」的只有單元／service 測試覆蓋。
+
+| AC | 結果 | 說明 |
+|---|---|---|
+| AC-1 | 通過 | 「Agent（實驗）」分頁出現、頁面載入；關掉開關後分頁消失由 e2e 驗證。 |
+| AC-2 | 通過 | 從 UI 新增「阿明」（claude／haiku，上限 2，專案 live-proj）；重名回 `INVALID_NAME`。12 個上限只在單元測試。 |
+| AC-3 | 通過 | 派工對話框預填專案、模型、base；卡片進進行中、branch `feature/say-hello`、worktree 在 workstation 下，席位轉工作中 1/2。 |
+| AC-4 | 部分 | 卡片一回合結束後席位顯示「等待中・等你輸入」與「前往處理」，仍可派工（D15），儀表板「在等你」列出。等權限的狀態需要 agent 實際請求權限，受阻。 |
+| AC-5 | 通過 | 把卡片移到 Done 後 1/2、可再派工，完成數 1。 |
+| AC-6 | 通過 | 移除有進行中卡片的席位：確認文字列出影響；席位消失，卡片留在進行中、`agentId` 清空。 |
+| AC-7 | 受阻 | token 累計需要真實回合；計算由單元測試覆蓋，畫面顯示 0。 |
+| AC-8 | 通過 | `vibeflow skin init/validate/apply` 做了「綿羊牧場」（scatter、自訂配色與儀表板順序、動畫）與「貓咪咖啡館」（list）；apply 後頁面不需重新整理即換上，切換後沒有殘留。 |
+| AC-9 | 通過 | 未知欄位、URL 背景、`../` 路徑、假 png、長度上限都在 CLI 列出路徑與原因；把已套用的 `skin.json` 改壞後，頁面退回預設造型並顯示「無法載入」橫幅與錯誤原因。 |
+| AC-10 | 通過（修正後） | 惡意造型的標題 `<img src=x onerror=a()>` 與狀態名 `<b>確認移除</b>` 以純文字顯示，沒有元素被插入。**找到問題**：造型的 `unit` 會出現在「新增 {unit}」按鈕與移除確認文字裡，造型因此能改變按鈕文字。已改成固定「新增 Agent」與「不再屬於任何 Agent」，`unit` 只留在標題與空狀態的說明。 |
+| AC-11 | 通過（規則檢查） | 已載入的樣式表含 `@media (prefers-reduced-motion: reduce)` 對全部 `crew-anim-*` 關掉動畫；瀏覽器面板無法模擬此偏好，未做視覺確認。 |
+| AC-12 | 通過（測試） | 新增 service 測試：沒有 `agents`、`agentCrew` 的 store 開啟無誤、預設造型、可新增席位。TUI 讀含席位的 store 沒有實際開啟（需要互動終端機）。 |
+| AC-13 | 通過（修正後） | 預設造型下上傳 → 建立並套用 `my-skin`，該格立刻換圖；600 KB 檔與假 png 各自顯示原因，造型不變。**找到問題**：編輯面板的縮圖全部破圖，因為 `skins:slots` 回傳的是檔案路徑。已改成回傳 data URL（D6：頁面只拿資料），並加測試。 |
+| AC-14 | 通過 | 新增 Agent 時上傳圖片，產生新形象 `custom-2`，該 Agent 以此圖出現，其他 Agent 不變。 |
+| AC-15 | 部分 | 「調整風格」建立造型卡（`role: 'skin'`，workDir 是 `skins/flock`），看板顯示「造型」標記。**找到問題**：在 Windows 上造型卡與隊長的 session 一啟動就結束（`bash: unexpected EOF while looking for matching '`）。原因是 Git for Windows 的 `bin\bash.exe` 把命令列截在約 8191 字元，而這兩種卡的系統提示讓啟動命令超過（實測 8724）；一般卡片和普通 master 剛好在限制以下。已改成超過 6000 字元的命令經由暫存檔交給 bash（讀取後立即刪除再 eval），並加測試；修正後兩者都能啟動到 Claude 的資料夾信任畫面。Agent 實際改造型受阻。 |
+| AC-16 | 部分 | 新增隊長 → 看板出現 master 卡「隊長：…」並啟動，卡片顯示協調中、派工給隊長、開啟隊長工作區、壓縮、重開隊長。拆 slave 需要 agent 回合，受阻。 |
+| AC-17、AC-18 | 受阻 | 需要 master 實際建卡；`SLAVE_LIMIT`、`slot_freed` 通知由 service 測試覆蓋。 |
+| AC-19 | 部分（修正後） | 「重開隊長」以新 session 啟動 master。**找到問題**：在 Windows 移除隊長時刪 master 資料夾得到 `EPERM`（剛被結束的 agent 子程序還佔著資料夾），整個移除失敗。普通 master 卡從看板刪除也有同樣問題（既有）。已改成卡片先移除、資料夾在被釋放後於背景重試刪除；實測移除成功、資料夾數秒內消失。 |
+| AC-20 | 通過 | 上限 2：派兩張後派工鈕停用並顯示原因；第三次經 bridge 得到 `SEAT_FULL`；一張移到 Done 後可再派。 |
+
+### 其他觀察
+
+- 頁面偶爾停在「載入中…」數秒：RPC 本身很快（`getState` 約 33 ms），主要是瀏覽器面板隱藏時被節流；另外加了 `loaded` 才掛載 Agent 頁，以及 `use-agent-skin` 在拿不到造型時重試（最多 10 次、每 500 ms）。沒有完全找到根因。
+- 對話框原本用 `className` 設寬度，實際套在外層固定定位容器上，對話框因此靠左；已改用 `contentClassName`。
+- 席位詳情側欄的長專案路徑會撐出水平捲軸，已加 `min-w-0`。
+- e2e 的 Agent 測試原本把造型寫到自己的暫存資料夾，但 store 在同一個程序裡只建立一次（可能在更早的測試的資料夾），全部一起跑時找不到造型；改成寫到 `getStorePath()` 旁邊。
+
+### `isMasterTask` 呼叫點分類（19 處＋額外 4 處）
+
+改成 `isRepolessTask`（skin 卡和 master 一樣沒有 repo）：service `outcomeCommit`、`gitWorktree`、Jev scout、`resetTaskRun`、`updateTask` 的 nextProject、`terminal:start` 的 provisioning 與 cwd、`deleteTask` 刪 workspacePath；tasks.ts `provisionTaskWorktree`。另外 release.ts 兩處、pr-panel `canHavePr`、github `hasRealBranch` 也改成 repoless。
+
+維持 `isMasterTask`（只有 master 有的行為）：notifier `canReceive`、`continuationFacts`、`updateTask` 的 masterId、projects、nightPrep、`sendMessage` 的 related 兩處、tasks.ts `assertMasterRef`、`updateTaskFromInput`、CLI task-command 的預設 masterId。
+
+### 與 plan 的差異
+
+- 壓縮隊長（D14）沒有用 plan 寫的 `chat:compact`，而是在 master 等輸入時經 `mailbox.userInput` 送出 `/compact`，和人按鍵走同一條路。
+

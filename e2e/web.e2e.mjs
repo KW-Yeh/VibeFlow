@@ -24,7 +24,7 @@ import { makeRepo, git } from '../test/support/repo.mjs'
 import { createCore } from '../packages/core/src/service.ts'
 import { EventBus } from '../packages/core/src/events.ts'
 import { createNodePlatform, setPlatform } from '../packages/core/src/platform.ts'
-import { getStore } from '../packages/core/src/store.ts'
+import { getStore, getStorePath } from '../packages/core/src/store.ts'
 import { initSkin, skinDir } from '../packages/core/src/skins.ts'
 import { startWebServer } from '../packages/core/src/web-server.ts'
 
@@ -1468,15 +1468,19 @@ test('Web UI: Agent page adds a seat, dispatches to it, follows a skin and hides
   assert.equal(await seat.getByRole('button', { name: '派工', exact: true }).isDisabled(), true, 'a full seat takes no more work')
 
   // A skin applied from outside the page shows without a reload.
+  // The store is built once per process, so it may live in an earlier test's folder.
   const name = 'sheep'
-  initSkin(tmp, name)
-  const file = path.join(skinDir(tmp, name), 'skin.json')
+  const storeDir = path.dirname(getStorePath())
+  if (fs.existsSync(skinDir(storeDir, name))) fs.rmSync(skinDir(storeDir, name), { recursive: true, force: true })
+  initSkin(storeDir, name)
+  t.after(() => fs.rmSync(skinDir(storeDir, name), { recursive: true, force: true }))
+  const file = path.join(skinDir(storeDir, name), 'skin.json')
   const skin = JSON.parse(fs.readFileSync(file, 'utf8'))
   fs.writeFileSync(file, JSON.stringify({ ...skin, title: '綿羊牧場', unit: '綿羊', states: { idle: { label: '吃草中' } } }, null, 2))
   core.handlers['skins:apply'](name)
   await page.getByRole('heading', { name: '綿羊牧場' }).waitFor()
   await page.getByRole('article', { name: '阿明' }).getByText('吃草中').waitFor()
-  assert.ok(await page.getByRole('button', { name: '新增 綿羊' }).isVisible(), 'the skin names the unit; the button stays a button')
+  assert.ok(await page.getByRole('button', { name: '新增 Agent' }).first().isVisible(), 'a skin never renames a button (AC-10)')
 
   // Switched off in settings, the tab goes and the board stays.
   await page.getByRole('button', { name: '設定', exact: true }).filter({ visible: true }).click()

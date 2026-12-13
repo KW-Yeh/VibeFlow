@@ -803,7 +803,7 @@ export default function HomePage() {
                     onNewTask={handleOpenNewTask}
                   />
                 </div>
-                {agentPage && (
+                {loaded && agentPage && (
                   <div className={view === 'agents' ? 'h-full' : 'hidden'}>
                     <AgentCrewView
                       view={view}

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { PtyBackend } from '../packages/core/src/pty.ts'
+import { PtyBackend, spillLongCommand } from '../packages/core/src/pty.ts'
 import { findGitBash } from '../packages/core/src/git-bash.ts'
 
 // Echoes through the program, not the tty, so `got:` proves this agent still runs.
@@ -123,4 +123,27 @@ test('a session that already ended is started again', { skip }, async (t) => {
   const next = await backend.start('card', { cwd })
   assert.notEqual(next.attached, true)
   assert.equal(await backend.isAlive('card'), true)
+})
+
+test('a long command goes to bash through a file it deletes, a short one stays on the command line', async (t) => {
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-spill-'))
+  t.after(() => removeFolder(dir))
+  assert.equal(spillLongCommand('echo hi', dir, 100), 'echo hi')
+  const long = `echo '${'x'.repeat(200)}'`
+  const wrapped = spillLongCommand(long, dir, 100)
+  assert.match(wrapped, /eval "\$__vf_c"$/)
+  const [file] = await fs.readdir(dir)
+  assert.equal(await fs.readFile(path.join(dir, file), 'utf8'), long)
+})
+
+// Git for Windows' bash.exe launcher cuts its command line near 8191 characters;
+// a captain's launch command is longer than that.
+test('a launch command longer than the Windows command line limit still runs whole', { skip }, async (t) => {
+  const { backend, cwd, exits, output } = await setup(t)
+  const text = '隊長「提示」'.repeat(1500)
+  await backend.start('long', { cwd, command: `printf '%s' '${text}' | wc -c; echo done-long` })
+  await until(() => exits.length > 0, 'the long command to end')
+  assert.match(output(), /done-long/)
+  assert.doesNotMatch(output(), /unexpected EOF/)
+  assert.match(output(), new RegExp(String(Buffer.byteLength(text))))
 })

@@ -64,7 +64,7 @@ export function SeatDetail({
       motionVariant="drawer"
       saving={removing}
       onClose={onClose}
-      className="max-w-md"
+      contentClassName="max-w-md"
       bodyClassName="space-y-5"
       footer={
         confirming ? (
@@ -73,7 +73,7 @@ export function SeatDetail({
               {captain
                 ? `移除隊長「${seat.name}」會刪除它的 master 卡片；旗下 slave 卡片留在看板上繼續執行。`
                 : busy
-                  ? `「${seat.name}」的 ${running.length} 張卡片會留在看板上繼續執行，只是不再屬於任何 ${skin.unit}；不會停止 session、不刪 worktree。`
+                  ? `「${seat.name}」的 ${running.length} 張卡片會留在看板上繼續執行，只是不再屬於任何 Agent；不會停止 session、不刪 worktree。`
                   : `移除「${seat.name}」？歷史卡片會保留。`}
             </p>
             {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
@@ -95,7 +95,7 @@ export function SeatDetail({
     >
       <div className="flex items-center gap-3">
         <SeatAvatar skin={skin} seat={seat} index={index} status={status.status} size={72} />
-        <div className="space-y-1">
+        <div className="min-w-0 flex-1 space-y-1">
           <StatusPill skin={skin} status={status} />
           <p className="text-xs text-muted-foreground">
             {seat.agentCli}{seat.model ? ` · ${seat.model}` : ''}{seat.effort ? ` · ${seat.effort}` : ''} · 上限 {status.limit}

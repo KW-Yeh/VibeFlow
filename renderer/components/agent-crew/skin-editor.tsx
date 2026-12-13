@@ -92,7 +92,7 @@ export function SkinEditor({ skin, onClose }: { skin: ResolvedSkin; onClose: () 
       showHeader
       motionVariant="drawer"
       onClose={onClose}
-      className="max-w-3xl"
+      contentClassName="max-w-3xl"
       bodyClassName="space-y-5"
       footer={<div className="flex justify-end"><Button variant="ghost" onClick={onClose}>完成</Button></div>}
     >

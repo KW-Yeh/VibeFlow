@@ -1,4 +1,8 @@
 import * as nodePty from 'node-pty'
+import fs from 'fs'
+import os from 'os'
+import path from 'path'
+import { randomUUID } from 'crypto'
 import type { EventSink } from './events'
 import type { SessionBackend, SessionStartOptions, StartResult } from './session-backend'
 import { buildEnv } from './env'
@@ -63,6 +67,23 @@ export function shellArgs(shell: string, command?: string): string[] {
   return ['-NoProfile']
 }
 
+/**
+ * Git for Windows' `bin\bash.exe` launcher cuts its command line at about
+ * 8191 characters, so a long launch command (a captain's or a skin card's
+ * system prompt) reached bash with an unclosed quote. Past this many
+ * characters the command goes to bash through a private file instead: bash
+ * reads it, deletes it and evals it.
+ */
+export const LONG_COMMAND_CHARS = 6000
+
+export function spillLongCommand(command: string, dir = os.tmpdir(), limit = LONG_COMMAND_CHARS): string {
+  if (command.length <= limit) return command
+  const file = path.join(dir, `vibeflow-launch-${randomUUID()}.sh`)
+  fs.writeFileSync(file, command, { mode: 0o600 })
+  const posix = file.replace(/\\/g, '/').replace(/'/g, `'\\''`)
+  return `__vf_f='${posix}'; __vf_c=$(cat "$__vf_f"); rm -f "$__vf_f"; unset __vf_f; eval "$__vf_c"`
+}
+
 interface PtySession {
   proc: nodePty.IPty
   cwd: string
@@ -119,7 +140,8 @@ export class PtyBackend implements SessionBackend {
     this.killNow(key)
 
     const shell = defaultShell()
-    const proc = nodePty.spawn(shell, shellArgs(shell, command), {
+    const launch = command && process.platform === 'win32' ? spillLongCommand(command) : command
+    const proc = nodePty.spawn(shell, shellArgs(shell, launch), {
       name: 'xterm-256color',
       cwd,
       env: buildPtyEnv(),

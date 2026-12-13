@@ -128,7 +128,7 @@ export function AgentCrewView({
                 </Button>
                 <Button size="sm" onClick={() => setSeatDialog('new')} disabled={full} title={full ? `席位已達上限 ${MAX_SEATS}` : undefined}>
                   <Plus />
-                  新增 {skin.unit}
+                  新增 Agent
                 </Button>
               </div>
               {full && <p className="text-xs text-muted-foreground">席位已達上限 {MAX_SEATS} 個；移除一個才能再新增。</p>}
@@ -170,7 +170,7 @@ export function AgentCrewView({
                   <SeatAvatar skin={skin} seat={{ name: '', avatar: undefined }} index={0} status="idle" size={72} />
                   <p className="font-medium">還沒有 {skin.unit}</p>
                   <p className="max-w-sm text-sm text-muted-foreground">新增一個工作者直接派任務，或新增一個隊長，讓它替你拆任務、開卡、追進度。</p>
-                  <Button size="sm" onClick={() => setSeatDialog('new')}><Plus />新增 {skin.unit}</Button>
+                  <Button size="sm" onClick={() => setSeatDialog('new')}><Plus />新增 Agent</Button>
                 </div>
               ) : (
                 <div

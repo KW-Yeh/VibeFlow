@@ -757,9 +757,15 @@ export function removeSkinAvatar(storeDir: string, name: string, avatarId: strin
 
 /** Raw editor view of a skin: which slot holds which file, for the image editor. */
 export function skinSlots(storeDir: string, name: string): { avatars: Array<{ id: string; label: string; sprites: Partial<Record<SkinState, string>> }>; background?: string } {
-  const { skin } = readValid(storeDir, name)
+  const { dir, skin } = readValid(storeDir, name)
+  // The editor draws these, so they go out as data URLs, never as paths (D6).
+  const url = (ref: string) => dataUrl(path.join(dir, ref))
   return {
-    avatars: skin.avatars.map((a) => ({ id: a.id, label: a.label, sprites: { ...a.sprites } })),
-    ...(skin.scene?.background ? { background: skin.scene.background } : {}),
+    avatars: skin.avatars.map((a) => ({
+      id: a.id,
+      label: a.label,
+      sprites: Object.fromEntries(Object.entries(a.sprites).map(([state, ref]) => [state, url(ref as string)])) as Partial<Record<SkinState, string>>,
+    })),
+    ...(skin.scene?.background ? { background: url(skin.scene.background) } : {}),
   }
 }

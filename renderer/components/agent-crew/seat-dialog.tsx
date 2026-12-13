@@ -115,7 +115,7 @@ export function SeatDialog({
       showHeader
       saving={saving}
       onClose={onClose}
-      className="max-w-xl"
+      contentClassName="max-w-xl"
       bodyClassName="space-y-4"
       footer={
         <div className="flex items-center justify-end gap-2">
