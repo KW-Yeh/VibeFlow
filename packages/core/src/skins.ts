@@ -9,13 +9,22 @@
 import fs from 'fs'
 import path from 'path'
 import { createHash } from 'crypto'
+import {
+  BUILTIN_CARD_TEMPLATE,
+  CARD_SIZE,
+  MAX_TEMPLATE_BYTES,
+  inlineTemplateAssets,
+  templateAssetRefs,
+  templateProblems,
+  type TemplateKind,
+} from './skin-template'
 
 export const SKIN_SCHEMA_VERSION = 1
 export const SKIN_STATES = ['idle', 'working', 'waiting', 'stopped', 'error'] as const
 export type SkinState = (typeof SKIN_STATES)[number]
 export const SKIN_ANIMATIONS = ['none', 'bob', 'wander', 'sleep', 'pulse'] as const
 export type SkinAnimation = (typeof SKIN_ANIMATIONS)[number]
-export const SKIN_LAYOUTS = ['grid', 'scatter', 'list'] as const
+export const SKIN_LAYOUTS = ['grid', 'scatter', 'list', 'card'] as const
 export type SkinLayout = (typeof SKIN_LAYOUTS)[number]
 export const SKIN_WIDGETS = ['status-counts', 'tokens-by-seat', 'waiting-list', 'done-by-seat'] as const
 export type SkinWidget = (typeof SKIN_WIDGETS)[number]
@@ -43,7 +52,9 @@ export interface SkinFile {
   unit?: string
   states?: Partial<Record<SkinState, { label?: string; hint?: string }>>
   avatars: SkinAvatar[]
-  scene?: { background?: string; layout?: SkinLayout }
+  scene?: { background?: string; layout?: SkinLayout; html?: string }
+  /** Layout `card` only: the skin's own card template and its size in px. */
+  card?: { html?: string; width?: number; height?: number }
   palette?: Partial<Record<PaletteKey, string>>
   dashboard?: Array<{ widget: SkinWidget; title?: string }>
 }
@@ -75,7 +86,10 @@ export interface ResolvedSkin {
     sprites: Record<SkinState, string>
     animation: Record<SkinState, SkinAnimation>
   }>
-  scene: { background?: string; layout: SkinLayout }
+  /** `html`: the background template, its images inlined. */
+  scene: { background?: string; layout: SkinLayout; html?: string }
+  /** Present in layout `card`: the skin's template, else the built-in trading card. */
+  card?: { html: string; width: number; height: number }
   /** Only colours that passed the contrast check. */
   palette: Partial<Record<PaletteKey, string>>
   dashboard: Array<{ widget: SkinWidget; title?: string }>
@@ -319,6 +333,31 @@ function text(obj: Json, key: string, max: number, at: string, errors: SkinProbl
   else if (/[\u0000-\u001f]/.test(v)) errors.push({ path: at, message: '不能含控制字元或換行' })
 }
 
+/** A template file's text, or why it cannot be one. */
+function readTemplate(dir: string, ref: string): { html: string } | { error: string } {
+  const r = resolveAsset(dir, ref)
+  if ('error' in r) return r
+  if (path.extname(r.file).toLowerCase() !== '.html') return { error: '樣板必須是 .html 檔' }
+  const size = fs.statSync(r.file).size
+  if (size > MAX_TEMPLATE_BYTES) return { error: `檔案 ${(size / 1024).toFixed(0)} KB，超過 ${MAX_TEMPLATE_BYTES / 1024} KB` }
+  return { html: fs.readFileSync(r.file, 'utf8') }
+}
+
+/** Check one template field; the images it names join the skin's assets. */
+function template(dir: string, ref: unknown, kind: TemplateKind, at: string, assets: Array<{ ref: string; at: string }>, errors: SkinProblem[]): void {
+  if (typeof ref !== 'string' || !ref) {
+    errors.push({ path: at, message: '必須是樣板檔路徑' })
+    return
+  }
+  const read = readTemplate(dir, ref)
+  if ('error' in read) {
+    errors.push({ path: at, message: `${ref}：${read.error}` })
+    return
+  }
+  for (const problem of templateProblems(read.html, kind)) errors.push({ path: at, message: `${ref}：${problem}` })
+  for (const asset of templateAssetRefs(read.html)) assets.push({ ref: asset, at })
+}
+
 /**
  * Check a parsed skin.json against the schema and its assets against the
  * folder. Pure apart from reading the referenced files.
@@ -326,7 +365,7 @@ function text(obj: Json, key: string, max: number, at: string, errors: SkinProbl
 export function validateSkinData(data: unknown, dir: string): SkinValidation {
   const errors: SkinProblem[] = []
   if (!isObj(data)) return { ok: false, errors: [{ path: '', message: 'skin.json 必須是 JSON 物件' }], warnings: [] }
-  unknownKeys(data, ['schemaVersion', 'name', 'title', 'unit', 'states', 'avatars', 'scene', 'palette', 'dashboard'], '', errors)
+  unknownKeys(data, ['schemaVersion', 'name', 'title', 'unit', 'states', 'avatars', 'scene', 'card', 'palette', 'dashboard'], '', errors)
   if (data.schemaVersion !== SKIN_SCHEMA_VERSION) errors.push({ path: 'schemaVersion', message: `必須是 ${SKIN_SCHEMA_VERSION}` })
   if (data.name !== undefined && !isSkinName(data.name)) errors.push({ path: 'name', message: '只能用 a-z、0-9、-（1–32 字）' })
   text(data, 'title', 24, 'title', errors)
@@ -390,7 +429,8 @@ export function validateSkinData(data: unknown, dir: string): SkinValidation {
   if (data.scene !== undefined) {
     if (!isObj(data.scene)) errors.push({ path: 'scene', message: '必須是物件' })
     else {
-      unknownKeys(data.scene, ['background', 'layout'], 'scene', errors)
+      unknownKeys(data.scene, ['background', 'layout', 'html'], 'scene', errors)
+      if (data.scene.html !== undefined) template(dir, data.scene.html, 'scene', 'scene.html', assets, errors)
       if (data.scene.background !== undefined) {
         if (typeof data.scene.background !== 'string' || !data.scene.background) errors.push({ path: 'scene.background', message: '必須是圖片路徑' })
         else assets.push({ ref: data.scene.background, at: 'scene.background' })
@@ -398,6 +438,22 @@ export function validateSkinData(data: unknown, dir: string): SkinValidation {
       if (data.scene.layout !== undefined && !SKIN_LAYOUTS.includes(data.scene.layout as SkinLayout)) {
         errors.push({ path: 'scene.layout', message: `只能是 ${SKIN_LAYOUTS.join(' | ')}` })
       }
+    }
+  }
+
+  if (data.card !== undefined) {
+    if (!isObj(data.card)) errors.push({ path: 'card', message: '必須是物件' })
+    else {
+      unknownKeys(data.card, ['html', 'width', 'height'], 'card', errors)
+      if (!isObj(data.scene) || data.scene.layout !== 'card') errors.push({ path: 'card', message: '只在 scene.layout 是 card 時使用' })
+      for (const side of ['width', 'height'] as const) {
+        const v = data.card[side]
+        const { min, max } = CARD_SIZE[side]
+        if (v !== undefined && !(Number.isInteger(v) && (v as number) >= min && (v as number) <= max)) {
+          errors.push({ path: `card.${side}`, message: `必須是 ${min}–${max} 的整數` })
+        }
+      }
+      if (data.card.html !== undefined) template(dir, data.card.html, 'card', 'card.html', assets, errors)
     }
   }
 
@@ -488,6 +544,12 @@ export function resolveSkin(name: string, dir: string, skin: SkinFile): Resolved
     const v = skin.states?.[s]
     states[s] = { label: v?.label?.trim() || base.states[s].label, hint: v?.hint?.trim() ?? base.states[s].hint }
   }
+  const templateHtml = (ref: string): string => {
+    const read = readTemplate(dir, ref)
+    if ('error' in read) throw skinError(read.error, 'INVALID_SKIN')
+    return inlineTemplateAssets(read.html, url)
+  }
+  const layout = skin.scene?.layout ?? 'grid'
   return {
     name,
     title: skin.title?.trim() || base.title,
@@ -504,8 +566,18 @@ export function resolveSkin(name: string, dir: string, skin: SkinFile): Resolved
     }),
     scene: {
       ...(skin.scene?.background ? { background: url(skin.scene.background) } : {}),
-      layout: skin.scene?.layout ?? 'grid',
+      ...(skin.scene?.html ? { html: templateHtml(skin.scene.html) } : {}),
+      layout,
     },
+    ...(layout === 'card'
+      ? {
+          card: {
+            html: skin.card?.html ? templateHtml(skin.card.html) : BUILTIN_CARD_TEMPLATE,
+            width: skin.card?.width ?? CARD_SIZE.width.default,
+            height: skin.card?.height ?? CARD_SIZE.height.default,
+          },
+        }
+      : {}),
     palette: checkPalette(skin.palette ?? {}).ok,
     dashboard: skin.dashboard ?? base.dashboard,
   }
@@ -565,6 +637,8 @@ const GUIDE_MD = (name: string) => `# 造型 ${name}
 這個資料夾是 VibeFlow Agent 頁的一份造型。完整格式：\`vibeflow skin schema\`。
 
 1. 編輯 skin.json，把圖片放進 img/（PNG／WebP／GIF／SVG，單檔 ≤ 512 KB）。
+   要改整張卡片：skin.json 設 "scene": { "layout": "card" } 與 "card": { "html": "card.html" }，
+   然後任意改 card.html（已放一份內建卡牌樣板）。背景區域可另寫 scene.html。
 2. \`vibeflow skin validate ${name}\` 檢查到沒有錯誤。
 3. \`vibeflow skin apply ${name}\` 套用，Agent 頁會即時換上。
 
@@ -576,6 +650,7 @@ function writeSkeleton(dir: string, name: string): void {
   fs.mkdirSync(path.join(dir, 'img'), { recursive: true })
   for (const s of SKIN_STATES) fs.writeFileSync(path.join(dir, 'img', `robot-${s}.svg`), DEFAULT_SPRITE_SVGS[s])
   writeSkinJson(dir, { ...defaultSkinFile(), name })
+  fs.writeFileSync(path.join(dir, 'card.html'), BUILTIN_CARD_TEMPLATE)
   fs.writeFileSync(path.join(dir, 'GUIDE.md'), GUIDE_MD(name))
 }
 
@@ -641,9 +716,13 @@ function readValid(storeDir: string, name: string): { dir: string; skin: SkinFil
   return { dir, skin: JSON.parse(JSON.stringify(v.skin)) as SkinFile }
 }
 
-/** Every asset path the skin refers to. */
-function referenced(skin: SkinFile): Set<string> {
+/** Every asset path the skin refers to, its templates' included. */
+function referenced(dir: string, skin: SkinFile): Set<string> {
   const refs = new Set<string>()
+  for (const file of [skin.card?.html, skin.scene?.html]) {
+    const read = file ? readTemplate(dir, file) : null
+    if (read && 'html' in read) for (const ref of templateAssetRefs(read.html)) refs.add(path.normalize(ref))
+  }
   for (const a of skin.avatars) for (const s of SKIN_STATES) if (a.sprites[s]) refs.add(path.normalize(a.sprites[s]!))
   if (skin.scene?.background) refs.add(path.normalize(skin.scene.background))
   return refs
@@ -662,8 +741,8 @@ function commit(dir: string, before: SkinFile, next: SkinFile, added: string[]):
     throw skinError(`造型驗證失敗：${v.errors.map((e) => `${e.path} ${e.message}`).join('；')}`, 'INVALID_SKIN', v.errors)
   }
   // Files the skin no longer points at, and that only an upload made, go.
-  const still = referenced(next)
-  for (const ref of referenced(before)) {
+  const still = referenced(dir, next)
+  for (const ref of referenced(dir, before)) {
     if (!still.has(ref) && ref.startsWith(`img${path.sep}up-`)) fs.rmSync(path.join(dir, ref), { force: true })
   }
 }

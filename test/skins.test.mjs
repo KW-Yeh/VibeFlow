@@ -169,3 +169,74 @@ test('renaming moves the folder', (t) => {
   assert.deepEqual(listSkins(dir).map((s) => s.name), ['b'])
   assert.equal(validateSkinDir(path.join(dir, 'skins', 'b')).ok, true)
 })
+
+const CARD_HTML = '<div data-bind="name"></div><div data-bind="status"></div><img src="asset:img/frame.png">'
+
+test('layout card: the built-in trading card unless the skin brings its own', (t) => {
+  const dir = storeDir(t)
+  writeSkin(dir, 'plain', minimal({ scene: { layout: 'card' } }), { 'img/a.png': PNG })
+  const plain = loadActiveSkin(dir, 'plain')
+  assert.equal(plain.error, undefined)
+  assert.equal(plain.skin.scene.layout, 'card')
+  assert.deepEqual([plain.skin.card.width, plain.skin.card.height], [300, 420])
+  assert.match(plain.skin.card.html, /data-bind="hp"/)
+
+  writeSkin(dir, 'own', minimal({ scene: { layout: 'card', html: 'scene.html' }, card: { html: 'card.html', width: 260, height: 360 } }), { 'img/a.png': PNG, 'img/frame.png': PNG, 'card.html': CARD_HTML, 'scene.html': '<h1 data-bind="title"></h1>' })
+  const own = loadActiveSkin(dir, 'own').skin
+  assert.match(own.card.html, /src="data:image\/png;base64,/)
+  assert.doesNotMatch(own.card.html, /asset:/)
+  assert.deepEqual([own.card.width, own.card.height], [260, 360])
+  assert.match(own.scene.html, /data-bind="title"/)
+
+  // Other layouts carry no card; a background template works with any of them.
+  writeSkin(dir, 'grid', minimal({ scene: { html: 'scene.html' } }), { 'img/a.png': PNG, 'scene.html': '<div></div>' })
+  const grid = loadActiveSkin(dir, 'grid').skin
+  assert.equal(grid.card, undefined)
+  assert.equal(grid.scene.html, '<div></div>')
+})
+
+test('a bad template makes the skin invalid and names the field', (t) => {
+  const dir = storeDir(t)
+  const cards = (extra, scene = { layout: 'card' }) => minimal({ scene, card: extra })
+  const cases = [
+    [cards({ html: 'card.html' }), { 'card.html': `${CARD_HTML}<script></script>` }, /card\.html.*script/],
+    [cards({ html: '../card.html' }), {}, /card\.html/],
+    [cards({ html: 'card.txt' }), { 'card.txt': CARD_HTML }, /\.html/],
+    [cards({ html: 'card.html' }), { 'card.html': CARD_HTML }, /frame\.png：找不到/],
+    [cards({ html: 'card.html' }), { 'card.html': `<div data-bind="name"></div><div data-bind="status"></div>${' '.repeat(65 * 1024)}` }, /64 KB/],
+    [cards({ width: 100 }), {}, /card\.width/],
+    [cards({ height: 1.5 }), {}, /card\.height/],
+    [cards({}, { layout: 'grid' }), {}, /只在 scene\.layout 是 card/],
+    [minimal({ scene: { html: 'nope.html' } }), {}, /scene\.html/],
+  ]
+  cases.forEach(([skin, files, pattern], i) => {
+    const root = writeSkin(dir, `t${i}`, skin, { 'img/a.png': PNG, ...files })
+    const v = validateSkinDir(root)
+    assert.equal(v.ok, false, `case ${i}`)
+    assert.match(v.errors.map((e) => `${e.path} ${e.message}`).join('\n'), pattern, `case ${i}`)
+  })
+})
+
+test('an upload replaced on a slot stays while a template still names it', (t) => {
+  const dir = storeDir(t)
+  writeSkin(dir, 'keep', minimal(), { 'img/a.png': PNG })
+  uploadSkinAsset(dir, 'keep', { slot: 'background', fileName: 'bg.png', dataBase64: PNG.toString('base64') })
+  const root = path.join(dir, 'skins', 'keep')
+  const skin = JSON.parse(fs.readFileSync(path.join(root, 'skin.json'), 'utf8'))
+  const ref = skin.scene.background
+  fs.writeFileSync(path.join(root, 'scene.html'), `<img src="asset:${ref}">`)
+  fs.writeFileSync(path.join(root, 'skin.json'), JSON.stringify({ ...skin, scene: { ...skin.scene, html: 'scene.html' } }))
+  clearSkinSlot(dir, 'keep', 'background')
+  assert.ok(fs.existsSync(path.join(root, ref)))
+  assert.equal(loadActiveSkin(dir, 'keep').error, undefined)
+})
+
+test('skin init writes the built-in card as card.html, unused until the skin names it', (t) => {
+  const dir = storeDir(t)
+  const root = initSkin(dir, 'start')
+  assert.match(fs.readFileSync(path.join(root, 'card.html'), 'utf8'), /data-bind="status"/)
+  const skin = JSON.parse(fs.readFileSync(path.join(root, 'skin.json'), 'utf8'))
+  assert.equal(skin.scene.layout, 'grid')
+  fs.writeFileSync(path.join(root, 'skin.json'), JSON.stringify({ ...skin, scene: { layout: 'card' }, card: { html: 'card.html' } }))
+  assert.deepEqual(validateSkinDir(root).errors, [])
+})

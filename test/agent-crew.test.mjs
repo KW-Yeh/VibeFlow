@@ -2,6 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   cardRuntime,
+  contextShare,
   captainStatus,
   crewDashboard,
   seatLimit,
@@ -134,4 +135,12 @@ test('AC-7: dashboard counts and tokens agree with the cards', () => {
   const temp = d.rows.find((r) => r.id === 'temp')
   assert.equal(temp.tokens.input, 4)
   assert.equal(temp.done, 1)
+})
+
+test('context share is nominal, and a request past 200k proves a 1M window', () => {
+  assert.equal(contextShare(undefined), 0)
+  assert.equal(contextShare(50_000), 0.25)
+  assert.equal(contextShare(200_000), 1)
+  assert.equal(contextShare(400_000), 0.4)
+  assert.equal(contextShare(2_000_000), 1)
 })
