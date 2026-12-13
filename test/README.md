@@ -32,9 +32,10 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 | Suite | Target | What it checks |
 |---|---|---|
 | `terminal-files.test.mjs` | core `terminal-files.ts`, renderer `terminal-file-links.ts` | terminal path candidates, safe local resolution, bounded previews and error handling |
-| `agent-crew.test.mjs` | `packages/core/src/agent-crew.ts` | seat names and limits, seat / captain states from cards and progress, slave summary, `SLAVE_LIMIT` check, dashboard counts and tokens |
+| `agent-crew.test.mjs` | `packages/core/src/agent-crew.ts` | seat names and limits, seat / captain states from cards and progress, slave summary, `SLAVE_LIMIT` check, dashboard counts and tokens, context share |
 | `agent-crew-service.test.mjs` | `service.ts` `agents:*` / `skins:*` handlers | seats, dispatch and slot limits (incl. a double-click race), removal, captains (dispatch through the mailbox, `slot_freed`, restart), skin cards, uploads, `setSettings` agentCrew guard |
-| `skins.test.mjs` | `packages/core/src/skins.ts` | skin validation (fields, URLs, paths, symlinks, image sniffing, sizes, contrast), resolving, fallback, fork / rename / upload / clear |
+| `skins.test.mjs` | `packages/core/src/skins.ts` | skin validation (fields, URLs, paths, symlinks, image sniffing, sizes, contrast), resolving, fallback, fork / rename / upload / clear, card layout and templates |
+| `skin-template.test.mjs` | `packages/core/src/skin-template.ts` | template checks (scripts, outside URLs, unknown bindings), asset refs, frame CSP, `skin schema` naming every binding |
 | `skin-command.test.mjs` | `packages/cli/src/skin-command.ts` | `vibeflow skin init / validate / apply / reset / list` against a temp store |
 | `agent-models.test.mjs` | `packages/core/src/agent-models.ts`, `claude-models.ts`, `codex-models.ts`, `json-lines-process.ts` | model catalog: Claude `initialize` and codex app-server handshakes against `fixtures/agent-models/`, account fields dropped, fallbacks, child-process timeout/exit, in-memory cache |
 | `jev-router.test.mjs` | `packages/core/src/jev-router.ts` | current-model effort selection, supported-level validation, credential and model-default fallback |

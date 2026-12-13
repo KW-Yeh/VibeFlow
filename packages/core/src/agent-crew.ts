@@ -209,6 +209,20 @@ export function seatStatus(seat: AgentSeat, board: BoardState, progress: Progres
   return { ...best!.r, taskId: best!.id, running: cards.length, limit, hasSlot }
 }
 
+// --- context ---
+
+const CONTEXT_WINDOW = 200_000
+const LARGE_CONTEXT_WINDOW = 1_000_000
+
+/**
+ * How full a session's context window is, 0–1. The window depends on the model
+ * and is not reported, so it is nominal: a request past 200k proves a 1M one.
+ */
+export function contextShare(tokens: number | undefined): number {
+  if (!tokens || tokens <= 0) return 0
+  return Math.min(1, tokens / (tokens > CONTEXT_WINDOW ? LARGE_CONTEXT_WINDOW : CONTEXT_WINDOW))
+}
+
 // --- dashboard ---
 
 export interface UsageTotals {

@@ -54,6 +54,7 @@ One directory per feature, each with a `spec.md` (what and why) and a
 | [jev-routing](features/jev-routing/spec.md) ([plan](features/jev-routing/plan.md)) | Use Jev to pick model and effort for cards that leave them open, scouting unclear tasks first |
 
 | [agent-crew](features/agent-crew/spec.md) ([plan](features/agent-crew/plan.md)) | Experimental Agent page: persistent agent seats with idle/working/waiting status, dispatch to idle seats, a usage dashboard, and user-made skins (any avatar theme) applied through `vibeflow skin` |
+| [agent-skin-templates](features/agent-skin-templates/spec.md) ([plan](features/agent-skin-templates/plan.md)) | Skin layout `card` (a trading card per seat) and skin-authored HTML/CSS templates for the card and the background, shown in a script-free sandboxed frame |
 | [jira-inbox](features/jira-inbox/spec.md) | Atlassian sign-in via `acli jira auth login --web` and a Jira tab of tickets assigned to me; Issues & PRs split into Jira / Issues / PRs tabs with their own filters; the terminal pane is hidden outside the board; item details in a modal; one-click card creation |
 | [work-order-page](features/work-order-page/spec.md) ([plan](features/work-order-page/plan.md)) | Refine the shared work-item view, Jira ticket layout, project selection, links, and attachment access |
 | [jira-board-scope](features/jira-board-scope/spec.md) ([plan](features/jira-board-scope/plan.md)) | Show Jira work items in four full-width columns and filter the Jira fetch scope |

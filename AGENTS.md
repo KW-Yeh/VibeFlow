@@ -86,8 +86,11 @@ sends, the launch environment). The invariants to keep when changing that code:
   A dispatch is a normal card with `agentId`; a captain is a resident master card
   (`captainSystemPrompt`, `SLAVE_LIMIT`, `slot_freed`); a skin card has `role: 'skin'` and, like a
   master, no repo — git code asks `isRepolessTask`, master-only behaviour still asks `isMasterTask`.
-  A skin reaches the page only as data (`<img src="data:">`, text nodes, validated `#rrggbb` mapped to
-  `--crew-*` variables, predefined animation classes) — never as HTML; `settings.agentCrew.skin`
+  A skin reaches the app's own document only as data (`<img src="data:">`, text nodes, validated
+  `#rrggbb` mapped to `--crew-*` variables, predefined animation classes). Its HTML/CSS templates
+  (`card.html`, `scene.html`, `skin-template.ts`) run only inside `skin-frame.tsx`:
+  `sandbox="allow-same-origin"`, never `allow-scripts`, with a no-network CSP, filled through
+  `data-bind` with `textContent` — buttons stay outside the frame. `settings.agentCrew.skin`
   is written only by `skins:apply` / `vibeflow skin apply` after validation.
 - Library skills reach cards as a session-only plugin (`--plugin-dir`), except those the
   user's own `~/.claude/skills` already holds (`SKILL_CONTRACTS` in `library.ts`); Codex gets
@@ -126,6 +129,7 @@ packages/                  npm workspaces (see packages/core/IPC_API_MAP.md)
 │   ├── release.ts / report.ts  release slots and order; batch reports (table, narrative, retention)
 │   ├── agent-crew.ts      Agent page: seat rules and states, dashboard — types-only (renderer-safe)
 │   ├── skins.ts           Agent page skins: schema, validation, loading, uploads (`<store>/skins/<name>/`)
+│   ├── skin-template.ts   skin HTML templates: bindings, checks, frame CSP, built-in trading card — no imports
 │   ├── progress-tracker.ts finds and tails each running card's transcripts + hook events
 │   └── artifacts.ts, decisions.ts, recent-projects.ts, library.ts, subagents.ts, …
 ├── core/builtin-skills/   skills VibeFlow ships (copied to dist/builtin-skills by build:npm)
@@ -223,7 +227,7 @@ docs/                      everything that is not code (index: docs/README.md)
 - **Single source of truth for types**: domain types live in `packages/core/src/*.ts`;
   `renderer/lib/types.ts` re-exports them with `export type` (erased at build).
   The renderer imports core at runtime only from the types-only modules
-  (`launch.ts`, `client.ts`, `ws-transport.ts`, `effort.ts`); `test/core-boundary` enforces it.
+  (`launch.ts`, `client.ts`, `ws-transport.ts`, `effort.ts`, …); `test/core-boundary` enforces it.
   Don't duplicate type definitions.
 - **Erasable TypeScript only in `packages/`**: Node runs it with
   `--experimental-strip-types`, so no enums, namespaces or constructor parameter

@@ -16,6 +16,9 @@ const VAR: Record<PaletteKey, string> = {
   error: '--crew-error',
 }
 
+/** Every palette variable, to carry into a skin template's frame. */
+export const CREW_VARS = Object.values(VAR)
+
 export function paletteStyle(skin: ResolvedSkin | null | undefined): CSSProperties {
   const style: Record<string, string> = {}
   if (!skin) return style
