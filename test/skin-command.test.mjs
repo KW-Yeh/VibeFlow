@@ -28,6 +28,9 @@ test('AC-8: init → validate → apply, then reset', async (t) => {
   assert.equal((await run(['validate', 'sheep', ...s])).json.valid, true)
   assert.equal((await run(['apply', 'sheep', ...s])).code, 0)
   assert.equal(getStoreAtPath(storeDir).get('settings').agentCrew.skin, 'sheep')
+  // The page closes a skin card's notice when this moves.
+  const appliedAt = getStoreAtPath(storeDir).get('settings').agentCrew.skinAppliedAt
+  assert.equal(typeof appliedAt, 'number')
   const list = await run(['list', ...s])
   assert.equal(list.json.active, 'sheep')
   await run(['reset', ...s])

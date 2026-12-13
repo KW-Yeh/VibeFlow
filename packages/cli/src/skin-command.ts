@@ -96,7 +96,7 @@ function skinCommand(argv: string[]): Output | null {
   const active = (): string | undefined => (store.get('settings') as AppSettings | undefined)?.agentCrew?.skin
   const setActive = (skin: string | undefined) => {
     const settings = (store.get('settings') ?? { autoMode: true }) as AppSettings
-    store.set('settings', { ...settings, agentCrew: { ...settings.agentCrew, skin } })
+    store.set('settings', { ...settings, agentCrew: { ...settings.agentCrew, skin, skinAppliedAt: Date.now() } })
   }
 
   if (action === 'list') {

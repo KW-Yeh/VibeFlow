@@ -1,9 +1,10 @@
-import { AlertTriangle, Crown, Palette, Plus, RotateCcw, Shrink } from 'lucide-react'
+import { AlertTriangle, Crown, Palette, Plus, RotateCcw, Shrink, X } from 'lucide-react'
 import { AnimatePresence } from 'motion/react'
-import { useEffect, useMemo, useState } from 'react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { AppHeaderActions } from '@/components/app-header-actions'
 import { Button } from '@/components/ui/button'
+import { IconButton } from '@/components/ui/icon-button'
 import { ViewTabs, type BoardView } from '@/components/ui/view-tabs'
 import { contextShare as shareOf, crewDashboard, MAX_SEATS, seatStatus, slaveSummary, type CrewDashboard as DashboardData } from '@/lib/agent-crew'
 import { agentRunningIds, compactCaptain, onTermExit, restartCaptain } from '@/lib/api'
@@ -23,6 +24,13 @@ import { SkinFrame } from './skin-frame'
 import { SkinMenu } from './skin-menu'
 import { paletteStyle } from './skin-style'
 
+interface Notice {
+  tone: 'error' | 'info'
+  text: string
+  /** Set on the "skin card created" notice: closes it on its own (see the effect). */
+  skinCard?: { taskId: string; appliedAt: number | null }
+}
+
 const FILTERS: Array<SeatStatusKind | 'all'> = ['all', 'idle', 'working', 'waiting', 'stopped', 'error']
 
 export interface AgentCrewViewProps {
@@ -33,6 +41,8 @@ export interface AgentCrewViewProps {
   progress: Record<string, TaskProgress | null | undefined>
   seats: AgentSeat[]
   skinSetting: string | null
+  /** `settings.agentCrew.skinAppliedAt`: moves when a skin is applied on purpose. */
+  skinAppliedAt: number | null
   recentProjects: RecentProjectEntry[]
   pickFolder: () => Promise<string | null>
   /** A running card's workspace. */
@@ -49,6 +59,7 @@ export function AgentCrewView({
   progress,
   seats,
   skinSetting,
+  skinAppliedAt,
   recentProjects,
   pickFolder,
   onOpenWorkspace,
@@ -63,7 +74,18 @@ export function AgentCrewView({
   const [detailSeatId, setDetailSeatId] = useState<string | null>(null)
   const [editorOpen, setEditorOpen] = useState(false)
   const [restyleOpen, setRestyleOpen] = useState(false)
-  const [notice, setNotice] = useState<{ tone: 'error' | 'info'; text: string } | null>(null)
+  const [notice, setNotice] = useState<Notice | null>(null)
+  // Read when a skin card is created; a ref so the callback never sees a stale value.
+  const appliedAtRef = useRef(skinAppliedAt)
+  appliedAtRef.current = skinAppliedAt
+
+  // A skin card's notice goes away once a skin is applied, or once the card leaves
+  // In Progress without applying one (Done, deleted, launch failed).
+  useEffect(() => {
+    const card = notice?.skinCard
+    if (!card) return
+    if (skinAppliedAt !== card.appliedAt || !board.in_progress.some((t) => t.id === card.taskId)) setNotice(null)
+  }, [notice, skinAppliedAt, board])
 
   // Which sessions are alive: asked again on every board change and session exit.
   useEffect(() => {
@@ -145,9 +167,12 @@ export function AgentCrewView({
                 </p>
               )}
               {notice && (
-                <p role={notice.tone === 'error' ? 'alert' : 'status'} className={cn('rounded-md px-3 py-2 text-sm', notice.tone === 'error' ? 'bg-destructive/15 text-destructive' : 'bg-primary/10 text-primary')}>
-                  {notice.text}
-                </p>
+                <div role={notice.tone === 'error' ? 'alert' : 'status'} className={cn('flex items-start gap-2 rounded-md py-2 pl-3 pr-1.5 text-sm', notice.tone === 'error' ? 'bg-destructive/15 text-destructive' : 'bg-primary/10 text-primary')}>
+                  <p className="min-w-0 flex-1 py-0.5">{notice.text}</p>
+                  <IconButton aria-label="關閉通知" onClick={() => setNotice(null)} className="size-6 shrink-0 p-1 text-current">
+                    <X className="size-3.5" />
+                  </IconButton>
+                </div>
               )}
 
               <div role="radiogroup" aria-label="依狀態篩選" className={cn('flex w-fit flex-wrap gap-1.5', panel)}>
@@ -277,7 +302,7 @@ export function AgentCrewView({
             key="restyle-dialog"
             activeSkin={activeSkin?.requested && !activeSkin.error ? activeSkin.requested : null}
             freeWorkers={freeWorkers}
-            onCreated={(taskId) => setNotice({ tone: 'info', text: `已建立造型卡 ${taskId}，Agent 套用後頁面會自動換上。` })}
+            onCreated={(taskId) => setNotice({ tone: 'info', text: `已建立造型卡 ${taskId}，Agent 套用後頁面會自動換上。`, skinCard: { taskId, appliedAt: appliedAtRef.current } })}
             onClose={() => setRestyleOpen(false)}
           />
         )}

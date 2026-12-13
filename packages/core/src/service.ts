@@ -1619,8 +1619,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     return getSettings().agentCrew?.skin
   }
 
-  function setActiveSkin(name: string | undefined): void {
-    setSettings({ agentCrew: { ...getSettings().agentCrew, skin: name } })
+  function setActiveSkin(name: string | undefined, applied = false): void {
+    setSettings({ agentCrew: { ...getSettings().agentCrew, skin: name, ...(applied ? { skinAppliedAt: Date.now() } : {}) } })
     bus.emit('state:changed', getState())
   }
 
@@ -2797,14 +2797,14 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     // null = back to the built-in default.
     'skins:apply': (name) => {
       if (name === null || name === undefined) {
-        setActiveSkin(undefined)
+        setActiveSkin(undefined, true)
         skinsChanged()
         return getState()
       }
       if (!isSkinName(name)) invalid('name must be a skin name')
       const v = validateSkinDir(skinDir(crewStoreDir(), name))
       if (!v.ok) throw Object.assign(coded('INVALID_SKIN', `造型「${name}」無效：${v.errors.map((e) => `${e.path} ${e.message}`).join('；')}`), { problems: v.errors })
-      setActiveSkin(name)
+      setActiveSkin(name, true)
       skinsChanged()
       return getState()
     },

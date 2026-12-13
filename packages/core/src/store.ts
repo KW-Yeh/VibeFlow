@@ -241,6 +241,12 @@ export interface AgentCrewSettings {
   enabled?: boolean
   /** Active skin name under `<storeDir>/skins/`; absent = the built-in default. */
   skin?: string
+  /**
+   * When a skin was last applied on purpose (`skins:apply`, `vibeflow skin apply|reset`),
+   * epoch ms. Internal switches (a fork, a rename) leave it alone, so the page can tell
+   * "the agent applied its skin" apart from "a skin file changed".
+   */
+  skinAppliedAt?: number
 }
 
 /**

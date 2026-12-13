@@ -263,6 +263,8 @@ test('AC-13 via handlers: uploading on the default copies it into 「我的造�
   assert.equal(result.forked, true)
   assert.match(result.skin, /^my-skin/)
   assert.equal(state(core).settings.agentCrew.skin, result.skin)
+  // A fork switches the skin but is not an apply: a skin card's notice must stay up.
+  assert.equal(state(core).settings.agentCrew.skinAppliedAt, undefined)
   const active = core.handlers['skins:getActive']()
   assert.match(active.skin.avatars[0].sprites.idle, /^data:image\/png/)
   assert.throws(() => core.handlers['skins:uploadAsset']({ slot: 'avatar:robot:idle', fileName: 'x.png', dataBase64: Buffer.from('nope').toString('base64') }), /不是圖片/)
@@ -270,12 +272,14 @@ test('AC-13 via handlers: uploading on the default copies it into 「我的造�
   assert.throws(() => core.handlers['skins:apply']('nope'), /./)
   core.handlers['skins:apply'](null)
   assert.equal(state(core).settings.agentCrew.skin, undefined)
+  assert.equal(typeof state(core).settings.agentCrew.skinAppliedAt, 'number')
 })
 
 test('setSettings turns the Agent page off and on, but never picks a skin', (t) => {
   const { core } = setup(t)
   core.handlers['vibeflow:setSettings']({ agentCrew: { enabled: false, skin: 'sneaky' } })
-  assert.deepEqual(state(core).settings.agentCrew, { enabled: false })
+  const { skinAppliedAt: _stamp, ...crew } = state(core).settings.agentCrew
+  assert.deepEqual(crew, { enabled: false })
   core.handlers['vibeflow:setSettings']({ agentCrew: { enabled: true } })
   assert.equal(state(core).settings.agentCrew.enabled, true)
   assert.throws(() => core.handlers['vibeflow:setSettings']({ agentCrew: { enabled: 'yes' } }), /agentCrew\.enabled/)

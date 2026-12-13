@@ -813,6 +813,7 @@ export default function HomePage() {
                       progress={progress}
                       seats={seats}
                       skinSetting={agentCrew.skin ?? null}
+                      skinAppliedAt={agentCrew.skinAppliedAt ?? null}
                       recentProjects={recentProjects}
                       pickFolder={pickProjectFolder}
                       onOpenWorkspace={openTask}
