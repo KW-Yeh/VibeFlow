@@ -138,7 +138,11 @@ export interface Task {
    * running agent (terminal, transcripts, artifacts) works unchanged, which is
    * why every git operation must ask `isMasterTask` first.
    */
-  role?: 'master'
+  role?: TaskRole
+  /** The skin a `skin` card edits (its folder is `workDir`). */
+  skinName?: string
+  /** The Agent page seat that dispatched this card (agent-crew). Absent = none. */
+  agentId?: string
   /** The master card this card was dispatched by. At most one; never set on a master. */
   masterId?: string
   /** A master that plans every request with the night-prep skill. Absent = off. */
@@ -190,8 +194,53 @@ export interface TagDef {
   color: TagColor
 }
 
+/**
+ * `master` = an orchestrator; `skin` = a card that edits an Agent-page skin in
+ * its folder (agent-crew). Both run without a repo.
+ */
+export type TaskRole = 'master' | 'skin'
+
 export function isMasterTask(task: Pick<Task, 'role'>): boolean {
   return task.role === 'master'
+}
+
+/**
+ * A card with no repo behind it (a master or a skin card): it runs in a plain
+ * folder kept in `worktreePath`, so no git operation, provisioning step or
+ * teardown may treat that folder as a worktree. Master-only meaning (prompt,
+ * dispatching, messages) still asks `isMasterTask`.
+ */
+export function isRepolessTask(task: Pick<Task, 'role'>): boolean {
+  return task.role === 'master' || task.role === 'skin'
+}
+
+/** One seat on the Agent page (agent-crew spec). Its state is derived from the board, never stored. */
+export interface AgentSeat {
+  /** `agent_<8 chars>`. */
+  id: string
+  name: string
+  /** Absent = worker. A captain runs a resident master card (`masterTaskId`). */
+  kind?: 'worker' | 'captain'
+  agentCli: AgentCliId
+  /** Absent = leave it to Jev, as on a card. */
+  model?: string
+  effort?: AgentEffort
+  /** The dispatch form's default project. */
+  projectPath?: string
+  /** An avatar id of the active skin; unknown = the skin's first. */
+  avatar?: string
+  /** Concurrent cards (worker) or slaves (captain), 1–4. Absent = 1 / 3. */
+  maxConcurrent?: number
+  /** A captain's resident master card. */
+  masterTaskId?: string
+  createdAt: number
+}
+
+/** The Agent page's settings. Absent = on, built-in skin. */
+export interface AgentCrewSettings {
+  enabled?: boolean
+  /** Active skin name under `<storeDir>/skins/`; absent = the built-in default. */
+  skin?: string
 }
 
 /**
@@ -295,6 +344,8 @@ export interface AppSettings {
   claudeFullscreen?: boolean
   /** Features people opt into before they become the default. Absent = all off. */
   experimental?: ExperimentalSettings
+  /** The experimental Agent page. Spec: docs/features/agent-crew/. */
+  agentCrew?: AgentCrewSettings
 }
 
 export interface ExperimentalSettings {
@@ -412,6 +463,8 @@ export interface VibeFlowState {
   batches?: ReleaseBatch[]
   /** Batch reports, newest first. The report text lives in `<storeDir>/reports/<id>.md`. */
   reports?: ReportEntry[]
+  /** Agent page seats, in creation order. Absent = none (older stores need no migration). */
+  agents?: AgentSeat[]
 }
 
 export interface ReleaseState {
@@ -622,6 +675,7 @@ export function getState(): VibeFlowState {
     release: store.get('release') ?? { enabled: false },
     batches: store.get('batches') ?? [],
     reports: store.get('reports') ?? [],
+    agents: store.get('agents') ?? [],
   }
 }
 
@@ -709,6 +763,9 @@ export function setSettings(patch: Partial<AppSettings>): AppSettings {
     next.notifications = resolveNotificationSettings({
       notifications: { ...resolveNotificationSettings(getSettings()), ...(patch.notifications ?? {}) },
     })
+  }
+  if (patch.agentCrew !== undefined) {
+    next.agentCrew = { ...getSettings().agentCrew, ...(patch.agentCrew ?? {}) }
   }
   if (patch.experimental !== undefined) {
     next.experimental = { ...getSettings().experimental, ...(patch.experimental ?? {}) }
@@ -814,6 +871,14 @@ function withoutRef(task: Task, removedId: string): Task {
     next = { ...next, after: after.length ? after : undefined }
   }
   return next
+}
+
+export function listAgents(): AgentSeat[] {
+  return getStore().get('agents') ?? []
+}
+
+export function setAgents(agents: AgentSeat[]): void {
+  getStore().set('agents', agents)
 }
 
 /** Remove a task by id from whichever column holds it, and persist. */

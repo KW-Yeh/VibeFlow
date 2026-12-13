@@ -61,6 +61,44 @@ import type { JiraAuthEvent, JiraAuthStatus } from './jira-auth'
 import type { LaunchIntent, TaskSummary } from './service'
 import type { JevKeyStatus } from './jev-credentials'
 import type { ScrollState, StartResult } from './session-backend'
+import type { AgentSeat } from './store'
+import type { ActiveSkin, SkinListEntry, SkinState, SkinValidation } from './skins'
+
+/** What a seat is created or edited with; '' / null clears an optional field. */
+export interface SeatInput {
+  name?: string
+  kind?: 'worker' | 'captain'
+  agentCli?: AgentCliId
+  model?: string | null
+  effort?: AgentEffort | null
+  projectPath?: string | null
+  avatar?: string | null
+  maxConcurrent?: number
+}
+
+export interface DispatchInput {
+  agentId: string
+  title: string
+  description?: string
+  projectPath?: string
+  baseBranch?: string | null
+  model?: string
+  effort?: AgentEffort
+  attachments?: AttachmentInput[]
+}
+
+export interface SkinEditResult {
+  /** The skin that was edited: 「我的造型」 when the default had to be copied first. */
+  skin: string
+  /** True when this edit copied the built-in default (D10). */
+  forked: boolean
+  avatarId?: string
+}
+
+export interface SkinSlots {
+  avatars: Array<{ id: string; label: string; sprites: Partial<Record<SkinState, string>> }>
+  background?: string
+}
 
 export interface ProgressUpdatePayload {
   taskId: string
@@ -382,6 +420,38 @@ export function createBridge(t: BridgeTransport) {
   /** Fork a running Claude card's conversation into a new terminal. */
   forkTask: (taskId: string): Promise<ForkResult> =>
     t.invoke('terminal:fork', taskId),
+  // --- Agent page (agent-crew) ---
+  agents: {
+    runningIds: (): Promise<string[]> => t.invoke('agents:runningIds'),
+    create: (input: SeatInput & { name: string }): Promise<{ state: VibeFlowState; agent: AgentSeat }> =>
+      t.invoke('agents:create', input),
+    update: (input: SeatInput & { agentId: string }): Promise<VibeFlowState> => t.invoke('agents:update', input),
+    remove: (agentId: string): Promise<VibeFlowState> => t.invoke('agents:remove', agentId),
+    dispatch: (input: DispatchInput): Promise<{ state: VibeFlowState; task?: Task; delivered?: boolean }> =>
+      t.invoke('agents:dispatch', input),
+    restartCaptain: (agentId: string): Promise<VibeFlowState> => t.invoke('agents:restartCaptain', agentId),
+    compactCaptain: (agentId: string): Promise<{ sent: boolean }> => t.invoke('agents:compactCaptain', agentId),
+    restyle: (input: { description: string; skin: string | { new: string }; agentId?: string | null; attachments?: AttachmentInput[] }): Promise<{ state: VibeFlowState; task: Task }> =>
+      t.invoke('agents:restyle', input),
+  },
+  skins: {
+    list: (): Promise<SkinListEntry[]> => t.invoke('skins:list'),
+    getActive: (): Promise<ActiveSkin> => t.invoke('skins:getActive'),
+    validate: (name: string): Promise<SkinValidation> => t.invoke('skins:validate', name),
+    /** null = back to the built-in default. */
+    apply: (name: string | null): Promise<VibeFlowState> => t.invoke('skins:apply', name),
+    fork: (input: { from?: string | null; name?: string }): Promise<{ name: string }> => t.invoke('skins:fork', input),
+    rename: (input: { from: string; to: string }): Promise<{ name: string }> => t.invoke('skins:rename', input),
+    slots: (name: string | null): Promise<SkinSlots | null> => t.invoke('skins:slots', name),
+    /** `skin` absent = the active one (the default is copied into 「我的造型」 first). */
+    uploadAsset: (input: { skin?: string; slot: string; fileName: string; dataBase64: string; label?: string }): Promise<SkinEditResult> =>
+      t.invoke('skins:uploadAsset', input),
+    clearSlot: (input: { skin?: string; slot: string }): Promise<SkinEditResult> => t.invoke('skins:clearSlot', input),
+    removeAvatar: (input: { skin?: string; avatarId: string }): Promise<SkinEditResult> => t.invoke('skins:removeAvatar', input),
+    /** A skin file changed on disk (CLI, a skin card, an upload): fetch the active skin again. */
+    onChanged: (callback: () => void): (() => void) => t.on('skins:changed', () => callback()),
+  },
+
   onTerminalForked: (callback: (payload: TerminalForkedPayload) => void): (() => void) => {
     return t.on('terminal:forked', (payload) => callback(payload as never))
   },

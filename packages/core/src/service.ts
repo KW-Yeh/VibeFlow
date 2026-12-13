@@ -10,6 +10,9 @@ import {
   getStore,
   getStorePath,
   isMasterTask,
+  isRepolessTask,
+  listAgents,
+  setAgents,
   COLUMN_IDS,
   listTerminals,
   forkTerminals,
@@ -25,6 +28,7 @@ import {
   saveTerminal,
   setSettings,
   updateTask,
+  type AgentSeat,
   type AppSettings,
   type BoardState,
   type ColumnId,
@@ -129,6 +133,33 @@ import { probeAgent } from './quota-probe'
 import { taskStatus, type StatusKey } from './status-keys'
 import { resolveAppearanceSettings, resolveAutonomousSettings, type QuotaWait } from './store'
 import { removeBackground, writeBackground } from './appearance'
+import {
+  MAX_SEATS,
+  assignedCards,
+  captainOfMaster,
+  seatKind,
+  seatLimit,
+  seatLimitProblem,
+  seatNameProblem,
+  seatStatus,
+  slaveLimitProblem,
+} from './agent-crew'
+import {
+  clearSkinSlot,
+  forkSkin,
+  freeSkinName,
+  initSkin,
+  isSkinName,
+  listSkins,
+  loadActiveSkin,
+  removeSkinAvatar,
+  renameSkin,
+  skinDir,
+  skinSlots,
+  skinsRoot,
+  uploadSkinAsset,
+  validateSkinDir,
+} from './skins'
 
 /** What a terminal start asks for. Core turns it into a command. */
 export interface LaunchIntent {
@@ -167,6 +198,7 @@ export interface CreateTaskPayload {
   /** Required unless `role` is master. */
   projectPath?: string
   baseBranch?: string | null
+  /** Only `master` from a client; skin cards come from `agents:restyle`. */
   role?: 'master'
   /** A master's own folder; absent = one VibeFlow owns. */
   workDir?: string
@@ -217,7 +249,7 @@ export interface TaskSummary {
   id: string
   title: string
   column: ColumnId
-  role?: 'master'
+  role?: Task['role']
   masterId?: string
   /** Cards of the same master it waits on. */
   after?: string[]
@@ -283,7 +315,7 @@ function commitRef(value: unknown): string {
 
 /** A sha the done card recorded in its outcome; nothing else of the project is readable this way. */
 function outcomeCommit(task: Task, value: unknown): string {
-  if (isMasterTask(task)) invalid('a master card has no commits')
+  if (isRepolessTask(task)) invalid('a card without a repo has no commits')
   if (!isCommitSha(value) || !task.outcome?.commits.some((c) => c.sha === value)) {
     invalid('sha is not one of this card\'s commits')
   }
@@ -486,7 +518,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
 
   /** The card's git worktree; a master's folder or an in-place card's folder is not one, so git must never run there. */
   function gitWorktree(task: Task): string | undefined {
-    return isMasterTask(task) || task.inPlace ? undefined : task.worktreePath
+    return isRepolessTask(task) || task.inPlace ? undefined : task.worktreePath
   }
 
   /** What the tracker follows for a card; null when it has no worktree to run in. */
@@ -704,6 +736,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     const task = requireTask(taskId)
     const column = columnOf(task.id)
     if (column !== 'backlog') throw new Error(`只有待辦的卡片可以啟動（目前在${columnLabel(column)}）`)
+    const limited = slaveLimitProblem(listAgents(), getState().board, task)
+    if (limited) throw coded('SLAVE_LIMIT', limited)
     const started = moveToColumn(task.id, 'in_progress', {
       launchedAt: Date.now(),
       launchError: undefined,
@@ -1036,6 +1070,9 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     const settings = getSettings()
     const library = await libraryLaunchInfo(task.worktreePath)
     const boardCli = await boardCliLaunchInfo()
+    if (task.role === 'skin' && !boardCli?.cliPath) {
+      throw coded('NO_BOARD_CLI', '造型卡需要 board CLI（VIBEFLOW_CLI）才能套用造型，這個環境沒有，無法啟動')
+    }
     const isContinuation = Boolean(continuation)
     const firstLaunch = !continuation && !intent.resume && intent.includeTaskPrompt !== false
     if (firstLaunch && task.dispatch && !task.dispatch.briefedAt) {
@@ -1063,7 +1100,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
             : models.refresh(taskAgent(task)))).models
           const selected = await router.route(task, candidateModels, {
             // A master has no repo to read, only its notes folder.
-            scout: !isMasterTask(task),
+            scout: !isRepolessTask(task),
             cwd: task.worktreePath,
             onPhase: (phase) => setRoute({ status: 'routing', phase }),
           })
@@ -1093,9 +1130,17 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         preface,
         continuation,
         masterContext: masterContextOf(task),
+        captain: captainOptions(task),
       },
       task.workspacePath
     )
+  }
+
+  /** A master that is a captain's: its seat name and slave limit go into its prompt. */
+  function captainOptions(task: Task): { name: string; limit: number } | undefined {
+    if (!isMasterTask(task)) return undefined
+    const seat = captainOfMaster(listAgents(), task.id)
+    return seat ? { name: seat.name, limit: seatLimit(seat) } : undefined
   }
 
   async function forkCommand(task: Task, forkSessionId: string): Promise<string> {
@@ -1112,6 +1157,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         autoMode: task.autoMode ?? settings.autoMode,
         claudeFullscreen: settings.claudeFullscreen === true,
         masterContext: masterContextOf(task),
+        captain: captainOptions(task),
       },
       task.workspacePath
     ).replace(/\r$/, '')
@@ -1167,6 +1213,9 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       try {
         await handlers['vibeflow:startTask'](next.id)
       } catch (err) {
+        // A captain at its slave limit: the card queues in Backlog and the
+        // captain hears when a slot frees (slot_freed).
+        if ((err as { code?: string }).code === 'SLAVE_LIMIT') continue
         // Nobody is waiting on this call: the card goes back to Backlog with
         // the reason, and its master hears of it, unless provisioning did so.
         if (!findTask(next.id)?.launchError) returnUnstarted(next.id, (err as Error).message)
@@ -1389,6 +1438,196 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     return summaries
   }
 
+  // --- Agent page (agent-crew) ---
+
+  const crewStoreDir = () => path.dirname(getStorePath())
+  /** Dispatches between their slot check and their card reaching In Progress. */
+  const dispatching = new Map<string, number>()
+
+  function requireSeat(seatId: unknown): AgentSeat {
+    const seat = listAgents().find((s) => s.id === str(seatId, 'agentId'))
+    if (!seat) throw coded('UNKNOWN_AGENT', `找不到 Agent：${String(seatId)}`)
+    return seat
+  }
+
+  function saveSeat(seat: AgentSeat): void {
+    const seats = listAgents()
+    setAgents(seats.some((s) => s.id === seat.id) ? seats.map((s) => (s.id === seat.id ? seat : s)) : [...seats, seat])
+  }
+
+  interface SeatPayload {
+    name?: unknown
+    kind?: unknown
+    agentCli?: unknown
+    model?: unknown
+    effort?: unknown
+    projectPath?: unknown
+    avatar?: unknown
+    maxConcurrent?: unknown
+  }
+
+  /** The seat fields a payload sets; absent keeps, '' / null clears an optional one. */
+  function seatPatch(p: SeatPayload, exceptId?: string): Partial<AgentSeat> {
+    const patch: Partial<AgentSeat> = {}
+    if (p.name !== undefined) {
+      const problem = seatNameProblem(str(p.name, 'name'), listAgents(), exceptId)
+      if (problem) throw coded('INVALID_NAME', problem)
+      patch.name = (p.name as string).trim()
+    }
+    if (p.agentCli !== undefined) patch.agentCli = agentId(p.agentCli)
+    if (p.model !== undefined) patch.model = p.model === null ? undefined : str(p.model, 'model').trim() || undefined
+    if (p.effort !== undefined) {
+      if (p.effort !== null && !AGENT_EFFORTS.includes(p.effort as AgentEffort)) invalid('unknown effort')
+      patch.effort = (p.effort as AgentEffort | null) ?? undefined
+    }
+    if (p.projectPath !== undefined) patch.projectPath = p.projectPath === null ? undefined : str(p.projectPath, 'projectPath').trim() || undefined
+    if (p.avatar !== undefined) {
+      if (p.avatar !== null && !/^[a-z0-9-]{1,32}$/.test(str(p.avatar, 'avatar'))) invalid('avatar must be an avatar id')
+      patch.avatar = (p.avatar as string | null) ?? undefined
+    }
+    if (p.maxConcurrent !== undefined) {
+      const problem = seatLimitProblem(p.maxConcurrent)
+      if (problem) invalid(problem)
+      patch.maxConcurrent = p.maxConcurrent as number
+    }
+    return patch
+  }
+
+  /** A seat's state right now, from the board, the tracker and the live sessions. */
+  async function liveSeatStatus(seat: AgentSeat) {
+    const board = getState().board
+    const alive = new Set(await sessions.list())
+    const progressById: Record<string, TaskProgress | null> = {}
+    for (const t of board.in_progress) {
+      if (!progress.isTracking(t.id)) trackProgress(t)
+      progressById[t.id] = progress.isTracking(t.id) ? progress.snapshot(t.id) : null
+    }
+    return seatStatus(seat, board, progressById, alive)
+  }
+
+  /** Drop a seat and every card's link to it; the cards stay and keep running (D1). */
+  function forgetSeat(seatId: string): void {
+    setAgents(listAgents().filter((s) => s.id !== seatId))
+    const board = getState().board
+    if (COLUMNS.some((col) => board[col].some((t) => t.agentId === seatId))) {
+      const next = { ...board }
+      for (const col of COLUMNS) {
+        next[col] = board[col].map((t) => {
+          if (t.agentId !== seatId) return t
+          const { agentId: _gone, ...rest } = t
+          return rest
+        })
+      }
+      setBoard(next)
+    }
+  }
+
+  /** A captain's new master card, started at once. */
+  async function startCaptain(seat: AgentSeat): Promise<void> {
+    const { task: master } = await createTaskFromInput({
+      role: 'master',
+      title: `隊長：${seat.name}`,
+      description: '這張卡是 Agent 頁的隊長：任務會從 Agent 頁送進來，拆成卡片並啟動。',
+      agentCli: seat.agentCli,
+      model: seat.model,
+      effort: seat.effort,
+      agentId: seat.id,
+    })
+    saveSeat({ ...seat, masterTaskId: master.id })
+    bus.emit('state:changed', getState())
+    await startTask(master.id)
+  }
+
+  function dispatchText(p: { title: string; description?: string; projectPath?: string; baseBranch?: string; attachments: string[] }): string {
+    const lines = [`任務標題：${p.title}`]
+    if (p.projectPath) lines.push(`專案路徑：${p.projectPath}`)
+    if (p.baseBranch) lines.push(`base branch：${p.baseBranch}`)
+    if (p.description?.trim()) lines.push('', '任務描述：', p.description.trim())
+    if (p.attachments.length) lines.push('', '附件：', ...p.attachments.map((a) => `- ${a}`))
+    return lines.join('\n')
+  }
+
+  // A captain's slave that leaves In Progress frees a slot; the master hears it
+  // when cards wait in Backlog (agent-crew D13). Compared against the last board seen.
+  const slavesSeen = new Map<string, Set<string>>()
+  function checkFreedSlots(): void {
+    let board: BoardState
+    let seats: AgentSeat[]
+    try {
+      board = getState().board
+      seats = listAgents()
+    } catch {
+      return
+    }
+    const titles = new Map(COLUMNS.flatMap((col) => board[col]).map((t) => [t.id, t.title]))
+    for (const seat of seats) {
+      if (seatKind(seat) !== 'captain' || !seat.masterTaskId) continue
+      const now = new Set(assignedCards(seat, board).map((t) => t.id))
+      const before = slavesSeen.get(seat.id)
+      slavesSeen.set(seat.id, now)
+      if (!before) continue
+      const freed = [...before].filter((id) => !now.has(id))
+      if (!freed.length) continue
+      const queued = board.backlog.filter((t) => t.masterId === seat.masterTaskId).map((t) => t.id)
+      notifier.slotFreed(
+        seat.masterTaskId,
+        freed.map((id) => ({ id, title: titles.get(id) ?? id })),
+        { running: now.size, limit: seatLimit(seat) },
+        queued,
+      )
+    }
+  }
+  checkFreedSlots()
+  const stopSlotWatch = bus.on((channel) => {
+    if (channel === 'state:changed') checkFreedSlots()
+  })
+
+  /** Which skin a skin card or the page means: `{ new: name }` makes one first. */
+  function skinTarget(value: unknown): { name: string; created: boolean } {
+    if (typeof value === 'string') {
+      if (!isSkinName(value)) invalid('skin must be a skin name')
+      if (!fs.existsSync(skinDir(crewStoreDir(), value))) throw coded('SKIN_NOT_FOUND', `找不到造型「${value}」`)
+      return { name: value, created: false }
+    }
+    const p = obj<{ new?: unknown }>(value, 'skin')
+    const name = str(p.new, 'skin.new').trim()
+    if (!isSkinName(name)) throw coded('INVALID_SKIN_NAME', '造型名稱只能用 a-z、0-9、-（1–32 字）')
+    initSkin(crewStoreDir(), name)
+    return { name, created: true }
+  }
+
+  /** A skin card still running in this skin's folder: it must not be renamed under it. */
+  function skinInUse(name: string): Task | undefined {
+    return getState().board.in_progress.find((t) => t.role === 'skin' && t.skinName === name)
+  }
+
+  function activeSkinName(): string | undefined {
+    return getSettings().agentCrew?.skin
+  }
+
+  function setActiveSkin(name: string | undefined): void {
+    setSettings({ agentCrew: { ...getSettings().agentCrew, skin: name } })
+    bus.emit('state:changed', getState())
+  }
+
+  /** The built-in default cannot be edited: the first edit copies it into 「我的造型」 (D10). */
+  function editableSkin(name: unknown): { name: string; forked: boolean } {
+    if (name !== undefined && name !== null) {
+      if (!isSkinName(name)) invalid('skin must be a skin name')
+      return { name, forked: false }
+    }
+    const current = activeSkinName()
+    if (current && fs.existsSync(skinDir(crewStoreDir(), current))) return { name: current, forked: false }
+    const forked = freeSkinName(crewStoreDir(), 'my-skin')
+    forkSkin(crewStoreDir(), null, forked)
+    setActiveSkin(forked)
+    return { name: forked, forked: true }
+  }
+
+  function skinsChanged(): void {
+    bus.emit('skins:changed', { at: Date.now() })
+  }
+
   const handlers: CoreHandlers = {
     'vibeflow:getState': () => getState(),
 
@@ -1408,6 +1647,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     'vibeflow:setBoard': (board) => {
       setBoard(validBoard(board))
       scheduleRelease()
+      checkFreedSlots()
       return getState()
     },
 
@@ -1600,7 +1840,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     // were new. Launching again is the caller's decision.
     'vibeflow:resetTaskRun': async (taskId) => {
       const task = requireTask(taskId)
-      if ((isMasterTask(task) || task.inPlace) && task.worktreePath) {
+      if ((isRepolessTask(task) || task.inPlace) && task.worktreePath) {
         // A master's or in-place card's folder is not under version control: only the run's
         // by-products are discarded, never files the user keeps there.
         await teardownTask(task.id)
@@ -1674,7 +1914,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         masterPatch = { ...masterPatch, nightPrep: p.nightPrep || undefined }
       }
       let gitPatch: Partial<Task> = {}
-      const nextProject = isMasterTask(existing) ? undefined : p.projectPath || existing.projectPath
+      const nextProject = isRepolessTask(existing) ? undefined : p.projectPath || existing.projectPath
       const nextBranch = p.branch === undefined || existing.noBranch ? '' : str(p.branch, 'branch').trim()
       const projectChanged = Boolean(p.projectPath && p.projectPath !== existing.projectPath)
       const baseChanged = p.baseBranch != null && p.baseBranch !== (existing.baseBranch ?? null)
@@ -1857,11 +2097,11 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         const requested = requireTask(p.taskId)
         const column = columnOf(requested.id)
         // A master has no project to fall back to: its folder is the only place it works.
-        const task = !requested.worktreePath && (column === 'in_progress' || isMasterTask(requested))
+        const task = !requested.worktreePath && (column === 'in_progress' || isRepolessTask(requested))
           ? await ensureProvisioned(requested)
           : requested
         cwd = str(
-          isMasterTask(task) ? task.worktreePath : column === 'backlog' ? task.projectPath : task.worktreePath ?? task.projectPath,
+          isRepolessTask(task) ? task.worktreePath : column === 'backlog' ? task.projectPath : task.worktreePath ?? task.projectPath,
           'directory'
         )
         projectPath = task.projectPath ?? cwd
@@ -2244,6 +2484,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       })
       await carryOnAfterDone(task.id)
       scheduleRelease()
+      checkFreedSlots()
       return getState()
     },
 
@@ -2264,12 +2505,14 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       if (task.workspacePath) {
         fs.rmSync(taskAttachmentStagingPath(task.workspacePath, task.id), { recursive: true, force: true })
       }
-      // The folder VibeFlow made for a master goes with it; one the user chose stays.
-      if (isMasterTask(task) && task.workspacePath) {
+      // The folder VibeFlow made for a master (or a skin card) goes with it; one
+      // the user chose stays, and a skin card's skin is its workDir, never removed.
+      if (isRepolessTask(task) && task.workspacePath) {
         fs.rmSync(task.workspacePath, { recursive: true, force: true })
       }
       clearConversation(task.id)
       removeTask(task.id)
+      checkFreedSlots()
       return getState()
     },
 
@@ -2312,9 +2555,307 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       clearMessages(requireTask(taskId).id, newSessionId)
       return { newSessionId }
     },
+
+    // --- Agent page (agent-crew spec) ---
+
+    // Task ids whose session is alive: the page tells working from stopped with it.
+    'agents:runningIds': async () => (await sessions.list()).filter((key) => !key.includes(':')),
+
+    'agents:create': async (payload) => {
+      const p = obj<SeatPayload>(payload, 'payload')
+      if (listAgents().length >= MAX_SEATS) throw coded('SEATS_FULL', `最多 ${MAX_SEATS} 個 Agent`)
+      if (p.kind !== undefined && p.kind !== 'worker' && p.kind !== 'captain') invalid('kind must be worker | captain')
+      if (p.name === undefined) invalid('name is required')
+      const patch = seatPatch(p)
+      const seat: AgentSeat = {
+        id: `agent_${randomUUID().slice(0, 8)}`,
+        name: patch.name!,
+        ...(p.kind === 'captain' ? { kind: 'captain' as const } : {}),
+        agentCli: patch.agentCli ?? 'claude',
+        ...(patch.model ? { model: patch.model } : {}),
+        ...(patch.effort ? { effort: patch.effort } : {}),
+        ...(patch.projectPath ? { projectPath: patch.projectPath } : {}),
+        ...(patch.avatar ? { avatar: patch.avatar } : {}),
+        ...(patch.maxConcurrent ? { maxConcurrent: patch.maxConcurrent } : {}),
+        createdAt: Date.now(),
+      }
+      saveSeat(seat)
+      bus.emit('state:changed', getState())
+      if (seatKind(seat) === 'captain') {
+        try {
+          await startCaptain(seat)
+        } catch (err) {
+          // The seat stays and shows the error; 重開隊長 tries again.
+          bus.emit('state:changed', getState())
+          throw coded('LAUNCH_FAILED', `已新增隊長，但 master 卡片啟動失敗：${(err as Error).message}`)
+        }
+      }
+      return { state: getState(), agent: listAgents().find((s) => s.id === seat.id) ?? seat }
+    },
+
+    'agents:update': (payload) => {
+      const p = obj<SeatPayload & { agentId: unknown }>(payload, 'payload')
+      const seat = requireSeat(p.agentId)
+      if (p.kind !== undefined) invalid('kind cannot change')
+      const next = { ...seat, ...seatPatch(p, seat.id) }
+      saveSeat(next)
+      // A captain's CLI, model and effort live on its master card: they take
+      // effect the next time the captain restarts.
+      if (seatKind(next) === 'captain' && next.masterTaskId && findTask(next.masterTaskId)) {
+        updateTask(next.masterTaskId, {
+          agentCli: next.agentCli,
+          model: next.model,
+          effort: next.effort ?? findTask(next.masterTaskId)?.effort,
+          ...(next.name !== seat.name ? { title: `隊長：${next.name}` } : {}),
+        })
+      }
+      bus.emit('state:changed', getState())
+      return getState()
+    },
+
+    // Removing a seat never stops its cards: they stay on the board, running,
+    // just no longer anyone's. A captain's master card goes (its folder too);
+    // its slaves stay.
+    'agents:remove': async (agentIdValue) => {
+      const seat = requireSeat(agentIdValue)
+      if (seatKind(seat) === 'captain' && seat.masterTaskId && findTask(seat.masterTaskId)) {
+        await handlers['vibeflow:deleteTask'](seat.masterTaskId)
+      }
+      forgetSeat(seat.id)
+      slavesSeen.delete(seat.id)
+      bus.emit('state:changed', getState())
+      return getState()
+    },
+
+    'agents:dispatch': async (payload) => {
+      const p = obj<{
+        agentId: unknown; title: unknown; description?: unknown; projectPath?: unknown; baseBranch?: unknown
+        model?: unknown; effort?: unknown; attachments?: unknown
+      }>(payload, 'payload')
+      const seat = requireSeat(p.agentId)
+      const title = str(p.title, 'title').trim()
+      if (!title) invalid('title must not be empty')
+      const description = p.description === undefined ? undefined : str(p.description, 'description')
+      const baseBranch = p.baseBranch === undefined || p.baseBranch === null ? undefined : str(p.baseBranch, 'baseBranch').trim() || undefined
+      const projectPath = (p.projectPath === undefined || p.projectPath === null ? undefined : str(p.projectPath, 'projectPath').trim()) || seat.projectPath
+      if (p.attachments !== undefined && !Array.isArray(p.attachments)) invalid('attachments must be an array')
+      const attachments = (p.attachments ?? []) as AttachmentInput[]
+
+      if (seatKind(seat) === 'captain') {
+        const status = await liveSeatStatus(seat)
+        const master = seat.masterTaskId ? findTask(seat.masterTaskId) : null
+        if (!status.hasSlot || !master?.worktreePath) {
+          throw coded('CAPTAIN_BUSY', '隊長現在不能接任務：要等它結束目前這一回合（「可接任務」）才能派工')
+        }
+        const written = attachments.length ? writeAttachments(master.worktreePath, attachments).map((a) => a.path) : []
+        await attachAgent(master.id)
+        await mailbox.deliver(master.id, frameMessage('agent-page', dispatchText({ title, description, projectPath, baseBranch, attachments: written })))
+        bus.emit('state:changed', getState())
+        return { state: getState(), delivered: true }
+      }
+
+      // Worker: the slot check and the reservation happen in one synchronous
+      // stretch, so two quick dispatches can never both take the last slot.
+      const limit = seatLimit(seat)
+      const pending = dispatching.get(seat.id) ?? 0
+      const running = assignedCards(seat, getState().board).length
+      if (running + pending >= limit) throw coded('SEAT_FULL', `已達同時任務上限 ${running} / ${limit}`)
+      dispatching.set(seat.id, pending + 1)
+      try {
+        if (!projectPath) throw coded('PROJECT_NOT_FOUND', '尚未選擇專案資料夾')
+        if (p.effort !== undefined && !AGENT_EFFORTS.includes(p.effort as AgentEffort)) invalid('unknown effort')
+        const { task } = await createTaskFromInput({
+          projectPath,
+          title,
+          description,
+          baseBranch,
+          agentCli: seat.agentCli,
+          model: p.model === undefined ? seat.model : str(p.model, 'model').trim() || undefined,
+          effort: (p.effort as AgentEffort | undefined) ?? seat.effort,
+          attachments,
+          agentId: seat.id,
+        }, { translateTitle: titleTranslator })
+        bus.emit('state:changed', getState())
+        try {
+          await startTask(task.id)
+        } catch (err) {
+          throw coded('LAUNCH_FAILED', `已建立卡片 ${task.id}，但啟動失敗：${(err as Error).message}`)
+        }
+        return { state: getState(), task: findTask(task.id) ?? task }
+      } finally {
+        const left = (dispatching.get(seat.id) ?? 1) - 1
+        if (left > 0) dispatching.set(seat.id, left)
+        else dispatching.delete(seat.id)
+      }
+    },
+
+    // A captain's master starts over in a new session; its slaves are not touched (D14).
+    'agents:restartCaptain': async (agentIdValue) => {
+      const seat = requireSeat(agentIdValue)
+      if (seatKind(seat) !== 'captain') invalid('only a captain restarts')
+      const master = seat.masterTaskId ? findTask(seat.masterTaskId) : null
+      if (!master) {
+        await startCaptain(seat)
+        return getState()
+      }
+      const column = columnOf(master.id)
+      if (column === 'backlog') {
+        await startTask(master.id)
+        return getState()
+      }
+      if (column !== 'in_progress') throw coded('NOT_IN_PROGRESS', '隊長的 master 卡片已經不在進行中')
+      await handlers['vibeflow:resetTaskRun'](master.id)
+      const fresh = requireTask(master.id)
+      await startTaskSession(fresh, fresh.id, { taskId: fresh.id, launch: {} })
+      bus.emit('state:changed', getState())
+      return getState()
+    },
+
+    // Ask the captain's agent to compact its context (D14): typed like a
+    // person's keys, only while it waits for input so nothing is interrupted.
+    'agents:compactCaptain': async (agentIdValue) => {
+      const seat = requireSeat(agentIdValue)
+      if (seatKind(seat) !== 'captain' || !seat.masterTaskId) invalid('only a captain compacts')
+      const status = await liveSeatStatus(seat)
+      if (status.status !== 'idle') throw coded('CAPTAIN_BUSY', '隊長正在工作或等待權限；等它結束這一回合再壓縮')
+      await attachAgent(seat.masterTaskId)
+      mailbox.userInput(seat.masterTaskId, '/compact')
+      await sleep(150)
+      mailbox.userInput(seat.masterTaskId, '\r')
+      return { sent: true }
+    },
+
+    // 調整風格: a skin card in the skin's folder, started at once (D8, D9).
+    'agents:restyle': async (payload) => {
+      const p = obj<{ description: unknown; skin: unknown; agentId?: unknown; attachments?: unknown }>(payload, 'payload')
+      const description = str(p.description, 'description').trim()
+      if (!description) invalid('description must not be empty')
+      if (p.attachments !== undefined && !Array.isArray(p.attachments)) invalid('attachments must be an array')
+      let seat: AgentSeat | undefined
+      if (p.agentId !== undefined && p.agentId !== null) {
+        seat = requireSeat(p.agentId)
+        if (seatKind(seat) === 'captain') throw coded('CAPTAIN_NOT_ALLOWED', '隊長不執行造型卡，請選工作者或臨時 Agent')
+        const running = assignedCards(seat, getState().board).length + (dispatching.get(seat.id) ?? 0)
+        if (running >= seatLimit(seat)) throw coded('SEAT_FULL', `已達同時任務上限 ${running} / ${seatLimit(seat)}`)
+      }
+      const target = skinTarget(p.skin)
+      if (seat) dispatching.set(seat.id, (dispatching.get(seat.id) ?? 0) + 1)
+      try {
+        const { task } = await createTaskFromInput({
+          role: 'skin',
+          skinName: target.name,
+          workDir: skinDir(crewStoreDir(), target.name),
+          title: `造型：${target.name}`,
+          description,
+          attachments: (p.attachments ?? []) as AttachmentInput[],
+          ...(seat ? { agentCli: seat.agentCli, model: seat.model, effort: seat.effort, agentId: seat.id } : {}),
+        })
+        if (target.created) skinsChanged()
+        bus.emit('state:changed', getState())
+        try {
+          await startTask(task.id)
+        } catch (err) {
+          throw coded('LAUNCH_FAILED', `已建立造型卡 ${task.id}，但啟動失敗：${(err as Error).message}`)
+        }
+        return { state: getState(), task: findTask(task.id) ?? task }
+      } finally {
+        if (seat) {
+          const left = (dispatching.get(seat.id) ?? 1) - 1
+          if (left > 0) dispatching.set(seat.id, left)
+          else dispatching.delete(seat.id)
+        }
+      }
+    },
+
+    // --- skins ---
+
+    'skins:list': () => listSkins(crewStoreDir()),
+    // The skin the page draws; a broken one comes back as the default plus why.
+    'skins:getActive': () => loadActiveSkin(crewStoreDir(), activeSkinName()),
+    'skins:validate': (name) => {
+      if (!isSkinName(name)) invalid('name must be a skin name')
+      return validateSkinDir(skinDir(crewStoreDir(), name))
+    },
+    // null = back to the built-in default.
+    'skins:apply': (name) => {
+      if (name === null || name === undefined) {
+        setActiveSkin(undefined)
+        skinsChanged()
+        return getState()
+      }
+      if (!isSkinName(name)) invalid('name must be a skin name')
+      const v = validateSkinDir(skinDir(crewStoreDir(), name))
+      if (!v.ok) throw Object.assign(coded('INVALID_SKIN', `造型「${name}」無效：${v.errors.map((e) => `${e.path} ${e.message}`).join('；')}`), { problems: v.errors })
+      setActiveSkin(name)
+      skinsChanged()
+      return getState()
+    },
+    'skins:fork': (payload) => {
+      const p = obj<{ from?: unknown; name?: unknown }>(payload, 'payload')
+      const from = p.from === undefined || p.from === null ? null : str(p.from, 'from')
+      if (from !== null && !isSkinName(from)) invalid('from must be a skin name')
+      const name = p.name === undefined ? freeSkinName(crewStoreDir(), 'my-skin') : str(p.name, 'name')
+      forkSkin(crewStoreDir(), from, name)
+      skinsChanged()
+      return { name }
+    },
+    'skins:rename': (payload) => {
+      const p = obj<{ from: unknown; to: unknown }>(payload, 'payload')
+      const from = str(p.from, 'from')
+      const to = str(p.to, 'to').trim()
+      if (!isSkinName(from) || !isSkinName(to)) throw coded('INVALID_SKIN_NAME', '造型名稱只能用 a-z、0-9、-（1–32 字）')
+      const busy = skinInUse(from)
+      if (busy) throw coded('SKIN_IN_USE', `造型卡 ${busy.id} 正在修改這份造型，完成後再改名`)
+      const dir = renameSkin(crewStoreDir(), from, to)
+      const board = getState().board
+      if (COLUMNS.some((col) => board[col].some((t) => t.role === 'skin' && t.skinName === from))) {
+        const next = { ...board }
+        for (const col of COLUMNS) {
+          next[col] = board[col].map((t) => (t.role === 'skin' && t.skinName === from ? { ...t, skinName: to, workDir: dir, ...(t.worktreePath ? { worktreePath: dir } : {}) } : t))
+        }
+        setBoard(next)
+      }
+      if (activeSkinName() === from) setActiveSkin(to)
+      skinsChanged()
+      return { name: to }
+    },
+    // The image editor's view: which file each slot holds.
+    'skins:slots': (name) => {
+      if (name === null || name === undefined) return null
+      if (!isSkinName(name)) invalid('name must be a skin name')
+      return skinSlots(crewStoreDir(), name)
+    },
+    // Upload into a slot; on the built-in default this first makes 「我的造型」 (D10).
+    'skins:uploadAsset': (payload) => {
+      const p = obj<{ skin?: unknown; slot: unknown; fileName: unknown; dataBase64: unknown; label?: unknown }>(payload, 'payload')
+      const target = editableSkin(p.skin)
+      const result = uploadSkinAsset(crewStoreDir(), target.name, {
+        slot: str(p.slot, 'slot'),
+        fileName: str(p.fileName, 'fileName'),
+        dataBase64: str(p.dataBase64, 'dataBase64'),
+        label: p.label === undefined ? undefined : str(p.label, 'label'),
+      })
+      skinsChanged()
+      return { skin: target.name, forked: target.forked, ...result }
+    },
+    'skins:clearSlot': (payload) => {
+      const p = obj<{ skin?: unknown; slot: unknown }>(payload, 'payload')
+      const target = editableSkin(p.skin)
+      clearSkinSlot(crewStoreDir(), target.name, str(p.slot, 'slot'))
+      skinsChanged()
+      return { skin: target.name, forked: target.forked }
+    },
+    'skins:removeAvatar': (payload) => {
+      const p = obj<{ skin?: unknown; avatarId: unknown }>(payload, 'payload')
+      const target = editableSkin(p.skin)
+      removeSkinAvatar(crewStoreDir(), target.name, str(p.avatarId, 'avatarId'))
+      skinsChanged()
+      return { skin: target.name, forked: target.forked }
+    },
   }
 
   let storeWatcher: fs.FSWatcher | null = null
+  let skinsWatcher: fs.FSWatcher | null = null
 
   return {
     handlers,
@@ -2336,13 +2877,30 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
           }
         }, 200)
       })
-      return () => storeWatcher?.close()
+      // Skins are edited by hand, by the CLI and by skin cards: any change in
+      // the folder tells the page to fetch the active skin again (AC-8).
+      let skinDebounce: ReturnType<typeof setTimeout> | null = null
+      try {
+        const root = skinsRoot(path.dirname(getStorePath()))
+        fs.mkdirSync(root, { recursive: true })
+        skinsWatcher = fs.watch(root, { recursive: true }, () => {
+          if (skinDebounce) clearTimeout(skinDebounce)
+          skinDebounce = setTimeout(skinsChanged, 300)
+        })
+      } catch {
+        // No recursive watch on this platform: the page's refresh button still works.
+      }
+      return () => {
+        storeWatcher?.close()
+        skinsWatcher?.close()
+      }
     },
     warmModelCatalog() {
       models.warm()
     },
     shutdown() {
       stopReleaseWatch()
+      stopSlotWatch()
       reporter.stop()
       heartbeat.stop()
       cancelJiraLogin()
@@ -2351,6 +2909,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       unwatchAllSubAgents()
       progress.untrackAll()
       storeWatcher?.close()
+      skinsWatcher?.close()
     },
   }
 }

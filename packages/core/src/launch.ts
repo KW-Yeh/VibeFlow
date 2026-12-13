@@ -383,6 +383,101 @@ export function masterSystemPrompt(opts: {
 }
 
 /**
+ * The skin format, as `vibeflow skin schema` prints it and a skin card's launch
+ * tells its agent (agent-crew spec「造型」). One text, so the two never differ.
+ */
+export const SKIN_GUIDE = [
+  '# VibeFlow Agent 頁造型（skin）格式 — schemaVersion 1',
+  '',
+  '造型是一個資料夾：<storeDir>/skins/<name>/，裡面有 skin.json 與圖片。名稱只能用 a-z、0-9、-（1–32 字）。',
+  '造型只能改 Agent 頁的形象、文案、配色、場景、版面與儀表板組成；不能放 HTML、CSS、JavaScript、外部網址或字型。',
+  '按鈕、對話框、錯誤訊息、可及性標籤與狀態推導規則都不受造型影響。',
+  '',
+  '## skin.json（未知欄位一律視為錯誤）',
+  '{',
+  '  "schemaVersion": 1,',
+  '  "title": "牧場",            // 頁面標題，≤ 24 字（可省略）',
+  '  "unit": "綿羊",             // 單位名稱，取代「Agent」，≤ 12 字（可省略）',
+  '  "states": {                 // 五種狀態的文案，都可省略；label ≤ 12 字、hint ≤ 40 字',
+  '    "idle": { "label": "吃草中", "hint": "可以派工" },',
+  '    "working": { "label": "奔跑中" }, "waiting": { "label": "咩咩叫" },',
+  '    "stopped": { "label": "睡著了" }, "error": { "label": "迷路了" }',
+  '  },',
+  '  "avatars": [                // 形象變體 1–12 個，每個 Agent 選一個',
+  '    { "id": "white", "label": "白羊",                     // id 用 a-z0-9-，label ≤ 12 字',
+  '      "sprites": { "idle": "img/white-idle.png", "working": "img/white-run.gif" },  // 只有 idle 必填，缺的狀態用 idle 圖',
+  '      "animation": { "idle": "bob", "working": "wander", "waiting": "pulse", "stopped": "sleep" } }  // none | bob | wander | sleep | pulse',
+  '  ],',
+  '  "scene": { "background": "img/meadow.webp", "layout": "scatter" },   // layout：grid | scatter | list',
+  '  "palette": { "accent": "#7cc35a", "surface": "#1f2a1c", "idle": "#9fd88a", "working": "#f2c14e",',
+  '               "waiting": "#e07a5f", "stopped": "#9e9e9e", "error": "#ef5350" },   // 只接受 #rrggbb',
+  '  "dashboard": [ { "widget": "status-counts", "title": "羊群狀態" }, { "widget": "tokens-by-seat" },',
+  '                 { "widget": "waiting-list" }, { "widget": "done-by-seat" } ]  // 每種 widget 最多一次，title ≤ 24 字',
+  '}',
+  '',
+  '## 圖片',
+  '- 只接受 PNG、WebP、GIF、SVG（依檔案內容判斷，不只看副檔名），單檔 ≤ 512 KB，整份造型的圖片合計 ≤ 5 MB。',
+  '- 路徑必須是造型資料夾內的相對路徑（例如 img/a.png）；不能用 ../、絕對路徑、網址或指向資料夾外的 symlink。',
+  '- 圖片只會以 <img> 顯示，SVG 裡的 script 不會執行。建議 128×128 以上、透明背景；GIF 可以做動畫。',
+  '',
+  '## 配色',
+  '- 頁面是深色主題。surface 要讓淺色文字看得清楚；accent 與各狀態色要跟 surface 有至少 4.5:1 的對比。',
+  '- 對比不足的顏色不會讓造型失效，只會在 validate 時警告，並在頁面上改用預設色。',
+  '',
+  '## 指令',
+  '- vibeflow skin init <name>       產生骨架（中性機器人圖＋所有欄位）',
+  '- vibeflow skin validate <name>   逐欄位檢查，有錯就以非 0 結束',
+  '- vibeflow skin apply <name>      通過檢查才套用；Agent 頁不需重新整理就會換上',
+  '- vibeflow skin list | reset | schema',
+  '都要帶上和看板相同的 --store-path（或 --profile）。',
+].join('\n')
+
+/**
+ * What a captain's master is told on top of the master prompt (agent-crew D12):
+ * tasks arrive from the Agent page, its slaves are capped, and after a restart
+ * it reads the board back before doing anything.
+ */
+export function captainSystemPrompt(opts: { canWrite: boolean; limit: number; name: string }): string {
+  const lines = [
+    `你同時是 VibeFlow Agent 頁上的隊長「${opts.name}」。`,
+    '使用者會從 Agent 頁把任務送進來，格式是 <vibeflow from="agent-page"> 開頭的訊息，裡面有標題、描述、專案路徑、base branch 與附件路徑。',
+    '從 Agent 頁送來的任務視為使用者已確認要做：照上面的規劃原則拆卡，直接建卡並啟動，不必停下來等確認。',
+    `你旗下同時在進行中的卡片（slave）最多 ${opts.limit} 張，做完一輪在等使用者審的也算。`,
+    '名額滿了還要啟動卡片會被 VibeFlow 拒絕（SLAVE_LIMIT），那張卡會留在待辦排隊；有卡片離開進行中時 VibeFlow 會通知你「名額空出」，那時再啟動排隊中的下一張。',
+    '派完工就結束這一回合，回到可以接新任務的狀態；卡片做完一輪沒回報時 VibeFlow 會告訴你。你不會把卡片移到 Done。',
+  ]
+  if (opts.canWrite) {
+    lines.push('如果這是重新開始的新 session（看不到之前的對話），先用 VF task list --store-path "$VIBEFLOW_STORE_DIR" --master "$VIBEFLOW_TASK_ID" 讀回旗下卡片的現況再接著做。')
+  }
+  return lines.join('\n')
+}
+
+/**
+ * What a skin card's agent is told: it edits one skin folder and applies it
+ * with the board CLI. Never launched without that CLI (service.ts refuses).
+ */
+export function skinSystemPrompt(opts: { canWrite: boolean; skinName: string; skinDir: string }): string {
+  const lines = [
+    '你是 VibeFlow 的造型卡 agent：這張卡不屬於任何 repo，你的工作目錄就是一份 Agent 頁造型的資料夾。',
+    `要修改的造型：${opts.skinName}（資料夾 ${opts.skinDir}）。只改這個資料夾裡的檔案。`,
+    '依使用者在卡片描述中的風格要求修改 skin.json 與圖片（可以自己畫 SVG，或用描述附上的參考圖）。',
+    '',
+    SKIN_GUIDE,
+  ]
+  if (opts.canWrite) {
+    lines.push(
+      '',
+      '## 檢查與套用',
+      ...BOARD_CLI_SETUP,
+      `  VF skin validate --store-path "$VIBEFLOW_STORE_DIR" ${opts.skinName}`,
+      `  VF skin apply --store-path "$VIBEFLOW_STORE_DIR" ${opts.skinName}`,
+      '改完一定要 validate 到沒有錯誤再 apply；apply 後 Agent 頁會即時換上。完成後簡短說明改了什麼，等使用者看過再決定要不要微調。'
+    )
+  }
+  return lines.join('\n')
+}
+
+/**
  * The first message of a card a night-shift batch sent out. The work itself
  * follows work-mode; this only overrides what work-mode would wait on while
  * nobody is around until morning: confirmations, questions and watching the PR.
@@ -505,6 +600,8 @@ export interface LaunchOptions {
   preface?: LaunchPreface
   /** For a master's card: the plan it belongs to. */
   masterContext?: MasterContext
+  /** A master that is an Agent-page captain: its seat name and slave limit. */
+  captain?: { name: string; limit: number }
   /**
    * The first message of a session that carries on a card another session
    * worked on (continuation.ts). It stands in for the card text, which it
@@ -666,7 +763,7 @@ export function buildAgentCommand(
     | 'masterId'
     | 'projects'
     | 'nightPrep'
-  >,
+  > & Partial<Pick<Task, 'skinName' | 'workDir' | 'agentId'>>,
   systemPrompt?: string | null,
   opts?: LaunchOptions,
   workspacePath?: string
@@ -678,8 +775,13 @@ export function buildAgentCommand(
     .filter(Boolean)
     .join('\n\n')
   const canWrite = Boolean(opts?.boardCli?.cliPath)
+  const captain = task.role === 'master' && opts?.captain
+    ? captainSystemPrompt({ canWrite, limit: opts.captain.limit, name: opts.captain.name })
+    : null
   const role = task.role === 'master'
-    ? masterSystemPrompt({ canWrite, autoMode: opts?.autoMode === true, nightPrep: task.nightPrep, projects: task.projects })
+    ? [masterSystemPrompt({ canWrite, autoMode: opts?.autoMode === true, nightPrep: task.nightPrep, projects: task.projects }), captain].filter(Boolean).join('\n\n')
+    : task.role === 'skin'
+      ? skinSystemPrompt({ canWrite, skinName: task.skinName ?? '', skinDir: task.workDir ?? task.worktreePath ?? '' })
     : task.masterId
       ? slaveSystemPrompt({ canWrite, context: opts?.masterContext })
       : null

@@ -1,5 +1,5 @@
 import type { GhRunner, GithubPrState } from './github'
-import { isMasterTask, type Task } from './store'
+import { isRepolessTask, type Task } from './store'
 
 export type PrCheckBucket = 'fail' | 'pending' | 'cancel' | 'pass' | 'skip'
 
@@ -52,7 +52,7 @@ export type PrPanelResult =
 
 /** Cards whose branch can carry a PR. */
 export function canHavePr(task: Task): boolean {
-  if (isMasterTask(task) || task.noBranch || task.inPlace) return false
+  if (isRepolessTask(task) || task.noBranch || task.inPlace) return false
   if (task.github?.kind === 'pr') return true
   return Boolean(task.branch && task.provisionedAt)
 }

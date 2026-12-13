@@ -6,7 +6,7 @@
  * told once, and news waits while the master cannot take it.
  */
 
-export type NoteKind = 'launch_failed' | 'all_done'
+export type NoteKind = 'launch_failed' | 'all_done' | 'slot_freed'
 
 export interface NotifierOptions {
   /** The card's master and the card's own title; null when it has none. */
@@ -22,6 +22,11 @@ export interface Notifier {
   allDone(masterId: string, cardIds: string[]): void
   /** Something changed for a master that may let it take news now. */
   retry(masterId: string): void
+  /**
+   * A captain's slave left In Progress and cards wait in Backlog for a slot
+   * (agent-crew D13): the master may start the next one.
+   */
+  slotFreed(masterId: string, freed: Array<{ id: string; title: string }>, slot: { running: number; limit: number }, queued: string[]): void
 }
 
 function cardLabel(id: string, title: string): string {
@@ -30,6 +35,7 @@ function cardLabel(id: string, title: string): string {
 
 export function createNotifier(options: NotifierOptions): Notifier {
   const told = new Set<string>()
+  let slotNews = 0
   const pending = new Map<string, string[]>()
   const flushing = new Set<string>()
 
@@ -86,6 +92,13 @@ export function createNotifier(options: NotifierOptions): Notifier {
       const key = `all_done:${masterId}:${[...cardIds].sort().join(',')}`
       push(masterId, key,
         `你的 ${cardIds.length} 張卡片都已完成：${cardIds.join('、')}。請整理每張卡的結果與 PR 連結交給使用者：VF task list --store-path "$VIBEFLOW_STORE_DIR" --master ${masterId}`)
+    },
+
+    slotFreed(masterId, freed, slot, queued) {
+      if (!freed.length || !queued.length || slot.running >= slot.limit) return
+      const who = freed.map((c) => cardLabel(c.id, c.title)).join('、')
+      push(masterId, `slot_freed:${masterId}:${++slotNews}`,
+        `${who} 已離開進行中，你旗下的 slave 名額空出（目前 ${slot.running} / ${slot.limit}）。待辦中排隊的卡：${queued.join('、')}。依計畫用 VF task start --store-path "$VIBEFLOW_STORE_DIR" --task <id> 啟動下一張。`)
     },
 
     retry(masterId) {

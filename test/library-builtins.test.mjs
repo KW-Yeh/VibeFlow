@@ -162,7 +162,7 @@ test('annotate keeps working for built-in records (smoke)', async (t) => {
 
 test('the shipped skills are well-formed and do not depend on a checkout path', () => {
   const dir = path.resolve('packages/core/builtin-skills')
-  assert.deepEqual(skillNamesIn(dir), ['address-review', 'night-prep', 'pr', 'pr-watch', 'side-chat', 'visual-parity', 'work-mode'])
+  assert.deepEqual(skillNamesIn(dir), ['address-review', 'agent-skin', 'night-prep', 'pr', 'pr-watch', 'side-chat', 'visual-parity', 'work-mode'])
   for (const name of skillNamesIn(dir)) {
     const md = fsSync.readFileSync(path.join(dir, name, 'SKILL.md'), 'utf8')
     assert.match(md, new RegExp(`^---\\r?\\nname: ${name}\\r?\\n`), `${name}: frontmatter name`)
@@ -203,6 +203,7 @@ test('the shipped skills use LF, so their hash is the same on every checkout', (
     'address-review/SKILL.md',
     'address-review/scripts/pr-lib.mjs',
     'address-review/scripts/review.mjs',
+    'agent-skin/SKILL.md',
     'night-prep/SKILL.md',
     'night-prep/playbooks/add-tests.md',
     'night-prep/playbooks/bug-fix.md',
