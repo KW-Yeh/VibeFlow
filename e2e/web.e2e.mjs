@@ -16,6 +16,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { spawn } from 'node:child_process'
 import fs from 'node:fs'
+import http from 'node:http'
 import os from 'node:os'
 import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -26,6 +27,7 @@ import { EventBus } from '../packages/core/src/events.ts'
 import { createNodePlatform, setPlatform } from '../packages/core/src/platform.ts'
 import { getStore, getStorePath } from '../packages/core/src/store.ts'
 import { initSkin, skinDir } from '../packages/core/src/skins.ts'
+import { frameDocument } from '../packages/core/src/skin-template.ts'
 import { startWebServer } from '../packages/core/src/web-server.ts'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
@@ -1481,6 +1483,55 @@ test('Web UI: Agent page adds a seat, dispatches to it, follows a skin and hides
   await page.getByRole('heading', { name: '綿羊牧場' }).waitFor()
   await page.getByRole('article', { name: '阿明' }).getByText('吃草中').waitFor()
   assert.ok(await page.getByRole('button', { name: '新增 Agent' }).first().isVisible(), 'a skin never renames a button (AC-10)')
+
+  // Layout card: the built-in trading card, filled with the seat's data.
+  const rest = { ...skin, title: '綿羊牧場', unit: '綿羊', states: { idle: { label: '吃草中' } } }
+  // This host has no file watcher: applying again is what tells the page.
+  const writeSkinFile = (extra) => {
+    fs.writeFileSync(file, JSON.stringify({ ...rest, ...extra }, null, 2))
+    core.handlers['skins:apply'](name)
+  }
+  writeSkinFile({ scene: { layout: 'card' } })
+  const face = page.getByRole('article', { name: '阿明' }).frameLocator('iframe')
+  await face.locator('[data-bind="name"]').getByText('阿明').waitFor()
+  await face.locator('[data-bind="status"]').getByText('吃草中').waitFor()
+  assert.equal(await face.locator('[data-bind="hp"]').textContent(), '100')
+  assert.equal(await seat.getByRole('button', { name: '派工', exact: true }).isDisabled(), true, 'the card layout keeps the buttons')
+  await seat.frameLocator('iframe').locator('[data-bind="task"]').getByText('Add a README').waitFor()
+  await page.getByRole('button', { name: '阿明 詳情' }).click()
+  await page.getByRole('dialog').getByRole('button', { name: /移除/ }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByRole('dialog').waitFor({ state: 'detached' })
+
+  // The skin's own card and background; editing the file redraws them.
+  fs.writeFileSync(path.join(skinDir(storeDir, name), 'card.html'), '<style>html[data-status="idle"] b { color: rgb(1, 2, 3) }</style><b data-bind="name"></b><i data-bind="status"></i>')
+  fs.writeFileSync(path.join(skinDir(storeDir, name), 'scene.html'), '<h1 data-bind="title"></h1>')
+  writeSkinFile({ scene: { layout: 'card', html: 'scene.html' }, card: { html: 'card.html', width: 240, height: 300 } })
+  await face.locator('b').getByText('阿明').waitFor()
+  assert.equal(await face.locator('b').evaluate((el) => getComputedStyle(el).color), 'rgb(1, 2, 3)')
+  await page.frameLocator('iframe:has(~ main)').locator('h1').getByText('綿羊牧場').waitFor()
+
+  // AC-4: what a template frame is given can neither run scripts nor reach out.
+  // A real listener, because the browser also reports requests its CSP stopped.
+  const outside = []
+  const listener = http.createServer((req, res) => { outside.push(req.url); res.end() })
+  await new Promise((resolve) => listener.listen(0, '127.0.0.1', resolve))
+  t.after(() => listener.close())
+  const remote = `http://127.0.0.1:${listener.address().port}`
+  const ran = await page.evaluate(async (html) => {
+    const frame = document.createElement('iframe')
+    frame.setAttribute('sandbox', 'allow-same-origin')
+    frame.srcdoc = html
+    await new Promise((resolve) => { frame.onload = resolve; document.body.append(frame) })
+    await new Promise((resolve) => setTimeout(resolve, 500))
+    const ran = Boolean(window.__pwned) || Boolean(frame.contentWindow.__pwned)
+    frame.remove()
+    return ran
+  }, frameDocument(`<script>window.__pwned = 1; parent.__pwned = 1</script><img src="x" onerror="parent.__pwned = 1"><img src="${remote}/img"><style>@import "${remote}/css"; b { background: url(${remote}/bg) }</style><b>b</b>`))
+  assert.equal(ran, false, 'no script runs in a template frame')
+  assert.deepEqual(outside, [], 'nothing leaves the frame')
+  writeSkinFile({ scene: { layout: 'grid' } })
+  await page.getByRole('article', { name: '阿明' }).locator('iframe').waitFor({ state: 'detached' })
 
   // Switched off in settings, the tab goes and the board stays.
   await page.getByRole('button', { name: '設定', exact: true }).filter({ visible: true }).click()

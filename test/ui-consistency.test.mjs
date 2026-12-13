@@ -227,3 +227,13 @@ test('the Agent page never renders skin data as HTML (agent-crew D6)', () => {
     .map(rel)
   assert.deepEqual(violations, [], `Skin data must reach the page as text and <img> only:\n${violations.join('\n')}`)
 })
+
+test('skin templates run in a frame with no scripts (agent-skin-templates)', () => {
+  const crew = FILES.filter((f) => rel(f).startsWith('components/agent-crew/'))
+  const framed = crew.filter((f) => /<iframe\b/.test(read(f))).map(rel)
+  assert.deepEqual(framed, ['components/agent-crew/skin-frame.tsx'], 'skin HTML has exactly one way onto the page')
+  const frame = stripBlockComments(read(join(rendererRoot, 'components/agent-crew/skin-frame.tsx')))
+  assert.match(frame, /sandbox="allow-same-origin"/)
+  assert.doesNotMatch(frame, /allow-scripts/, 'allow-scripts with allow-same-origin would undo the sandbox')
+  assert.match(frame, /frameDocument\(template\)/, 'the document carries the CSP')
+})
