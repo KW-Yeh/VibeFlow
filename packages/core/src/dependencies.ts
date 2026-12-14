@@ -7,6 +7,6 @@ import type { ColumnId, Task } from './store'
 export function readyDependents(board: Record<ColumnId, Task[]>, masterId: string): Task[] {
   const done = new Set(board.done.map((t) => t.id))
   return board.backlog.filter((t) =>
-    t.masterId === masterId && (t.after?.length ?? 0) > 0 && (t.after ?? []).every((id) => done.has(id))
+    t.masterId === masterId && !t.pipeline && (t.after?.length ?? 0) > 0 && (t.after ?? []).every((id) => done.has(id))
   )
 }

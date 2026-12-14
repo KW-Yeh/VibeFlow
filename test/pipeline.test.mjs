@@ -3,7 +3,11 @@ import assert from 'node:assert/strict'
 import path from 'node:path'
 import {
   GATE_COPY,
+  childDepsDone,
+  migratePipeline,
   nextStage,
+  parseSplit,
+  pipelineStartProblem,
   normalizeStages,
   parseFeedback,
   pipelineConfigProblem,
@@ -16,7 +20,7 @@ import { specHasCriteria } from '../packages/core/src/pipeline-checks.ts'
 import { stageBrief } from '../packages/core/src/pipeline-brief.ts'
 
 const base = (extra = {}) => ({
-  stages: ['plan', 'tests', 'implement', 'verify', 'pr', 'feedback'],
+  stages: ['plan', 'implement', 'verify', 'pr', 'feedback'],
   config: {},
   confirmPlan: true,
   maxRounds: 3,
@@ -57,18 +61,18 @@ test('a dispatch needs a member for every stage that runs; the same verifier is 
   assert.equal(sameVerifier({ implement: { memberId: 'a' }, verify: { memberId: 'b' } }), false)
 })
 
-test('AC-16: a row has six cells, one action, and waiting rows come first', () => {
+test('AC-16: a row has five cells, one action, and waiting rows come first', () => {
   const running = { id: 'r', title: 'R', pipeline: base({ stage: 'implement', stages: ['plan', 'implement', 'verify'] }) }
   const row = pipelineRow(running)
-  assert.deepEqual(row.cells.map((c) => c.state), ['done', 'skipped', 'running', 'pending', 'skipped', 'skipped'])
+  assert.deepEqual(row.cells.map((c) => c.state), ['done', 'running', 'pending', 'skipped', 'skipped'])
   assert.equal(row.action, '查看')
   assert.equal(row.status, '實作進行中')
   const waiting = { id: 'w', title: 'W', pipeline: base({ phase: 'gate', gate: { kind: 'confirm_plan', at: 2 } }) }
   assert.equal(pipelineRow(waiting).action, GATE_COPY.confirm_plan.action)
   assert.equal(pipelineRow(waiting).cells[0].state, 'gate')
   assert.deepEqual(sortPipelineCards([running, waiting]).map((t) => t.id), ['w', 'r'])
-  const slot = { id: 's', title: 'S', pipeline: base({ phase: 'waiting_slot', stage: 'tests' }) }
-  assert.equal(pipelineRow(slot).status, '驗收測試・等成員空位')
+  const slot = { id: 's', title: 'S', pipeline: base({ phase: 'waiting_slot', stage: 'verify' }) }
+  assert.equal(pipelineRow(slot).status, '驗收・等成員空位')
   assert.equal(pipelineRow({ id: 'x', title: 'X' }), null)
 })
 
@@ -94,4 +98,46 @@ test('a stage brief carries the card, the stage\'s work, the person\'s note and 
   assert.match(brief, /- t\.js/)
   assert.match(brief, /卡片描述就是需求/)
   assert.match(brief, /VF task stage done --store-path "\$VIBEFLOW_STORE_DIR" --verdict pass\|fail/)
+})
+
+test('AC-19: an old pipeline drops the acceptance-test stage; a card standing in it waits at flow_updated', () => {
+  const old = base({ stages: ['plan', 'tests', 'implement'], stage: 'tests' })
+  const moved = migratePipeline(old)
+  assert.deepEqual(moved.stages, ['plan', 'implement'])
+  assert.equal(moved.gate.kind, 'flow_updated')
+  assert.deepEqual(migratePipeline(base({ stages: ['tests', 'implement'], stage: 'implement' })).stages, ['implement'])
+  const current = base()
+  assert.equal(migratePipeline(current), current)
+})
+
+test('a split is checked before any card is created', () => {
+  const card = (extra) => ({ key: 'a', title: 'A', project: '/r/api', ...extra })
+  assert.match(parseSplit('x').error, /JSON/)
+  assert.match(parseSplit('{"cards":[]}').error, /沒有任何卡片/)
+  assert.match(parseSplit(JSON.stringify({ cards: [card({ project: 'rel' })] })).error, /絕對路徑/)
+  assert.match(parseSplit(JSON.stringify({ cards: [card({ template: 'quick' })] })).error, /template/)
+  assert.match(parseSplit(JSON.stringify({ cards: [card({ after: ['z'] })] })).error, /不存在/)
+  assert.match(parseSplit(JSON.stringify({ cards: [card(), card()] })).error, /重複/)
+  assert.match(parseSplit(JSON.stringify({ cards: [card({ branch: 'x' }), card({ key: 'b', branch: 'x' })] })).error, /同一個 branch/)
+  const ok = parseSplit(JSON.stringify({ cards: [card({ key: 'b', after: ['a'] }), card()] }))
+  assert.deepEqual(ok.items.map((i) => [i.key, i.template]), [['a', 'full'], ['b', 'full']], 'earlier cards first')
+})
+
+test('a card of a master waits for an earlier card: in another repo until its PR, in the same repo until it ends', () => {
+  const before = (projectPath, pipeline) => ({ id: 'a', title: 'A', projectPath, pipeline })
+  const next = { id: 'b', title: 'B', projectPath: '/r/web', after: ['a'] }
+  const board = (a) => ({ backlog: [], in_progress: [a, next], done: [] })
+  assert.equal(childDepsDone(next, board(before('/r/api', base({ stage: 'verify' })))), false)
+  assert.equal(childDepsDone(next, board(before('/r/api', base({ stage: 'feedback', phase: 'watching' })))), true)
+  assert.equal(childDepsDone(next, board(before('/r/web', base({ stage: 'feedback', phase: 'watching' })))), false)
+  assert.equal(childDepsDone(next, board(before('/r/web', base({ phase: 'ended' })))), true)
+  assert.equal(childDepsDone(next, board(before('/r/web', base())), ['a']), true, 'skipped')
+})
+
+test('a master may start a pipeline; its own cards and cards without a branch may not', () => {
+  const board = { backlog: [{ id: 'm', title: 'M', role: 'master' }, { id: 'c', title: 'C', masterId: 'm' }, { id: 'n', title: 'N', noBranch: true }], in_progress: [], done: [] }
+  assert.equal(pipelineStartProblem(board, 'm'), null)
+  assert.match(pipelineStartProblem(board, 'c'), /master/)
+  assert.match(pipelineStartProblem(board, 'n'), /branch/)
+  assert.match(pipelineStartProblem(board, 'x'), /待辦/)
 })

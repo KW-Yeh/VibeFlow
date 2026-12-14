@@ -1,6 +1,6 @@
 # Plan：階段流程（實驗性）
 
-- 狀態：已確認
+- 狀態：v1、v2 已確認
 - 對應 Spec：[spec.md](./spec.md)
 - Spec 確認依據：spec.md 2026-12-14 已確認（D1 至 D8）。寫 plan 時調整了兩個細節，已寫回 spec：第一階段的成員滿額時卡片留在待辦；PR 回覆由系統直接送出。
 - 更新日期：2026-12-14
@@ -231,6 +231,110 @@ interface TaskPipeline {
 
 - 無。PR 回饋的手動驗收需要一個可以開 PR 的測試 repo；沒有的話，這部分只靠 `test/pr-watcher.test.mjs` 的假腳本驗證。
 
+## v2：驗收測試併入規劃、master 流程、夜班、子卡 branch
+
+對應 spec v2（D9 至 D14、AC-19 至 AC-26），2026-12-14。使用者 2026-12-14 確認 v2，授權直接實作，決策有變再告知，完成後合併 main 並發布。
+
+### 現有程式碼調查（v2）
+
+- **tests 階段**：`pipeline.ts:11` 的 `PIPELINE_STAGES`、`STAGE_LABELS.tests`、`PIPELINE_FILES.tests`；鎖定在 `pipeline-engine.ts:369-376`（tests 的完成檢查寫入 `locked`／`lockedSha`），之後實作的 `lockedDrift`（`:379-390`）、驗收的鎖定範圍（`:354`、`:414-420`）、`replan` 清除鎖定（`:654`）都只讀 `locked`，與是哪個階段寫的無關。交接摘要在 `pipeline-brief.ts:55-61`。流程列與派工表格都迴圈 `PIPELINE_STAGES`，沒有 tests 專屬的程式碼；對話框只有 `pipeline-dialogs.tsx:186` 一句提示。
+- **master**：`createTaskFromInput`（`tasks.ts:164`）建 master 與子卡；子卡的 `masterId`／`after` 檢查在 `assertMasterRef`／`assertDependencies`（`tasks.ts:97-133`）。master 的系統提示 `masterSystemPrompt`（`launch.ts:329-385`）要 agent 自己用 `VF task create --master …` 建卡；`projects` 以 `--add-dir` 交給 agent（`launch.ts:836`）。前置完成後的接力在 `carryOnAfterDone`（`service.ts:1391-1414`，經 `readyDependents`），只看看板的已完成欄。成員派工用的 `dispatchProblem` 擋掉 master 卡（`agent-crew.ts:62`）與子卡（`:64`），`pipeline:start`（`service.ts:3033`）也沿用它。
+- **夜班**：`release.ts` 的 `holdsSlot`（`:10-14`）與 `isReady`（`:30-32`）整張排除流程卡與 master。`dispatchCard`（`service.ts:898-911`）待辦卡用 `startTask`，第一次啟動時由 `service.ts:1278-1281` 注入 `nightShiftBrief`。`settleIdleDispatched`（`service.ts:959-976`）把「回合結束卻沒標狀態」的派出卡改成「待你確認」——流程卡每次換手都會結束回合，必須排除。晨報列（`report.ts:68-131`）只有狀態、PR、用量與事件。「準備開工」不是建卡參數，CLI 建卡後用 `setTaskStatus(…, 'ready')`（`task-command.ts:441-443`）。
+- **branch**：建卡時由標題產生名稱（`tasks.ts:211-217`），建 worktree 時 `resolveBranchName`（`git.ts:348-369`）遇到既有 branch 或資料夾才加 `-<id>`。`ensureProvisioned` 只防同一張卡重複建立（`service.ts:1452` 的 `provisioning` Map），同一個專案的兩張卡可以同時 `fetch` 與 `worktree add`。
+
+### 方案（v2）
+
+**1. 驗收測試併入規劃（D9）**
+
+- `PIPELINE_STAGES` 改為 `plan, implement, verify, pr, feedback`；`'tests'` 只留在讀舊資料的轉換裡。
+- 規劃的完成檢查改為：`spec.md`（至少一條驗收條件）、`plan.md`、`tests.md` 都在，worktree 乾淨；這段有 commit 時，`facts.changed` 成為 `locked`、HEAD 成為 `lockedSha`（把原本 tests 分支的程式搬過來）。沒有 commit（`tests.md` 說明沒有測試方式）就沒有鎖定檔案。鎖定在進「確認規劃」關卡之前就算好；退回修改後重新檢查時以 `stageStartSha` 重算。
+- 規劃的交接摘要合併原本兩段的要求；「不改產品程式碼」仍只靠指示（和 v1 的驗收測試階段相同，系統分不出哪些是測試檔）。
+- **讀到舊資料**：新增 `migratePipeline(p)`，在 host 啟動與每次 tick 讀流程時套用：`stages` 拿掉 `tests`；目前停在 `tests` 的卡開新關卡 `flow_updated`（動作「繼續到實作」「停止流程」）。「繼續到實作」照原本 tests 的完成檢查算鎖定後換手。
+
+**2. 子卡 branch 不撞名（D14）**
+
+- `ensureProvisioned` 加上依專案排隊：`Map<projectPath, Promise>` 串起同一個專案的 provision，`resolveBranchName` 因此一定看得到前一張剛建立的 branch。這也修好一般卡片在夜班同時啟動時的同一個競態。
+- 拆分檢查時，`split.json` 指定的 branch 要通過 `check-ref-format`，而且在同一份拆分、看板上同專案的卡片（`task.branch`）、本地與 origin 都不存在；建卡時標成 `branchExplicit`。
+- 沒指定的子卡在建卡時就避開：同一份拆分與看板上同專案的卡片已用的名稱，加 `-<id>`。
+
+**3. master 流程（D10、D11、D12）**
+
+- `TaskPipeline` 新增可選欄位：`kind: 'master'`、`master: { confirmSplit, child: { config, confirmPlan, maxRounds }, items?, childIds? }`；子卡新增 `child: { template }`。master 的階段 id：`split, dispatch, children, integrate`，`pipelineRow` 依 `kind` 選階段清單。
+- 新增 `pipelineStartProblem`（`pipeline.ts`，renderer 與 `pipeline:start` 共用）：待辦的 master 卡可以走流程；子卡、造型卡、noBranch／inPlace 照樣拒絕；其餘沿用 `dispatchProblem`。
+- **拆分**：照一般階段 launch，成員在 master 的資料夾工作。`buildAgentCommand` 遇到 `task.pipeline?.kind === 'master'` 時不用 `masterSystemPrompt`，改用新的 `masterPipelinePrompt`：只寫 `spec.md` 與 `split.json`，不建卡、不啟動卡片。
+- **拆分檢查**：`parseSplit`（`pipeline.ts`，純函式）檢查格式與流程範本、`after` 只指向同一份拆分的 key 且沒有循環；`pipeline-checks.ts` 再檢查專案是 git repo 與 branch（見第 2 點）。master 沒有 repo，跳過所有 git 檢查。
+- **確認拆分**：新關卡 `confirm_split`；`pipeline:decide` 多一個可選參數 `templates`（key → `full`／`implement`），放行時寫回。
+- **派出子卡**：host 依拓撲順序呼叫 `createTaskFromInput`（帶 `masterId`、`after` 對應到新卡 id、base branch、branch），每張子卡寫入 `pipeline`：沒有前置的直接 `start`；有前置的寫成新 phase `waiting_deps`，tick 時檢查前置。
+- **前置怎樣算完成**：前置子卡的流程結束（PR merge／關閉，或沒有開 PR 階段而結束），或者前置在**另一個專案**且已進入 PR 回饋。同一個專案的前置要等它的 PR merge，因為後一張子卡的 branch 從 base 開出，沒有 merge 就拿不到前置的程式碼。子卡不走 `carryOnAfterDone`：`readyDependents` 排除帶 `pipeline` 的卡。
+- **等子卡**：master phase `waiting_children`，沒有 session。tick 計算子卡狀態：全部已開 PR 或流程已結束就進整合驗收；有子卡被停止流程或拖回待辦時開關卡 `child_dropped`（動作「重新派這張」「不等它」）。
+- **整合驗收**：master 的新 session（`continueWith`，整合驗收成員）；`buildAgentCommand` 的 `readDirs` 加上子卡的 worktree，讓 agent 唯讀看各子卡的變更。交接摘要列出每張子卡的專案、branch、PR、Artifacts 路徑。檢查 `integration.md` 與 verdict。失敗開 `integration_failed` 關卡：「開修正卡」讓拆分成員在新 session 把修正卡加進 `split.json`（新的 key），重新檢查、建卡、回到等子卡；「仍然結束」；停止流程。
+- 停止 master 流程：master 回到一般 master 卡，子卡的流程不動。
+
+**4. 夜班（D13）**
+
+- `pipeline:start` 多一個 `tonight`：流程寫在卡片上、phase `scheduled`，卡片留在待辦並標「準備開工」，不啟動。
+- `release.ts`：`isReady` 放行 phase 為 `scheduled` 的流程卡與 master；`holdsSlot` 把「這一批派出、phase 為 running／waiting_slot」的流程子卡與一般流程卡算一個名額，master 不算；關卡時狀態改成「待你確認」或「已開 PR」，照既有的 `SLOT_FREEING` 釋出名額。
+- `dispatchCard`：流程卡交給引擎的 `launchScheduled` 開第一個階段，不走 `startTask`／`nightShiftBrief`；`service.ts:1278` 的夜班摘要注入跳過流程卡；`settleIdleDispatched` 跳過流程卡。
+- 引擎的 `isNight(task)`：卡片有 `dispatch`，而且那一批還開著。夜裡：
+  - `confirm_plan`／`confirm_split` 自動放行，記在該段 run 的 `autoApproved`。
+  - 開 PR 完成後不進 PR 回饋，開關卡 `night_pr`（動作「開始監聽 PR」「停止流程」），狀態標「已開 PR」。
+  - 其他關卡：照常開關卡，另外用 `setTaskStatus` 標「待你確認」，理由是關卡說明。
+  - 交接摘要多一段夜班規則：不要停下來問，有疑問寫進待確認事項。
+- 夜裡拆出的子卡：建卡後標「準備開工」、phase `scheduled`（有前置的先 `waiting_deps`，前置完成時若那一批還開著就轉 `scheduled`，否則直接開始）。
+- 晨報：`ReportRow` 加上可選的 `pipeline` 摘要（走到哪個階段、停在哪個關卡、自動放行過的確認），`reportTable` 與敘述都帶上。
+
+**5. 介面**
+
+- 流程派工：清單改用 `pipelineStartProblem`，master 卡可選；第二步依卡片種類顯示一般流程或 master 設定（拆分與整合驗收的成員、子卡的階段表、拆分確認、子卡的規劃確認）；底部「現在開始／今晚派工」。
+- 流程區：master 一列 4 格，目前欄顯示「子卡 2 / 5 已開 PR」「1 張子卡等你」；子卡列縮排在 master 下方。「排進今晚」與「已開 PR（夜班）」用既有狀態樣式。
+- 審閱面板：`confirm_split` 左邊 spec.md 與子卡表（流程範本可改），`integration_failed` 讀 integration.md，`child_dropped`、`flow_updated`、`night_pr` 只有按鈕。
+
+### 預計修改（v2）
+
+| 檔案 | 改動 |
+|---|---|
+| `packages/core/src/pipeline.ts` | 階段清單、master 階段與欄位、新 phase 與關卡、`migratePipeline`、`parseSplit`、`pipelineStartProblem`、流程範本、`pipelineRow` 依 kind |
+| `packages/core/src/pipeline-engine.ts` | 規劃鎖定、舊資料轉換、master 四個階段、`waiting_deps`、夜班行為、`launchScheduled` |
+| `packages/core/src/pipeline-checks.ts` | 拆分檢查（repo、branch）、master 跳過 git |
+| `packages/core/src/pipeline-brief.ts` | 合併後的規劃、拆分、修正卡、整合驗收、夜班段落 |
+| `packages/core/src/launch.ts` | `masterPipelinePrompt`；`readDirs` 可加子卡 worktree |
+| `packages/core/src/service.ts` | `pipeline:start` 的 `tonight` 與 master、`pipeline:decide` 的 `templates`、依專案排隊 provision、`dispatchCard`／夜班摘要／`settleIdleDispatched` 排除流程卡、建子卡 |
+| `packages/core/src/release.ts`、`dependencies.ts`、`report.ts` | 夜班名額與可派出、`readyDependents` 排除流程卡、晨報流程摘要 |
+| `packages/core/src/client.ts`、`renderer/lib/api.ts` | `pipeline.start` 的新參數、`decide` 的 `templates` |
+| `renderer/components/agent-crew/pipeline/*` | 派工對話框、流程區、面板的新關卡 |
+| 測試 | `pipeline.test.mjs`、`pipeline-engine.test.mjs`、release／report 測試、provision 競態測試、e2e |
+| 文件 | feature-map 06.12、IPC_API_MAP、cli-reference、AGENTS.md、test/README.md、night-shift 與 master-cards spec 的交叉說明 |
+
+### 實作順序（v2）
+
+1. 驗收測試併入規劃與舊資料轉換（AC-4、AC-5、AC-14、AC-19）。
+2. 依專案排隊 provision（AC-26 的競態部分）。
+3. master 流程 core：型別、`parseSplit`、拆分檢查、提示詞、四個階段、子卡建立與前置（AC-20 至 AC-23、AC-26）。
+4. 夜班（AC-24、AC-25）。
+5. 介面。
+6. 文件、e2e、完整 DoD。
+
+### 風險（v2）
+
+- **降版**：v4.27 的程式讀到 master 流程（未知的階段 id）或 v2 的新 phase，行為未定義。實驗功能，plan 只保證新版讀舊資料（AC-19），不保證舊版讀新資料；在紀錄中註明。
+- **同專案前置等 merge**：同一個專案裡有先後順序的子卡，要等前一張 PR merge 才開始，可能一整晚只做完第一張。這是 branch 從 base 開出的必然結果；master 拆分時應盡量讓同一個專案的子卡互不依賴，拆分提示詞會寫明。
+- **整合驗收讀多個 worktree**：`--add-dir` 只對 Claude 有效；Codex 讀 cwd 以外的檔案依它自己的沙箱設定，整合驗收建議用 Claude，介面提示。
+- **夜裡自動放行規劃**：方向錯的規劃會一路做到 PR。這是 D13 的取捨；晨報列出每次自動放行，PR 都是 Draft。
+
+### 驗證計畫（v2）
+
+| 檢查 | 方式 | 驗收條件 |
+|---|---|---|
+| 規劃寫測試並鎖定、關掉規劃從實作開始 | `pipeline-engine.test.mjs` | AC-4、AC-5、AC-14 |
+| 舊流程卡 | 寫入含 `tests` 的流程狀態後重啟 core | AC-19 |
+| 拆分格式、循環、branch 衝突 | `pipeline.test.mjs`（`parseSplit`）＋ engine 測試 | AC-20、AC-26 |
+| 確認拆分改範本、建子卡、前置 | engine 測試（假 session） | AC-21、AC-22 |
+| 整合驗收通過／失敗與修正卡 | engine 測試 | AC-23 |
+| 同專案同名子卡同時啟動 | service 測試，兩張卡同時 `pipeline:start` | AC-26 |
+| 夜班：排進今晚、名額、自動放行、PR 停下、其他關卡、未排進今晚 | engine＋release 測試 | AC-24、AC-25 |
+| 晨報 | report 測試 | AC-24 |
+| 介面 | e2e：派工 master 卡到確認拆分；live Web UI 走一次 | AC-20、AC-21 |
+
 ## 實作與驗證紀錄
 
 2026-12-14
@@ -259,3 +363,28 @@ interface TaskPipeline {
 
 - 真的 Claude 跑完 6 個階段、在 GitHub 開測試 PR 驗證 PR 回饋（AC-8、AC-9、AC-18 的手動部分）。這些由 `pipeline-engine.test.mjs` 以假 session、假 pr-watch、假 `review.mjs` 驗證。
 - Codex 階段的回合結束判斷。
+
+### v2 實作紀錄
+
+2026-12-14
+
+**實作與 plan 不同的地方**
+
+- 拆分的檢查分兩種：spec.md 缺漏可以「仍然繼續」；split.json 讀不懂、`after` 有循環、專案不存在或 branch 撞名、修正時刪掉原有的卡，一律停在檢查未通過，介面不提供「仍然繼續」。理由：這些情況放行也建不出子卡。
+- 子卡的流程設定在派工時一次決定（`master.child`），驗證時要求規劃成員也要有，因為 master 可能把任一張子卡設成「完整」。
+- 前置算完成的規則放在 `childDepsDone`（流程卡由引擎判斷），`release.ts` 的 `dependenciesDone` 對流程卡直接放行，否則跨專案、已開 PR 的前置會被夜班擋住。
+- 晨報在「原因」欄前面加上流程摘要（目前階段或關卡，以及夜班放行了哪些確認）。
+- 舊資料轉換在引擎的 tick 裡做（`migratePipeline`），不在 `migrateStore`：store 版本不變，轉換後立刻寫回。
+
+**驗證結果（v2）**
+
+| 檢查 | 結果 |
+|---|---|
+| `npx tsc --noEmit -p tsconfig.json` | 通過 |
+| `npx tsc --noEmit -p renderer/tsconfig.json` | 通過 |
+| `npm test` | 925 個全過（新增：舊資料轉換、拆分格式、前置規則、master 起流程的條件；engine 的 master 全流程、同專案同時啟動、夜班、舊流程卡繼續到實作） |
+| `npm run build:web` | 通過 |
+| `npm run test:e2e` | 9 個全過（流程派工改為新的 5 個階段；新增 master 派工 → 確認拆分改範本 → 建出子卡） |
+| 手動：版面 | e2e 中截圖檢查 master 派工對話框、確認拆分面板、master 與子卡的流程列；修掉面板重複的子卡計數 |
+
+沒有驗證：夜班裡 master 拆出的子卡交給下班派工（只有單張卡片的夜班測試），以及 Codex 做整合驗收時讀不到子卡工作目錄的情況。

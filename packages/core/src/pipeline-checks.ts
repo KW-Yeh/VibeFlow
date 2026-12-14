@@ -74,7 +74,7 @@ export function readArtifactText(dir: string | undefined, name: string): string 
 
 /** Why the plan stage is not done, or null. */
 export function planProblem(dir: string | undefined): string | null {
-  const missing = [PIPELINE_FILES.spec, PIPELINE_FILES.plan].filter((name) => readArtifactText(dir, name) === null)
+  const missing = [PIPELINE_FILES.spec, PIPELINE_FILES.plan, PIPELINE_FILES.tests].filter((name) => readArtifactText(dir, name) === null)
   if (missing.length) return `Artifacts 缺少 ${missing.join('、')}`
   if (!specHasCriteria(readArtifactText(dir, PIPELINE_FILES.spec) ?? '')) return 'spec.md 沒有任何驗收條件（AC-1 或「驗收條件」下的條列）'
   return null

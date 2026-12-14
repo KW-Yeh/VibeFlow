@@ -25,6 +25,13 @@ export interface StageBriefInput {
   pending?: string
   /** Fix: what the person decided on the items marked 需要你決定. */
   decisions?: { id: number; choice: 'fix' | 'reply' }[]
+  /** Split: the master's related repos; fixCards: add fix cards after a failed integration check. */
+  projects?: string[]
+  fixCards?: boolean
+  /** Integrate: each card of the split, where its work is. */
+  children?: { key: string; title: string; projectPath: string; branch?: string; worktreePath?: string; artifactsDir?: string; pr?: string; template: string }[]
+  /** 下班派工 is running this pipeline (D13). */
+  night?: boolean
 }
 
 function file(input: StageBriefInput, name: string): string {
@@ -47,18 +54,13 @@ function stageWork(input: StageBriefInput): string[] {
   switch (input.stage) {
     case 'plan':
       return [
-        '你負責「規劃」。理解需求，讀相關的程式碼與文件，寫出 spec 與 plan。不要改程式碼，也不要 commit。',
+        '你負責「規劃」：理解需求，讀相關的程式碼與文件，寫出 spec、plan 與驗收測試。不要改產品程式碼。',
         `- ${spec}：問題與目標、範圍、可觀察的行為、驗收條件（AC-1、AC-2…，每條都要能用測試或操作驗證），以及需要使用者決定的待確認事項。`,
         `- ${plan}：現有程式碼調查、方案與取捨、要改的檔案、驗證命令。`,
-        '有需要使用者決定的事，寫進 spec 的待確認事項，不要停下來問。',
-      ]
-    case 'tests':
-      return [
-        '你負責「驗收測試」。依驗收條件寫自動化測試，放在專案慣用的測試位置。',
-        ...sources,
-        '- 只新增或修改測試檔與測試資料，不改產品程式碼。',
-        `- 跑一次，確認新的測試現在是失敗的（功能還沒做）。把每個測試對應哪條驗收條件、目前的失敗摘要寫到 ${file(input, PIPELINE_FILES.tests)}。`,
+        '- 依驗收條件寫自動化測試，放在專案慣用的測試位置；只新增或修改測試檔與測試資料。跑一次，確認新的測試現在是失敗的（功能還沒做）。',
+        `- ${file(input, PIPELINE_FILES.tests)}：每個測試對應哪條驗收條件、目前的失敗摘要。專案沒有可用的測試方式時，在這裡說明怎麼驗證，不 commit。`,
         '- commit 這些測試，結束時 worktree 要乾淨。這段 commit 動到的檔案會被鎖定，實作階段不能修改。',
+        '有需要使用者決定的事，寫進 spec 的待確認事項，不要停下來問。',
       ]
     case 'implement': {
       const lines = [
@@ -94,7 +96,60 @@ function stageWork(input: StageBriefInput): string[] {
       ]
     case 'feedback':
       return feedbackWork(input, n)
+    case 'split':
+      return splitWork(input)
+    case 'integrate':
+      return integrateWork(input)
+    case 'dispatch':
+    case 'children':
+      return []
   }
+}
+
+function splitWork(input: StageBriefInput): string[] {
+  const spec = file(input, PIPELINE_FILES.spec)
+  const split = file(input, PIPELINE_FILES.split)
+  const format = [
+    `${split} 的格式：`,
+    '{"cards": [{"key": "api", "title": "…", "description": "這張卡要做什麼、範圍、驗收條件", "project": "<專案的絕對路徑>", "baseBranch": "main", "branch": "（可省略）", "after": ["其他卡的 key"], "template": "full|implement"}]}',
+    '- template：full＝規劃、實作、驗收、開 PR、PR 回饋；implement＝不規劃，直接實作。只有改動小、需求已經寫清楚的卡才用 implement。',
+    '- after：要等哪些卡。不同專案的前置開好 PR 就算完成；同一個專案的前置要等它的 PR merge，所以同一個專案的卡盡量拆成互不依賴。',
+    '- branch 通常省略，由系統產生；指定時不能和專案裡既有的 branch 重複。',
+  ]
+  if (input.fixCards) {
+    return [
+      '整合驗收沒有通過（見 Artifacts 的 integration.md 與上面使用者的意見）。你負責加上「修正卡」。',
+      `- 在 ${split} 原有的卡後面加上修正卡（新的 key），原有的卡一張都不要改、不要刪。`,
+      ...format,
+      '- 不要建卡，也不要啟動卡片；系統會檢查後建出新加的卡。',
+    ]
+  }
+  return [
+    '你負責「拆分」。這是一張 master 卡，沒有 repo，不寫程式碼。讀需求與相關專案（唯讀），把工作拆成子卡。',
+    ...(input.projects?.length ? ['相關專案：', ...input.projects.map((p) => `- ${p}`)] : []),
+    `- ${spec}：整體需求、各專案的分工，以及專案之間的契約（API 形狀、事件名稱、資料格式）。子卡的描述會附上這份 spec。`,
+    `- ${split}：每張子卡一項。`,
+    ...format,
+    '- 每張子卡只屬於一個專案，彼此不改同一批檔案。',
+    '- 不要建卡，也不要啟動卡片；系統會檢查拆分後建卡，各自走階段流程。',
+    '有需要使用者決定的事，寫進 spec 的待確認事項，不要停下來問。',
+  ]
+}
+
+function integrateWork(input: StageBriefInput): string[] {
+  const list = (input.children ?? []).map((c) => [
+    `- ${c.key}「${c.title}」：${c.projectPath}${c.branch ? `，branch ${c.branch}` : ''}${c.pr ? `，PR ${c.pr}` : ''}`,
+    ...(c.worktreePath ? [`  工作目錄（唯讀）：${c.worktreePath}`] : []),
+    ...(c.artifactsDir ? [`  這張卡的 spec 與驗收報告：${c.artifactsDir}`] : []),
+  ].join('\n'))
+  return [
+    `你負責「整合驗收」。子卡都已開 PR。對照 ${file(input, PIPELINE_FILES.spec)} 的契約，檢查各專案的變更有沒有對上：API 形狀、事件名稱、資料格式、設定與部署順序。不要修改任何 repo。`,
+    '子卡：',
+    ...list,
+    `- 用 git diff origin/<base>...HEAD 看各子卡的變更（在它的工作目錄執行）。`,
+    `- 把報告寫到 ${file(input, PIPELINE_FILES.integration)}：每條契約是否對上與證據、發現的問題（專案、檔案:行、原因、建議由哪張卡修）。`,
+    '結束時用 --verdict pass（全部對上）或 --verdict fail 回報。',
+  ]
 }
 
 function feedbackWork(input: StageBriefInput, n: number): string[] {
@@ -145,6 +200,7 @@ export function stageBrief(input: StageBriefInput): string {
   const label = STAGE_LABELS[input.stage] + (input.step ? `・${STEP_LABELS[input.step]}` : '')
   const lines = [
     `這張卡正在走 VibeFlow 的階段流程，你負責「${label}」。前面的階段由其他成員完成，產出放在 Artifacts：${input.artifactsDir}`,
+    ...(input.night ? ['', '現在是夜班：沒有人可以回答問題。不要停下來問，照最合理的解讀做，把假設寫進報告或 spec 的待確認事項；不要啟動 pr-watch。'] : []),
     '',
     `任務標題：${input.title}`,
   ]
@@ -153,7 +209,7 @@ export function stageBrief(input: StageBriefInput): string {
   const note = input.note?.trim()
   if (note) lines.push('', '## 使用者的意見（最優先）', note)
   lines.push('', '## 這個階段要做的事', ...stageWork(input))
-  const verdict = input.stage === 'verify' || input.step === 'reverify' ? ' --verdict pass|fail' : ''
+  const verdict = input.stage === 'verify' || input.stage === 'integrate' || input.step === 'reverify' ? ' --verdict pass|fail' : ''
   lines.push(
     '',
     '## 結束時',

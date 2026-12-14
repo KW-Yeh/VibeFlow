@@ -288,7 +288,13 @@ pipeline stage is finished (docs/features/agent-pipeline). It needs the running 
 (`pipeline:report`), takes the card from `VIBEFLOW_TASK_ID`, and only records the report:
 the host acts once the agent's turn ends — it checks the stage (git facts, Artifacts, locked
 test files) and hands the card to the next member, or opens a gate on the Agent page.
-`--verdict` is required in a verify stage and refused elsewhere.
+`--verdict` is required in a verify stage and a master's integration check, and refused elsewhere.
+
+A master card on a pipeline (v2) never runs `task create`: its split stage writes `split.json`
+into its Artifacts and the host checks it (projects, `after` cycles, branches) and creates the
+cards itself, each with its own pipeline. A card `排進今晚` starts with 下班派工; at night the
+plan and split confirmations count as given and an opened PR stops at `night_pr` instead of
+being watched.
 
 ## CLI skin (Agent page)
 

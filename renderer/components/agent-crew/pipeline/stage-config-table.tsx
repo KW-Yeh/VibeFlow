@@ -19,10 +19,14 @@ export function StageConfigTable({
   enabled,
   onToggle,
   disabled,
+  stages = PIPELINE_STAGES,
+  label = '階段設定',
 }: {
   config: PipelineStagesConfig
   onChange: (next: PipelineStagesConfig) => void
   seats: AgentSeat[]
+  stages?: readonly PipelineStageId[]
+  label?: string
   enabled?: readonly PipelineStageId[]
   onToggle?: (stage: PipelineStageId, on: boolean) => void
   disabled?: boolean
@@ -33,7 +37,7 @@ export function StageConfigTable({
     onChange({ ...config, [stage]: clean })
   }
   return (
-    <div className="space-y-1.5" role="table" aria-label="階段設定">
+    <div className="space-y-1.5" role="table" aria-label={label}>
       <div role="row" className={cn(GRID, 'px-1 text-[11px] text-muted-foreground')}>
         <span role="columnheader">階段</span>
         <span role="columnheader">成員</span>
@@ -41,7 +45,7 @@ export function StageConfigTable({
         <span role="columnheader">模型</span>
         <span role="columnheader">effort</span>
       </div>
-      {PIPELINE_STAGES.map((stage) => {
+      {stages.map((stage) => {
         const on = !enabled || enabled.includes(stage)
         const toggleable = Boolean(onToggle) && stage !== 'implement' && !(stage === 'feedback' && !enabled?.includes('pr'))
         return (
@@ -59,7 +63,7 @@ export function StageConfigTable({
           />
         )
       })}
-      <p className="px-1 text-xs text-muted-foreground">PR 回饋：分流用這一列的成員（留空 = 驗收成員），修正與跟上 base 用「實作」的設定。</p>
+      {stages.includes('feedback') && <p className="px-1 text-xs text-muted-foreground">PR 回饋：分流用這一列的成員（留空 = 驗收成員），修正與跟上 base 用「實作」的設定。</p>}
     </div>
   )
 }

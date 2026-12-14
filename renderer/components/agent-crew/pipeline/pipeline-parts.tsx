@@ -1,4 +1,4 @@
-import type { AgentSeat, Task, TaskProgress } from '@/lib/types'
+import type { AgentSeat, BoardState, Task, TaskProgress } from '@/lib/types'
 import { PIPELINE_STAGES, STAGE_LABELS, type PipelineRowModel, type StageCellState } from '@/lib/pipeline'
 import { cn } from '@/lib/utils'
 
@@ -73,8 +73,10 @@ export function todoLine(progress: TaskProgress | null | undefined): string | nu
   return `todo ${todos.filter((t) => t.status === 'completed').length}/${todos.length}`
 }
 
-export function cardLine(task: Task): string {
-  return [task.projectName, task.branch].filter(Boolean).join(' · ')
+export function cardLine(task: Task, board?: BoardState): string {
+  if (task.pipeline?.kind === 'master') return ['Master', `${task.projects?.length ?? 0} 個專案`].join(' · ')
+  const master = task.masterId && board ? [...board.backlog, ...board.in_progress, ...board.done].find((t) => t.id === task.masterId) : undefined
+  return [master ? `子卡 · ${master.title}` : null, task.projectName, task.branch].filter(Boolean).join(' · ')
 }
 
 export const STAGE_ORDER = PIPELINE_STAGES

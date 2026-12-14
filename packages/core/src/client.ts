@@ -40,7 +40,7 @@ export interface TerminalForkedPayload {
   inWorkspace: boolean
 }
 import type { SubAgentRun } from './subagents'
-import type { PersonChoice, PipelineSettings, PipelineStageId, PipelineStagesConfig, PipelineVerdict, PipelineStep } from './pipeline'
+import type { ChildTemplate, PersonChoice, PipelineSettings, PipelineStageId, PipelineStagesConfig, PipelineVerdict, PipelineStep } from './pipeline'
 import type { GateAction } from './pipeline-engine'
 import type { DeliveryVia } from './mailbox'
 import type { ProgressNotification, TaskProgress } from './progress'
@@ -463,12 +463,13 @@ export function createBridge(t: BridgeTransport) {
   // --- stage pipeline (agent-pipeline) ---
   pipeline: {
     saveSettings: (input: PipelineSettings): Promise<VibeFlowState> => t.invoke('pipeline:saveSettings', input),
-    start: (input: { taskId: string; stages: PipelineStageId[]; config: PipelineStagesConfig; confirmPlan: boolean; maxRounds?: number }): Promise<{ state: VibeFlowState; task: Task }> =>
+    /** A master card sends `child` (what its cards run with) and no stages; `tonight` waits for 下班派工. */
+    start: (input: { taskId: string; stages?: PipelineStageId[]; config: PipelineStagesConfig; confirmPlan: boolean; maxRounds?: number; child?: { config: PipelineStagesConfig; confirmPlan: boolean }; tonight?: boolean }): Promise<{ state: VibeFlowState; task: Task }> =>
       t.invoke('pipeline:start', input),
     /** `vibeflow task stage done`. */
     report: (input: { taskId: string; verdict?: PipelineVerdict }): Promise<{ taskId: string; stage: PipelineStageId; step?: PipelineStep; verdict?: PipelineVerdict }> =>
       t.invoke('pipeline:report', input),
-    decide: (input: { taskId: string; gateAt: number; action: GateAction; note?: string; memberId?: string }): Promise<VibeFlowState> =>
+    decide: (input: { taskId: string; gateAt: number; action: GateAction; note?: string; memberId?: string; templates?: Record<string, ChildTemplate> }): Promise<VibeFlowState> =>
       t.invoke('pipeline:decide', input),
     replies: (input: { taskId: string; gateAt: number; replies: { id: number; body: string; send: boolean }[]; decisions: Record<number, PersonChoice> }): Promise<VibeFlowState> =>
       t.invoke('pipeline:replies', input),

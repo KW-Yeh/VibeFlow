@@ -326,6 +326,19 @@ export function slaveSystemPrompt(opts: { canWrite: boolean; context?: MasterCon
   return lines.join('\n')
 }
 
+/**
+ * A master on a stage pipeline (agent-pipeline D10): the host creates and
+ * starts its cards from `split.json`, so the agent only writes what each
+ * stage's first message asks for.
+ */
+export function masterPipelineSystemPrompt(projects: readonly string[] | undefined): string {
+  return [
+    '這是一張 VibeFlow Master 卡，正在走階段流程。它沒有 repo，不寫程式碼。',
+    '每個階段要做的事寫在這個 session 的第一則訊息裡，照它做。不要用 task create 建卡，也不要啟動任何卡片：拆分寫進 split.json 後，由系統檢查並建卡。',
+    ...(projects?.length ? ['', '相關專案（可以直接唯讀查看）：', ...projects.map((p) => `- ${p}`)] : []),
+  ].join('\n')
+}
+
 export function masterSystemPrompt(opts: {
   canWrite: boolean
   autoMode: boolean
@@ -628,6 +641,8 @@ export interface LaunchOptions {
   preface?: LaunchPreface
   /** For a master's card: the plan it belongs to. */
   masterContext?: MasterContext
+  /** Extra folders the agent may read: a master's integration check reads its cards' worktrees. */
+  readDirs?: string[]
   /**
    * The first message of a session that carries on a card another session
    * worked on (continuation.ts). It stands in for the card text, which it
@@ -789,7 +804,7 @@ export function buildAgentCommand(
     | 'masterId'
     | 'projects'
     | 'nightPrep'
-  > & Partial<Pick<Task, 'skinName' | 'workDir' | 'agentId'>>,
+  > & Partial<Pick<Task, 'skinName' | 'workDir' | 'agentId' | 'pipeline'>>,
   systemPrompt?: string | null,
   opts?: LaunchOptions,
   workspacePath?: string
@@ -801,7 +816,9 @@ export function buildAgentCommand(
     .filter(Boolean)
     .join('\n\n')
   const canWrite = Boolean(opts?.boardCli?.cliPath)
-  const role = task.role === 'master'
+  const role = task.role === 'master' && task.pipeline?.kind === 'master'
+    ? masterPipelineSystemPrompt(task.projects)
+    : task.role === 'master'
     ? masterSystemPrompt({ canWrite, autoMode: opts?.autoMode === true, nightPrep: task.nightPrep, projects: task.projects })
     : task.role === 'skin'
       ? skinSystemPrompt({ canWrite, skinName: task.skinName ?? '', skinDir: task.workDir ?? task.worktreePath ?? '' })
@@ -833,7 +850,7 @@ export function buildAgentCommand(
       task.worktreePath,
       sessionId,
       workspacePath,
-      task.role === 'master' ? task.projects ?? [] : []
+      [...(task.role === 'master' ? task.projects ?? [] : []), ...(opts?.readDirs ?? [])]
     )
   )
 }
