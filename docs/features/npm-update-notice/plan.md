@@ -14,7 +14,7 @@ Web UI 在看板上方顯示可關閉的更新訊息。設定視窗透過現有�
 
 ### 方案與取捨
 
-- **由 host 偵測安裝完成，不由 `vibeflow update` 通知 host。** 更新在 `sudo` 下執行：從那裡重啟 host 會以 root 執行，`HOME`／store 路徑也可能變成 root 的；它也不知道 host 的 `--profile`／`--store-path`。改由 host 每 3 秒讀 `<packageRoot>/package.json` 的版本（`packages/cli/src/self-update.ts`，新增）。這也涵蓋使用者在自己的終端機執行更新。
+- **由 host 偵測安裝完成，不由 `vibeflow update` 通知 host。** 更新可能在 `sudo` 下執行（2026-12-14 起只在安裝目錄不可寫入時）：從那裡重啟 host 會以 root 執行，`HOME`／store 路徑也可能變成 root 的；它也不知道 host 的 `--profile`／`--store-path`。改由 host 每 3 秒讀 `<packageRoot>/package.json` 的版本（`packages/cli/src/self-update.ts`，新增）。這也涵蓋使用者在自己的終端機執行更新。
 - **判定安裝完成**：npm 安裝過程中檔案會陸續寫入，所以要求連續兩次讀到相同的較高版本，再執行 `node <cliEntry> --version`，輸出等於該版本才算完成。每個版本只探測一次。
 - **重新啟動方式**：原 process 停止自己的 host（釋放 lock 與 port），再以 `stdio: 'inherit'` 執行新版 `node <cliEntry> web --no-open --store-path <dir> --port <port> --backend <kind>`，等它結束後以同一結束碼結束。原 process 成為 supervisor，原終端機繼續看到輸出、Ctrl+C 經由 process group 送到新 host；只送給 supervisor 的 SIGTERM 會轉送。替代方案「detach 新 host 後原 process 結束」會讓 Ctrl+C 失效、輸出消失，不採用。
 - **沿用 token**：透過環境變數 `VIBEFLOW_HOST_TOKEN` 傳給新 host；`main()` 一開始讀出後立即從 `process.env` 刪除，之後啟動的 pty session 不會繼承。格式不符時忽略並產生新 token。

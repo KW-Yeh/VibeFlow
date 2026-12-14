@@ -42,7 +42,7 @@ vibeflow
 | **Node.js 22+** | [nodejs.org](https://nodejs.org) |
 | **Git 2.30+** | 要操作的專案必須是 Git repository |
 | **Claude Code 或 Codex CLI，且已登入** | 至少一個。Claude Code：`npm install -g @anthropic-ai/claude-code`（或 `curl -fsSL https://claude.ai/install.sh \| bash`），裝完執行一次 `claude` 完成登入 |
-| tmux（建議） | macOS：`brew install tmux`。沒有也能用，只是關掉 VibeFlow 時 agent 會一起結束 |
+| tmux（建議） | macOS：`brew install tmux`。沒有也能用，只是關掉 VibeFlow 時 agent 會一起結束，更新後 host 也可能無法自動重新啟動。沒裝時，`vibeflow` 啟動時和看板上方都會提示安裝 |
 | Git Bash（僅 Windows） | 隨 [Git for Windows](https://git-scm.com/download/win) 安裝 |
 
 ### 2. 安裝並啟動

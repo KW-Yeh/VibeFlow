@@ -11,7 +11,7 @@
 
 - Host 啟動時查一次目前套件的 npm `latest` dist-tag，此後每兩小時查一次；所有 Web UI 共用查詢結果。
 - 只有 `latest` 高於執行中的版本時顯示更新提示，並附 `vibeflow update` 與重新啟動說明。
-- 更新提示提供「更新 VibeFlow」按鈕。按下後在 host 所在電腦開啟系統終端機；Windows 執行 `vibeflow update`，macOS 與 Linux 執行 `sudo vibeflow update`。終端機顯示 npm 進度和權限提示。
+- 更新提示提供「更新 VibeFlow」按鈕。按下後在 host 所在電腦開啟系統終端機；Windows 執行 `vibeflow update`。macOS 與 Linux 以 host 自己的 node 與 CLI 執行 `update`，只在 npm 要改寫的目錄不可寫入時才加 `sudo`（2026-12-14 起，見 [tmux-prompt-and-update-sudo](../tmux-prompt-and-update-sudo/spec.md)）。終端機顯示 npm 進度和權限提示。
 - 無法開啟終端機時在提示內顯示錯誤；按鈕只在 host 已偵測到 npm 新版本時可用，瀏覽器不能指定指令。
 - 開啟較晚的 Web UI 也能讀取已查到的更新資訊。使用者可關閉提示；若查到更高版本，提示再次出現。
 - 設定視窗顯示執行中的 host 版本，不以 renderer 的建置版本代替。
@@ -25,7 +25,7 @@
 - 全域 npm 安裝的 host 會注意磁碟上已安裝的版本。偵測到比執行中版本更高、且已完整可執行的新版時，host 自動重新啟動成新版，不論更新是從提示按鈕或使用者自行執行 `vibeflow update` 觸發。
 - 重新啟動沿用同一個 port、store 與 session 後端，也沿用同一個 token：已開著的 Web UI 分頁不需重開網址，重新連線後若 host 版本改變會自動重新整理頁面，載入新版介面。
 - 原本啟動 host 的終端機繼續顯示新 host 的輸出，Ctrl+C 仍可停止 host。
-- 重新啟動不以 root 身分執行：重新啟動由 host 自己（使用者身分）完成，`sudo vibeflow update` 只負責安裝。
+- 重新啟動不以 root 身分執行：重新啟動由 host 自己（使用者身分）完成，更新指令（需要時加 `sudo`）只負責安裝。
 - 不自動重新啟動、改為在更新提示中說明「新版已安裝，請手動重新啟動 host」的情況：
   - host 使用 pty 後端且有執行中的 session（重啟會中斷 agent）；session 全部結束後會自動重新啟動。
   - host 是 TUI（`vibeflow tui` 自己成為 host 時）。

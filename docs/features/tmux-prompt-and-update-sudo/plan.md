@@ -246,3 +246,16 @@
 尚未驗證：
 
 - `needed` 那一版的文字、「安裝 tmux」按鈕，以及開啟終端機失敗時的錯誤顯示。這台有 tmux，host 不會回傳 `needed: true`，沒有在畫面上看過。
+
+### 第 6 階段：文件（2026-12-14）
+
+完成內容：
+
+- `docs/features/npm-update-notice/spec.md`：更新按鈕那條改成「以 host 自己的 node 與 CLI 執行 `update`，只在目錄不可寫入時加 `sudo`」，並連到本 spec；「重新啟動不以 root 身分執行」那條不再寫死 `sudo vibeflow update`。
+- `docs/features/npm-update-notice/plan.md`：「更新在 `sudo` 下執行」改成「可能在 `sudo` 下執行（2026-12-14 起只在安裝目錄不可寫入時）」。
+- `docs/feature-map.md`：在「頂列」下新增頁籤上方的兩條提示（更新提示、tmux 提示），註明實測過與沒實測過的部分。
+- `README.md`：需求表的 tmux 那一列補上「更新後 host 也可能無法自動重新啟動」，以及啟動時和看板上方都會提示安裝。
+
+沒有改的：
+
+- `README.md` 的「更新完成後，若 VibeFlow 正在執行，請自行關閉並重新啟動 host」已經和 npm-update-notice 的自動重啟不一致，但不屬於這次的範圍，沒有改。
