@@ -572,6 +572,31 @@ function namespaceHash(namespace: string): string {
 }
 
 /** Options controlling how a launch command is built. */
+/** The team member a card belongs to (agent-team): what its agent is told and carries. */
+export interface MemberLaunch {
+  name: string
+  instructions: string
+  experience: string
+  /** A claude plugin with the member's skills. */
+  pluginDir?: string
+  /** A CODEX_HOME with the library's skills and the member's. */
+  codexHome?: string
+}
+
+/**
+ * The member's part of the system prompt: the person's instruction outranks
+ * the experience the member wrote for itself (agent-team D6).
+ */
+export function memberSystemPrompt(member: Pick<MemberLaunch, 'name' | 'instructions' | 'experience'>): string {
+  const instructions = member.instructions.trim()
+  const experience = member.experience.trim()
+  if (!instructions && !experience) return ''
+  const lines = [`你是 VibeFlow 團隊成員「${member.name}」，這張卡片指派給你。`]
+  if (instructions) lines.push('', '使用者給你的指示：', instructions)
+  if (experience) lines.push('', '以下是你從過去卡片累積的經驗，與上面的指示衝突時以指示為準：', experience)
+  return lines.join('\n')
+}
+
 export interface LaunchOptions {
   /**
    * Include the card title and description as the launch's initial message.
@@ -624,6 +649,7 @@ export interface LaunchOptions {
   forkSessionId?: string
   /** Launch Claude with its fullscreen renderer (`settings.claudeFullscreen`). Codex ignores it. */
   claudeFullscreen?: boolean
+  member?: MemberLaunch
 }
 
 /**
@@ -665,10 +691,10 @@ function assembleCommand(
     // Library skills ride in as a session-only plugin; --add-dir is what makes
     // its scripts readable and runnable from inside the worktree.
     const library = opts?.library
-    const libraryFlags = library
+    const libraryFlags = (library
       ? ` --plugin-dir ${shellQuote(toShellPath(library.pluginDir))}` +
         ` --add-dir ${shellQuote(toShellPath(library.libraryDir))}`
-      : ''
+      : '') + (opts?.member?.pluginDir ? ` --plugin-dir ${shellQuote(toShellPath(opts.member.pluginDir))}` : '')
     const flags = `--chrome${claudePermissionFlag(opts?.autoMode)}${modelFlag}${effortFlag}${settings}${addDir}${libraryFlags}`
     const sysFlag = systemPrompt
       ? ` --append-system-prompt ${shellQuote(systemPrompt)}`
@@ -698,9 +724,8 @@ function assembleCommand(
     ].filter(Boolean)
     // Codex discovers skills only from $CODEX_HOME/skills, so the library is
     // delivered by pointing the launch at the home VibeFlow assembled.
-    const codexHome = opts?.library
-      ? `CODEX_HOME=${shellQuote(toShellPath(opts.library.codexHome))} `
-      : ''
+    const home = opts?.member?.codexHome ?? opts?.library?.codexHome
+    const codexHome = home ? `CODEX_HOME=${shellQuote(toShellPath(home))} ` : ''
     cmd = `${codexHome}${['codex', ...args].join(' ')}\r`
   }
   // ponytail: warn at 200KB — macOS ARG_MAX is 1MB but prompts can grow
@@ -783,7 +808,8 @@ export function buildAgentCommand(
     : task.masterId
       ? slaveSystemPrompt({ canWrite, context: opts?.masterContext })
       : null
-  const sys = [custom, role].filter(Boolean).join('\n\n')
+  const member = opts?.member ? memberSystemPrompt(opts.member) : null
+  const sys = [custom, role, member].filter(Boolean).join('\n\n')
   const includeTaskPrompt = opts?.includeTaskPrompt !== false
   // Resuming restores the existing conversation verbatim. Do not submit a new
   // user turn automatically; the user can decide what to ask next.

@@ -101,6 +101,7 @@ import {
   deleteEntry as deleteLibraryEntry,
   importEntry as importLibraryEntry,
   libraryLaunchInfo,
+  buildCodexHome,
   libraryPaths,
   libraryRoot,
   listLibrary,
@@ -112,7 +113,7 @@ import {
   type LibraryKind,
 } from './library'
 import { builtinSkillsDir, removedBuiltinSkills, restoreBuiltinSkill } from './library-builtins'
-import { buildAgentCommand, executorSessionId, nightShiftBrief, taskAgent, taskModel, type MasterContext } from './launch'
+import { buildAgentCommand, executorSessionId, nightShiftBrief, taskAgent, taskModel, type MasterContext, type MemberLaunch } from './launch'
 import { dispatchable, releaseCandidates, waitingOnDependencies } from './release'
 import { columnLabel } from './column-labels'
 import { createReporter, isReportId, readReport } from './report'
@@ -143,7 +144,7 @@ import {
   seatLimitProblem,
   seatNameProblem,
 } from './agent-crew'
-import { removeMemberFiles, writeInstructions } from './agent-members'
+import { buildMemberPlugin, memberDir, memberSkillDirs, readExperience, readInstructions, removeMemberFiles, writeInstructions } from './agent-members'
 import {
   clearSkinSlot,
   forkSkin,
@@ -459,10 +460,23 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     .catch(() => {})
 
   const home = homeDir ?? os.homedir()
+  /** Codex cards of members with skills write their rollouts under the member's own CODEX_HOME. */
+  function memberCodexHomes(): string[] {
+    try {
+      const storeDir = path.dirname(getStorePath())
+      return listAgents().map((s) => path.join(memberDir(storeDir, s.id), 'codex-home')).filter((dir) => fs.existsSync(dir))
+    } catch {
+      return []
+    }
+  }
   const progress = createProgressTracker({
     homeDir: home,
     ignoredSessions: (taskId) => forkTerminals(taskId).map((t) => t.forkSessionId!),
-    codexHomes: () => [path.join(home, '.codex'), ...(libraryCodexHome ? [libraryCodexHome] : [])],
+    codexHomes: () => [
+      path.join(home, '.codex'),
+      ...(libraryCodexHome ? [libraryCodexHome] : []),
+      ...memberCodexHomes(),
+    ],
     onUpdate: (taskId, value) => {
       bus.emit('progress:update', { taskId, progress: value })
       notifier.retry(taskId)
@@ -1065,6 +1079,35 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     return task.jevRoute?.status === 'routing' ? undefined : task.jevRoute
   }
 
+  /**
+   * The member a card belongs to, as its launch needs it (agent-team): its
+   * instruction and experience, and its skills plus the Library skills it
+   * picked that are not on for every card.
+   */
+  async function memberLaunchInfo(task: Task): Promise<MemberLaunch | undefined> {
+    const seat = task.agentId ? listAgents().find((s) => s.id === task.agentId) : undefined
+    if (!seat) return undefined
+    const storeDir = crewStoreDir()
+    const root = await libraryRoot()
+    const picked = new Set(seat.librarySkills ?? [])
+    const fromLibrary = picked.size
+      ? listLibrary(root).filter((e) => e.kind === 'skill' && !e.enabled && picked.has(e.name)).map((e) => ({ name: e.name, dir: e.path }))
+      : []
+    const own = memberSkillDirs(storeDir, seat.id)
+    const ownNames = new Set(own.map((s) => s.name))
+    const skills = [...own, ...fromLibrary.filter((s) => !ownNames.has(s.name))]
+    const member: MemberLaunch = {
+      name: seat.name,
+      instructions: readInstructions(storeDir, seat.id),
+      experience: readExperience(storeDir, seat.id),
+    }
+    if (!skills.length) return member
+    if (taskAgent(task) === 'claude') return { ...member, pluginDir: buildMemberPlugin(storeDir, seat.id, skills) }
+    const codexHome = path.join(memberDir(storeDir, seat.id), 'codex-home')
+    buildCodexHome(root, task.worktreePath, undefined, undefined, { codexHome, skills })
+    return { ...member, codexHome }
+  }
+
   async function launchCommand(task: Task, intent: LaunchIntent, continuation?: string): Promise<string> {
     const settings = getSettings()
     const library = await libraryLaunchInfo(task.worktreePath)
@@ -1129,6 +1172,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         preface,
         continuation,
         masterContext: masterContextOf(task),
+        member: await memberLaunchInfo(task),
       },
       task.workspacePath
     )
@@ -1148,6 +1192,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         autoMode: task.autoMode ?? settings.autoMode,
         claudeFullscreen: settings.claudeFullscreen === true,
         masterContext: masterContextOf(task),
+        member: await memberLaunchInfo(task),
       },
       task.workspacePath
     ).replace(/\r$/, '')

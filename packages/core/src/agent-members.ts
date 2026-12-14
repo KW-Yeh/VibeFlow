@@ -269,3 +269,41 @@ export function readProfile(storeDir: string, memberId: string): MemberProfile {
 export function removeMemberFiles(storeDir: string, memberId: string): void {
   fs.rmSync(memberDir(storeDir, memberId), { recursive: true, force: true })
 }
+
+export interface DeliveredSkill {
+  name: string
+  dir: string
+}
+
+/** The member's own skills, as folders to deliver. */
+export function memberSkillDirs(storeDir: string, memberId: string): DeliveredSkill[] {
+  return Object.keys(readSkills(storeDir, memberId)).map((name) => ({
+    name,
+    dir: path.join(memberDir(storeDir, memberId), 'skills', name),
+  }))
+}
+
+/**
+ * The session-only claude plugin that carries a member's skills, next to the
+ * library's shared one. Rebuilt only when its skills changed, so two of the
+ * member's cards starting together do not pull it from under each other.
+ */
+export function buildMemberPlugin(storeDir: string, memberId: string, skills: DeliveredSkill[]): string {
+  const dir = path.join(memberDir(storeDir, memberId), 'plugin')
+  const signature = JSON.stringify(skills.map((s) => [s.name, listFilesUnder(s.dir).sort().map((rel) => [rel, readText(path.join(s.dir, rel))])]))
+  if (readText(path.join(dir, '.signature')) === signature) return dir
+  const tmp = `${dir}.${process.pid}.${Date.now()}.tmp`
+  fs.rmSync(tmp, { recursive: true, force: true })
+  fs.mkdirSync(path.join(tmp, '.claude-plugin'), { recursive: true })
+  fs.mkdirSync(path.join(tmp, 'skills'), { recursive: true })
+  fs.writeFileSync(path.join(tmp, '.claude-plugin', 'plugin.json'), `${JSON.stringify({
+    name: `vibeflow-member-${memberId.replace(/^agent_/, '').toLowerCase()}`,
+    version: '1.0.0',
+    description: 'Skills of the VibeFlow team member this card belongs to.',
+  }, null, 2)}\n`)
+  for (const skill of skills) fs.cpSync(skill.dir, path.join(tmp, 'skills', skill.name), { recursive: true, dereference: true })
+  fs.writeFileSync(path.join(tmp, '.signature'), signature)
+  fs.rmSync(dir, { recursive: true, force: true })
+  fs.renameSync(tmp, dir)
+  return dir
+}

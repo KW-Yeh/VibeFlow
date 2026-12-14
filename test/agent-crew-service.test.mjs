@@ -9,7 +9,7 @@ import { EventBus } from '../packages/core/src/events.ts'
 import { createNodePlatform, setPlatform } from '../packages/core/src/platform.ts'
 import { getStore, isRepolessTask } from '../packages/core/src/store.ts'
 import { createTaskFromInput } from '../packages/core/src/tasks.ts'
-import { readInstructions } from '../packages/core/src/agent-members.ts'
+import { commitVersion, readInstructions } from '../packages/core/src/agent-members.ts'
 import { buildAgentCommand, executorSessionId } from '../packages/core/src/launch.ts'
 import { claudeProjectDir } from '../packages/core/src/progress-tracker.ts'
 import { makeRepo } from './support/repo.mjs'
@@ -275,4 +275,40 @@ test('AC-12: a store from before the Agent page opens with no seats and the defa
   assert.deepEqual(await core.handlers['agents:runningIds'](), [])
   const { state: after } = await core.handlers['agents:create']({ name: '新來的' }).then((r) => ({ state: r.state ?? state(core) }))
   assert.equal(after.agents.length, 1)
+})
+
+test('AC-1 / AC-6 / AC-9: a member\'s card launches with its instruction, experience and skills', async (t) => {
+  const { core, sessions } = setup(t)
+  const projectPath = await repo(t)
+  const { agent } = await core.handlers['agents:create']({ name: '前端阿明', instructions: '只用 Tailwind token', maxConcurrent: 3 })
+  commitVersion(storeDir, agent.id, {
+    experience: '測試用 makeRepo', skills: { 'ui-check': { 'SKILL.md': '---\nname: ui-check\ndescription: check ui\n---\nlook\n' } },
+    source: { kind: 'user' }, summary: 's',
+  })
+
+  const claudeCard = await backlogCard(projectPath, { title: 'C', agentCli: 'claude' })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: claudeCard.id })
+  const claude = sessions.starts.find((s) => s.key === claudeCard.id).command
+  assert.match(claude, /團隊成員「前端阿明」/)
+  assert.ok(claude.indexOf('只用 Tailwind token') < claude.indexOf('測試用 makeRepo'), 'the instruction comes before the experience')
+  const pluginDir = path.join(storeDir, 'agents', agent.id, 'plugin')
+  assert.ok(claude.includes(`--plugin-dir '${pluginDir}'`))
+  assert.ok(fs.existsSync(path.join(pluginDir, 'skills', 'ui-check', 'SKILL.md')))
+
+  const codexCard = await backlogCard(projectPath, { title: 'X', agentCli: 'codex' })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: codexCard.id })
+  const codex = sessions.starts.find((s) => s.key === codexCard.id).command
+  const codexHome = path.join(storeDir, 'agents', agent.id, 'codex-home')
+  assert.ok(codex.includes(`CODEX_HOME='${codexHome}'`))
+  assert.ok(fs.existsSync(path.join(codexHome, 'skills', 'ui-check', 'SKILL.md')))
+  assert.match(codex, /只用 Tailwind token/)
+
+  core.handlers['agents:update']({ agentId: agent.id, instructions: '改用 CSS modules' })
+  const plain = await backlogCard(projectPath, { title: 'P' })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: plain.id })
+  assert.match(sessions.starts.find((s) => s.key === plain.id).command, /改用 CSS modules/)
+
+  const other = await backlogCard(projectPath, { title: 'Nobody' })
+  await core.handlers['vibeflow:startTask'](other.id)
+  assert.doesNotMatch(sessions.starts.find((s) => s.key === other.id).command, /團隊成員/)
 })

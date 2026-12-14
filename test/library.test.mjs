@@ -458,6 +458,28 @@ test('buildCodexHome — unions project, user and library skills', async () => {
   }
 })
 
+test('buildCodexHome — a member home holds the member\'s skills first and leaves the shared home alone', async () => {
+  const root = await tmpDir()
+  const userHome = await makeFakeCodexHome()
+  const worktree = await tmpDir('vf-worktree-')
+  await makeSkillDir(path.join(worktree, '.claude', 'skills'), 'shared-name')
+  const memberSkills = await tmpDir('vf-member-skills-')
+  await makeSkillDir(memberSkills, 'shared-name')
+  await fs.writeFile(path.join(memberSkills, 'shared-name', 'MEMBER'), 'mine')
+  createEntry(root, 'skill', 'library-only', SKILL_MD)
+  const memberHome = await tmpDir('vf-member-home-')
+
+  const res = buildCodexHome(root, worktree, userHome, undefined, {
+    codexHome: memberHome,
+    skills: [{ name: 'shared-name', dir: path.join(memberSkills, 'shared-name') }],
+  })
+  assert.equal(res.codexHome, memberHome)
+  assert.ok(fsSync.existsSync(path.join(memberHome, 'skills', 'shared-name', 'MEMBER')), 'the member wins its name')
+  assert.ok(fsSync.existsSync(path.join(memberHome, 'skills', 'library-only', 'SKILL.md')))
+  assert.ok(fsSync.existsSync(path.join(memberHome, 'auth.json')), 'still logged in')
+  assert.equal(fsSync.existsSync(path.join(root, 'codex-home', 'skills')), false)
+})
+
 test('buildCodexHome — links auth and config back, since dropping either breaks codex', async () => {
   const root = await tmpDir()
   const userHome = await makeFakeCodexHome()
