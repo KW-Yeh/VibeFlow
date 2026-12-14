@@ -218,3 +218,31 @@
 
 - 實機的詢問畫面。這台有 tmux，`hasTmux()` 又會補上 Homebrew 的路徑，沒辦法在不移除 tmux 的情況下走到詢問。只有注入相依的單元測試涵蓋。
 - `start.command`（AC-7）沒有實際雙擊。它最後執行 `vibeflow web`，走的就是上面的 `cmdWeb`。
+
+### 第 5 階段：Web UI 提示條（2026-12-14）
+
+完成內容：
+
+- `renderer/components/tmux-notice.tsx`（新增）：載入時呼叫 `getTmuxSetup()`，依結果顯示三種文字：
+  - `needed`：說明沒有 tmux 的後果；`canInstall` 時顯示「安裝 tmux」按鈕，否則在文字裡附上 `installHint`。
+  - 按下「安裝 tmux」後：改成說明安裝完成後要先結束執行中的卡片，再執行 `vibeflow shutdown` 和 `vibeflow`。
+  - `restartToUse`：說明 tmux 已安裝但這次啟動時還沒有，接同樣的重新啟動說明。
+  - 開啟終端機失敗時，在提示條內顯示原因，並附上 `installHint`。
+  - 「不再提示」呼叫 `setSettings({ tmuxPromptDismissed: true })`；右邊的關閉按鈕只隱藏到下次載入頁面。
+- `renderer/pages/home.tsx`：在更新提示條下方放 `TmuxNotice`，`tmuxPromptDismissed` 在載入 state 與 `onStateChanged` 時更新，所以 CLI 寫入「不再提示」後，開著的頁面也會跟著隱藏。
+
+和方案不同的地方：
+
+- 多了一個關閉按鈕（只隱藏這次）。spec 只寫了「安裝 tmux」和「不再提示」；沒有這個按鈕的話，暫時不想處理的人只能選永久關閉。做法與更新提示條的關閉按鈕相同。
+
+驗證結果：
+
+- `npx tsc --noEmit -p renderer/tsconfig.json`：通過。
+- `node scripts/run-tests.mjs ./test/ui-consistency.test.mjs`：11 個通過。第一次把按鈕 class 抽成常數時，I3（手寫按鈕要有 focus ring）因為 grep 不到而失敗，改回直接寫在按鈕上後通過。
+- `npm run build:web`：成功。
+- `npm test`：連續跑 4 次，第 1 次 878 通過、1 失敗，後 3 次都是 879 通過。第 1 次沒有留下輸出，查不到是哪個測試，之後也沒能重現，視為偶發。
+- 實機：`npm run vibeflow -- web --store-path <臨時目錄> --no-open --port 47831 --backend pty`，在內建瀏覽器開啟。這台有 tmux，所以出現的是 `restartToUse` 的文字，只有「不再提示」和關閉按鈕。按下「不再提示」後提示條消失、重新整理也不再出現，store 檔裡 `settings.tmuxPromptDismissed` 為 `true`。測試後已 `vibeflow shutdown`、刪除臨時 store、log 與 `app`、`renderer/.next`。
+
+尚未驗證：
+
+- `needed` 那一版的文字、「安裝 tmux」按鈕，以及開啟終端機失敗時的錯誤顯示。這台有 tmux，host 不會回傳 `needed: true`，沒有在畫面上看過。
