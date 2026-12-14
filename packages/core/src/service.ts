@@ -124,6 +124,7 @@ import { inboxDir, inboxReady, pendingMessages, prepareInbox } from './inbox'
 import { createNotifier } from './notifier'
 import { readyDependents } from './dependencies'
 import type { Activity, ProgressNotification, TaskProgress, TokenUsage } from './progress'
+import { addUsage, emptyUsage } from './progress'
 import { EventBus } from './events'
 import type { SessionBackend } from './session-backend'
 import { getPlatform } from './platform'
@@ -144,7 +145,8 @@ import {
   seatLimitProblem,
   seatNameProblem,
 } from './agent-crew'
-import { buildMemberPlugin, memberDir, memberSkillDirs, readExperience, readInstructions, removeMemberFiles, writeInstructions } from './agent-members'
+import { buildMemberPlugin, commitVersion, memberDir, memberSkillDirs, readExperience, readInstructions, readSkills, removeMemberFiles, writeInstructions } from './agent-members'
+import { condenseTurns, parseRetro, readRetroOutput, readTurns, retroArgs, retroPrompt } from './agent-retro'
 import {
   clearSkinSlot,
   forkSkin,
@@ -567,6 +569,18 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     const snapshot = progress.snapshot(task.id)
     if (!wasTracking) progress.untrack(task.id)
     return snapshot?.totalUsage ?? task.usage
+  }
+
+  /** The current run's main transcript files, found while its worktree still exists. */
+  function runTranscripts(task: Task): string[] {
+    const target = progressTarget(task)
+    if (!target) return []
+    const wasTracking = progress.isTracking(task.id)
+    progress.track(target)
+    progress.snapshot(task.id)
+    const files = progress.transcripts(task.id)
+    if (!wasTracking) progress.untrack(task.id)
+    return files
   }
 
   /** Cards whose new session is starting: a second request would start a second one. */
@@ -1553,6 +1567,76 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     }
   }
 
+  function setSeatRetro(memberId: string, retro: AgentSeat['retro'], usage?: TokenUsage): void {
+    const seat = listAgents().find((s) => s.id === memberId)
+    if (!seat) return
+    const next: AgentSeat = { ...seat }
+    if (retro) next.retro = retro
+    else delete next.retro
+    if (usage) next.retroUsage = addUsage(seat.retroUsage ?? emptyUsage(), usage)
+    saveSeat(next)
+  }
+
+  function outcomeLine(outcome: TaskOutcome | undefined): string | undefined {
+    if (!outcome) return undefined
+    const commits = outcome.commits.slice(0, 10).map((c) => c.subject).filter(Boolean)
+    return `${outcome.commits.length} 個 commit，${outcome.files.length} 個檔案，+${outcome.additions} −${outcome.deletions}${commits.length ? `：${commits.join('；')}` : ''}`
+  }
+
+  /** One retro at a time per member, so two never write over each other's experience. */
+  const retroQueues = new Map<string, Promise<void>>()
+  function queueRetro(memberId: string, taskId: string): Promise<void> {
+    const run = (retroQueues.get(memberId) ?? Promise.resolve()).then(() => runRetro(memberId, taskId))
+    retroQueues.set(memberId, run)
+    void run.finally(() => {
+      if (retroQueues.get(memberId) === run) retroQueues.delete(memberId)
+    })
+    return run
+  }
+
+  async function runRetro(memberId: string, taskId: string): Promise<void> {
+    const seat = listAgents().find((s) => s.id === memberId)
+    const task = findTask(taskId)
+    if (!seat || !task) return
+    setSeatRetro(memberId, { state: 'running', taskId })
+    bus.emit('state:changed', getState())
+    try {
+      const storeDir = crewStoreDir()
+      fs.mkdirSync(memberDir(storeDir, memberId), { recursive: true })
+      const current = { experience: readExperience(storeDir, memberId), skills: readSkills(storeDir, memberId) }
+      const prompt = retroPrompt({
+        memberName: seat.name,
+        instructions: readInstructions(storeDir, memberId),
+        ...current,
+        card: { title: task.title, description: task.description, outcome: outcomeLine(task.outcome) },
+        transcript: condenseTurns(readTurns(task.retro?.transcripts ?? [])),
+      })
+      const agent = taskAgent(task)
+      const stdout = await agentRunner(agent, retroArgs(agent, launchModel(task, settledRoute(task))), prompt, {
+        cwd: memberDir(storeDir, memberId),
+        timeout: 5 * 60_000,
+        maxBuffer: 2 * 1024 * 1024,
+      })
+      const { answer, usage } = readRetroOutput(agent, stdout)
+      if (usage) setSeatRetro(memberId, { state: 'running', taskId }, usage)
+      const result = parseRetro(answer, current)
+      const version = result.changed
+        ? commitVersion(storeDir, memberId, {
+          experience: result.experience,
+          skills: result.skills,
+          source: { kind: 'retro', taskId, title: task.title },
+          summary: result.summary,
+        }).n
+        : undefined
+      const latest = findTask(taskId)
+      if (latest) updateTask(taskId, { retro: { ...latest.retro, at: Date.now(), ...(version ? { version } : {}) } })
+      setSeatRetro(memberId, undefined)
+    } catch (err) {
+      setSeatRetro(memberId, { state: 'failed', taskId, error: (err as Error).message.slice(0, 300) })
+    }
+    bus.emit('state:changed', getState())
+  }
+
   /** Which skin a skin card or the page means: `{ new: name }` makes one first. */
   function skinTarget(value: unknown): { name: string; created: boolean } {
     if (typeof value === 'string') {
@@ -2444,6 +2528,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         outcome = (await captureTaskOutcome(worktree, task.baseBranch ?? 'main')) ?? undefined
       }
       // Last read of the run's transcripts while the worktree they are keyed by still exists.
+      const learns = Boolean(task.agentId && task.launchedAt && !task.retro?.at)
+      const transcripts = learns ? runTranscripts(task) : []
       const usage = usageThroughCurrentRun(task)
       progress.untrack(task.id)
       if (task.projectPath && task.worktreePath) {
@@ -2457,7 +2543,11 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         worktreePath: undefined,
         ...(outcome ? { outcome } : {}),
         ...(usage ? { usage } : {}),
+        ...(learns ? { retro: { transcripts } } : {}),
       })
+      if (learns && columnOf(task.id) === 'done' && listAgents().some((s) => s.id === task.agentId)) {
+        queueRetro(task.agentId!, task.id)
+      }
       await carryOnAfterDone(task.id)
       scheduleRelease()
       return getState()
@@ -2571,6 +2661,20 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       forgetSeat(seat.id)
       removeMemberFiles(crewStoreDir(), seat.id)
       bus.emit('state:changed', getState())
+      return getState()
+    },
+
+    // Run a member's retro on one of its Done cards by hand: a retry after a
+    // failure, or a card that was never looked back on.
+    'agents:retro': (payload) => {
+      const p = obj<{ agentId: unknown; taskId: unknown }>(payload, 'payload')
+      const seat = requireSeat(p.agentId)
+      const task = requireTask(p.taskId)
+      if (task.agentId !== seat.id) throw coded('NOT_MEMBER_CARD', '這張卡片不屬於這個成員')
+      if (columnOf(task.id) !== 'done') throw coded('NOT_DONE', '只有已完成的卡片可以覆盤')
+      if (task.retro?.at) throw coded('ALREADY_REVIEWED', '這張卡片已經覆盤過')
+      if (seat.retro?.state === 'running' && seat.retro.taskId === task.id) throw coded('RETRO_RUNNING', '這張卡片正在覆盤')
+      void queueRetro(seat.id, task.id)
       return getState()
     },
 

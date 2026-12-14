@@ -9,7 +9,7 @@ import { EventBus } from '../packages/core/src/events.ts'
 import { createNodePlatform, setPlatform } from '../packages/core/src/platform.ts'
 import { getStore, isRepolessTask } from '../packages/core/src/store.ts'
 import { createTaskFromInput } from '../packages/core/src/tasks.ts'
-import { commitVersion, readInstructions } from '../packages/core/src/agent-members.ts'
+import { commitVersion, listVersions, readInstructions } from '../packages/core/src/agent-members.ts'
 import { buildAgentCommand, executorSessionId } from '../packages/core/src/launch.ts'
 import { claudeProjectDir } from '../packages/core/src/progress-tracker.ts'
 import { makeRepo } from './support/repo.mjs'
@@ -46,11 +46,11 @@ test.after(() => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-function setup(t) {
+function setup(t, extra = {}) {
   getStore().set('agents', [])
   getStore().set('board', { backlog: [], in_progress: [], done: [] })
   const sessions = fakeSessions()
-  const core = createCore({ sessions, bus: new EventBus(), version: '9.9.9', homeDir: home, prStatus: async () => null })
+  const core = createCore({ sessions, bus: new EventBus(), version: '9.9.9', homeDir: home, prStatus: async () => null, ...extra })
   t.after(() => core.shutdown())
   return { core, sessions }
 }
@@ -311,4 +311,119 @@ test('AC-1 / AC-6 / AC-9: a member\'s card launches with its instruction, experi
   const other = await backlogCard(projectPath, { title: 'Nobody' })
   await core.handlers['vibeflow:startTask'](other.id)
   assert.doesNotMatch(sessions.starts.find((s) => s.key === other.id).command, /團隊成員/)
+})
+
+/** A fake headless agent: answers retros in order and records what it was asked. */
+function fakeRetroRunner(answers) {
+  const calls = []
+  let active = 0
+  const runner = async (bin, args, input) => {
+    active++
+    calls.push({ bin, args, input, concurrent: active })
+    await new Promise((r) => setTimeout(r, 30))
+    active--
+    const next = answers.shift()
+    if (next instanceof Error) throw next
+    return JSON.stringify({ result: typeof next === 'string' ? next : JSON.stringify(next), is_error: false, usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } })
+  }
+  return { runner, calls }
+}
+
+async function until(check, what) {
+  for (let i = 0; i < 200; i++) {
+    if (check()) return
+    await new Promise((r) => setTimeout(r, 25))
+  }
+  assert.fail(`timed out waiting for ${what}`)
+}
+
+async function finishCard(core, task, said) {
+  const card = find(core, task.id)
+  const dir = claudeProjectDir(home, card.worktreePath)
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, `${executorSessionId(card.id, card.runId)}.jsonl`), [
+    { type: 'user', timestamp: new Date().toISOString(), message: { role: 'user', content: card.title } },
+    { type: 'assistant', message: { content: [{ type: 'text', text: '用 fs.mkdtemp 建了 repo' }] } },
+    { type: 'user', message: { role: 'user', content: said } },
+  ].map((l) => JSON.stringify(l)).join('\n') + '\n')
+  moveTo(core, task.id, 'done')
+  await core.handlers['vibeflow:cleanupTask'](task.id)
+}
+
+test('AC-4 / AC-5: a member\'s card reaching Done is looked back on, and the next card carries what was learned', async (t) => {
+  const { runner, calls } = fakeRetroRunner([{ changed: true, summary: '測試改用 makeRepo', experience: '- 測試一律用 makeRepo', skills: [] }])
+  const { core, sessions } = setup(t, { agentRunner: runner })
+  const projectPath = await repo(t)
+  const { agent } = await core.handlers['agents:create']({ name: '阿明', instructions: '只做後端' })
+  const first = await backlogCard(projectPath, { title: '補測試', model: 'haiku' })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: first.id })
+  await finishCard(core, first, '測試一律用 makeRepo，不要自己 mkdtemp')
+
+  await until(() => find(core, first.id).retro?.at, 'the retro')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].bin, 'claude')
+  assert.ok(calls[0].args.includes('haiku'), 'the card\'s own model (D11)')
+  assert.match(calls[0].input, /測試一律用 makeRepo，不要自己 mkdtemp/)
+  assert.match(calls[0].input, /只做後端/)
+  const seat = state(core).agents[0]
+  assert.equal(seat.retro, undefined)
+  assert.equal(seat.retroUsage.input, 10)
+  assert.equal(find(core, first.id).retro.version, 1)
+  const versions = listVersions(storeDir, agent.id)
+  assert.deepEqual(versions.map((v) => [v.n, v.source.kind, v.source.taskId, v.summary]), [[1, 'retro', first.id, '測試改用 makeRepo']])
+
+  const next = await backlogCard(projectPath, { title: '再補一個' })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: next.id })
+  assert.match(sessions.starts.find((s) => s.key === next.id).command, /測試一律用 makeRepo/)
+  await assert.rejects(Promise.resolve().then(() => core.handlers['agents:retro']({ agentId: agent.id, taskId: first.id })), { code: 'ALREADY_REVIEWED' })
+})
+
+test('AC-8: a failed retro keeps the experience and can be retried; two Done cards are looked back on one after the other', async (t) => {
+  const { runner, calls } = fakeRetroRunner([
+    new Error('usage limit'),
+    { changed: true, summary: 'A', experience: '- A', skills: [] },
+    { changed: true, summary: 'B', experience: '- A\n- B', skills: [] },
+    { changed: true, summary: 'C', experience: '- A\n- B\n- C', skills: [] },
+  ])
+  const { core } = setup(t, { agentRunner: runner })
+  const projectPath = await repo(t)
+  const { agent } = await core.handlers['agents:create']({ name: 'W', maxConcurrent: 3 })
+  const a = await backlogCard(projectPath, { title: 'A' })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: a.id })
+  await finishCard(core, a, 'a')
+  await until(() => state(core).agents[0].retro?.state === 'failed', 'the failure')
+  assert.match(state(core).agents[0].retro.error, /usage limit/)
+  assert.equal(listVersions(storeDir, agent.id).length, 0)
+  assert.equal(find(core, a.id).retro.at, undefined)
+
+  core.handlers['agents:retro']({ agentId: agent.id, taskId: a.id })
+  await until(() => find(core, a.id).retro?.at, 'the retry')
+  assert.equal(state(core).agents[0].retro, undefined)
+
+  const b = await backlogCard(projectPath, { title: 'B' })
+  const c = await backlogCard(projectPath, { title: 'C' })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: b.id })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: c.id })
+  await Promise.all([finishCard(core, b, 'b'), finishCard(core, c, 'c')])
+  await until(() => find(core, b.id).retro?.at && find(core, c.id).retro?.at, 'both retros')
+  assert.ok(calls.every((call) => call.concurrent === 1), 'never two retros of one member at once')
+  assert.match(calls[3].input, /- A\n- B/, 'the second builds on the first')
+  assert.deepEqual(listVersions(storeDir, agent.id).map((v) => v.summary), ['A', 'B', 'C'])
+})
+
+test('cards of no member, or of a removed one, are not looked back on', async (t) => {
+  const { runner, calls } = fakeRetroRunner([])
+  const { core } = setup(t, { agentRunner: runner })
+  const projectPath = await repo(t)
+  const plain = await backlogCard(projectPath, { title: 'plain' })
+  await core.handlers['vibeflow:startTask'](plain.id)
+  await finishCard(core, plain, 'x')
+  const { agent } = await core.handlers['agents:create']({ name: 'Gone' })
+  const card = await backlogCard(projectPath, { title: 'orphan' })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: card.id })
+  await core.handlers['agents:remove'](agent.id)
+  await finishCard(core, card, 'y')
+  await new Promise((r) => setTimeout(r, 100))
+  assert.equal(calls.length, 0)
+  assert.equal(find(core, plain.id).retro, undefined)
 })

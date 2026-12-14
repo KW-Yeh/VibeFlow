@@ -60,6 +60,8 @@ export interface ProgressTracker {
   /** Read whatever is new and return the card's progress (null = no transcript yet). */
   snapshot(taskId: string): TaskProgress | null
   isTracking(taskId: string): boolean
+  /** The run's main transcripts found so far (sub-agents left out), as of the last snapshot. */
+  transcripts(taskId: string): string[]
 }
 
 /** A session that started this long before `since` still counts (clock skew, launch latency). */
@@ -428,6 +430,11 @@ export function createProgressTracker(opts: ProgressTrackerOptions): ProgressTra
     },
     isTracking(taskId) {
       return entries.has(taskId)
+    },
+    transcripts(taskId) {
+      const entry = entries.get(taskId)
+      if (!entry) return []
+      return [...entry.claude.keys(), ...entry.codex.keys()].filter((f) => !f.includes(`${path.sep}subagents${path.sep}`))
     },
   }
 }
