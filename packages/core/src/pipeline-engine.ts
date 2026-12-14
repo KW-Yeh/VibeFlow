@@ -14,14 +14,26 @@ import type { ColumnId } from './store'
 import type { PrStatus } from './git'
 import { runGit } from './git'
 import {
+  CHILD_TEMPLATES,
+  GATE_COPY,
+  STAGE_LABELS,
+  MASTER_STAGES,
   PIPELINE_FILES,
+  childDepsDone,
   clampRounds,
+  masterProgress,
+  migratePipeline,
   nextStage,
   normalizeStages,
   parseFeedback,
+  parseSplit,
+  splitOrder,
   stageConfig,
   stageMemberId,
+  type ChildTemplate,
   type FeedbackItem,
+  type MasterPipeline,
+  type SplitItem,
   type PersonChoice,
   type PipelineGate,
   type PipelineGateKind,
@@ -64,6 +76,16 @@ export interface PipelineDeps {
   postReplies(worktree: string, pr: number, rows: ReviewReply[]): Promise<void>
   createCard(from: Task, title: string, description: string): Promise<void>
   retro(memberId: string, taskId: string, runEntryId: string): void
+  /** 下班派工 sent this card (or its master) in the batch still open. */
+  isNight(taskId: string): boolean
+  /** 下班派工 is on: a card that becomes startable goes out with it. */
+  nightRunning(): boolean
+  /** The card's status tag (night shift): ready, running, needs_review, pr_opened. */
+  markStatus(taskId: string, status: 'ready' | 'running' | 'needs_review' | 'pr_opened', reason: string): void
+  /** Why a split cannot be created (repos, branches), or null. */
+  checkSplit(master: Task, items: SplitItem[]): Promise<string | null>
+  /** Create one card of a split; returns its id. */
+  createChild(master: Task, item: SplitItem, after: string[]): Promise<string>
 }
 
 export class PipelineError extends Error {
@@ -74,11 +96,12 @@ export class PipelineError extends Error {
   }
 }
 
-const SESSION_GATES: readonly PipelineGateKind[] = ['confirm_plan', 'check_failed', 'no_report', 'rounds_exhausted', 'confirm_replies']
+const SESSION_GATES: readonly PipelineGateKind[] = ['confirm_plan', 'confirm_split', 'check_failed', 'no_report', 'rounds_exhausted', 'confirm_replies']
 
 export type GateAction =
   | 'approve' | 'revise' | 'retry_stage' | 'force' | 'remind' | 'treat_done'
   | 'more_round' | 'replan' | 'assign' | 'retry' | 'stop'
+  | 'continue' | 'redispatch' | 'skip' | 'fix_cards' | 'finish' | 'start_watch'
 
 const ACTIONS: Record<PipelineGateKind, readonly GateAction[]> = {
   confirm_plan: ['approve', 'revise', 'stop'],
@@ -89,14 +112,24 @@ const ACTIONS: Record<PipelineGateKind, readonly GateAction[]> = {
   member_missing: ['assign', 'stop'],
   launch_failed: ['retry', 'stop'],
   watch_failed: ['retry', 'stop'],
+  flow_updated: ['continue', 'stop'],
+  confirm_split: ['approve', 'revise', 'stop'],
+  child_dropped: ['redispatch', 'skip', 'stop'],
+  integration_failed: ['fix_cards', 'finish', 'stop'],
+  night_pr: ['start_watch', 'stop'],
 }
 
 export interface StartInput {
   taskId: string
   stages: PipelineStageId[]
   config: PipelineStagesConfig
+  /** A master: confirm the split; a repo card: confirm the plan. */
   confirmPlan: boolean
   maxRounds?: number
+  /** A master card (D10): what its cards run with. */
+  child?: MasterPipeline['child']
+  /** 今晚派工 (D13): wait for 下班派工 instead of starting now. */
+  tonight?: boolean
 }
 
 export interface DecideInput {
@@ -105,6 +138,8 @@ export interface DecideInput {
   action: GateAction
   note?: string
   memberId?: string
+  /** confirm_split: a template per split key, as the person changed them. */
+  templates?: Record<string, ChildTemplate>
 }
 
 export interface RepliesInput {
@@ -149,7 +184,22 @@ export function createPipelineEngine(deps: PipelineDeps) {
   function openGate(taskId: string, kind: PipelineGateKind, reason?: string, files?: string[]): void {
     const gate: PipelineGate = { kind, at: deps.now(), ...(reason ? { reason } : {}), ...(files?.length ? { files } : {}) }
     patch(taskId, (p) => ({ ...p, phase: 'gate', gate, reported: undefined }))
+    if (kind !== 'night_pr' && deps.isNight(taskId)) deps.markStatus(taskId, 'needs_review', `流程停在「${GATE_COPY[kind].title}」${reason ? `：${reason}` : ''}`)
     deps.changed()
+  }
+
+  /** At night a confirmation counts as given (D13); the morning report lists it. */
+  function autoApprove(taskId: string, kind: PipelineGateKind): void {
+    patch(taskId, (q) => ({ ...q, autoApproved: [...(q.autoApproved ?? []), GATE_COPY[kind].title] }))
+  }
+
+  function masterOf(task: Task): Task | undefined {
+    return task.masterId ? deps.findTask(task.masterId) : undefined
+  }
+
+  function nightFor(task: Task): boolean {
+    const master = masterOf(task)
+    return deps.isNight(task.id) || Boolean(master && deps.isNight(master.id))
   }
 
   function restoreFields(p: TaskPipeline): Partial<Task> {
@@ -203,8 +253,29 @@ export function createPipelineEngine(deps: PipelineDeps) {
     }
   }
 
+  function childrenOf(p: TaskPipeline) {
+    const ids = p.master?.childIds ?? {}
+    return (p.master?.items ?? []).filter((i) => ids[i.key]).map((item) => {
+      const child = deps.findTask(ids[item.key])
+      return {
+        key: item.key,
+        title: child?.title ?? item.title,
+        projectPath: child?.projectPath ?? item.projectPath,
+        ...(child?.branch ? { branch: child.branch } : {}),
+        ...(child?.worktreePath ? { worktreePath: child.worktreePath } : {}),
+        ...(child && deps.artifactsDir(child) ? { artifactsDir: deps.artifactsDir(child) } : {}),
+        ...(child?.pipeline?.pr?.url ? { pr: child.pipeline.pr.url } : child?.pipeline?.pr ? { pr: `#${child.pipeline.pr.number}` } : {}),
+        template: CHILD_TEMPLATES[item.template].label,
+      }
+    })
+  }
+
   function briefFor(task: Task, p: TaskPipeline, stage: PipelineStageId, step: PipelineStep | undefined, extras: PipelineLaunchExtras, pending?: string): string {
     return stageBrief({
+      projects: task.projects,
+      fixCards: extras.fixCards,
+      ...(stage === 'integrate' ? { children: childrenOf(p) } : {}),
+      night: nightFor(task),
       title: task.title,
       description: task.description,
       stage,
@@ -257,7 +328,8 @@ export function createPipelineEngine(deps: PipelineDeps) {
       const agentCli = cfg.agentCli ?? p.cardDefaults.agentCli
       const cliChanged = (agentCli ?? 'claude') !== (task.agentCli ?? 'claude')
       const model = cfg.model ?? ((cfg.agentCli && cfg.agentCli !== p.cardDefaults.agentCli) ? undefined : p.cardDefaults.model)
-      const startSha = task.worktreePath && column === 'in_progress' ? await headSha(task.worktreePath) : undefined
+      const repo = p.kind !== 'master'
+      const startSha = repo && task.worktreePath && column === 'in_progress' ? await headSha(task.worktreePath) : undefined
       const run: PipelineRun = { id: randomUUID().slice(0, 8), stage, ...(step ? { step } : {}), round: p.round, memberId: seat.id, startedAt: deps.now() }
       const fresh = deps.findTask(taskId)?.pipeline ?? p
       const next = patch(taskId, (q) => ({
@@ -272,6 +344,7 @@ export function createPipelineEngine(deps: PipelineDeps) {
         stageStartSha: startSha,
         history: [...q.history, run],
       }), { agentId: seat.id, agentCli, model, effort: cfg.effort ?? p.cardDefaults.effort, ...(cliChanged ? { jevRoute: undefined } : {}) })
+      if (deps.isNight(taskId)) deps.markStatus(taskId, 'running', `流程：${STAGE_LABELS[stage]}`)
       deps.changed()
       const brief = briefFor(deps.findTask(taskId) ?? task, next ?? fresh, stage, step, extras, pending)
       try {
@@ -284,7 +357,7 @@ export function createPipelineEngine(deps: PipelineDeps) {
         return
       }
       const started = deps.findTask(taskId)
-      const sha = startSha ?? (started?.worktreePath ? await headSha(started.worktreePath) : undefined)
+      const sha = startSha ?? (repo && started?.worktreePath ? await headSha(started.worktreePath) : undefined)
       patch(taskId, (q) => ({ ...q, ...(sha ? { stageStartSha: sha } : {}) }))
       patchRun(taskId, run.id, (r) => ({ ...r, launchedAt: deps.findTask(taskId)?.launchedAt }))
       deps.changed()
@@ -333,6 +406,14 @@ export function createPipelineEngine(deps: PipelineDeps) {
       return
     }
     if (next === 'feedback') {
+      const task = deps.findTask(taskId)
+      if (task && nightFor(task)) {
+        if (await deps.sessionAlive(taskId)) await deps.stopSession(taskId)
+        patch(taskId, (q) => ({ ...q, stage: 'feedback', step: undefined }), { agentId: undefined })
+        openGate(taskId, 'night_pr', p.pr ? `PR #${p.pr.number}` : undefined)
+        deps.markStatus(taskId, 'pr_opened', p.pr?.url ?? 'PR 已開，早上開始監聽')
+        return
+      }
       await watch(taskId)
       return
     }
@@ -350,29 +431,41 @@ export function createPipelineEngine(deps: PipelineDeps) {
     const worktree = task?.worktreePath
     if (!task || !p || !worktree) return
     const dir = deps.artifactsDir(task)
-    const facts = await stageGitFacts(worktree, p.stageStartSha)
+    const facts = p.kind === 'master' ? { commits: 0, changed: [], dirty: [], unpushed: null } : await stageGitFacts(worktree, p.stageStartSha)
     const locked = new Set(p.locked ?? [])
     const fail = (reason: string, files?: string[]) => (force ? false : (openGate(taskId, 'check_failed', reason, files), true))
 
     if (p.stage === 'plan') {
       const problem = planProblem(dir)
       if (problem && fail(problem)) return
+      if (facts.dirty.length && fail('worktree 還有沒 commit 的變更', facts.dirty)) return
+      await lockTests(taskId, worktree, facts)
       if (p.confirmPlan && !force) {
-        openGate(taskId, 'confirm_plan')
-        return
+        if (!nightFor(task)) {
+          openGate(taskId, 'confirm_plan')
+          return
+        }
+        autoApprove(taskId, 'confirm_plan')
       }
-      await endRun(taskId, 'passed', { reports: [PIPELINE_FILES.spec, PIPELINE_FILES.plan] })
+      await endRun(taskId, 'passed', { reports: [PIPELINE_FILES.spec, PIPELINE_FILES.plan, PIPELINE_FILES.tests] })
       await advance(taskId, 'plan')
       return
     }
 
-    if (p.stage === 'tests') {
-      if (facts.commits === 0 && fail('這個階段沒有 commit')) return
-      if (facts.dirty.length && fail('worktree 還有沒 commit 的變更', facts.dirty)) return
-      const sha = await headSha(worktree)
-      patch(taskId, (q) => ({ ...q, locked: facts.changed, ...(sha ? { lockedSha: sha } : {}) }))
-      await endRun(taskId, 'passed', { reports: readArtifactText(dir, PIPELINE_FILES.tests) !== null ? [PIPELINE_FILES.tests] : [] })
-      await advance(taskId, 'tests')
+    if (p.stage === 'split') {
+      await completeSplit(task, p, dir, fail, force)
+      return
+    }
+
+    if (p.stage === 'integrate') {
+      const verdict = p.reported?.verdict ?? (force ? 'pass' : undefined)
+      if (!verdict && fail('整合驗收要用 --verdict pass|fail 回報')) return
+      const text = readArtifactText(dir, PIPELINE_FILES.integration)
+      if (text === null && fail(`Artifacts 缺少 ${PIPELINE_FILES.integration}`)) return
+      const passed = verdict !== 'fail'
+      await endRun(taskId, passed ? 'passed' : 'failed', { verdict: verdict ?? 'pass', reports: text !== null ? [PIPELINE_FILES.integration] : [] })
+      if (passed) end(taskId, 'completed')
+      else openGate(taskId, 'integration_failed', '整合驗收判定沒有通過')
       return
     }
 
@@ -480,6 +573,119 @@ export function createPipelineEngine(deps: PipelineDeps) {
     }
   }
 
+  /** The plan stage's commits are its acceptance tests (D9): those files are locked for implement. */
+  async function lockTests(taskId: string, worktree: string, facts: { commits: number; changed: string[] }): Promise<void> {
+    if (!facts.commits) {
+      patch(taskId, (q) => ({ ...q, locked: undefined, lockedSha: undefined }))
+      return
+    }
+    const sha = await headSha(worktree)
+    patch(taskId, (q) => ({ ...q, locked: facts.changed, ...(sha ? { lockedSha: sha } : {}) }))
+  }
+
+  async function completeSplit(task: Task, p: TaskPipeline, dir: string | undefined, fail: (reason: string, files?: string[]) => boolean, force: boolean): Promise<void> {
+    const taskId = task.id
+    if (readArtifactText(dir, PIPELINE_FILES.spec) === null && fail(`Artifacts 缺少 ${PIPELINE_FILES.spec}`)) return
+    const text = readArtifactText(dir, PIPELINE_FILES.split)
+    const parsed = text === null ? { error: `Artifacts 缺少 ${PIPELINE_FILES.split}` } : parseSplit(text)
+    // A split that cannot be read or created is never forced through: there would be no cards.
+    const refuse = (reason: string) => openGate(taskId, 'check_failed', reason)
+    if ('error' in parsed) {
+      refuse(parsed.error)
+      return
+    }
+    const created = p.master?.childIds ?? {}
+    if (p.master?.fixing) {
+      const lost = (p.master.items ?? []).filter((i) => !parsed.items.some((n) => n.key === i.key))
+      if (lost.length) return refuse(`修正時不能刪掉原有的卡：${lost.map((i) => i.key).join('、')}`)
+      if (!parsed.items.some((i) => !created[i.key])) return refuse('split.json 沒有新加的修正卡')
+    }
+    const fresh = parsed.items.filter((i) => !created[i.key])
+    const problem = await deps.checkSplit(task, fresh)
+    if (problem) return refuse(problem)
+    const keep = new Map((p.master?.items ?? []).map((i) => [i.key, i]))
+    const items = parsed.items.map((i) => (created[i.key] ? keep.get(i.key) ?? i : i))
+    patch(taskId, (q) => ({ ...q, master: { ...q.master!, items } }))
+    if (p.confirmPlan && !force) {
+      if (!deps.isNight(taskId)) {
+        openGate(taskId, 'confirm_split')
+        return
+      }
+      autoApprove(taskId, 'confirm_split')
+    }
+    await endRun(taskId, 'passed', { reports: [PIPELINE_FILES.spec, PIPELINE_FILES.split] })
+    await dispatchChildren(taskId)
+  }
+
+  function childPipeline(child: Task, master: TaskPipeline, template: ChildTemplate): TaskPipeline {
+    const stages = [...CHILD_TEMPLATES[template].stages]
+    const cfg = master.master!.child
+    return {
+      stages,
+      config: cfg.config,
+      confirmPlan: cfg.confirmPlan && stages.includes('plan'),
+      maxRounds: clampRounds(cfg.maxRounds),
+      stage: stages[0],
+      phase: 'waiting_slot',
+      round: 1,
+      stageStartedAt: 0,
+      feedback: 0,
+      child: { template },
+      cardDefaults: { agentId: child.agentId, agentCli: child.agentCli, model: child.model, effort: child.effort },
+      history: [],
+      startedAt: deps.now(),
+    }
+  }
+
+  /** Put a master's card on its pipeline: now, tonight, or once the cards it waits on are done. */
+  async function startChild(childId: string, masterTask: Task, template: ChildTemplate): Promise<void> {
+    const child = deps.findTask(childId)
+    const mp = masterTask.pipeline
+    if (!child || !mp?.master) return
+    const pipeline = childPipeline(child, mp, template)
+    if (!childDepsDone(child, deps.board(), mp.master.skipped)) {
+      deps.updateTask(childId, { pipeline: { ...pipeline, phase: 'waiting_deps' } })
+      return
+    }
+    if (deps.nightRunning() && deps.isNight(masterTask.id)) {
+      deps.updateTask(childId, { pipeline: { ...pipeline, phase: 'scheduled' } })
+      deps.markStatus(childId, 'ready', '排進今晚（master 拆出）')
+      return
+    }
+    deps.updateTask(childId, { pipeline })
+    await guarded(childId, () => launch(childId, pipeline.stage, undefined))
+  }
+
+  /** The host creates the split's cards (D10) and each starts its own pipeline. */
+  async function dispatchChildren(taskId: string): Promise<void> {
+    const master = deps.findTask(taskId)
+    const p = master?.pipeline
+    if (!master || !p?.master) return
+    if (await deps.sessionAlive(taskId)) await deps.stopSession(taskId)
+    patch(taskId, (q) => ({ ...q, stage: 'dispatch', step: undefined, phase: 'running', gate: undefined, reported: undefined }), { agentId: undefined })
+    deps.changed()
+    const order = splitOrder(p.master.items ?? []) ?? []
+    const ids: Record<string, string> = { ...(p.master.childIds ?? {}) }
+    const fresh: { id: string; template: ChildTemplate }[] = []
+    for (const item of order) {
+      if (ids[item.key]) continue
+      try {
+        ids[item.key] = await deps.createChild(master, item, item.after.map((k) => ids[k]).filter(Boolean))
+      } catch (err) {
+        patch(taskId, (q) => ({ ...q, master: { ...q.master!, childIds: ids } }))
+        openGate(taskId, 'launch_failed', `建立「${item.key}」失敗：${(err as Error).message.slice(0, 400)}`)
+        return
+      }
+      fresh.push({ id: ids[item.key], template: item.template })
+      patch(taskId, (q) => ({ ...q, master: { ...q.master!, childIds: { ...ids } } }))
+    }
+    patch(taskId, (q) => ({ ...q, stage: 'children', phase: 'waiting_children', master: { ...q.master!, fixing: undefined } }))
+    deps.changed()
+    const current = deps.findTask(taskId) ?? master
+    for (const c of fresh) await startChild(c.id, current, c.template)
+    deps.changed()
+  }
+
   async function guarded(taskId: string, fn: () => Promise<void>): Promise<void> {
     if (busy.has(taskId)) return
     busy.add(taskId)
@@ -558,11 +764,13 @@ export function createPipelineEngine(deps: PipelineDeps) {
     async start(input: StartInput): Promise<void> {
       const task = deps.findTask(input.taskId)
       if (!task) throw new PipelineError('UNKNOWN_TASK', `unknown task ${input.taskId}`)
-      const stages = normalizeStages(input.stages)
+      const isMaster = task.role === 'master'
+      const stages: PipelineStageId[] = isMaster ? [...MASTER_STAGES] : normalizeStages(input.stages)
       const pipeline: TaskPipeline = {
+        ...(isMaster ? { kind: 'master' as const, master: { child: input.child ?? { config: {}, confirmPlan: true, maxRounds: clampRounds(input.maxRounds) } } } : {}),
         stages,
         config: input.config,
-        confirmPlan: input.confirmPlan && stages.includes('plan'),
+        confirmPlan: input.confirmPlan && (isMaster || stages.includes('plan')),
         maxRounds: clampRounds(input.maxRounds),
         stage: stages[0],
         phase: 'waiting_slot',
@@ -573,16 +781,30 @@ export function createPipelineEngine(deps: PipelineDeps) {
         history: [],
         startedAt: deps.now(),
       }
+      if (input.tonight) {
+        deps.updateTask(task.id, { pipeline: { ...pipeline, phase: 'scheduled' } })
+        deps.markStatus(task.id, 'ready', '排進今晚（階段流程）')
+        deps.changed()
+        return
+      }
       deps.updateTask(task.id, { pipeline })
       deps.changed()
       await guarded(task.id, () => launch(task.id, stages[0], undefined))
+    },
+
+    /** 下班派工 sends a card that was 排進今晚: its first stage starts. */
+    async launchScheduled(taskId: string): Promise<void> {
+      const p = pipelineOf(taskId)
+      if (!p || p.phase !== 'scheduled') throw new PipelineError('NOT_SCHEDULED', '這張卡沒有排進今晚的階段流程')
+      patch(taskId, (q) => ({ ...q, phase: 'waiting_slot' }))
+      await guarded(taskId, () => launch(taskId, p.stage, undefined))
     },
 
     /** `vibeflow task stage done`: noted now, acted on when the turn ends. */
     report(taskId: string, verdict: PipelineVerdict | undefined): TaskPipeline {
       const p = pipelineOf(taskId)
       if (!p) throw new PipelineError('NOT_PIPELINE', '這張卡沒有在走階段流程')
-      const verifying = p.stage === 'verify' || (p.stage === 'feedback' && p.step === 'reverify')
+      const verifying = p.stage === 'verify' || p.stage === 'integrate' || (p.stage === 'feedback' && p.step === 'reverify')
       if (verifying && !verdict) throw new PipelineError('MISSING_VERDICT', '驗收階段要帶 --verdict pass 或 --verdict fail')
       if (!verifying && verdict) throw new PipelineError('NO_VERDICT_HERE', `「${p.stage}」階段不需要 --verdict`)
       const sessionGate = p.phase === 'gate' && p.gate && SESSION_GATES.includes(p.gate.kind)
@@ -609,14 +831,58 @@ export function createPipelineEngine(deps: PipelineDeps) {
       await guarded(task.id, async () => {
         switch (input.action) {
           case 'approve':
-            await endRun(task.id, 'passed', { reports: [PIPELINE_FILES.spec, PIPELINE_FILES.plan], ...(note ? { signals: [`使用者確認規劃時的意見：${note}`] } : {}) })
+            if (gate.kind === 'confirm_split') {
+              const templates = input.templates ?? {}
+              patch(task.id, (q) => ({ ...q, ...(note ? { note } : {}), master: { ...q.master!, items: (q.master?.items ?? []).map((i) => (templates[i.key] ? { ...i, template: templates[i.key] } : i)) } }))
+              await endRun(task.id, 'passed', { reports: [PIPELINE_FILES.spec, PIPELINE_FILES.split], ...(note ? { signals: [`使用者確認拆分時的意見：${note}`] } : {}) })
+              await dispatchChildren(task.id)
+              return
+            }
+            await endRun(task.id, 'passed', { reports: [PIPELINE_FILES.spec, PIPELINE_FILES.plan, PIPELINE_FILES.tests], ...(note ? { signals: [`使用者確認規劃時的意見：${note}`] } : {}) })
             await advance(task.id, 'plan', { note })
+            return
+          case 'continue': {
+            const worktree = task.worktreePath
+            if (worktree) await lockTests(task.id, worktree, await stageGitFacts(worktree, p.stageStartSha))
+            await endRun(task.id, 'passed')
+            await launch(task.id, 'implement', undefined, { note })
+            return
+          }
+          case 'redispatch':
+          case 'skip': {
+            const progress = masterProgress(task, deps.board())
+            if (input.action === 'skip') {
+              patch(task.id, (q) => ({ ...q, phase: 'waiting_children', gate: undefined, master: { ...q.master!, skipped: [...(q.master?.skipped ?? []), ...progress.dropped] } }))
+            } else {
+              patch(task.id, (q) => ({ ...q, phase: 'waiting_children', gate: undefined }))
+              const byId = Object.entries(p.master?.childIds ?? {})
+              const gone: string[] = []
+              for (const id of progress.dropped) {
+                const key = byId.find(([, v]) => v === id)?.[0]
+                const item = p.master?.items?.find((i) => i.key === key)
+                if (!deps.findTask(id) || !item) gone.push(id)
+                else await startChild(id, deps.findTask(task.id) ?? task, item.template)
+              }
+              if (gone.length) patch(task.id, (q) => ({ ...q, master: { ...q.master!, skipped: [...(q.master?.skipped ?? []), ...gone] } }))
+            }
+            deps.changed()
+            return
+          }
+          case 'fix_cards':
+            patch(task.id, (q) => ({ ...q, master: { ...q.master!, fixing: true } }))
+            await launch(task.id, 'split', undefined, { note, fixCards: true })
+            return
+          case 'finish':
+            end(task.id, 'completed')
+            return
+          case 'start_watch':
+            await watch(task.id)
             return
           case 'revise':
           case 'retry_stage':
           case 'remind': {
             const text = input.action === 'remind'
-              ? `${note ? `${note}\n\n` : ''}這個階段做完了嗎？做完請執行 VF task stage done --store-path "$VIBEFLOW_STORE_DIR"${p.stage === 'verify' || p.step === 'reverify' ? ' --verdict pass|fail' : ''} 回報，然後結束這一回合。`
+              ? `${note ? `${note}\n\n` : ''}這個階段做完了嗎？做完請執行 VF task stage done --store-path "$VIBEFLOW_STORE_DIR"${p.stage === 'verify' || p.stage === 'integrate' || p.step === 'reverify' ? ' --verdict pass|fail' : ''} 回報，然後結束這一回合。`
               : [
                 input.action === 'retry_stage' && gate.reason ? `系統檢查沒有通過：${gate.reason}${gate.files?.length ? `\n${gate.files.map((f) => `- ${f}`).join('\n')}` : ''}` : '',
                 note ? `使用者的意見：${note}` : '',
@@ -664,6 +930,7 @@ export function createPipelineEngine(deps: PipelineDeps) {
           }
           case 'retry':
             if (gate.kind === 'watch_failed') await watch(task.id)
+            else if (p.stage === 'dispatch') await dispatchChildren(task.id)
             else await launch(task.id, p.stage, p.step, p.queued ?? {})
             return
         }
@@ -714,9 +981,14 @@ export function createPipelineEngine(deps: PipelineDeps) {
       const board = deps.board()
       const cards = [...board.backlog, ...board.in_progress, ...board.done].filter((t) => t.pipeline)
       for (const card of cards) {
-        const p = card.pipeline!
         const column = deps.columnOf(card.id)
         if (busy.has(card.id)) continue
+        const migrated = migratePipeline(card.pipeline!)
+        if (migrated !== card.pipeline) {
+          deps.updateTask(card.id, { pipeline: migrated })
+          deps.changed()
+        }
+        const p = migrated
         const ran = p.history.some((r) => r.launchedAt)
         if (column === 'done') {
           if (p.phase !== 'ended') end(card.id, 'card_done')
@@ -730,7 +1002,7 @@ export function createPipelineEngine(deps: PipelineDeps) {
           })
           continue
         }
-        if (column === 'in_progress' && !ran && (p.phase === 'waiting_slot' || p.gate?.kind === 'member_missing')) {
+        if (column === 'in_progress' && !ran && p.kind !== 'master' && (p.phase === 'waiting_slot' || p.phase === 'scheduled' || p.phase === 'waiting_deps' || p.gate?.kind === 'member_missing')) {
           deps.updateTask(card.id, { pipeline: undefined })
           deps.changed()
           continue
@@ -738,6 +1010,29 @@ export function createPipelineEngine(deps: PipelineDeps) {
         if (p.phase === 'waiting_slot') {
           const seat = deps.seats().find((s) => s.id === stageMemberId(p, p.stage, p.step))
           if (!seat || deps.slotFree(seat, card.id)) await guarded(card.id, () => launch(card.id, p.stage, p.step, p.queued ?? {}))
+          continue
+        }
+        if (p.phase === 'waiting_deps') {
+          const master = masterOf(card)
+          if (!childDepsDone(card, deps.board(), master?.pipeline?.master?.skipped)) continue
+          if (master && deps.nightRunning() && deps.isNight(master.id)) {
+            patch(card.id, (q) => ({ ...q, phase: 'scheduled' }))
+            deps.markStatus(card.id, 'ready', '排進今晚（前置已完成）')
+            deps.changed()
+            continue
+          }
+          patch(card.id, (q) => ({ ...q, phase: 'waiting_slot' }))
+          await guarded(card.id, () => launch(card.id, p.stage, undefined))
+          continue
+        }
+        if (p.phase === 'waiting_children') {
+          const progress = masterProgress(card, deps.board())
+          if (progress.dropped.length) {
+            const names = progress.dropped.map((id) => deps.findTask(id)?.title ?? id)
+            openGate(card.id, 'child_dropped', names.join('、'), progress.dropped)
+            continue
+          }
+          if (progress.total > 0 && progress.ready === progress.total) await guarded(card.id, () => launch(card.id, 'integrate', undefined))
           continue
         }
         if (p.phase === 'running') {

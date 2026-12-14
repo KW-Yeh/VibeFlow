@@ -104,7 +104,7 @@ task stage options (needs the running host; agent-pipeline):
   done                   The card's current pipeline stage is finished. The host acts
                          once the agent's turn ends: it checks the stage and hands the
                          card to the next member, or stops for the person.
-  --verdict <pass|fail>  Required in a verify stage, refused elsewhere
+  --verdict <pass|fail>  Required in a verify or integration stage, refused elsewhere
   --task <id>            Card (defaults to VIBEFLOW_TASK_ID in a task shell)
 
 task status options (no host needed):

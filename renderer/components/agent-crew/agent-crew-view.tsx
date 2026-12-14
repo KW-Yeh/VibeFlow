@@ -398,6 +398,7 @@ export function AgentCrewView({
           <PipelinePanel
             key="pipeline-panel"
             task={openPipelineTask}
+            board={board}
             seats={seats}
             waitingIds={pipelineWaitingIds}
             onNavigate={onOpenPipeline}

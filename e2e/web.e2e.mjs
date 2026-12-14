@@ -1625,7 +1625,7 @@ test('Web UI: a pipeline dispatch stops at 確認規劃, the plan reads in the p
   const dispatch = page.getByRole('dialog', { name: '流程派工' })
   await dispatch.getByRole('radio', { name: /Remember me/ }).click()
   await dispatch.getByRole('button', { name: '下一步' }).click()
-  for (const stage of ['驗收測試', '驗收', '開 PR']) await dispatch.getByRole('checkbox', { name: `啟用${stage}`, exact: true }).click()
+  for (const stage of ['驗收', '開 PR']) await dispatch.getByRole('checkbox', { name: `啟用${stage}`, exact: true }).click()
   await chooseOption(dispatch.getByRole('combobox', { name: '規劃的成員' }), state().agents.find((a) => a.name === '規劃者').id)
   await chooseOption(dispatch.getByRole('combobox', { name: '實作的成員' }), state().agents.find((a) => a.name === '實作者').id)
   await dispatch.getByRole('button', { name: '開始流程' }).click()
@@ -1641,6 +1641,7 @@ test('Web UI: a pipeline dispatch stops at 確認規劃, the plan reads in the p
   fs.mkdirSync(artifacts, { recursive: true })
   fs.writeFileSync(path.join(artifacts, 'spec.md'), '# Remember me\n\n## 驗收條件\n\n- AC-1: the login survives a restart\n')
   fs.writeFileSync(path.join(artifacts, 'plan.md'), '# Plan\n\n1. Add the checkbox\n')
+  fs.writeFileSync(path.join(artifacts, 'tests.md'), '- 沒有自動化測試，手動驗證登入\n')
   await core.handlers['pipeline:report']({ taskId: task.id })
   const transcripts = claudeProjectDir(home, task.worktreePath)
   fs.mkdirSync(transcripts, { recursive: true })
@@ -1664,4 +1665,85 @@ test('Web UI: a pipeline dispatch stops at 確認規劃, the plan reads in the p
   await panel.waitFor({ state: 'detached' })
   await section.getByText('實作進行中').waitFor({ timeout: 20_000 })
   assert.equal(card().agentId, state().agents.find((a) => a.name === '實作者').id)
+})
+
+test('Web UI: a master card on the pipeline stops at 確認拆分, its cards get the templates picked there', { skip: !hasWeb && 'run npm run build:web first', timeout: 90_000 }, async (t) => {
+  const browser = await launchBrowser()
+  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
+  t.after(() => browser.close())
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-master-e2e-'))
+  const home = path.join(tmp, 'home')
+  const api = await makeRepo({ withRemote: false })
+  setPlatform(createNodePlatform({ userDataDir: tmp, sourceRoot: root }))
+  getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws') })
+  getStore().set('agents', [])
+  const bus = new EventBus()
+  const sessions = {
+    kind: 'pty', start: async () => ({ pid: 1, scrollback: null }), write() {}, resize() {},
+    kill: async () => {}, isAlive: async () => true, scrollback: () => null,
+    list: async () => [], shutdown() {},
+  }
+  const core = createCore({ sessions, bus, version: '9.9.9', homeDir: home, agentRunner: async () => ({ stdout: '{}', stderr: '', code: 0 }) })
+  core.handlers['vibeflow:setBoard']({ backlog: [], in_progress: [], done: [] })
+  core.handlers['usage:planSnapshot'] = () => ({ status: 'missing', path: '~/.claude/usage-snapshot.json' })
+  core.handlers['usage:codexSnapshot'] = () => ({ status: 'unavailable' })
+  const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'master-e2e' })
+  t.after(async () => { core.shutdown(); await server.close(); await api.cleanup(); await removeDir(tmp) })
+  const state = () => core.handlers['vibeflow:getState']()
+  const all = () => [...state().board.backlog, ...state().board.in_progress, ...state().board.done]
+  const master = () => all().find((x) => x.title === 'Split me')
+
+  await core.handlers['agents:create']({ name: '拆分者' })
+  await core.handlers['agents:create']({ name: '實作者' })
+  await core.handlers['vibeflow:createTask']({ title: 'Split me', role: 'master', projects: [api.projectPath] })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  await page.goto(server.loginUrl())
+  await page.getByRole('tab', { name: /^Agent/ }).filter({ visible: true }).click()
+
+  // A master card gets its own stages plus what its cards run with.
+  await page.getByRole('button', { name: '流程派工' }).click()
+  const dispatch = page.getByRole('dialog', { name: '流程派工' })
+  await dispatch.getByRole('radio', { name: /Split me/ }).click()
+  await dispatch.getByRole('button', { name: '下一步' }).click()
+  const id = (name) => state().agents.find((a) => a.name === name).id
+  await chooseOption(dispatch.getByRole('combobox', { name: '拆分的成員' }), id('拆分者'))
+  await chooseOption(dispatch.getByRole('combobox', { name: '整合驗收的成員' }), id('拆分者'))
+  for (const stage of ['規劃', '實作', '驗收', '開 PR']) await chooseOption(dispatch.getByRole('combobox', { name: `${stage}的成員`, exact: true }), id('實作者'))
+  await dispatch.getByRole('button', { name: '開始流程' }).click()
+  await dispatch.waitFor({ state: 'detached' })
+  assert.equal(master().pipeline.kind, 'master')
+  const section = page.getByRole('region', { name: '流程' })
+  await section.getByText('拆分進行中').waitFor()
+
+  // The split session writes spec and split.json and ends its turn.
+  const task = master()
+  const artifacts = agentArtifactsPath(task.workspacePath, task.worktreePath)
+  fs.mkdirSync(artifacts, { recursive: true })
+  fs.writeFileSync(path.join(artifacts, 'spec.md'), '# Split me\n\n契約：GET /hello\n')
+  fs.writeFileSync(path.join(artifacts, 'split.json'), JSON.stringify({ cards: [
+    { key: 'api', title: 'Hello API', description: 'add GET /hello', project: api.projectPath, template: 'full' },
+  ] }))
+  await core.handlers['pipeline:report']({ taskId: task.id })
+  const transcripts = claudeProjectDir(home, task.worktreePath)
+  fs.mkdirSync(transcripts, { recursive: true })
+  fs.writeFileSync(path.join(transcripts, `${executorSessionId(task.id, task.runId)}.jsonl`), [
+    { type: 'user', timestamp: new Date(Date.now() - 1000).toISOString(), message: { role: 'user', content: 'go' } },
+    { type: 'assistant', message: { content: [{ type: 'text', text: 'done' }] } },
+  ].map((l) => JSON.stringify(l)).join('\n') + '\n')
+  const events = path.join(task.worktreePath, '.vibeflow-events')
+  fs.mkdirSync(events, { recursive: true })
+  fs.writeFileSync(path.join(events, `${Date.now()}-stop.json`), JSON.stringify({ hook_event_name: 'Stop' }))
+  await section.getByRole('button', { name: '確認拆分' }).waitFor({ timeout: 20_000 })
+
+  // 確認拆分 lists the card; switching it to 直接實作 starts it at implement.
+  await section.getByRole('button', { name: '確認拆分' }).click()
+  const panel = page.getByRole('dialog', { name: 'Split me' })
+  await panel.getByText('契約：GET /hello').waitFor()
+  await chooseOption(panel.getByRole('combobox', { name: 'Hello API的流程範本' }), 'implement')
+  await panel.getByRole('button', { name: '確認並建立子卡' }).click()
+  await panel.waitFor({ state: 'detached' })
+  await section.getByText(/子卡 0 \/ 1 已開 PR/).waitFor({ timeout: 20_000 })
+  const child = all().find((x) => x.title === 'Hello API')
+  assert.equal(child.masterId, task.id)
+  assert.deepEqual(child.pipeline.stages, ['implement', 'verify', 'pr', 'feedback'])
 })

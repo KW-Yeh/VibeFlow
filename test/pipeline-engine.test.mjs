@@ -12,6 +12,7 @@ import { createTaskFromInput } from '../packages/core/src/tasks.ts'
 import { executorSessionId } from '../packages/core/src/launch.ts'
 import { agentArtifactsPath } from '../packages/core/src/artifacts.ts'
 import { claudeProjectDir } from '../packages/core/src/progress-tracker.ts'
+import { pipelineRow } from '../packages/core/src/pipeline.ts'
 import { git, makeRepo, writeFile } from './support/repo.mjs'
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url))
@@ -151,10 +152,10 @@ async function crew(core, names) {
   return ids
 }
 
-const all = ['plan', 'tests', 'implement', 'verify', 'pr', 'feedback']
+const all = ['plan', 'implement', 'verify', 'pr', 'feedback']
 
 function config(ids) {
-  return { plan: { memberId: ids.P }, tests: { memberId: ids.V }, implement: { memberId: ids.I }, verify: { memberId: ids.V }, pr: { memberId: ids.I }, feedback: { memberId: ids.V } }
+  return { plan: { memberId: ids.P }, implement: { memberId: ids.I }, verify: { memberId: ids.V }, pr: { memberId: ids.I }, feedback: { memberId: ids.V } }
 }
 
 async function startPipeline(core, projectPath, ids, extra = {}) {
@@ -194,26 +195,25 @@ test('AC-3 / AC-4 / AC-5 / AC-7 / AC-9: a card goes through every stage, members
   fs.writeFileSync(path.join(dir, 'plan.md'), '# Plan\n')
   await core.handlers['pipeline:report']({ taskId: id })
   endTurn(core, id)
-
-  // AC-4: the plan waits for the person; approving hands it to the verifier in a new session.
-  await until(() => pipe(core, id).gate?.kind === 'confirm_plan', 'the plan gate')
-  await assert.rejects(core.handlers['pipeline:decide']({ taskId: id, gateAt: 1, action: 'approve' }), { code: 'GATE_GONE' })
-  await core.handlers['pipeline:decide']({ taskId: id, gateAt: pipe(core, id).gate.at, action: 'approve', note: '用英文命名' })
-  await until(() => ready(core, id, 'tests'), 'the tests stage')
-  assert.notEqual(find(core, id).runId, runBefore)
-  assert.equal(find(core, id).agentId, ids.V)
-  assert.equal(find(core, id).worktreePath, find(core, id).worktreePath)
-  assert.match(lastStart(sessions, id).command, /用英文命名/)
-  assert.equal(pipe(core, id).history[0].result, 'passed')
-
-  // Tests: their files become locked.
+  // D9: planning also writes the acceptance tests and tests.md.
+  await until(() => pipe(core, id).gate?.kind === 'check_failed' && /tests\.md/.test(pipe(core, id).gate.reason), 'tests.md missing')
+  await core.handlers['pipeline:decide']({ taskId: id, gateAt: pipe(core, id).gate.at, action: 'retry_stage' })
+  fs.writeFileSync(path.join(dir, 'tests.md'), '- greet.test.js → AC-1，目前失敗\n')
   await commit(find(core, id), 'test/greet.test.js', 'assert(greet())\n')
   await core.handlers['pipeline:report']({ taskId: id })
   endTurn(core, id)
+
+  // AC-4: the plan waits for the person; approving hands it to the implementer in a new session.
+  await until(() => pipe(core, id).gate?.kind === 'confirm_plan', 'the plan gate')
+  assert.deepEqual(pipe(core, id).locked, ['test/greet.test.js'], 'the plan stage\'s tests are locked')
+  await assert.rejects(core.handlers['pipeline:decide']({ taskId: id, gateAt: 1, action: 'approve' }), { code: 'GATE_GONE' })
+  await core.handlers['pipeline:decide']({ taskId: id, gateAt: pipe(core, id).gate.at, action: 'approve', note: '用英文命名' })
   await until(() => ready(core, id, 'implement'), 'the implement stage')
-  assert.deepEqual(pipe(core, id).locked, ['test/greet.test.js'])
+  assert.notEqual(find(core, id).runId, runBefore)
   assert.equal(find(core, id).agentId, ids.I)
+  assert.match(lastStart(sessions, id).command, /用英文命名/)
   assert.match(lastStart(sessions, id).command, /test\/greet\.test\.js/)
+  assert.equal(pipe(core, id).history[0].result, 'passed')
 
   // AC-5: touching a locked file sends it back to implement, one round used.
   await commit(find(core, id), 'test/greet.test.js', 'assert(true)\n')
@@ -466,4 +466,158 @@ test('a card whose first launch failed in 進行中 keeps its pipeline and its g
   await new Promise((r) => setTimeout(r, 200))
   assert.equal(pipe(core, task.id), undefined)
   assert.equal(retro.calls.length, 0, 'a run that left no transcript has nothing to learn from')
+})
+
+const pipelineStatus = (core, id) => pipelineRow(find(core, id), state(core).board).status
+
+/** Run a card of a master through implement → verify → PR until its PR is watched. */
+async function runChild(core, id) {
+  await until(() => ready(core, id, 'implement'), `${id} implement`)
+  await commit(find(core, id), `src/${id}.js`, 'x\n')
+  await core.handlers['pipeline:report']({ taskId: id })
+  endTurn(core, id)
+  await until(() => ready(core, id, 'verify'), `${id} verify`)
+  fs.writeFileSync(path.join(artifacts(find(core, id)), 'verify-r1.md'), 'ok\n')
+  await core.handlers['pipeline:report']({ taskId: id, verdict: 'pass' })
+  endTurn(core, id)
+  await until(() => ready(core, id, 'pr'), `${id} pr`)
+  await core.handlers['pipeline:report']({ taskId: id })
+  endTurn(core, id)
+  await until(() => pipe(core, id).phase === 'watching', `${id} watching`)
+}
+
+test('AC-20 / AC-21 / AC-22 / AC-26: a master splits, the host creates its cards with their templates, they run in order, and integration ends it', async (t) => {
+  const { core, sessions } = setup(t)
+  const api = await repo(t)
+  const web = await repo(t)
+  const ids = await crew(core, ['P', 'V', 'I'])
+  const { task: master } = await createTaskFromInput({ role: 'master', title: 'Ship greeting', description: 'API and web', projects: [api, web] })
+  const child = { config: { plan: { memberId: ids.P }, implement: { memberId: ids.I }, verify: { memberId: ids.V }, pr: { memberId: ids.I }, feedback: { memberId: ids.V } }, confirmPlan: true }
+  await core.handlers['pipeline:start']({ taskId: master.id, config: { split: { memberId: ids.P }, integrate: { memberId: ids.V } }, child, confirmPlan: true })
+  assert.equal(pipe(core, master.id).kind, 'master')
+  assert.equal(pipe(core, master.id).stage, 'split')
+  assert.match(lastStart(sessions, master.id).command, /你負責「拆分」/)
+  assert.match(lastStart(sessions, master.id).command, /不要用 task create 建卡/)
+
+  // A split with a cycle fails its check.
+  const dir = artifacts(find(core, master.id))
+  fs.writeFileSync(path.join(dir, 'spec.md'), '# Spec\n\n契約：GET /greet\n')
+  fs.writeFileSync(path.join(dir, 'split.json'), JSON.stringify({ cards: [
+    { key: 'a', title: 'API', project: api, after: ['b'] },
+    { key: 'b', title: 'Web', project: web, after: ['a'] },
+  ] }))
+  await core.handlers['pipeline:report']({ taskId: master.id })
+  endTurn(core, master.id)
+  await until(() => pipe(core, master.id).gate?.kind === 'check_failed', 'the split check')
+  assert.match(pipe(core, master.id).gate.reason, /循環/)
+  await core.handlers['pipeline:decide']({ taskId: master.id, gateAt: pipe(core, master.id).gate.at, action: 'retry_stage' })
+  fs.writeFileSync(path.join(dir, 'split.json'), JSON.stringify({ cards: [
+    { key: 'a', title: 'Greet API', description: 'add GET /greet', project: api, template: 'full' },
+    { key: 'b', title: 'Greet web', description: 'call it', project: web, after: ['a'], template: 'full' },
+  ] }))
+  await core.handlers['pipeline:report']({ taskId: master.id })
+  endTurn(core, master.id)
+
+  // The person confirms the split and switches both cards to 直接實作 (D11).
+  await until(() => pipe(core, master.id).gate?.kind === 'confirm_split', 'confirm split')
+  await assert.rejects(core.handlers['pipeline:decide']({ taskId: master.id, gateAt: pipe(core, master.id).gate.at, action: 'approve', templates: { a: 'quick' } }), { code: 'INVALID_REQUEST' })
+  await core.handlers['pipeline:decide']({ taskId: master.id, gateAt: pipe(core, master.id).gate.at, action: 'approve', templates: { a: 'implement', b: 'implement' } })
+  await until(() => pipe(core, master.id).phase === 'waiting_children', 'the cards')
+  const { a, b } = pipe(core, master.id).master.childIds
+  assert.equal(find(core, a).masterId, master.id)
+  assert.deepEqual(find(core, b).after, [a])
+  assert.match(find(core, a).description, /契約：GET \/greet/, 'the master spec goes with the card')
+  assert.deepEqual(pipe(core, a).stages, ['implement', 'verify', 'pr', 'feedback'])
+  assert.equal(pipe(core, a).child.template, 'implement')
+  assert.equal(pipe(core, b).phase, 'waiting_deps')
+  assert.equal(sessions.alive.has(master.id), false, 'no master session while its cards run')
+  assert.match(pipelineStatus(core, master.id), /子卡 0 \/ 2 已開 PR/)
+
+  // A in another repo: B starts once A's PR is open.
+  await runChild(core, a)
+  await runChild(core, b)
+  assert.equal(find(core, b).branch === find(core, a).branch && find(core, b).projectPath === find(core, a).projectPath, false)
+
+  // Every card has its PR: integration reads their worktrees.
+  await until(() => ready(core, master.id, 'integrate'), 'integration')
+  assert.equal(find(core, master.id).agentId, ids.V)
+  const cmd = lastStart(sessions, master.id).command
+  assert.match(cmd, /你負責「整合驗收」/)
+  assert.ok(cmd.includes(find(core, a).worktreePath))
+  fs.writeFileSync(path.join(dir, 'integration.md'), 'ok\n')
+  await core.handlers['pipeline:report']({ taskId: master.id, verdict: 'pass' })
+  endTurn(core, master.id)
+  await until(() => pipe(core, master.id).phase === 'ended', 'the end')
+  assert.equal(pipe(core, master.id).ended.reason, 'completed')
+})
+
+test('AC-26: two cards of one repo starting together get their own branches and worktrees', async (t) => {
+  const { core } = setup(t)
+  const projectPath = await repo(t)
+  const ids = await crew(core, ['I', 'J'])
+  const one = (await createTaskFromInput({ projectPath, title: 'Same title' })).task
+  const two = (await createTaskFromInput({ projectPath, title: 'Same title' })).task
+  await Promise.all([
+    core.handlers['pipeline:start']({ taskId: one.id, stages: ['implement'], config: { implement: { memberId: ids.I } } }),
+    core.handlers['pipeline:start']({ taskId: two.id, stages: ['implement'], config: { implement: { memberId: ids.J } } }),
+  ])
+  await until(() => ready(core, one.id, 'implement') && ready(core, two.id, 'implement'), 'both running')
+  assert.notEqual(find(core, one.id).branch, find(core, two.id).branch)
+  assert.notEqual(find(core, one.id).worktreePath, find(core, two.id).worktreePath)
+})
+
+test('AC-23 / AC-24 / AC-25: 排進今晚 waits for 下班派工; at night the plan is let through and an opened PR stops at night_pr', async (t) => {
+  const { core, sessions, watcher } = setup(t)
+  const projectPath = await repo(t)
+  const ids = await crew(core, ['P', 'I'])
+  const { task } = await createTaskFromInput({ projectPath, title: 'Night card' })
+  const id = task.id
+  await core.handlers['pipeline:start']({ taskId: id, stages: ['plan', 'implement', 'pr', 'feedback'], config: { plan: { memberId: ids.P }, implement: { memberId: ids.I }, pr: { memberId: ids.I }, feedback: { memberId: ids.P } }, confirmPlan: true, tonight: true })
+  assert.equal(pipe(core, id).phase, 'scheduled')
+  assert.equal(find(core, id).tags?.includes('status:ready'), true)
+  assert.equal(sessions.starts.length, 0)
+
+  core.handlers['vibeflow:setRelease']({ enabled: true })
+  await until(() => ready(core, id, 'plan'), 'the night plan')
+  assert.match(lastStart(sessions, id).command, /現在是夜班/)
+  const dir = artifacts(find(core, id))
+  fs.writeFileSync(path.join(dir, 'spec.md'), '- AC-1: x\n')
+  fs.writeFileSync(path.join(dir, 'plan.md'), '# p\n')
+  fs.writeFileSync(path.join(dir, 'tests.md'), '無測試\n')
+  await core.handlers['pipeline:report']({ taskId: id })
+  endTurn(core, id)
+  await until(() => ready(core, id, 'implement'), 'implement without the plan gate')
+  assert.deepEqual(pipe(core, id).autoApproved, ['確認規劃'])
+  await commit(find(core, id), 'src/n.js', 'n\n')
+  await core.handlers['pipeline:report']({ taskId: id })
+  endTurn(core, id)
+  await until(() => ready(core, id, 'pr'), 'pr')
+  await core.handlers['pipeline:report']({ taskId: id })
+  endTurn(core, id)
+  await until(() => pipe(core, id).gate?.kind === 'night_pr', 'night_pr')
+  assert.equal(find(core, id).tags?.includes('status:pr_opened'), true)
+  assert.equal(watcher.watching.has(id), false, 'no PR watch at night')
+  await core.handlers['pipeline:decide']({ taskId: id, gateAt: pipe(core, id).gate.at, action: 'start_watch' })
+  await until(() => pipe(core, id).phase === 'watching', 'watching')
+})
+
+test('AC-19: a card standing in the old acceptance-test stage waits at flow_updated; continuing locks its commits and goes to implement', async (t) => {
+  const { core } = setup(t)
+  const projectPath = await repo(t)
+  const ids = await crew(core, ['I'])
+  const { task } = await createTaskFromInput({ projectPath, title: 'Old card' })
+  await core.handlers['pipeline:start']({ taskId: task.id, stages: ['implement'], config: { implement: { memberId: ids.I } } })
+  await until(() => ready(core, task.id, 'implement'), 'running')
+  const sha = pipe(core, task.id).stageStartSha
+  await commit(find(core, task.id), 'test/old.test.js', 't\n')
+  const board = getStore().get('board')
+  const card = board.in_progress.find((c) => c.id === task.id)
+  card.pipeline = { ...card.pipeline, stages: ['tests', 'implement'], stage: 'tests', stageStartSha: sha, history: [] }
+  writeBoard(getStore(), board)
+  await crew(core, ['Nudge'])
+  await until(() => pipe(core, task.id).gate?.kind === 'flow_updated', 'flow_updated')
+  assert.deepEqual(pipe(core, task.id).stages, ['implement'])
+  await core.handlers['pipeline:decide']({ taskId: task.id, gateAt: pipe(core, task.id).gate.at, action: 'continue' })
+  await until(() => ready(core, task.id, 'implement'), 'implement')
+  assert.deepEqual(pipe(core, task.id).locked, ['test/old.test.js'])
 })

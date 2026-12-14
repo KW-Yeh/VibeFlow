@@ -104,8 +104,11 @@ sends, the launch environment). The invariants to keep when changing that code:
   hand-offs in `pipeline-engine.ts`; each stage swaps the card's `agentId` / CLI / model / effort and
   continues it with `continueTask` (same branch and worktree), and `pipeline.cardDefaults` puts them
   back when it ends. An agent's `vibeflow task stage done` only records a report; the engine acts
-  when the turn ends. Pipeline cards are out of the night shift (`release.ts`) and plain dispatch
-  (`dispatchProblem`); their retros run per stage (`runRetro(…, runEntryId)`), never per card.
+  when the turn ends. A pipeline card reaches the night shift only when it was 排進今晚
+  (`phase: 'scheduled'`); it is out of plain dispatch (`dispatchProblem`), and its retros run per
+  stage (`runRetro(…, runEntryId)`), never per card. A master on a pipeline only writes
+  `split.json`: the host creates its cards (`createChild`, branch unique per project) and
+  `ensureProvisioned` creates worktrees one project at a time.
   PR feedback is watched by the host (`pr-watcher.ts`), and replies go out only from the person's
   確認回覆 (`pipeline:replies`).
 - Library skills reach cards as a session-only plugin (`--plugin-dir`), except those the

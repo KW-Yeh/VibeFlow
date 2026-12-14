@@ -44,7 +44,7 @@ export function PipelineSection({
       </div>
       {cards.length === 0 ? (
         <p className="px-4 py-5 text-sm text-muted-foreground">
-          把一張待辦卡片交給流程，規劃、驗收測試、實作、驗收、開 PR、PR 回饋會由不同成員依序接手，需要你決定時停在這裡。
+          把一張待辦卡片交給流程，規劃、實作、驗收、開 PR、PR 回饋會由不同成員依序接手，需要你決定時停在這裡。master 卡會先拆分，子卡再各自走流程。
         </p>
       ) : (
         <div className="overflow-x-auto">
@@ -56,6 +56,7 @@ export function PipelineSection({
               <PipelineRowItem
                 key={task.id}
                 task={task}
+                board={board}
                 seats={seats}
                 statuses={statuses}
                 progress={progress[task.id]}
@@ -70,11 +71,14 @@ export function PipelineSection({
   )
 }
 
-function subLine(task: Task, seats: AgentSeat[], statuses: Map<string, SeatStatus>, progress: TaskProgress | null | undefined): string {
+function subLine(task: Task, board: BoardState, seats: AgentSeat[], statuses: Map<string, SeatStatus>, progress: TaskProgress | null | undefined): string {
   const p = task.pipeline!
-  const row = pipelineRow(task)!
+  const row = pipelineRow(task, board)!
   const name = memberName(seats, row.memberId)
   if (p.phase === 'watching') return `沒有 session · 已處理 ${p.feedback} 次回饋`
+  if (p.phase === 'waiting_children') return '沒有 session · 子卡都開了 PR 就整合驗收'
+  if (p.phase === 'scheduled') return '按下班派工才開始'
+  if (p.phase === 'waiting_deps') return '前置子卡還沒完成'
   if (p.phase === 'waiting_slot') {
     const s = row.memberId ? statuses.get(row.memberId) : undefined
     return s ? `${name} ${s.running}/${s.limit} 執行中` : name
@@ -86,6 +90,7 @@ function subLine(task: Task, seats: AgentSeat[], statuses: Map<string, SeatStatu
 
 function PipelineRowItem({
   task,
+  board,
   seats,
   statuses,
   progress,
@@ -93,13 +98,14 @@ function PipelineRowItem({
   onOpen,
 }: {
   task: Task
+  board: BoardState
   seats: AgentSeat[]
   statuses: Map<string, SeatStatus>
   progress: TaskProgress | null | undefined
   open: boolean
   onOpen: () => void
 }) {
-  const row = pipelineRow(task)!
+  const row = pipelineRow(task, board)!
   const waiting = pipelineWaiting(task)
   const tool = row.tone === 'working' ? progress?.activity?.tool : undefined
   return (
@@ -117,7 +123,7 @@ function PipelineRowItem({
         className="min-w-0 rounded-md text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
       >
         <span className="block truncate font-medium">{task.title}</span>
-        <span className="block truncate text-xs text-muted-foreground">{cardLine(task)}</span>
+        <span className="block truncate text-xs text-muted-foreground">{cardLine(task, board)}</span>
       </button>
       <StageCells row={row} />
       <div className="flex min-w-0 items-center gap-2">
@@ -133,7 +139,7 @@ function PipelineRowItem({
             {task.pipeline?.phase === 'gate' && task.pipeline.gate ? `等你：${GATE_COPY[task.pipeline.gate.kind].title}` : row.status}
             {tool ? ` · ${tool}` : ''}
           </p>
-          <p className="truncate text-xs text-muted-foreground">{subLine(task, seats, statuses, progress)}</p>
+          <p className="truncate text-xs text-muted-foreground">{subLine(task, board, seats, statuses, progress)}</p>
         </div>
       </div>
       <Button variant={waiting ? 'default' : 'outline'} size="sm" onClick={onOpen} className="justify-self-end">

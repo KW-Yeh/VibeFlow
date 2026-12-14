@@ -236,7 +236,7 @@ function worktreeDirName(branch: string): string {
 }
 
 /** Whether `branch` already exists locally or on origin. */
-async function branchExists(
+export async function branchExists(
   projectPath: string,
   branch: string
 ): Promise<boolean> {

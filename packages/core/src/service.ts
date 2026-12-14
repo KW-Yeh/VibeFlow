@@ -67,6 +67,7 @@ import {
   getWorktreeDiffEntries,
   getWorktreeDiffFile,
   assertBranchAvailable,
+  branchExists,
   initRepository,
   removeWorktree,
   resetWorktreeToBase,
@@ -115,12 +116,18 @@ import { builtinSkillsDir, removedBuiltinSkills, restoreBuiltinSkill } from './l
 import { createPipelineEngine, pipelineDir, PipelineError, type GateAction } from './pipeline-engine'
 import { builtinPrScripts, createPrWatcher, fetchPendingReviews, postReviewReplies, type PrWatcher, type ReviewReply } from './pr-watcher'
 import {
+  MASTER_STAGES,
+  PIPELINE_FILES,
   PIPELINE_STAGES,
   STAGE_LABELS,
   clampRounds,
+  isChildTemplate,
   isPipelineStage,
   normalizeStages,
   pipelineConfigProblem,
+  pipelineStartProblem,
+  type ChildTemplate,
+  type SplitItem,
   type PersonChoice,
   type PipelineRun,
   type PipelineSettings,
@@ -383,12 +390,12 @@ function stageConfigValue(value: unknown, name: string): PipelineStageConfig {
   return out
 }
 
-function stagesConfigValue(value: unknown): PipelineStagesConfig {
-  const v = obj<Record<string, unknown>>(value, 'config')
+function stagesConfigValue(value: unknown, name = 'config', allowMaster = false): PipelineStagesConfig {
+  const v = obj<Record<string, unknown>>(value, name)
   const out: PipelineStagesConfig = {}
   for (const [key, entry] of Object.entries(v)) {
-    if (!isPipelineStage(key)) invalid(`unknown stage ${key}`)
-    if (entry !== undefined && entry !== null) out[key] = stageConfigValue(entry, `config.${key}`)
+    if (!isPipelineStage(key) && !(allowMaster && (key === 'split' || key === 'integrate'))) invalid(`unknown stage ${key}`)
+    if (entry !== undefined && entry !== null) out[key as keyof PipelineStagesConfig] = stageConfigValue(entry, `${name}.${key}`)
   }
   return out
 }
@@ -898,6 +905,13 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   async function dispatchCard(card: Task, batchId: string): Promise<void> {
     const redo = columnOf(card.id) === 'in_progress' ? card.statusNote?.reason : undefined
     updateTask(card.id, { dispatch: { batchId, at: Date.now(), ...(redo ? { redo } : {}) } })
+    if (card.pipeline?.phase === 'scheduled') {
+      await pipelineCall(() => pipelines.launchScheduled(card.id))
+      const current = findTask(card.id)
+      if (current?.dispatch) updateTask(card.id, { dispatch: { ...current.dispatch, briefedAt: Date.now() } })
+      bus.emit('state:changed', getState())
+      return
+    }
     if (columnOf(card.id) !== 'in_progress') {
       await startTask(card.id)
       return
@@ -962,6 +976,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     const task = findTask(taskId)
     const briefedAt = task?.dispatch?.briefedAt
     if (!task || !briefedAt || columnOf(taskId) !== 'in_progress') return
+    // A pipeline ends a turn at every hand-off; its gates set the status themselves.
+    if (task.pipeline) return
     if (getStore().get('release')?.batchId !== task.dispatch?.batchId) return
     if ((activity.at ?? 0) <= briefedAt) return
     const status = taskStatus(task)
@@ -1130,7 +1146,74 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     retro: (memberId, taskId, runEntryId) => {
       void queueRetro(memberId, taskId, runEntryId)
     },
+    isNight: (taskId) => {
+      const release = getStore().get('release')
+      const batchId = findTask(taskId)?.dispatch?.batchId
+      return Boolean(release?.enabled && batchId && release.batchId === batchId)
+    },
+    nightRunning: () => Boolean(getStore().get('release')?.enabled),
+    markStatus: (taskId, status, reason) => {
+      setTaskStatus(getStore(), { taskId, status, reason, source: 'host' })
+    },
+    checkSplit: (master, items) => checkSplit(master, items),
+    createChild: (master, item, after) => createChild(master, item, after),
   })
+
+  /** What a split must hold before the host creates its cards: real repos, and branches no one else uses (D14). */
+  async function checkSplit(master: Task, items: SplitItem[]): Promise<string | null> {
+    const problems: string[] = []
+    const cards = [...getState().board.backlog, ...getState().board.in_progress, ...getState().board.done]
+    for (const item of items) {
+      const isDir = await fs.promises.stat(item.projectPath).then((st) => st.isDirectory(), () => false)
+      if (!isDir) {
+        problems.push(`「${item.key}」的專案不存在：${item.projectPath}`)
+        continue
+      }
+      const repo = await runGit(item.projectPath, ['rev-parse', '--is-inside-work-tree']).then((o) => o.trim() === 'true', () => false)
+      if (!repo) {
+        problems.push(`「${item.key}」的專案不是 git repo：${item.projectPath}`)
+        continue
+      }
+      if (!item.branch) continue
+      const valid = await runGit(item.projectPath, ['check-ref-format', '--branch', item.branch]).then(() => true, () => false)
+      if (!valid) problems.push(`「${item.key}」的 branch 名稱不合法：${item.branch}`)
+      else if (await branchExists(item.projectPath, item.branch)) problems.push(`「${item.key}」的 branch ${item.branch} 已經存在`)
+      else {
+        const other = cards.find((t) => t.id !== master.id && t.projectPath === item.projectPath && t.branch === item.branch)
+        if (other) problems.push(`「${item.key}」的 branch ${item.branch} 已被卡片「${other.title}」使用`)
+      }
+    }
+    return problems.length ? problems.join('\n') : null
+  }
+
+  const MASTER_SPEC_LIMIT = 30_000
+
+  /** One card of a master's split, with the master's spec in its description and a branch no other card of the repo has. */
+  async function createChild(master: Task, item: SplitItem, after: string[]): Promise<string> {
+    const dir = master.worktreePath && master.workspacePath ? agentArtifactsPath(master.workspacePath, master.worktreePath) : undefined
+    const spec = dir ? await fs.promises.readFile(path.join(dir, PIPELINE_FILES.spec), 'utf8').catch(() => '') : ''
+    const description = [
+      item.description.trim(),
+      spec ? `## master 的整體需求（${master.title}）\n\n${spec.length > MASTER_SPEC_LIMIT ? `${spec.slice(0, MASTER_SPEC_LIMIT)}\n\n…（完整內容：${path.join(dir ?? '', PIPELINE_FILES.spec)}）` : spec}` : '',
+    ].filter(Boolean).join('\n\n')
+    const { task } = await createTaskFromInput({
+      projectPath: item.projectPath,
+      title: item.title,
+      description,
+      masterId: master.id,
+      ...(after.length ? { after } : {}),
+      ...(item.baseBranch ? { baseBranch: item.baseBranch } : {}),
+      ...(item.branch ? { branch: item.branch } : {}),
+      ...(master.agentCli ? { agentCli: master.agentCli } : {}),
+    })
+    if (!item.branch && task.branch) {
+      const cards = [...getState().board.backlog, ...getState().board.in_progress, ...getState().board.done]
+      const taken = cards.some((t) => t.id !== task.id && t.projectPath === task.projectPath && t.branch === task.branch)
+      if (taken) updateTask(task.id, { branch: `${task.branch}-${task.id}` })
+    }
+    bus.emit('state:changed', getState())
+    return task.id
+  }
 
   // Cards already running when the host starts (tmux kept them alive, or an
   // agent finished while nothing watched) are followed without a frontend.
@@ -1275,7 +1358,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     }
     const isContinuation = Boolean(continuation)
     const firstLaunch = !continuation && !intent.resume && intent.includeTaskPrompt !== false
-    if (firstLaunch && task.dispatch && !task.dispatch.briefedAt) {
+    if (firstLaunch && task.dispatch && !task.dispatch.briefedAt && !task.pipeline) {
       continuation = nightShiftBrief(task, { canWrite: Boolean(boardCli?.cliPath) })
       updateTask(task.id, { dispatch: { ...task.dispatch, briefedAt: Date.now() } })
       if (columnOf(task.id) === 'in_progress') setTaskStatus(getStore(), { taskId: task.id, status: 'running', source: 'host' })
@@ -1331,9 +1414,17 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         continuation,
         masterContext: masterContextOf(task),
         member: await memberLaunchInfo(task),
+        readDirs: integrationReadDirs(task),
       },
       task.workspacePath
     )
+  }
+
+  /** A master's integration check reads each of its cards' worktrees. */
+  function integrationReadDirs(task: Task): string[] | undefined {
+    const p = task.pipeline
+    if (p?.kind !== 'master' || p.stage !== 'integrate') return undefined
+    return Object.values(p.master?.childIds ?? {}).map((id) => findTask(id)?.worktreePath).filter((d): d is string => Boolean(d))
   }
 
   async function forkCommand(task: Task, forkSessionId: string): Promise<string> {
@@ -1447,6 +1538,18 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   // One provisioning per card at a time: the agent launch and a shell tab can
   // both ask while `fetch` is still running.
   const provisioning = new Map<string, Promise<Task>>()
+  // One provisioning per project at a time (agent-pipeline D14): two cards of
+  // a repo starting together would both see a branch name as free.
+  const projectQueue = new Map<string, Promise<unknown>>()
+
+  function provisionInTurn(task: Task): ReturnType<typeof provisionTaskWorktree> {
+    const key = task.projectPath || task.id
+    const mine = (projectQueue.get(key) ?? Promise.resolve()).catch(() => {}).then(() => provisionTaskWorktree(task))
+    const tail = mine.catch(() => {})
+    projectQueue.set(key, tail)
+    void tail.then(() => { if (projectQueue.get(key) === tail) projectQueue.delete(key) })
+    return mine
+  }
 
   /**
    * A card's branch is cut from its base when it first runs, so the start point
@@ -1459,7 +1562,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     if (pending) return pending
     const run = (async () => {
       try {
-        updateTask(task.id, { ...(await provisionTaskWorktree(task)), launchError: undefined })
+        updateTask(task.id, { ...(await provisionInTurn(task)), launchError: undefined })
         bus.emit('state:changed', getState())
       } catch (err) {
         returnUnstarted(task.id, (err as Error).message)
@@ -3023,25 +3126,42 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
 
     // 流程派工: a Backlog card goes through the stages, starting now or once the first member has a slot.
     'pipeline:start': async (payload) => {
-      const p = obj<{ taskId: unknown; stages: unknown; config: unknown; confirmPlan?: unknown; maxRounds?: unknown }>(payload, 'payload')
+      const p = obj<{ taskId: unknown; stages?: unknown; config: unknown; confirmPlan?: unknown; maxRounds?: unknown; child?: unknown; tonight?: unknown }>(payload, 'payload')
       const task = requireTask(p.taskId)
-      const stages = strList(p.stages, 'stages')
-      if (!stages.every(isPipelineStage)) invalid('stages must be stage ids')
       if (p.confirmPlan !== undefined && typeof p.confirmPlan !== 'boolean') invalid('confirmPlan must be a boolean')
+      if (p.tonight !== undefined && typeof p.tonight !== 'boolean') invalid('tonight must be a boolean')
       if (p.maxRounds !== undefined && clampRounds(p.maxRounds) !== p.maxRounds) invalid('maxRounds must be an integer from 1 to 5')
-      const config = stagesConfigValue(p.config)
-      const problem = dispatchProblem(getState().board, task.id)
+      const maxRounds = p.maxRounds === undefined ? clampRounds(getSettings().agentCrew?.pipeline?.maxRounds) : (p.maxRounds as number)
+      const problem = pipelineStartProblem(getState().board, task.id)
       if (problem) throw coded('NOT_DISPATCHABLE', problem)
-      if (task.noBranch || task.inPlace) throw coded('NOT_DISPATCHABLE', '階段流程需要卡片有自己的 git branch')
-      const configProblem = pipelineConfigProblem(stages as typeof PIPELINE_STAGES[number][], config, listAgents())
-      if (configProblem) throw coded('INVALID_PIPELINE', configProblem)
+      const isMaster = task.role === 'master'
+      const config = stagesConfigValue(p.config, 'config', isMaster)
+      let stages: string[]
+      let child: { config: PipelineStagesConfig; confirmPlan: boolean; maxRounds: number } | undefined
+      if (isMaster) {
+        const c = obj<{ config: unknown; confirmPlan?: unknown }>(p.child, 'child')
+        if (c.confirmPlan !== undefined && typeof c.confirmPlan !== 'boolean') invalid('child.confirmPlan must be a boolean')
+        child = { config: stagesConfigValue(c.config, 'child.config'), confirmPlan: c.confirmPlan !== false, maxRounds }
+        stages = [...MASTER_STAGES]
+        const own = pipelineConfigProblem(stages as typeof MASTER_STAGES[number][], config, listAgents())
+        if (own) throw coded('INVALID_PIPELINE', own)
+        const kids = pipelineConfigProblem([...PIPELINE_STAGES], child.config, listAgents())
+        if (kids) throw coded('INVALID_PIPELINE', `子卡：${kids}`)
+      } else {
+        stages = strList(p.stages, 'stages')
+        if (!stages.every(isPipelineStage)) invalid('stages must be stage ids')
+        const configProblem = pipelineConfigProblem(stages as typeof PIPELINE_STAGES[number][], config, listAgents())
+        if (configProblem) throw coded('INVALID_PIPELINE', configProblem)
+      }
       if (!(await boardCliLaunchInfo())?.cliPath) throw coded('NO_BOARD_CLI', '這個環境沒有 board CLI（VIBEFLOW_CLI），agent 無法回報階段結果')
       await pipelineCall(() => pipelines.start({
         taskId: task.id,
-        stages: normalizeStages(stages as typeof PIPELINE_STAGES[number][]),
+        stages: isMaster ? [...MASTER_STAGES] : normalizeStages(stages as typeof PIPELINE_STAGES[number][]),
         config,
         confirmPlan: p.confirmPlan !== false,
-        maxRounds: p.maxRounds === undefined ? clampRounds(getSettings().agentCrew?.pipeline?.maxRounds) : (p.maxRounds as number),
+        maxRounds,
+        ...(child ? { child } : {}),
+        ...(p.tonight === true ? { tonight: true } : {}),
       }))
       return { state: getState(), task: findTask(task.id) ?? task }
     },
@@ -3058,16 +3178,22 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
 
     // A person's decision at an open gate; `gateAt` names the gate so a stale page cannot decide a newer one.
     'pipeline:decide': async (payload) => {
-      const p = obj<{ taskId: unknown; gateAt: unknown; action: unknown; note?: unknown; memberId?: unknown }>(payload, 'payload')
+      const p = obj<{ taskId: unknown; gateAt: unknown; action: unknown; note?: unknown; memberId?: unknown; templates?: unknown }>(payload, 'payload')
       const task = requireTask(p.taskId)
       const action = str(p.action, 'action') as GateAction
       if (typeof p.gateAt !== 'number' && action !== 'stop') invalid('gateAt must be a number')
+      const templates: Record<string, ChildTemplate> = {}
+      for (const [key, value] of Object.entries(p.templates === undefined ? {} : obj<Record<string, unknown>>(p.templates, 'templates'))) {
+        if (!isChildTemplate(value)) invalid('templates must be full or implement')
+        templates[key] = value
+      }
       await pipelineCall(() => pipelines.decide({
         taskId: task.id,
         gateAt: typeof p.gateAt === 'number' ? p.gateAt : 0,
         action,
         note: p.note === undefined ? undefined : str(p.note, 'note').slice(0, 8000),
         memberId: p.memberId === undefined ? undefined : str(p.memberId, 'memberId'),
+        templates,
       }))
       return getState()
     },

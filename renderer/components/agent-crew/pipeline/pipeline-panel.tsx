@@ -9,15 +9,17 @@ import { SECTION_LABEL } from '@/components/ui/section-label'
 import { Select } from '@/components/ui/select'
 import { decidePipeline, listArtifacts, readArtifact, retroMember } from '@/lib/api'
 import {
+  CHILD_TEMPLATES,
   GATE_COPY,
   pipelineRow,
   STAGE_LABELS,
   STEP_LABELS,
+  type ChildTemplate,
   type PipelineGateKind,
   type PipelineRun,
   type TaskPipeline,
 } from '@/lib/pipeline'
-import type { AgentSeat, Task } from '@/lib/types'
+import type { AgentSeat, BoardState, Task } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 import { errorMessage } from '../crew-parts'
@@ -39,6 +41,11 @@ const GATE_ACTIONS: Record<Exclude<PipelineGateKind, 'confirm_replies'>, { actio
   member_missing: [{ action: 'assign', label: '指定並開始', primary: true }],
   launch_failed: [{ action: 'retry', label: '重試', primary: true }],
   watch_failed: [{ action: 'retry', label: '重試', primary: true }],
+  flow_updated: [{ action: 'continue', label: '繼續到實作', primary: true }],
+  confirm_split: [{ action: 'approve', label: '確認並建立子卡', primary: true }, { action: 'revise', label: '退回修改', needsNote: true }],
+  child_dropped: [{ action: 'redispatch', label: '重新派這張', primary: true }, { action: 'skip', label: '不等它' }],
+  integration_failed: [{ action: 'fix_cards', label: '開修正卡', primary: true }, { action: 'finish', label: '仍然結束' }],
+  night_pr: [{ action: 'start_watch', label: '開始監聽 PR', primary: true }],
 }
 
 const NOTE_HINT: Partial<Record<PipelineGateKind, string>> = {
@@ -46,23 +53,26 @@ const NOTE_HINT: Partial<Record<PipelineGateKind, string>> = {
   rounds_exhausted: '意見會附給下一個 session。',
   check_failed: '「退回本階段」會把沒通過的原因與你的意見送進同一個 session。',
   no_report: '「提醒它回報」會把意見一起送進同一個 session。',
+  confirm_split: '「退回修改」會送進拆分成員原本的 session，它改完再回到這裡。',
+  integration_failed: '「開修正卡」會把意見交給拆分成員，它在 split.json 加上修正卡。',
 }
 
 /** Which artifacts a gate wants read first. */
 function preferredDoc(p: TaskPipeline, names: string[]): string {
   const kind = p.gate?.kind
-  if (kind === 'confirm_plan' && names.includes('spec.md')) return 'spec.md'
+  if ((kind === 'confirm_plan' || kind === 'confirm_split') && names.includes('spec.md')) return 'spec.md'
+  if (kind === 'integration_failed' && names.includes('integration.md')) return 'integration.md'
   const verify = names.filter((n) => /^(pr-)?verify-/.test(n)).sort()
   if ((kind === 'rounds_exhausted' || p.stage === 'verify') && verify.length) return verify[verify.length - 1]
   return HISTORY_TAB
 }
 
 function isPipelineDoc(name: string): boolean {
-  return name === 'spec.md' || name === 'plan.md' || name === 'tests.md' || /^verify-r\d+\.md$/.test(name) || /^pr-verify-\d+-r\d+\.md$/.test(name)
+  return name === 'spec.md' || name === 'plan.md' || name === 'tests.md' || name === 'split.json' || name === 'integration.md' || /^verify-r\d+\.md$/.test(name) || /^pr-verify-\d+-r\d+\.md$/.test(name)
 }
 
 function docOrder(name: string): number {
-  return ['spec.md', 'plan.md', 'tests.md'].indexOf(name) + 1 || 10
+  return ['spec.md', 'plan.md', 'tests.md', 'split.json', 'integration.md'].indexOf(name) + 1 || 10
 }
 
 function minutes(ms: number): string {
@@ -76,6 +86,7 @@ function minutes(ms: number): string {
  */
 export function PipelinePanel({
   task,
+  board,
   seats,
   waitingIds,
   onNavigate,
@@ -83,6 +94,7 @@ export function PipelinePanel({
   onClose,
 }: {
   task: Task
+  board: BoardState
   seats: AgentSeat[]
   /** Pipeline cards waiting on the person, in list order: 等你 i / n. */
   waitingIds: string[]
@@ -125,11 +137,11 @@ export function PipelinePanel({
   const stale = openedGateAt !== null && gate?.at !== openedGateAt
   const activeTab = tab ?? preferredDoc(p, docs)
   const waitIndex = waitingIds.indexOf(task.id)
-  const row = pipelineRow(task)!
+  const row = pipelineRow(task, board)!
   const stageName = STAGE_LABELS[p.stage] + (p.step ? `・${STEP_LABELS[p.step]}` : '')
   const draftKey = gate ? `${task.id}:${gate.at}` : ''
 
-  const decide = async (action: Action, extra: { note?: string; memberId?: string } = {}) => {
+  const decide = async (action: Action, extra: { note?: string; memberId?: string; templates?: Record<string, ChildTemplate> } = {}) => {
     setBusy(true)
     setError(null)
     try {
@@ -242,6 +254,7 @@ export function PipelinePanel({
               kind={gate.kind}
               reason={gate.reason}
               files={gate.files}
+              board={board}
               seats={seats}
               draftKey={draftKey}
               busy={busy}
@@ -249,7 +262,7 @@ export function PipelinePanel({
             />
           )
         ) : (
-          <Standing task={task} seats={seats} />
+          <Standing task={task} board={board} seats={seats} />
         )}
         {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
         <div className="mt-auto border-t border-border/70 pt-3">
@@ -275,6 +288,7 @@ function GateDecision({
   kind,
   reason,
   files,
+  board,
   seats,
   draftKey,
   busy,
@@ -284,16 +298,19 @@ function GateDecision({
   kind: Exclude<PipelineGateKind, 'confirm_replies'>
   reason?: string
   files?: string[]
+  board: BoardState
   seats: AgentSeat[]
   draftKey: string
   busy: boolean
-  onDecide: (action: Action, extra?: { note?: string; memberId?: string }) => Promise<void>
+  onDecide: (action: Action, extra?: { note?: string; memberId?: string; templates?: Record<string, ChildTemplate> }) => Promise<void>
 }) {
   const [note, setNote] = useState(drafts.get(draftKey) ?? '')
   const [memberId, setMemberId] = useState(seats[0]?.id ?? '')
+  const items = task.pipeline?.master?.items ?? []
+  const [templates, setTemplates] = useState<Record<string, ChildTemplate>>(() => Object.fromEntries(items.map((i) => [i.key, i.template])))
   const copy = GATE_COPY[kind]
   const p = task.pipeline!
-  const actions = GATE_ACTIONS[kind].filter((a) => a.action !== 'replan' || p.stages.includes('plan'))
+  const actions = GATE_ACTIONS[kind].filter((a) => (a.action !== 'replan' || p.stages.includes('plan')) && (a.action !== 'force' || p.stage !== 'split'))
   const withNote = kind in NOTE_HINT
 
   return (
@@ -303,11 +320,36 @@ function GateDecision({
         {reason && <p className="text-sm text-foreground">{reason}</p>}
         {files && files.length > 0 && (
           <ul className="space-y-0.5 text-xs text-muted-foreground">
-            {files.map((f) => <li key={f} className="truncate font-mono">{f}</li>)}
+            {kind !== 'child_dropped' && files.map((f) => <li key={f} className="truncate font-mono">{f}</li>)}
           </ul>
         )}
         <p className="text-xs text-muted-foreground">{copy.next}</p>
       </div>
+      {kind === 'confirm_split' && (
+        <div className="space-y-1.5">
+          <span className="block text-sm font-medium">子卡（{items.length} 張）</span>
+          <ul className="space-y-1.5">
+            {items.map((item) => (
+              <li key={item.key} className="space-y-1 rounded-md border border-border/70 px-2.5 py-2">
+                <p className="truncate text-sm">{item.title}</p>
+                <p className="truncate text-xs text-muted-foreground">
+                  {item.projectPath.split(/[\\/]/).pop()}{item.after.length ? ` · 等 ${item.after.join('、')}` : ''}
+                </p>
+                <Select
+                  aria-label={`${item.title}的流程範本`}
+                  value={templates[item.key] ?? item.template}
+                  disabled={busy}
+                  onChange={(v) => setTemplates((prev) => ({ ...prev, [item.key]: v as ChildTemplate }))}
+                  options={(Object.keys(CHILD_TEMPLATES) as ChildTemplate[]).map((t) => ({ value: t, label: CHILD_TEMPLATES[t].label }))}
+                />
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
+      {kind === 'child_dropped' && files && (
+        <p className="text-xs text-muted-foreground">{files.length} 張子卡離開了流程（被停止或拖回待辦）。</p>
+      )}
       {kind === 'member_missing' && (
         <label className="block space-y-1.5">
           <span className="block text-sm font-medium">接手的成員</span>
@@ -335,7 +377,11 @@ function GateDecision({
             size="sm"
             disabled={busy || (a.needsNote && !note.trim()) || (a.action === 'assign' && !memberId)}
             title={a.needsNote && !note.trim() ? '寫下要它改什麼' : undefined}
-            onClick={() => void onDecide(a.action, { ...(note.trim() ? { note: note.trim() } : {}), ...(a.action === 'assign' ? { memberId } : {}) })}
+            onClick={() => void onDecide(a.action, {
+              ...(note.trim() ? { note: note.trim() } : {}),
+              ...(a.action === 'assign' ? { memberId } : {}),
+              ...(kind === 'confirm_split' && a.action === 'approve' ? { templates } : {}),
+            })}
           >
             {busy && a.primary && <Loader2 className="animate-spin" />}
             {a.label}
@@ -347,9 +393,9 @@ function GateDecision({
 }
 
 /** Where a card without a gate stands. */
-function Standing({ task, seats }: { task: Task; seats: AgentSeat[] }) {
+function Standing({ task, board, seats }: { task: Task; board: BoardState; seats: AgentSeat[] }) {
   const p = task.pipeline!
-  const row = pipelineRow(task)!
+  const row = pipelineRow(task, board)!
   return (
     <div className="space-y-2 text-sm">
       <p className="font-semibold">{row.status}</p>
@@ -358,15 +404,45 @@ function Standing({ task, seats }: { task: Task; seats: AgentSeat[] }) {
         {p.phase === 'waiting_slot' && `${memberName(seats, row.memberId)} 目前滿額，空出名額就會自動接手。`}
         {p.phase === 'watching' && '系統在背景監聽 PR，有新的 review comment、base 變動、合併或關閉時接手處理。'}
         {p.phase === 'ended' && '流程已結束，卡片的 CLI、模型與成員已還原。'}
+        {p.phase === 'scheduled' && '排進今晚：按下班派工才開始。'}
+        {p.phase === 'waiting_deps' && '前置子卡還沒完成：另一個專案的前置開出 PR、同一個專案的前置流程結束，這張就開始。'}
+        {p.phase === 'waiting_children' && '子卡正在各自走流程。每張都開了 PR，系統就開始整合驗收。'}
       </p>
+      {p.kind === 'master' && <ChildList task={task} board={board} />}
+      {p.autoApproved?.length ? <p className="text-xs text-muted-foreground">夜班已放行：{p.autoApproved.join('、')}</p> : null}
       {p.pr?.url && (
         <a href={p.pr.url} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-primary hover:underline">
           PR #{p.pr.number}<ExternalLink className="size-3.5" />
         </a>
       )}
       <p className="text-xs text-muted-foreground">
-        輪數 {p.round} / {p.maxRounds}{p.stages.includes('plan') ? (p.confirmPlan ? ' · 規劃後等你確認' : ' · 規劃後直接繼續') : ' · 沒有規劃階段'}
+        {p.kind === 'master' ? (p.confirmPlan ? '拆分後等你確認' : '拆分後直接建卡') : <>輪數 {p.round} / {p.maxRounds}</>}{p.kind === 'master' ? '' : p.stages.includes('plan') ? (p.confirmPlan ? ' · 規劃後等你確認' : ' · 規劃後直接繼續') : ' · 沒有規劃階段'}
       </p>
+    </div>
+  )
+}
+
+function ChildList({ task, board }: { task: Task; board: BoardState }) {
+  const p = task.pipeline!
+  const ids = p.master?.childIds ?? {}
+  const all = [...board.backlog, ...board.in_progress, ...board.done]
+  const items = (p.master?.items ?? []).filter((i) => ids[i.key])
+  if (!items.length) return null
+  return (
+    <div className="space-y-1.5">
+      <p className={SECTION_LABEL}>子卡</p>
+      <ul className="space-y-1">
+        {items.map((item) => {
+          const child = all.find((t) => t.id === ids[item.key])
+          const status = child ? pipelineRow(child, board)?.status ?? '不在流程' : '已刪除'
+          return (
+            <li key={item.key} className="flex min-w-0 items-center gap-2 text-xs">
+              <span className="min-w-0 flex-1 truncate">{child?.title ?? item.title}</span>
+              <span className="shrink-0 text-muted-foreground">{p.master?.skipped?.includes(ids[item.key]) ? '不等它' : status}</span>
+            </li>
+          )
+        })}
+      </ul>
     </div>
   )
 }
@@ -456,7 +532,7 @@ function DocView({ taskId, name, version }: { taskId: string; name: string; vers
   if (state === 'missing') return <p className="text-sm text-muted-foreground">讀不到 {name}。</p>
   return (
     <div className="space-y-2">
-      <MarkdownContent source={state.text} className="bg-transparent p-0 text-foreground" />
+      <MarkdownContent source={name.endsWith('.json') ? `\`\`\`json\n${state.text}\n\`\`\`` : state.text} className="bg-transparent p-0 text-foreground" />
       {state.truncated && <p className="text-xs text-muted-foreground">內容太長，只顯示前面一部分。</p>}
     </div>
   )
