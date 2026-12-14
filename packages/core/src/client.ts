@@ -62,6 +62,8 @@ import type { LaunchIntent, TaskSummary } from './service'
 import type { JevKeyStatus } from './jev-credentials'
 import type { ScrollState, StartResult } from './session-backend'
 import type { AgentSeat } from './store'
+import type { MemberProfile, MemberVersion } from './agent-members'
+import type { ImportPick, MemberPreview } from './agent-bundle'
 import type { ActiveSkin, SkinListEntry, SkinState, SkinValidation } from './skins'
 import type { PlanUsageSnapshot } from './plan-usage'
 import type { CodexUsageSnapshot } from './codex-usage'
@@ -424,6 +426,17 @@ export function createBridge(t: BridgeTransport) {
     dispatch: (input: DispatchInput): Promise<{ state: VibeFlowState; task: Task }> =>
       t.invoke('agents:dispatch', input),
     dismissNotice: (): Promise<VibeFlowState> => t.invoke('agents:dismissNotice'),
+    retro: (input: { agentId: string; taskId: string }): Promise<VibeFlowState> => t.invoke('agents:retro', input),
+    profile: (agentId: string): Promise<MemberProfile> => t.invoke('agents:profile', agentId),
+    version: (input: { agentId: string; n: number }): Promise<MemberVersion> => t.invoke('agents:version', input),
+    setExperience: (input: { agentId: string; experience: string }): Promise<MemberProfile> => t.invoke('agents:setExperience', input),
+    rollback: (input: { agentId: string; n: number }): Promise<MemberProfile> => t.invoke('agents:rollback', input),
+    saveSkill: (input: { agentId: string; name: string; content: string }): Promise<MemberProfile> => t.invoke('agents:saveSkill', input),
+    deleteSkill: (input: { agentId: string; name: string }): Promise<MemberProfile> => t.invoke('agents:deleteSkill', input),
+    markSeen: (agentId: string): Promise<VibeFlowState> => t.invoke('agents:markSeen', agentId),
+    exportMembers: (input: { agentIds: string[] } | { all: true }): Promise<{ text: string; names: string[] }> => t.invoke('agents:export', input),
+    importPreview: (text: string): Promise<MemberPreview[]> => t.invoke('agents:importPreview', text),
+    importMembers: (input: { text: string; picks: ImportPick[] }): Promise<{ state: VibeFlowState; imported: string[] }> => t.invoke('agents:import', input),
     restyle: (input: { description: string; skin: string | { new: string }; attachments?: AttachmentInput[] }): Promise<{ state: VibeFlowState; task: Task }> =>
       t.invoke('agents:restyle', input),
   },

@@ -250,6 +250,14 @@ export function commitVersion(storeDir: string, memberId: string, input: CommitI
   return version
 }
 
+/** Write a member's past versions as they were, numbered 1… in their order. */
+export function restoreVersions(storeDir: string, memberId: string, versions: readonly MemberVersion[]): void {
+  fs.rmSync(versionsDir(storeDir, memberId), { recursive: true, force: true })
+  ;[...versions].sort((a, b) => a.n - b.n).forEach((v, i) => {
+    writeText(path.join(versionsDir(storeDir, memberId), `${i + 1}.json`), `${JSON.stringify({ ...v, n: i + 1 }, null, 2)}\n`)
+  })
+}
+
 export function readProfile(storeDir: string, memberId: string): MemberProfile {
   const versions = listVersions(storeDir, memberId)
   const skills = readSkills(storeDir, memberId)

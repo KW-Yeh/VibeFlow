@@ -145,7 +145,23 @@ import {
   seatLimitProblem,
   seatNameProblem,
 } from './agent-crew'
-import { buildMemberPlugin, commitVersion, memberDir, memberSkillDirs, readExperience, readInstructions, readSkills, removeMemberFiles, writeInstructions } from './agent-members'
+import {
+  buildMemberPlugin,
+  commitVersion,
+  currentVersion,
+  memberDir,
+  memberSkillDirs,
+  memberSkillNameProblem,
+  readExperience,
+  readInstructions,
+  readProfile,
+  readSkills,
+  readVersion,
+  removeMemberFiles,
+  writeInstructions,
+  type SkillFiles,
+} from './agent-members'
+import { exportMembers, importMembers, parseBundle, previewBundle, type ImportPick } from './agent-bundle'
 import { condenseTurns, parseRetro, readRetroOutput, readTurns, retroArgs, retroPrompt } from './agent-retro'
 import {
   clearSkinSlot,
@@ -1567,6 +1583,23 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     }
   }
 
+  /** A person's change to a member's experience or skills: a new version, refused while a retro runs. */
+  function commitMemberEdit(seat: AgentSeat, edit: { experience: string; skills: Record<string, SkillFiles>; summary: string; from?: number }) {
+    if (seat.retro?.state === 'running') throw coded('RETRO_RUNNING', '這個成員正在覆盤，等它結束再改')
+    try {
+      commitVersion(crewStoreDir(), seat.id, {
+        experience: edit.experience,
+        skills: edit.skills,
+        source: edit.from ? { kind: 'rollback', from: edit.from } : { kind: 'user' },
+        summary: edit.summary,
+      })
+    } catch (err) {
+      throw coded('INVALID_REQUEST', (err as Error).message)
+    }
+    bus.emit('state:changed', getState())
+    return readProfile(crewStoreDir(), seat.id)
+  }
+
   function setSeatRetro(memberId: string, retro: AgentSeat['retro'], usage?: TokenUsage): void {
     const seat = listAgents().find((s) => s.id === memberId)
     if (!seat) return
@@ -1604,6 +1637,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       const storeDir = crewStoreDir()
       fs.mkdirSync(memberDir(storeDir, memberId), { recursive: true })
       const current = { experience: readExperience(storeDir, memberId), skills: readSkills(storeDir, memberId) }
+      const baseVersion = currentVersion(storeDir, memberId)
       const prompt = retroPrompt({
         memberName: seat.name,
         instructions: readInstructions(storeDir, memberId),
@@ -1620,6 +1654,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       const { answer, usage } = readRetroOutput(agent, stdout)
       if (usage) setSeatRetro(memberId, { state: 'running', taskId }, usage)
       const result = parseRetro(answer, current)
+      if (currentVersion(storeDir, memberId) !== baseVersion) throw new Error('覆盤期間經驗被改過，這次結果沒有寫入：請重新覆盤')
       const version = result.changed
         ? commitVersion(storeDir, memberId, {
           experience: result.experience,
@@ -2676,6 +2711,103 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       if (seat.retro?.state === 'running' && seat.retro.taskId === task.id) throw coded('RETRO_RUNNING', '這張卡片正在覆盤')
       void queueRetro(seat.id, task.id)
       return getState()
+    },
+
+    'agents:profile': (agentIdValue) => {
+      const seat = requireSeat(agentIdValue)
+      return readProfile(crewStoreDir(), seat.id)
+    },
+
+    'agents:version': (payload) => {
+      const p = obj<{ agentId: unknown; n: unknown }>(payload, 'payload')
+      const seat = requireSeat(p.agentId)
+      const version = readVersion(crewStoreDir(), seat.id, typeof p.n === 'number' ? p.n : NaN)
+      if (!version) throw coded('NOT_FOUND', `找不到版本 ${String(p.n)}`)
+      return version
+    },
+
+    'agents:setExperience': (payload) => {
+      const p = obj<{ agentId: unknown; experience: unknown }>(payload, 'payload')
+      const seat = requireSeat(p.agentId)
+      const storeDir = crewStoreDir()
+      return commitMemberEdit(seat, {
+        experience: str(p.experience, 'experience').trim(),
+        skills: readSkills(storeDir, seat.id),
+        summary: '使用者編輯經驗',
+      })
+    },
+
+    'agents:rollback': (payload) => {
+      const p = obj<{ agentId: unknown; n: unknown }>(payload, 'payload')
+      const seat = requireSeat(p.agentId)
+      const version = readVersion(crewStoreDir(), seat.id, typeof p.n === 'number' ? p.n : NaN)
+      if (!version) throw coded('NOT_FOUND', `找不到版本 ${String(p.n)}`)
+      return commitMemberEdit(seat, { experience: version.experience, skills: version.skills, summary: `回到 v${version.n}`, from: version.n })
+    },
+
+    'agents:saveSkill': (payload) => {
+      const p = obj<{ agentId: unknown; name: unknown; content: unknown }>(payload, 'payload')
+      const seat = requireSeat(p.agentId)
+      const problem = memberSkillNameProblem(p.name)
+      if (problem) invalid(problem)
+      const name = p.name as string
+      const skills = readSkills(crewStoreDir(), seat.id)
+      skills[name] = { ...(skills[name] ?? {}), 'SKILL.md': str(p.content, 'content') }
+      return commitMemberEdit(seat, { experience: readExperience(crewStoreDir(), seat.id), skills, summary: `編輯 skill ${name}` })
+    },
+
+    'agents:deleteSkill': (payload) => {
+      const p = obj<{ agentId: unknown; name: unknown }>(payload, 'payload')
+      const seat = requireSeat(p.agentId)
+      const name = str(p.name, 'name')
+      const skills = readSkills(crewStoreDir(), seat.id)
+      if (!skills[name]) throw coded('NOT_FOUND', `找不到 skill：${name}`)
+      delete skills[name]
+      return commitMemberEdit(seat, { experience: readExperience(crewStoreDir(), seat.id), skills, summary: `刪除 skill ${name}` })
+    },
+
+    'agents:markSeen': (agentIdValue) => {
+      const seat = requireSeat(agentIdValue)
+      const version = currentVersion(crewStoreDir(), seat.id)
+      if ((seat.seenVersion ?? 0) !== version) {
+        saveSeat({ ...seat, seenVersion: version })
+        bus.emit('state:changed', getState())
+      }
+      return getState()
+    },
+
+    'agents:export': (payload) => {
+      const p = obj<{ agentIds?: unknown; all?: unknown }>(payload, 'payload')
+      const seats = p.all === true
+        ? listAgents()
+        : (Array.isArray(p.agentIds) ? p.agentIds : invalid('agentIds must be an array')).map((id) => requireSeat(id))
+      if (!seats.length) invalid('nothing to export')
+      return { text: exportMembers(crewStoreDir(), seats), names: seats.map((s) => s.name) }
+    },
+
+    'agents:importPreview': async (text) => {
+      const bundle = parseBundle(str(text, 'text'))
+      const library = listLibrary(await libraryRoot()).filter((e) => e.kind === 'skill').map((e) => e.name)
+      return previewBundle(bundle, listAgents(), library)
+    },
+
+    'agents:import': (payload) => {
+      const p = obj<{ text: unknown; picks: unknown }>(payload, 'payload')
+      const bundle = parseBundle(str(p.text, 'text'))
+      if (!Array.isArray(p.picks) || !p.picks.length) invalid('picks must be a non-empty array')
+      const picks: ImportPick[] = (p.picks as unknown[]).map((raw) => {
+        const pick = obj<{ index: unknown; name: unknown; replaceId?: unknown }>(raw, 'pick')
+        if (typeof pick.index !== 'number' || !Number.isInteger(pick.index)) invalid('pick.index must be an integer')
+        return {
+          index: pick.index,
+          name: str(pick.name, 'pick.name').trim(),
+          ...(pick.replaceId !== undefined && pick.replaceId !== null ? { replaceId: str(pick.replaceId, 'pick.replaceId') } : {}),
+        }
+      })
+      const { seats, imported } = importMembers(crewStoreDir(), listAgents(), bundle, picks, seatNameProblem)
+      setAgents(seats)
+      bus.emit('state:changed', getState())
+      return { state: getState(), imported: imported.map((s) => s.id) }
     },
 
     'agents:dismissNotice': () => {
