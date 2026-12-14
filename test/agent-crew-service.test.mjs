@@ -9,7 +9,7 @@ import { EventBus } from '../packages/core/src/events.ts'
 import { createNodePlatform, setPlatform } from '../packages/core/src/platform.ts'
 import { getStore, isRepolessTask } from '../packages/core/src/store.ts'
 import { createTaskFromInput } from '../packages/core/src/tasks.ts'
-import { createNotifier } from '../packages/core/src/notifier.ts'
+import { readInstructions } from '../packages/core/src/agent-members.ts'
 import { buildAgentCommand, executorSessionId } from '../packages/core/src/launch.ts'
 import { claudeProjectDir } from '../packages/core/src/progress-tracker.ts'
 import { makeRepo } from './support/repo.mjs'
@@ -87,166 +87,141 @@ function moveTo(core, id, column) {
   return core.handlers['vibeflow:setBoard'](next)
 }
 
-test('AC-2: seats need a unique name and stop at 12', async (t) => {
+async function backlogCard(projectPath, extra = {}) {
+  const { task } = await createTaskFromInput({ projectPath, title: 'Card', ...extra })
+  return task
+}
+
+test('AC-2: members need a unique name and stop at 12; the instruction goes to their folder', async (t) => {
   const { core } = setup(t)
-  const { agent } = await core.handlers['agents:create']({ name: 'Dolly' })
+  const { agent } = await core.handlers['agents:create']({ name: 'Dolly', instructions: '你負責前端', librarySkills: ['pr', 'pr'] })
   assert.match(agent.id, /^agent_[0-9a-f]{8}$/)
+  assert.deepEqual(agent.librarySkills, ['pr'])
   assert.equal(state(core).agents.length, 1)
+  assert.equal(readInstructions(storeDir, agent.id), '你負責前端')
   await assert.rejects(core.handlers['agents:create']({ name: 'dolly' }), { code: 'INVALID_NAME' })
   await assert.rejects(core.handlers['agents:create']({ name: 'x', maxConcurrent: 5 }), { code: 'INVALID_REQUEST' })
+  await assert.rejects(core.handlers['agents:create']({ name: 'x', librarySkills: ['../up'] }), { code: 'INVALID_REQUEST' })
   for (let i = 0; i < 11; i++) await core.handlers['agents:create']({ name: `s${i}` })
   await assert.rejects(core.handlers['agents:create']({ name: 'thirteen' }), { code: 'SEATS_FULL' })
-  core.handlers['agents:update']({ agentId: agent.id, name: 'Molly', maxConcurrent: 2 })
-  assert.equal(state(core).agents[0].name, 'Molly')
-  assert.equal(state(core).agents[0].maxConcurrent, 2)
+  core.handlers['agents:update']({ agentId: agent.id, name: 'Molly', maxConcurrent: 2, librarySkills: [], instructions: '改做後端' })
+  const seat = state(core).agents[0]
+  assert.equal(seat.name, 'Molly')
+  assert.equal(seat.maxConcurrent, 2)
+  assert.equal(seat.librarySkills, undefined)
+  assert.equal(readInstructions(storeDir, agent.id), '改做後端')
 })
 
-test('AC-3 / AC-5 / AC-20: dispatching starts a card per free slot; Done frees one', async (t) => {
+test('AC-1 / AC-3: dispatching hands that Backlog card to the member and starts it with its own settings', async (t) => {
   const { core, sessions } = setup(t)
   const projectPath = await repo(t)
-  const { agent } = await core.handlers['agents:create']({ name: 'W', projectPath, maxConcurrent: 2, model: 'sonnet' })
-  const first = await core.handlers['agents:dispatch']({ agentId: agent.id, title: 'One' })
-  assert.equal(columnOf(core, first.task.id), 'in_progress')
+  const { agent } = await core.handlers['agents:create']({ name: 'W', maxConcurrent: 2 })
+  const one = await backlogCard(projectPath, { title: 'One', model: 'sonnet' })
+  const first = await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: one.id })
+  assert.equal(first.task.id, one.id, 'no new card')
+  assert.equal(state(core).board.backlog.length, 0)
+  assert.equal(columnOf(core, one.id), 'in_progress')
   assert.equal(first.task.agentId, agent.id)
-  assert.equal(first.task.model, 'sonnet', 'the seat\'s model')
+  assert.equal(first.task.model, 'sonnet', 'the card\'s own model')
   assert.ok(first.task.worktreePath && first.task.branch, 'its own branch and worktree')
-  assert.ok(sessions.alive.has(first.task.id))
-  const second = await core.handlers['agents:dispatch']({ agentId: agent.id, title: 'Two' })
-  await assert.rejects(core.handlers['agents:dispatch']({ agentId: agent.id, title: 'Three' }), { code: 'SEAT_FULL' })
-  moveTo(core, second.task.id, 'done')
-  const third = await core.handlers['agents:dispatch']({ agentId: agent.id, title: 'Three' })
-  assert.equal(columnOf(core, third.task.id), 'in_progress')
+  assert.ok(sessions.alive.has(one.id))
+  const two = await backlogCard(projectPath, { title: 'Two' })
+  const three = await backlogCard(projectPath, { title: 'Three' })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: two.id })
+  await assert.rejects(core.handlers['agents:dispatch']({ agentId: agent.id, taskId: three.id }), { code: 'SEAT_FULL' })
+  assert.equal(columnOf(core, three.id), 'backlog')
+  assert.equal(find(core, three.id).agentId, undefined)
+  moveTo(core, two.id, 'done')
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: three.id })
+  assert.equal(columnOf(core, three.id), 'in_progress')
+})
+
+test('AC-2 / AC-3: a card that left Backlog, or is not a member\'s to take, is refused and holds no slot', async (t) => {
+  const { core } = setup(t)
+  const projectPath = await repo(t)
+  const { agent } = await core.handlers['agents:create']({ name: 'W' })
+  const card = await backlogCard(projectPath)
+  moveTo(core, card.id, 'in_progress')
+  await assert.rejects(core.handlers['agents:dispatch']({ agentId: agent.id, taskId: card.id }), { code: 'NOT_DISPATCHABLE' })
+  const { task: master } = await createTaskFromInput({ role: 'master', title: 'M' })
+  await assert.rejects(core.handlers['agents:dispatch']({ agentId: agent.id, taskId: master.id }), { code: 'NOT_DISPATCHABLE' })
+  const ok = await backlogCard(projectPath)
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: ok.id })
+  assert.equal(columnOf(core, ok.id), 'in_progress')
 })
 
 test('two quick dispatches never both take the last slot', async (t) => {
   const { core } = setup(t)
   const projectPath = await repo(t)
-  const { agent } = await core.handlers['agents:create']({ name: 'W', projectPath })
+  const { agent } = await core.handlers['agents:create']({ name: 'W' })
+  const a = await backlogCard(projectPath, { title: 'A' })
+  const b = await backlogCard(projectPath, { title: 'B' })
   const results = await Promise.allSettled([
-    core.handlers['agents:dispatch']({ agentId: agent.id, title: 'A' }),
-    core.handlers['agents:dispatch']({ agentId: agent.id, title: 'B' }),
+    core.handlers['agents:dispatch']({ agentId: agent.id, taskId: a.id }),
+    core.handlers['agents:dispatch']({ agentId: agent.id, taskId: b.id }),
   ])
   assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1)
   assert.equal(results.find((r) => r.status === 'rejected').reason.code, 'SEAT_FULL')
 })
 
-test('a dispatch that cannot start goes back to Backlog and frees its slot', async (t) => {
+test('a dispatch that cannot start goes back to Backlog, keeps its member and frees its slot', async (t) => {
   const { core } = setup(t)
   const projectPath = await repo(t)
-  const { agent } = await core.handlers['agents:create']({ name: 'W', projectPath })
-  await assert.rejects(core.handlers['agents:dispatch']({ agentId: agent.id, title: 'Bad', baseBranch: 'no-such-branch' }), { code: 'LAUNCH_FAILED' })
-  const card = state(core).board.backlog[0]
+  const { agent } = await core.handlers['agents:create']({ name: 'W' })
+  const bad = await backlogCard(projectPath, { title: 'Bad', baseBranch: 'no-such-branch' })
+  await assert.rejects(core.handlers['agents:dispatch']({ agentId: agent.id, taskId: bad.id }), { code: 'LAUNCH_FAILED' })
+  const card = find(core, bad.id)
+  assert.equal(columnOf(core, bad.id), 'backlog')
   assert.equal(card.agentId, agent.id)
   assert.ok(card.launchError)
-  const ok = await core.handlers['agents:dispatch']({ agentId: agent.id, title: 'Good' })
-  assert.equal(columnOf(core, ok.task.id), 'in_progress')
+  const good = await backlogCard(projectPath, { title: 'Good' })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: good.id })
+  assert.equal(columnOf(core, good.id), 'in_progress')
 })
 
-test('AC-6: removing a busy seat leaves its card running', async (t) => {
+test('AC-13: removing a busy member leaves its card running and drops its folder', async (t) => {
   const { core, sessions } = setup(t)
   const projectPath = await repo(t)
-  const { agent } = await core.handlers['agents:create']({ name: 'W', projectPath })
-  const { task } = await core.handlers['agents:dispatch']({ agentId: agent.id, title: 'Keep me' })
+  const { agent } = await core.handlers['agents:create']({ name: 'W', instructions: 'x' })
+  const card = await backlogCard(projectPath, { title: 'Keep me' })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: card.id })
   await core.handlers['agents:remove'](agent.id)
   assert.equal(state(core).agents.length, 0)
-  assert.equal(columnOf(core, task.id), 'in_progress')
-  assert.equal(find(core, task.id).agentId, undefined)
-  assert.ok(sessions.alive.has(task.id), 'session not stopped')
+  assert.equal(columnOf(core, card.id), 'in_progress')
+  assert.equal(find(core, card.id).agentId, undefined)
+  assert.ok(sessions.alive.has(card.id), 'session not stopped')
+  assert.equal(fs.existsSync(path.join(storeDir, 'agents', agent.id)), false)
 })
 
-test('AC-16 / AC-18 / AC-19: a captain runs a master, caps its slaves and survives a restart', async (t) => {
+test('the captains-removed notice is shown once', (t) => {
+  const { core } = setup(t)
+  getStore().set('agentCrewNotice', 'captains_removed')
+  assert.equal(state(core).agentCrewNotice, 'captains_removed')
+  core.handlers['agents:dismissNotice']()
+  assert.equal(state(core).agentCrewNotice, undefined)
+})
+
+test('AC-15 / agent-team D12: a skin card runs in the skin folder on a temporary agent, has no git, and keeps the folder when done', async (t) => {
   const { core, sessions } = setup(t)
-  const projectPath = await repo(t)
-  const { agent } = await core.handlers['agents:create']({ name: 'Cap', kind: 'captain', maxConcurrent: 1 })
-  const seat = state(core).agents[0]
-  const master = find(core, seat.masterTaskId)
-  assert.equal(master.role, 'master')
-  assert.equal(master.agentId, agent.id)
-  assert.equal(columnOf(core, master.id), 'in_progress')
-  const launch = sessions.starts.find((s) => s.key === master.id).command
-  assert.match(launch, /隊長「Cap」/)
-  assert.match(launch, /最多 1 張/)
-
-  // Busy until the master ends its turn.
-  await assert.rejects(core.handlers['agents:dispatch']({ agentId: agent.id, title: 'T' }), { code: 'CAPTAIN_BUSY' })
-  endTurn(master)
-  await new Promise((r) => setTimeout(r, 50))
-  const sent = await core.handlers['agents:dispatch']({ agentId: agent.id, title: 'Split this', description: 'two parts', projectPath, baseBranch: 'main' })
-  assert.equal(sent.delivered, true)
-  assert.ok(state(core).board.backlog.length === 0, 'no card is created for a captain')
-
-  // The master's slaves: the first starts, the second is refused and queues.
-  const { task: s1 } = await createTaskFromInput({ projectPath, title: 'part 1', masterId: master.id })
-  const { task: s2 } = await createTaskFromInput({ projectPath, title: 'part 2', masterId: master.id })
-  await core.handlers['vibeflow:startTask'](s1.id)
-  await assert.rejects(core.handlers['vibeflow:startTask'](s2.id), { code: 'SLAVE_LIMIT' })
-  assert.equal(columnOf(core, s2.id), 'backlog')
-  assert.equal(find(core, s2.id).launchError, undefined, 'queued, not failed')
-  await assert.rejects(createTaskFromInput({ projectPath, title: 'part 3', masterId: master.id, status: 'in_progress' }), { code: 'SLAVE_LIMIT' })
-
-  // s1 leaves In Progress: the master hears a slot freed, once.
-  const writesBefore = sessions.writes.length
-  moveTo(core, s1.id, 'done')
-  await new Promise((r) => setTimeout(r, 2500))
-  const typed = sessions.writes.slice(writesBefore).filter((w) => w.key === master.id).map((w) => w.data).join('')
-  assert.match(typed, /名額空出/)
-  assert.match(typed, new RegExp(s2.id))
-  await core.handlers['vibeflow:startTask'](s2.id)
-
-  // Restart: new run of the master, slave untouched.
-  const runBefore = find(core, master.id).runId
-  await core.handlers['agents:restartCaptain'](agent.id)
-  assert.notEqual(find(core, master.id).runId, runBefore)
-  assert.ok(sessions.alive.has(master.id))
-  assert.equal(columnOf(core, s2.id), 'in_progress')
-  assert.ok(sessions.alive.has(s2.id))
-
-  // Remove: the master card goes, the slave stays and loses its master.
-  await core.handlers['agents:remove'](agent.id)
-  assert.equal(find(core, master.id), undefined)
-  assert.equal(columnOf(core, s2.id), 'in_progress')
-  assert.equal(find(core, s2.id).masterId, undefined)
-})
-
-test('the notifier says a slot freed only when cards queue and a slot is open', async () => {
-  const delivered = []
-  const n = createNotifier({ cardOf: () => null, canReceive: async () => 'yes', deliver: async (m, text) => delivered.push(text) })
-  n.slotFreed('m', [{ id: 'a', title: 'A' }], { running: 1, limit: 1 }, ['b'])
-  n.slotFreed('m', [{ id: 'a', title: 'A' }], { running: 0, limit: 1 }, [])
-  n.slotFreed('m', [{ id: 'a', title: 'A' }], { running: 0, limit: 1 }, ['b'])
-  await new Promise((r) => setTimeout(r, 10))
-  assert.equal(delivered.length, 1)
-  assert.match(delivered[0], /卡片 a「A」.*名額空出.*b/)
-})
-
-test('AC-15: a skin card runs in the skin folder, has no git, and keeps the folder when done', async (t) => {
-  const { core, sessions } = setup(t)
-  const projectPath = await repo(t)
-  const { agent } = await core.handlers['agents:create']({ name: 'Painter', projectPath })
-  const { task } = await core.handlers['agents:restyle']({ description: '改成綿羊牧場', skin: { new: 'sheep' }, agentId: agent.id })
+  const { task } = await core.handlers['agents:restyle']({ description: '改成綿羊牧場', skin: { new: 'sheep' } })
   assert.equal(task.role, 'skin')
   assert.ok(isRepolessTask(task))
   const skinFolder = path.join(storeDir, 'skins', 'sheep')
   assert.equal(path.resolve(find(core, task.id).worktreePath), path.resolve(skinFolder))
   assert.equal(task.branch, '')
-  assert.equal(task.agentId, agent.id)
+  assert.equal(task.agentId, undefined)
   const launch = sessions.starts.find((s) => s.key === task.id).command
   assert.match(launch, /造型卡 agent/)
   assert.match(launch, /skin apply --store-path/)
   assert.match(launch, /改成綿羊牧場/)
   assert.deepEqual(await core.handlers['git:getDiff'](task.id), [])
   assert.equal(await core.handlers['git:listCommits'](task.id), null)
-  // The painter is busy with it (limit 1); a captain can never paint.
-  await assert.rejects(core.handlers['agents:dispatch']({ agentId: agent.id, title: 'x' }), { code: 'SEAT_FULL' })
-  const { agent: cap } = await core.handlers['agents:create']({ name: 'Cap', kind: 'captain' })
-  await assert.rejects(core.handlers['agents:restyle']({ description: 'x', skin: 'sheep', agentId: cap.id }), { code: 'CAPTAIN_NOT_ALLOWED' })
   assert.throws(() => core.handlers['skins:rename']({ from: 'sheep', to: 'lamb' }), { code: 'SKIN_IN_USE' })
   moveTo(core, task.id, 'done')
   await core.handlers['vibeflow:cleanupTask'](task.id)
   assert.ok(fs.existsSync(path.join(skinFolder, 'skin.json')), 'the skin is the result')
   await core.handlers['vibeflow:deleteTask'](task.id)
   assert.ok(fs.existsSync(path.join(skinFolder, 'skin.json')), 'deleting the card keeps the skin')
-  await core.handlers['agents:remove'](cap.id)
 })
 
 test('a temporary agent paints without a seat, and editing a card keeps it repoless', async (t) => {

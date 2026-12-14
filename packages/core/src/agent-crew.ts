@@ -1,7 +1,8 @@
 /*
- * The Agent page's rules (docs/features/agent-crew/spec.md): seat validation,
- * how many cards a seat may run, and every seat state derived from the board
- * and the agents' progress. The renderer bundles this module, so it imports
+ * The Agent page's rules (docs/features/agent-crew/spec.md, reshaped by
+ * docs/features/agent-team/spec.md): member validation, how many cards a member
+ * may run, which cards it may take, and every member state derived from the
+ * board and the agents' progress. The renderer bundles this module, so it imports
  * types only; core and the renderer call the same functions.
  */
 import type { AgentSeat, BoardState, Task } from './store'
@@ -12,19 +13,14 @@ export const SEAT_NAME_MAX = 24
 export const SEAT_LIMIT_MIN = 1
 export const SEAT_LIMIT_MAX = 4
 
-export type SeatKind = 'worker' | 'captain'
 export type SeatStatusKind = 'idle' | 'working' | 'waiting' | 'stopped' | 'error'
 export type SeatWaitingFor = 'input' | 'permission' | 'quota'
 
-export function seatKind(seat: Pick<AgentSeat, 'kind'>): SeatKind {
-  return seat.kind === 'captain' ? 'captain' : 'worker'
-}
-
-/** Concurrent cards (worker) or slaves (captain); junk falls back to the kind's default. */
-export function seatLimit(seat: Pick<AgentSeat, 'kind' | 'maxConcurrent'>): number {
+/** Concurrent cards; junk falls back to 1. */
+export function seatLimit(seat: Pick<AgentSeat, 'maxConcurrent'>): number {
   const v = seat.maxConcurrent
   if (typeof v === 'number' && Number.isInteger(v) && v >= SEAT_LIMIT_MIN && v <= SEAT_LIMIT_MAX) return v
-  return seatKind(seat) === 'captain' ? 3 : 1
+  return 1
 }
 
 /** Why a name cannot be used, or null. Names are unique ignoring case. */
@@ -50,31 +46,30 @@ function allCards(board: BoardState): Task[] {
   return [...board.backlog, ...board.in_progress, ...board.done]
 }
 
-/** The seat that owns a captain's master card, if any. */
-export function captainOfMaster(seats: readonly AgentSeat[], masterId: string | undefined): AgentSeat | undefined {
-  if (!masterId) return undefined
-  return seats.find((s) => seatKind(s) === 'captain' && s.masterTaskId === masterId)
-}
-
-/** A worker's running cards: In Progress cards it dispatched. A captain's are its slaves. */
-export function assignedCards(seat: AgentSeat, board: BoardState): Task[] {
-  if (seatKind(seat) === 'captain') {
-    return seat.masterTaskId ? board.in_progress.filter((t) => t.masterId === seat.masterTaskId) : []
-  }
+/** A member's running cards: In Progress cards assigned to it. */
+export function assignedCards(seat: Pick<AgentSeat, 'id'>, board: BoardState): Task[] {
   return board.in_progress.filter((t) => t.agentId === seat.id)
 }
 
 /**
- * Why a captain cannot start one more slave, or null. Every In Progress slave
- * counts, one that ended its turn and waits for review included (D13).
+ * Why a Backlog card cannot be handed to a member, or null (agent-team D2): a
+ * master or skin card has no repo work for it, a master's card is the master's
+ * to start, and one whose prerequisites are not Done must wait for them.
  */
-export function slaveLimitProblem(seats: readonly AgentSeat[], board: BoardState, task: Pick<Task, 'id' | 'masterId'>): string | null {
-  const seat = captainOfMaster(seats, task.masterId)
-  if (!seat) return null
-  const running = board.in_progress.filter((t) => t.masterId === seat.masterTaskId && t.id !== task.id).length
-  const limit = seatLimit(seat)
-  if (running < limit) return null
-  return `隊長「${seat.name}」旗下已有 ${running} / ${limit} 張卡在進行中：卡片留在待辦排隊，名額空出時 VibeFlow 會通知隊長`
+export function dispatchProblem(board: BoardState, taskId: string): string | null {
+  const task = board.backlog.find((t) => t.id === taskId)
+  if (!task) return '這張卡片已經不在待辦'
+  if (task.role === 'master') return 'master 卡片不能派給成員'
+  if (task.role === 'skin') return '造型卡不能派給成員'
+  if (task.masterId) return '這張卡片由它的 master 啟動'
+  const done = new Set(board.done.map((t) => t.id))
+  if ((task.after ?? []).some((id) => !done.has(id))) return '這張卡片的前置卡片還沒完成'
+  return null
+}
+
+/** Backlog cards a member may take, in board order. */
+export function dispatchableCards(board: BoardState): Task[] {
+  return board.backlog.filter((t) => dispatchProblem(board, t.id) === null)
 }
 
 export interface CardRuntime {
@@ -115,26 +110,13 @@ export interface SeatStatus {
   tool?: string
   /** The card the shown state belongs to (click target). */
   taskId?: string
-  /** Running cards (worker) or In Progress slaves (captain). */
+  /** Running cards. */
   running: number
   limit: number
   /** Whether a dispatch is accepted now. */
   hasSlot: boolean
   /** Launch error of the latest failed dispatch (status `error`). */
   error?: string
-}
-
-export interface SlaveSummary {
-  /** In Progress slaves. */
-  total: number
-  working: number
-  /** Ended a turn (or stopped): waiting for the person's review. */
-  review: number
-  permission: number
-  /** First slave waiting on a permission: the captain card's warning links to it. */
-  permissionTaskId?: string
-  /** Backlog slaves queued behind the limit. */
-  queued: number
 }
 
 export type ProgressById = Readonly<Record<string, TaskProgress | null | undefined>>
@@ -156,45 +138,7 @@ function failedDispatch(seat: AgentSeat, board: BoardState): Task | null {
   return newest.launchError && board.backlog.some((t) => t.id === newest.id) ? newest : null
 }
 
-export function slaveSummary(seat: AgentSeat, board: BoardState, progress: ProgressById, running: RunningIds): SlaveSummary {
-  const out: SlaveSummary = { total: 0, working: 0, review: 0, permission: 0, queued: 0 }
-  if (!seat.masterTaskId) return out
-  for (const t of board.in_progress) {
-    if (t.masterId !== seat.masterTaskId) continue
-    out.total++
-    const r = cardRuntime(progress[t.id], isRunning(running, t.id))
-    if (r.status === 'waiting' && r.waitingFor === 'permission') {
-      out.permission++
-      out.permissionTaskId ??= t.id
-    } else if (r.status === 'working') out.working++
-    else out.review++
-  }
-  out.queued = board.backlog.filter((t) => t.masterId === seat.masterTaskId).length
-  return out
-}
-
-/**
- * A captain's state is its master card's: 可接任務 (idle) when the master ended
- * its turn, 協調中 (working), waiting on a permission, stopped, or failed.
- */
-export function captainStatus(seat: AgentSeat, board: BoardState, progress: ProgressById, running: RunningIds): SeatStatus {
-  const limit = seatLimit(seat)
-  const slaves = seat.masterTaskId ? board.in_progress.filter((t) => t.masterId === seat.masterTaskId).length : 0
-  const base = { running: slaves, limit, taskId: seat.masterTaskId }
-  const masterId = seat.masterTaskId
-  const master = masterId ? allCards(board).find((t) => t.id === masterId) : undefined
-  if (!master) return { ...base, status: 'error', hasSlot: false, error: '找不到隊長的 master 卡片' }
-  if (!board.in_progress.some((t) => t.id === master.id)) {
-    if (master.launchError) return { ...base, status: 'error', hasSlot: false, error: master.launchError }
-    return { ...base, status: 'stopped', hasSlot: false }
-  }
-  const r = cardRuntime(progress[master.id], isRunning(running, master.id))
-  if (r.status === 'waiting' && r.waitingFor === 'input') return { ...base, status: 'idle', hasSlot: true }
-  return { ...base, ...r, hasSlot: false }
-}
-
 export function seatStatus(seat: AgentSeat, board: BoardState, progress: ProgressById, running: RunningIds): SeatStatus {
-  if (seatKind(seat) === 'captain') return captainStatus(seat, board, progress, running)
   const limit = seatLimit(seat)
   const cards = assignedCards(seat, board)
   const hasSlot = cards.length < limit
@@ -256,13 +200,13 @@ export function cardUsage(task: Task, inProgress: boolean, progress: ProgressByI
 }
 
 export interface SeatUsageRow {
-  /** Seat id, or `temp` for skin cards no seat ran (D11). */
+  /** Member id, or `temp` for skin cards no member ran. */
   id: string
   name: string
-  kind: SeatKind | 'temp'
+  kind: 'member' | 'temp'
   tokens: UsageTotals
-  /** Captain only: the master's own share (協調). `tokens` is then 執行 (its slaves). */
-  coordination?: UsageTotals
+  /** What the member's retros spent, apart from its cards. */
+  retro?: UsageTotals
   done: number
 }
 
@@ -284,27 +228,15 @@ export function crewDashboard(seats: readonly AgentSeat[], board: BoardState, pr
     const s = seatStatus(seat, board, progress, running)
     counts[s.status]++
     if (s.status === 'waiting') waiting.push({ id: seat.id, name: seat.name, waitingFor: s.waitingFor, taskId: s.taskId })
-    if (seatKind(seat) === 'captain') {
-      const master = cards.find((t) => t.id === seat.masterTaskId)
-      const slaves = seat.masterTaskId ? cards.filter((t) => t.masterId === seat.masterTaskId) : []
-      rows.push({
-        id: seat.id,
-        name: seat.name,
-        kind: 'captain',
-        coordination: master ? add(zero(), cardUsage(master, inProgress.has(master.id), progress)) : zero(),
-        tokens: slaves.reduce((acc, t) => add(acc, cardUsage(t, inProgress.has(t.id), progress)), zero()),
-        done: slaves.filter((t) => done.has(t.id)).length,
-      })
-    } else {
-      const own = cards.filter((t) => t.agentId === seat.id)
-      rows.push({
-        id: seat.id,
-        name: seat.name,
-        kind: 'worker',
-        tokens: own.reduce((acc, t) => add(acc, cardUsage(t, inProgress.has(t.id), progress)), zero()),
-        done: own.filter((t) => done.has(t.id)).length,
-      })
-    }
+    const own = cards.filter((t) => t.agentId === seat.id)
+    rows.push({
+      id: seat.id,
+      name: seat.name,
+      kind: 'member',
+      tokens: own.reduce((acc, t) => add(acc, cardUsage(t, inProgress.has(t.id), progress)), zero()),
+      ...(seat.retroUsage ? { retro: add(zero(), seat.retroUsage) } : {}),
+      done: own.filter((t) => done.has(t.id)).length,
+    })
   }
   const temp = cards.filter((t) => t.role === 'skin' && !t.agentId)
   if (temp.length) {

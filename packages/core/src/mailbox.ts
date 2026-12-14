@@ -76,8 +76,8 @@ export function bracketedPaste(text: string): string {
  * Wrap a message so the receiving agent can tell who sent it. `from` null =
  * VibeFlow itself. A sender cannot forge the tag from inside its text.
  */
-export function frameMessage(from: { id: string; title: string } | 'person' | 'agent-page' | null, text: string): string {
-  const sender = from === 'person' || from === 'agent-page' ? from : from ? `${from.id} ${from.title}`.replace(/["\r\n]/g, ' ') : 'vibeflow'
+export function frameMessage(from: { id: string; title: string } | 'person' | null, text: string): string {
+  const sender = from === 'person' ? from : from ? `${from.id} ${from.title}`.replace(/["\r\n]/g, ' ') : 'vibeflow'
   const body = text.replace(/<(\/?)vibeflow/gi, '‹$1vibeflow')
   return `<vibeflow from="${sender}">\n${body}\n</vibeflow>`
 }
