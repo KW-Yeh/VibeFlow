@@ -133,7 +133,7 @@ export async function startHost(options: HostOptions): Promise<HostStart> {
       'host:checkUpdate': () => updates.refresh(),
       'host:openUpdateTerminal': () => {
         if (!updates.status() || !options.cliEntry || !packageRoot) throw new Error('目前沒有可從全域 npm 安裝更新的版本。')
-        return openUpdateTerminal({ sudo: needsSudo(packageRoot), node: process.execPath, cliEntry: options.cliEntry })
+        return openUpdateTerminal({ sudo: process.platform !== 'win32' && needsSudo(packageRoot), node: process.execPath, cliEntry: options.cliEntry })
       },
       'host:tmuxSetup': () => currentTmuxSetup(),
       'host:openTmuxInstallTerminal': () => {

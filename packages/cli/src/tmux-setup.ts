@@ -12,7 +12,7 @@ export function findBrew(
   pathEnv: string | undefined = process.env.PATH
 ): string | null {
   if (platform !== 'darwin') return null
-  const candidates = [...BREW_PATHS, ...(pathEnv ?? '').split(path.delimiter).filter(Boolean).map((dir) => path.join(dir, 'brew'))]
+  const candidates = [...BREW_PATHS, ...(pathEnv ?? '').split(':').filter(Boolean).map((dir) => path.posix.join(dir, 'brew'))]
   return candidates.find((file) => exists(file)) ?? null
 }
 

@@ -69,7 +69,7 @@ test('sudo is needed when any directory npm rewrites is not writable', () => {
   assert.equal(needsSudo(root, (dir) => { if (dir === '/usr/local/bin') throw new Error('EACCES') }), true)
 })
 
-test('needsSudo reads real permissions', (t) => {
+test('needsSudo reads real permissions', { skip: process.platform === 'win32' && 'Windows ignores directory mode bits, and never adds sudo' }, (t) => {
   const prefix = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-sudo-'))
   const bin = path.join(prefix, 'bin')
   t.after(() => {

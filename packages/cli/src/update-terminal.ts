@@ -21,13 +21,14 @@ type AccessCheck = (dir: string, mode: number) => void
  * it needs the package's parent and the prefix's `bin` to be writable.
  */
 export function needsSudo(packageRoot: string, access: AccessCheck = fs.accessSync): boolean {
-  const dirs = [packageRoot, path.dirname(packageRoot)]
+  // Only macOS and Linux add sudo, so the install layout is POSIX: <prefix>/lib/node_modules and <prefix>/bin.
+  const p = path.posix
+  const dirs = [packageRoot, p.dirname(packageRoot)]
   let dir = packageRoot
-  while (path.basename(dir) !== 'node_modules' && path.dirname(dir) !== dir) dir = path.dirname(dir)
-  if (path.basename(dir) === 'node_modules') {
+  while (p.basename(dir) !== 'node_modules' && p.dirname(dir) !== dir) dir = p.dirname(dir)
+  if (p.basename(dir) === 'node_modules') {
     dirs.push(dir)
-    // <prefix>/lib/node_modules on macOS and Linux.
-    dirs.push(path.join(path.dirname(path.dirname(dir)), 'bin'))
+    dirs.push(p.join(p.dirname(p.dirname(dir)), 'bin'))
   }
   try {
     for (const target of dirs) access(target, fs.constants.W_OK)
