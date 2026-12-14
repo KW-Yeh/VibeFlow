@@ -259,3 +259,32 @@
 沒有改的：
 
 - `README.md` 的「更新完成後，若 VibeFlow 正在執行，請自行關閉並重新啟動 host」已經和 npm-update-notice 的自動重啟不一致，但不屬於這次的範圍，沒有改。
+
+### 第 7 階段：整體驗證（2026-12-14）
+
+整個分支（`fcbf505` 到 `ec56417`）的檢查：
+
+- `npx tsc --noEmit -p tsconfig.json`：通過。
+- `npx tsc --noEmit -p renderer/tsconfig.json`：通過。
+- `npm test`：879 個通過，0 失敗。
+- `npm run build:web`：成功。
+- `npm run test:e2e`：7 個通過，0 失敗（含「update notice, version, …」那一條）。
+
+驗收條件對照：
+
+| AC | 結果 | 依據 |
+| -- | ---- | ---- |
+| AC-1 | 部分驗證 | `tmuxSetup` 的單元測試；實機只看過有 tmux 時的 `restartToUse` 版本，「沒有 tmux」的提示與按鈕沒有在畫面上看過 |
+| AC-2 | 部分驗證 | 單元測試確認指令是 brew 的絕對路徑加 `install tmux`、handler 不收參數；實機呼叫在 `canInstall` 為 false 時被拒絕；沒有實際開過安裝終端機 |
+| AC-3 | 單元測試 | 沒有 Homebrew、Linux、Windows 三種情況 |
+| AC-4 | 已驗證 | 實機按「不再提示」後重新整理不再出現、store 有 `tmuxPromptDismissed: true`；`service.test` 確認型別驗證；終端機詢問讀同一個欄位（單元測試） |
+| AC-5 | 單元測試 | 這台有 tmux，實機走不到詢問 |
+| AC-6 | 單元測試 | 非互動、自動更新重啟（`handedOverToken`）、已選不再提示都不詢問 |
+| AC-7 | 未實測 | `start.command` 走 `vibeflow web`，與 AC-5 同一段程式 |
+| AC-8 | 單元測試 | 可寫入時指令不含 `sudo` |
+| AC-9 | 部分驗證 | 這台的實際安裝判定為需要 sudo，組出的指令正確，AppleScript 可以編譯；沒有實際執行一次 sudo 更新 |
+| AC-10 | 已完成 | `npm-update-notice` spec/plan、`feature-map.md`、`README.md` |
+
+清理：刪除 `app`、`renderer/.next`、測試 log。E2E 沒有留下 `tmux -L vibeflow` session 或暫存目錄；目前的 `vf-0f27e1b4`、`vf-3b0f69bc`、`vf-dc2b734f` 是使用者自己看板上的卡片。
+
+建議在沒有 tmux 的 macOS 上補測：AC-1、AC-2、AC-5 的畫面與實際安裝，以及一次需要 sudo 的實際更新（AC-9）。
