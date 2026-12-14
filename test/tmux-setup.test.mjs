@@ -3,6 +3,8 @@ import assert from 'node:assert/strict'
 import {
   findBrew,
   openTmuxInstallTerminal,
+  parseTmuxPromptAnswer,
+  promptTmuxInstall,
   tmuxInstallTerminalCommands,
   tmuxSetup,
 } from '../packages/cli/src/tmux-setup.ts'
@@ -69,4 +71,79 @@ test('the install terminal runs Homebrew by its full path', async () => {
     openTmuxInstallTerminal(BREW, 'darwin', async () => { throw new Error('not allowed') }),
     /not allowed/
   )
+})
+
+function promptDeps(overrides = {}) {
+  const calls = { asked: [], logs: [], installs: [], dismissed: 0 }
+  const deps = {
+    platform: 'darwin',
+    interactive: true,
+    hasTmux: () => false,
+    findBrew: () => BREW,
+    dismissed: () => false,
+    dismiss: () => { calls.dismissed += 1 },
+    ask: async (question) => { calls.asked.push(question); return '' },
+    log: (message) => { calls.logs.push(message) },
+    installWithBrew: (brew) => { calls.installs.push(brew); return 0 },
+    ...overrides,
+  }
+  return { deps, calls }
+}
+
+test('answers: Enter and y install, d / 不再提示 / never dismiss, anything else skips', () => {
+  for (const input of ['', '  ', 'y', 'Y', 'yes']) assert.equal(parseTmuxPromptAnswer(input), 'yes')
+  for (const input of ['d', 'D', '不再提示', 'never']) assert.equal(parseTmuxPromptAnswer(input), 'never')
+  for (const input of ['n', 'no', 'later', '?']) assert.equal(parseTmuxPromptAnswer(input), 'no')
+})
+
+test('the prompt is skipped without a terminal, on Windows, once dismissed, or with tmux', async () => {
+  for (const overrides of [
+    { interactive: false },
+    { platform: 'win32' },
+    { dismissed: () => true },
+    { hasTmux: () => true },
+  ]) {
+    const { deps, calls } = promptDeps(overrides)
+    assert.equal(await promptTmuxInstall(deps), 'skipped')
+    assert.deepEqual(calls.asked, [])
+    assert.deepEqual(calls.installs, [])
+  }
+})
+
+test('yes installs with Homebrew in this terminal', async () => {
+  const { deps, calls } = promptDeps()
+  assert.equal(await promptTmuxInstall(deps), 'installed')
+  assert.deepEqual(calls.asked, ['要安裝 tmux 嗎？[Y/n/d=不再提示] '])
+  assert.deepEqual(calls.installs, [BREW])
+  assert.equal(calls.dismissed, 0)
+})
+
+test('a failed install says how to retry and does not stop VibeFlow', async () => {
+  const { deps, calls } = promptDeps({ installWithBrew: () => 1 })
+  assert.equal(await promptTmuxInstall(deps), 'failed')
+  assert.match(calls.logs.at(-1), /brew install tmux/)
+})
+
+test('no skips this time only; d stores the dismissal', async () => {
+  const declined = promptDeps({ ask: async () => 'n' })
+  assert.equal(await promptTmuxInstall(declined.deps), 'declined')
+  assert.equal(declined.calls.dismissed, 0)
+  assert.deepEqual(declined.calls.installs, [])
+
+  const never = promptDeps({ ask: async () => 'd' })
+  assert.equal(await promptTmuxInstall(never.deps), 'dismissed')
+  assert.equal(never.calls.dismissed, 1)
+  assert.deepEqual(never.calls.installs, [])
+})
+
+test('without Homebrew, or on Linux, yes prints how to install instead', async () => {
+  const mac = promptDeps({ findBrew: () => null })
+  assert.equal(await promptTmuxInstall(mac.deps), 'hint')
+  assert.match(mac.calls.logs.at(-1), /https:\/\/brew\.sh/)
+  assert.deepEqual(mac.calls.installs, [])
+
+  const linux = promptDeps({ platform: 'linux' })
+  assert.equal(await promptTmuxInstall(linux.deps), 'hint')
+  assert.match(linux.calls.logs.at(-1), /sudo apt install tmux/)
+  assert.deepEqual(linux.calls.installs, [])
 })

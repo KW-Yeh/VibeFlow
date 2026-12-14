@@ -2,10 +2,11 @@ import fs from 'fs'
 import path from 'path'
 import { fileURLToPath } from 'url'
 import { parseArgs } from 'node:util'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
+import { createInterface } from 'node:readline/promises'
 import { liveHost, type LockInfo } from '../../core/src/lock'
 import { createNodePlatform, getPlatform, setPlatform } from '../../core/src/platform'
-import { getState, getStore } from '../../core/src/store'
+import { getSettings, getState, getStore, setSettings } from '../../core/src/store'
 import { recordRecentProject } from '../../core/src/recent-projects'
 import { createBridge } from '../../core/src/client'
 import { createLocalTransport } from '../../core/src/local-transport'
@@ -19,6 +20,7 @@ import { isWebDir, loginUrl, startHost, type HostOptions, type RunningHost } fro
 import { connectToHost } from './remote'
 import { formatChecks, runDoctor } from './doctor'
 import { runUpdate } from './update-command'
+import { findBrew, promptTmuxInstall } from './tmux-setup'
 import { HOST_TOKEN_ENV, relaunchArgs, takeHandedOverToken } from './self-update'
 
 const USAGE = `
@@ -134,6 +136,30 @@ function hostOptions(values: Values, layout: Layout, userDataDir: string, withWe
   }
 }
 
+/** Asks before a host starts, so a tmux installed here is picked up by that host. */
+async function offerTmux(userDataDir: string, installedMessage: string): Promise<void> {
+  setPlatform(createNodePlatform({ userDataDir }))
+  const result = await promptTmuxInstall({
+    platform: process.platform,
+    interactive: Boolean(process.stdin.isTTY && process.stdout.isTTY),
+    hasTmux,
+    findBrew: () => findBrew(),
+    dismissed: () => getSettings().tmuxPromptDismissed === true,
+    dismiss: () => { setSettings({ tmuxPromptDismissed: true }) },
+    ask: async (question) => {
+      const rl = createInterface({ input: process.stdin, output: process.stdout })
+      try {
+        return await rl.question(question)
+      } finally {
+        rl.close()
+      }
+    },
+    log: (message) => console.log(message),
+    installWithBrew: (brew) => spawnSync(brew, ['install', 'tmux'], { stdio: 'inherit' }).status ?? 1,
+  })
+  if (result === 'installed') console.log(installedMessage)
+}
+
 async function openBrowser(url: string): Promise<void> {
   try {
     await getPlatform().openExternal(url)
@@ -195,6 +221,8 @@ async function cmdWeb(values: Values, layout: Layout, userDataDir: string, pathn
     console.error('找不到 Web UI 的靜態檔。從原始碼執行時請先執行：npm run build:web')
     return 1
   }
+  // A host restarted by an update, or one told to use pty, is not asked.
+  if (!handedOverToken && values.backend !== 'pty') await offerTmux(userDataDir, 'tmux 已安裝，這次啟動就會使用 tmux。')
   const started = await startHost({ ...hostOptions(values, layout, userDataDir), autoRestart: true })
   if (started.kind === 'running') return cmdWeb(values, layout, userDataDir, pathname)
   const { host } = started
@@ -409,7 +437,13 @@ export async function main(argv: string[]): Promise<number> {
         return await cmdShutdown(userDataDir)
       case 'update':
         if (rest.length) throw new Error('vibeflow update 不接受其他參數')
-        return runUpdate(layout)
+        {
+          const code = runUpdate(layout)
+          if (code === 0) {
+            await offerTmux(userDataDir, 'tmux 已安裝。執行中的 host 要重新啟動才會改用 tmux：先結束執行中的卡片，再執行 vibeflow shutdown 和 vibeflow。')
+          }
+          return code
+        }
       case 'open':
         return await cmdOpen(values, rest[0], layout, userDataDir)
       case 'doctor': {

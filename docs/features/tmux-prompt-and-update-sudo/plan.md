@@ -188,3 +188,33 @@
 - `test/service.test.mjs` 新增一個測試：新 store 讀到 `undefined`、傳入非布林被拒絕（`INVALID_REQUEST`）、寫入 `true` 後 handler 回傳與 store 檔都讀得到。`node scripts/run-tests.mjs ./test/service.test.mjs`：70 個通過。
 - `npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json`：通過。
 - `npm test`：873 個通過，0 失敗。
+
+### 第 4 階段：終端機詢問（2026-12-14）
+
+完成內容：
+
+- `packages/cli/src/tmux-setup.ts`：新增 `parseTmuxPromptAnswer` 與 `promptTmuxInstall`。相依（是否互動、`hasTmux`、找 brew、讀寫「不再提示」、詢問、輸出、執行 brew）都由呼叫端注入。
+- `packages/cli/src/main.ts`：新增 `offerTmux(userDataDir, installedMessage)`，用 `readline/promises` 詢問，用 `spawnSync(brew, ['install', 'tmux'], { stdio: 'inherit' })` 在同一個終端機安裝，「不再提示」用 `setSettings` 寫進 store。
+  - `cmdWeb`：在 `startHost` 之前詢問。host 已在執行、自動更新重啟的 host（`handedOverToken` 存在）、`--backend pty` 時不問。
+  - `vibeflow update`：`runUpdate` 回傳 0 之後詢問。
+
+和方案不同的地方：
+
+- 提示改成 `[Y/n/d=不再提示]`，並接受 `d`。spec 寫的是 `[Y/n/不再提示]`，但打出「不再提示」要切中文輸入法；`不再提示` 與 `never` 仍然接受。只改了輸入方式，行為不變。
+- `--backend pty` 時也不問。使用者明確指定 pty，詢問安裝 tmux 沒有意義。
+- 跳過自動更新重啟的 host，改用既有的 `handedOverToken` 判斷，不另外讀 `VIBEFLOW_HOST_TOKEN`：`takeHandedOverToken()` 在模組載入時就把它從環境變數移除了。
+
+發現的限制：
+
+- 自動更新重啟 host 時，`relaunchArgs` 會沿用舊 host 的後端（`--backend pty`）。所以 `vibeflow update` 後裝好的 tmux，在自動重啟後仍不會用到，要手動 `vibeflow shutdown` 再 `vibeflow`。`vibeflow update` 裝好 tmux 後的提示文字已照這個寫。spec 的「限制與依賴」本來就寫了要重新啟動，這裡只是補充原因，沒有改 relaunch 的行為。
+
+驗證結果：
+
+- `node scripts/run-tests.mjs ./test/tmux-setup.test.mjs`：12 個通過，新增 6 個涵蓋：答案解析；非互動、Windows、已選不再提示、已有 tmux 時都不詢問也不安裝；Y 用 brew 安裝；安裝失敗印出手動指令；n 只跳過這次、d 寫入不再提示；沒有 Homebrew 或 Linux 時只印出安裝說明。
+- `npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json`：通過。
+- `npm test`：879 個通過，0 失敗。
+
+尚未驗證：
+
+- 實機的詢問畫面。這台有 tmux，`hasTmux()` 又會補上 Homebrew 的路徑，沒辦法在不移除 tmux 的情況下走到詢問。只有注入相依的單元測試涵蓋。
+- `start.command`（AC-7）沒有實際雙擊。它最後執行 `vibeflow web`，走的就是上面的 `cmdWeb`。
