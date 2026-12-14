@@ -70,23 +70,12 @@ function endTurn(task) {
   const transcriptDir = claudeProjectDir(home, task.worktreePath)
   fs.mkdirSync(transcriptDir, { recursive: true })
   fs.writeFileSync(path.join(transcriptDir, `${executorSessionId(task.id, task.runId)}.jsonl`),
-    JSON.stringify({ type: 'user', timestamp: new Date().toISOString(), message: { role: 'user', content: 'go' } }) + '\n')
+    // The Stop below is dated by its file's mtime, which Linux takes from a coarse clock
+    // that can trail Date.now() by a few ms; a prompt dated "now" could then outrank it.
+    JSON.stringify({ type: 'user', timestamp: new Date(Date.now() - 1000).toISOString(), message: { role: 'user', content: 'go' } }) + '\n')
   const dir = path.join(task.worktreePath, '.vibeflow-events')
   fs.mkdirSync(dir, { recursive: true })
   fs.writeFileSync(path.join(dir, `${Date.now()}-stop.json`), JSON.stringify({ hook_event_name: 'Stop' }))
-}
-
-/** Dispatch to a captain, retrying while the tracker has not yet read its Stop event. */
-async function dispatchOnceIdle(core, payload, timeoutMs = 5000) {
-  const deadline = Date.now() + timeoutMs
-  for (;;) {
-    try {
-      return await core.handlers['agents:dispatch'](payload)
-    } catch (err) {
-      if (err.code !== 'CAPTAIN_BUSY' || Date.now() > deadline) throw err
-      await new Promise((r) => setTimeout(r, 25))
-    }
-  }
 }
 
 function moveTo(core, id, column) {
@@ -181,7 +170,8 @@ test('AC-16 / AC-18 / AC-19: a captain runs a master, caps its slaves and surviv
   // Busy until the master ends its turn.
   await assert.rejects(core.handlers['agents:dispatch']({ agentId: agent.id, title: 'T' }), { code: 'CAPTAIN_BUSY' })
   endTurn(master)
-  const sent = await dispatchOnceIdle(core, { agentId: agent.id, title: 'Split this', description: 'two parts', projectPath, baseBranch: 'main' })
+  await new Promise((r) => setTimeout(r, 50))
+  const sent = await core.handlers['agents:dispatch']({ agentId: agent.id, title: 'Split this', description: 'two parts', projectPath, baseBranch: 'main' })
   assert.equal(sent.delivered, true)
   assert.ok(state(core).board.backlog.length === 0, 'no card is created for a captain')
 
