@@ -70,7 +70,9 @@ function endTurn(task) {
   const transcriptDir = claudeProjectDir(home, task.worktreePath)
   fs.mkdirSync(transcriptDir, { recursive: true })
   fs.writeFileSync(path.join(transcriptDir, `${executorSessionId(task.id, task.runId)}.jsonl`),
-    JSON.stringify({ type: 'user', timestamp: new Date().toISOString(), message: { role: 'user', content: 'go' } }) + '\n')
+    // The Stop below is dated by its file's mtime, which Linux takes from a coarse clock
+    // that can trail Date.now() by a few ms; a prompt dated "now" could then outrank it.
+    JSON.stringify({ type: 'user', timestamp: new Date(Date.now() - 1000).toISOString(), message: { role: 'user', content: 'go' } }) + '\n')
   const dir = path.join(task.worktreePath, '.vibeflow-events')
   fs.mkdirSync(dir, { recursive: true })
   fs.writeFileSync(path.join(dir, `${Date.now()}-stop.json`), JSON.stringify({ hook_event_name: 'Stop' }))
@@ -258,7 +260,7 @@ test('a temporary agent paints without a seat, and editing a card keeps it repol
 test('AC-13 via handlers: uploading on the default copies it into 「我的造型」 and applies it', async (t) => {
   const { core } = setup(t)
   getStore().set('settings', { ...getStore().get('settings'), agentCrew: {} })
-  const png = '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a4c50000000049454e44ae426082'
+  const png = '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a4c50000000049454e44ae426082' // pragma: allowlist secret
   const result = core.handlers['skins:uploadAsset']({ slot: 'avatar:robot:idle', fileName: 'me.png', dataBase64: Buffer.from(png, 'hex').toString('base64') })
   assert.equal(result.forked, true)
   assert.match(result.skin, /^my-skin/)
