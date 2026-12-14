@@ -701,7 +701,7 @@ export default function HomePage() {
                       ) : (
                         <>
                           VibeFlow v{availableUpdate.latestVersion} 已發布（目前 v{availableUpdate.currentVersion}）。
-                          按下更新會開啟系統終端機執行更新指令（Windows：<code>vibeflow update</code>；其他平台：<code>sudo vibeflow update</code>）。安裝完成後 host 會自動重新啟動。
+                          按下更新會開啟系統終端機執行 <code>vibeflow update</code>；需要管理員權限時，終端機會要求輸入密碼。安裝完成後 host 會自動重新啟動。
                         </>
                       )}
                       {updateLaunchError && <span role="alert" className="block text-destructive">{updateLaunchError}</span>}

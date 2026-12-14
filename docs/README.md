@@ -42,6 +42,7 @@ One directory per feature, each with a `spec.md` (what and why) and a
 | [task-form-layout](features/task-form-layout/spec.md) ([plan](features/task-form-layout/plan.md)) | Create and edit a card in one dialog layout: content on the left, a property sidebar on the right, fits half-height screens |
 | [cli-update](features/cli-update/spec.md) | Add `vibeflow update` to install the latest npm release from the CLI |
 | [npm-update-notice](features/npm-update-notice/spec.md) | Check npm every two hours, show a newer-version notice, and display the running version in Settings |
+| [tmux-prompt-and-update-sudo](features/tmux-prompt-and-update-sudo/spec.md) ([plan](features/tmux-prompt-and-update-sudo/plan.md)) | Prompt to install tmux when the host runs on node-pty, and add `sudo` to the update terminal only when the install dir needs it |
 | [view-persistence](features/view-persistence/spec.md) | A reload keeps the current view, open card and tabs, work-item filters, and the 終端機 page's running shells |
 | [organize-files](features/organize-files/spec.md) | Move the root-level docs into `docs/` and add this index |
 | [builtin-skills](features/builtin-skills/spec.md) ([plan](features/builtin-skills/plan.md)) | Ship built-in skills (visual-parity, generic pr) in every user's Library; default evidence outputs to task Artifacts and temporary files to scratch |
