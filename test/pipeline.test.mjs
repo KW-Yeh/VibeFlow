@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import path from 'node:path'
 import {
   GATE_COPY,
   nextStage,
@@ -89,7 +90,7 @@ test('a stage brief carries the card, the stage\'s work, the person\'s note and 
   const brief = stageBrief({ title: 'T', description: 'D', stage: 'verify', round: 2, maxRounds: 3, artifactsDir: '/a', baseBranch: 'main', stages: ['implement', 'verify'], locked: ['t.js'], note: 'N' })
   assert.match(brief, /任務標題：T/)
   assert.match(brief, /## 使用者的意見（最優先）\nN/)
-  assert.match(brief, /\/a\/verify-r2\.md/)
+  assert.ok(brief.includes(path.join('/a', 'verify-r2.md')))
   assert.match(brief, /- t\.js/)
   assert.match(brief, /卡片描述就是需求/)
   assert.match(brief, /VF task stage done --store-path "\$VIBEFLOW_STORE_DIR" --verdict pass\|fail/)
