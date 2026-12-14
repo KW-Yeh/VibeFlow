@@ -87,7 +87,8 @@
 - **06.5｜隊長**：隊長卡顯示可接任務／協調中、旗下 slave「x / 上限」、上下文用量，「壓縮」「重開隊長」。
 - **06.6｜造型**：「造型：…」選單切換、還原預設、編輯圖片；「調整風格」開一張造型卡交給 Agent。**預期：** 換造型、上傳圖片、`vibeflow skin apply` 後頁面不需重新整理就換上；壞掉的造型退回預設並提示。
 - **06.7｜卡牌版面與樣板**：套用 `scene.layout: "card"` 的造型。**預期：** 每個席位是一張卡（內建集換卡樣式或造型的 `card.html`），按鈕在卡片下方，點卡片開席位詳情；造型有 `scene.html` 時背景換成它；改樣板檔後頁面自動更新；樣板含腳本或外部網址時造型判定無效並提示。
-- 規格：[agent-crew](features/agent-crew/spec.md)、[agent-skin-templates](features/agent-skin-templates/spec.md)。元件：`agent-crew/*.tsx`、`lib/use-agent-skin.ts`。CLI：`vibeflow skin init|validate|apply|reset|list|schema`。
+- **06.8｜方案用量**：儀表板「方案用量」區塊（造型 widget `plan-usage`）。**預期：** 有 `~/.claude/usage-snapshot.json` 時顯示 5 小時與每週的剩餘百分比、距重置時間、快照更新時間，每 60 秒重讀；沒有檔案時說明要由 Claude Code 的 status line 寫出它；格式錯誤時提示。Codex 透過 App Server 獨立查詢相同區間，失敗不影響 Claude Code。
+- 規格：[agent-crew](features/agent-crew/spec.md)、[agent-skin-templates](features/agent-skin-templates/spec.md)、[plan-usage](features/plan-usage/spec.md)。元件：`agent-crew/*.tsx`、`lib/use-agent-skin.ts`。CLI：`vibeflow skin init|validate|apply|reset|list|schema`。
 
 ## 07｜設定
 

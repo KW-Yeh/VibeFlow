@@ -79,10 +79,13 @@ export function parseCodexModelPage(result: Record<string, unknown>): { models: 
   return { models, nextCursor }
 }
 
-export async function fetchCodexModels(
+type CodexRequest = (method: string, params?: Record<string, unknown>) => Promise<Record<string, unknown>>
+
+export async function withCodexAppServer<T>(
   clientVersion: string,
+  run: (request: CodexRequest) => Promise<T>,
   open: OpenJsonLinesChannel = openCodex
-): Promise<AgentModel[]> {
+): Promise<T> {
   const channel = open()
   try {
     channel.send({
@@ -93,8 +96,23 @@ export async function fetchCodexModels(
     resultOf(await channel.next(responseTo(1)), 'initialize')
     channel.send({ method: 'initialized', params: {} })
 
-    channel.send({ method: 'account/read', id: 2, params: { refreshToken: false } })
-    if (!isCodexSignedIn(resultOf(await channel.next(responseTo(2)), 'account/read'))) {
+    let id = 1
+    return await run(async (method, params) => {
+      const requestId = ++id
+      channel.send({ method, id: requestId, ...(params ? { params } : {}) })
+      return resultOf(await channel.next(responseTo(requestId)), method)
+    })
+  } finally {
+    channel.close()
+  }
+}
+
+export async function fetchCodexModels(
+  clientVersion: string,
+  open: OpenJsonLinesChannel = openCodex
+): Promise<AgentModel[]> {
+  return withCodexAppServer(clientVersion, async (request) => {
+    if (!isCodexSignedIn(await request('account/read', { refreshToken: false }))) {
       throw new CodexLoginRequiredError()
     }
 
@@ -102,13 +120,9 @@ export async function fetchCodexModels(
     const models: AgentModel[] = []
     let cursor: string | null = null
     for (let page = 0; page < MAX_PAGES; page++) {
-      const id = 3 + page
-      channel.send({
-        method: 'model/list',
-        id,
-        params: { limit: 100, includeHidden: false, ...(cursor ? { cursor } : {}) },
-      })
-      const parsed = parseCodexModelPage(resultOf(await channel.next(responseTo(id)), 'model/list'))
+      const parsed = parseCodexModelPage(await request('model/list', {
+        limit: 100, includeHidden: false, ...(cursor ? { cursor } : {}),
+      }))
       for (const model of parsed.models) {
         if (seen.has(model.id)) continue
         seen.add(model.id)
@@ -120,7 +134,5 @@ export async function fetchCodexModels(
     if (cursor) throw new Error(`codex model/list did not finish within ${MAX_PAGES} pages`)
     if (models.length === 0) throw new Error('codex model/list lists no selectable models')
     return models
-  } finally {
-    channel.close()
-  }
+  }, open)
 }

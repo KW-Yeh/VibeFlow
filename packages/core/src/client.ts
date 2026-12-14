@@ -63,6 +63,8 @@ import type { JevKeyStatus } from './jev-credentials'
 import type { ScrollState, StartResult } from './session-backend'
 import type { AgentSeat } from './store'
 import type { ActiveSkin, SkinListEntry, SkinState, SkinValidation } from './skins'
+import type { PlanUsageSnapshot } from './plan-usage'
+import type { CodexUsageSnapshot } from './codex-usage'
 
 /** What a seat is created or edited with; '' / null clears an optional field. */
 export interface SeatInput {
@@ -433,6 +435,11 @@ export function createBridge(t: BridgeTransport) {
     compactCaptain: (agentId: string): Promise<{ sent: boolean }> => t.invoke('agents:compactCaptain', agentId),
     restyle: (input: { description: string; skin: string | { new: string }; agentId?: string | null; attachments?: AttachmentInput[] }): Promise<{ state: VibeFlowState; task: Task }> =>
       t.invoke('agents:restyle', input),
+  },
+  usage: {
+    /** The Claude plan limits the user's status line last wrote (docs/features/plan-usage). */
+    planSnapshot: (): Promise<PlanUsageSnapshot> => t.invoke('usage:planSnapshot'),
+    codexSnapshot: (): Promise<CodexUsageSnapshot> => t.invoke('usage:codexSnapshot'),
   },
   skins: {
     list: (): Promise<SkinListEntry[]> => t.invoke('skins:list'),

@@ -254,7 +254,7 @@ export function AgentCrewView({
           </main>
           </div>
           <aside className="hidden w-80 shrink-0 overflow-y-auto border-l border-border bg-[var(--crew-surface)] p-4 xl:block">
-            <CrewDashboard skin={skin} dashboard={dashboard} onOpenTask={onOpenWorkspace} />
+            {active && <CrewDashboard skin={skin} dashboard={dashboard} onOpenTask={onOpenWorkspace} />}
           </aside>
         </div>
       )}
