@@ -299,7 +299,7 @@ test('AC-1 / AC-6 / AC-9: a member\'s card launches with its instruction, experi
   await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: codexCard.id })
   const codex = sessions.starts.find((s) => s.key === codexCard.id).command
   const codexHome = path.join(storeDir, 'agents', agent.id, 'codex-home')
-  assert.ok(codex.includes(`CODEX_HOME='${codexHome}'`))
+  assert.ok(codex.includes(`CODEX_HOME='${codexHome.replace(/\\/g, '/')}'`))
   assert.ok(fs.existsSync(path.join(codexHome, 'skills', 'ui-check', 'SKILL.md')))
   assert.match(codex, /只用 Tailwind token/)
 
@@ -349,7 +349,7 @@ test('AC-14 / AC-15 / AC-17: a member session runs in the picked folder with the
   assert.equal(state(core).terminals.some((x) => x.memberId === agent.id), false)
   const codex = await core.handlers['agents:openSession']({ agentId: agent.id, projectPath, agentCli: 'codex' })
   const codexStart = sessions.starts.find((s) => s.key === codex.sessionKey).command
-  assert.ok(codexStart.includes(`CODEX_HOME='${path.join(storeDir, 'agents', agent.id, 'codex-home')}'`))
+  assert.ok(codexStart.includes(`CODEX_HOME='${path.join(storeDir, 'agents', agent.id, 'codex-home').replace(/\\/g, '/')}'`))
   assert.doesNotMatch(codexStart, /--model/)
   assert.deepEqual(state(core).agents[0].sessionDefaults, { projectPath, agentCli: 'codex' })
 })
