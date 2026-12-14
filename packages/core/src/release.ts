@@ -8,7 +8,7 @@ import { taskStatus, type StatusKey } from './status-keys'
 const SLOT_FREEING: readonly StatusKey[] = ['needs_review', 'stuck', 'pr_opened', 'ready']
 
 function holdsSlot(task: Task): boolean {
-  if (isRepolessTask(task)) return false
+  if (isRepolessTask(task) || task.pipeline) return false
   const status = taskStatus(task)
   return !status || !SLOT_FREEING.includes(status)
 }
@@ -28,7 +28,7 @@ function dependenciesDone(board: BoardState, task: Task): boolean {
 }
 
 function isReady(task: Task): boolean {
-  return !isRepolessTask(task) && taskStatus(task) === 'ready' && !task.quotaWait
+  return !isRepolessTask(task) && !task.pipeline && taskStatus(task) === 'ready' && !task.quotaWait
 }
 
 /**

@@ -101,6 +101,10 @@ export interface RetroInput {
   skills: Record<string, SkillFiles>
   card: { title: string; description?: string; outcome?: string }
   transcript: string
+  /** Stage pipeline: the stage this member ran; the transcript covers only that session. */
+  stage?: string
+  /** Corrections from later in the pipeline: a failed verify report, replies the person rewrote. */
+  signals?: string[]
 }
 
 export function retroPrompt(input: RetroInput): string {
@@ -129,9 +133,11 @@ export function retroPrompt(input: RetroInput): string {
     '你目前的 skill：',
     skills.length ? skills.map(([name, files]) => `--- ${name}/SKILL.md ---\n${files['SKILL.md'] ?? ''}`).join('\n') : '（沒有）',
     '',
+    input.stage ? `你在這張卡的階段流程裡負責「${input.stage}」；下面的對話只有你這一段，前後階段由其他成員負責，只從你這一段學習。` : '',
     `卡片：${input.card.title}`,
     input.card.description?.trim() ? `卡片描述：\n${input.card.description.trim()}` : '',
     input.card.outcome ? `變更摘要：${input.card.outcome}` : '',
+    ...(input.signals?.length ? ['', '後續階段對你這一段的回饋（導正訊號，和使用者的修正一樣重要）：', ...input.signals.map((s) => `- ${s}`)] : []),
     '',
     '這張卡片的對話（工具輸出已略過）：',
     input.transcript || '（找不到對話紀錄）',

@@ -29,6 +29,9 @@ import { getStore, getStorePath } from '../packages/core/src/store.ts'
 import { initSkin, skinDir } from '../packages/core/src/skins.ts'
 import { frameDocument } from '../packages/core/src/skin-template.ts'
 import { startWebServer } from '../packages/core/src/web-server.ts'
+import { executorSessionId } from '../packages/core/src/launch.ts'
+import { agentArtifactsPath } from '../packages/core/src/artifacts.ts'
+import { claudeProjectDir } from '../packages/core/src/progress-tracker.ts'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const webDir = path.join(root, 'app')
@@ -1582,4 +1585,83 @@ test('Web UI: Agent page adds a member, dispatches a Backlog card to it, follows
   assert.equal(state().settings.agentCrew.enabled, false)
   await page.waitForFunction(() => ![...document.querySelectorAll('[role="tab"]')].some((tab) => tab.textContent.startsWith('Agent')))
   assert.ok(state().board.in_progress.some((task) => task.title === 'Add a README'))
+})
+
+test('Web UI: a pipeline dispatch stops at 確認規劃, the plan reads in the panel and approving it hands the card on', { skip: !hasWeb && 'run npm run build:web first', timeout: 90_000 }, async (t) => {
+  const browser = await launchBrowser()
+  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
+  t.after(() => browser.close())
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-pipe-e2e-'))
+  const home = path.join(tmp, 'home')
+  const { projectPath, cleanup } = await makeRepo({ withRemote: false })
+  setPlatform(createNodePlatform({ userDataDir: tmp, sourceRoot: root }))
+  getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws') })
+  getStore().set('agents', [])
+  const bus = new EventBus()
+  const starts = []
+  const sessions = {
+    kind: 'pty', start: async (opts) => { starts.push(opts); return { pid: 1, scrollback: null } }, write() {}, resize() {},
+    kill: async () => {}, isAlive: async () => true, scrollback: () => null,
+    list: async () => [], shutdown() {},
+  }
+  const core = createCore({ sessions, bus, version: '9.9.9', homeDir: home, agentRunner: async () => ({ stdout: '{}', stderr: '', code: 0 }) })
+  core.handlers['vibeflow:setBoard']({ backlog: [], in_progress: [], done: [] })
+  core.handlers['usage:planSnapshot'] = () => ({ status: 'missing', path: '~/.claude/usage-snapshot.json' })
+  core.handlers['usage:codexSnapshot'] = () => ({ status: 'unavailable' })
+  const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'pipe-e2e' })
+  t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
+  const state = () => core.handlers['vibeflow:getState']()
+  const card = () => [...state().board.backlog, ...state().board.in_progress].find((x) => x.title === 'Remember me')
+
+  await core.handlers['agents:create']({ name: '規劃者' })
+  await core.handlers['agents:create']({ name: '實作者' })
+  await core.handlers['vibeflow:createTask']({ title: 'Remember me', projectPath, baseBranch: null })
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  await page.goto(server.loginUrl())
+  await page.getByRole('tab', { name: /^Agent/ }).filter({ visible: true }).click()
+
+  // 流程派工: pick the card, keep only 規劃 and 實作, give each a member.
+  await page.getByRole('button', { name: '流程派工' }).click()
+  const dispatch = page.getByRole('dialog', { name: '流程派工' })
+  await dispatch.getByRole('radio', { name: /Remember me/ }).click()
+  await dispatch.getByRole('button', { name: '下一步' }).click()
+  for (const stage of ['驗收測試', '驗收', '開 PR']) await dispatch.getByRole('checkbox', { name: `啟用${stage}`, exact: true }).click()
+  await chooseOption(dispatch.getByRole('combobox', { name: '規劃的成員' }), state().agents.find((a) => a.name === '規劃者').id)
+  await chooseOption(dispatch.getByRole('combobox', { name: '實作的成員' }), state().agents.find((a) => a.name === '實作者').id)
+  await dispatch.getByRole('button', { name: '開始流程' }).click()
+  await dispatch.waitFor({ state: 'detached' })
+  assert.deepEqual(card().pipeline.stages, ['plan', 'implement'])
+  assert.equal(card().pipeline.stage, 'plan')
+  const section = page.getByRole('region', { name: '流程' })
+  await section.getByText('規劃進行中').waitFor()
+
+  // The planner writes spec and plan, reports, and ends its turn: the card waits on the person.
+  const task = card()
+  const artifacts = agentArtifactsPath(task.workspacePath, task.worktreePath)
+  fs.mkdirSync(artifacts, { recursive: true })
+  fs.writeFileSync(path.join(artifacts, 'spec.md'), '# Remember me\n\n## 驗收條件\n\n- AC-1: the login survives a restart\n')
+  fs.writeFileSync(path.join(artifacts, 'plan.md'), '# Plan\n\n1. Add the checkbox\n')
+  await core.handlers['pipeline:report']({ taskId: task.id })
+  const transcripts = claudeProjectDir(home, task.worktreePath)
+  fs.mkdirSync(transcripts, { recursive: true })
+  fs.writeFileSync(path.join(transcripts, `${executorSessionId(task.id, task.runId)}.jsonl`), [
+    { type: 'user', timestamp: new Date(Date.now() - 1000).toISOString(), message: { role: 'user', content: 'go' } },
+    { type: 'assistant', message: { content: [{ type: 'text', text: 'done' }] } },
+  ].map((l) => JSON.stringify(l)).join('\n') + '\n')
+  const events = path.join(task.worktreePath, '.vibeflow-events')
+  fs.mkdirSync(events, { recursive: true })
+  fs.writeFileSync(path.join(events, `${Date.now()}-stop.json`), JSON.stringify({ hook_event_name: 'Stop' }))
+  await section.getByRole('button', { name: '確認規劃' }).waitFor({ timeout: 20_000 })
+  await page.getByRole('tab', { name: /^Agent/ }).filter({ visible: true }).getByLabel('1 張流程卡等你').waitFor()
+
+  // 確認規劃 opens the panel on spec.md; approving hands the card to the implementer.
+  await section.getByRole('button', { name: '確認規劃' }).click()
+  const panel = page.getByRole('dialog', { name: 'Remember me' })
+  await panel.getByRole('heading', { name: 'Remember me' }).waitFor()
+  await panel.getByText('AC-1: the login survives a restart').waitFor()
+  assert.match(page.url(), /task=/)
+  await panel.getByRole('button', { name: '確認並繼續' }).click()
+  await panel.waitFor({ state: 'detached' })
+  await section.getByText('實作進行中').waitFor({ timeout: 20_000 })
+  assert.equal(card().agentId, state().agents.find((a) => a.name === '實作者').id)
 })

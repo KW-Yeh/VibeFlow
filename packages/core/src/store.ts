@@ -10,6 +10,7 @@ import { recentProjectsFromBoard, type RecentProject } from './recent-projects'
 import type { TagColor } from './tag-colors'
 import type { ManualEffort } from './effort'
 import type { StatusKey } from './status-keys'
+import type { PipelineSettings, TaskPipeline } from './pipeline'
 import {
   reconcileWorkspace,
   removeFromWorkspace,
@@ -174,6 +175,8 @@ export interface Task {
   dispatch?: TaskDispatch
   /** Set on a member's card when it reaches Done (agent-team). */
   retro?: TaskRetro
+  /** Set while the card goes through the stage pipeline (agent-pipeline); absent = an ordinary card. */
+  pipeline?: TaskPipeline
 }
 
 export interface TaskDispatch {
@@ -275,6 +278,8 @@ export interface AgentCrewSettings {
    * "the agent applied its skin" apart from "a skin file changed".
    */
   skinAppliedAt?: number
+  /** Stage pipeline defaults (agent-pipeline); written only by `pipeline:saveSettings`. */
+  pipeline?: PipelineSettings
 }
 
 /**

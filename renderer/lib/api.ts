@@ -857,7 +857,7 @@ export async function dismissAgentNotice(): Promise<VibeFlowState | null> {
   const b = bridge()
   return b ? b.agents.dismissNotice() : null
 }
-export async function retroMember(input: { agentId: string; taskId: string }): Promise<VibeFlowState | null> {
+export async function retroMember(input: { agentId: string; taskId: string; runId?: string }): Promise<VibeFlowState | null> {
   const b = bridge()
   return b ? b.agents.retro(input) : null
 }
@@ -948,4 +948,23 @@ export async function removeSkinAvatar(input: { skin?: string; avatarId: string 
 export function onSkinsChanged(callback: () => void): () => void {
   const b = bridge()
   return b ? b.skins.onChanged(callback) : () => {}
+}
+
+type PipelineApi = NonNullable<ReturnType<typeof bridge>>['pipeline']
+
+export async function savePipelineSettings(input: Parameters<PipelineApi['saveSettings']>[0]): Promise<VibeFlowState | null> {
+  const b = bridge()
+  return b ? b.pipeline.saveSettings(input) : null
+}
+export async function startPipeline(input: Parameters<PipelineApi['start']>[0]): Promise<{ state: VibeFlowState; task: Task } | null> {
+  const b = bridge()
+  return b ? b.pipeline.start(input) : null
+}
+export async function decidePipeline(input: Parameters<PipelineApi['decide']>[0]): Promise<VibeFlowState | null> {
+  const b = bridge()
+  return b ? b.pipeline.decide(input) : null
+}
+export async function sendPipelineReplies(input: Parameters<PipelineApi['replies']>[0]): Promise<VibeFlowState | null> {
+  const b = bridge()
+  return b ? b.pipeline.replies(input) : null
 }

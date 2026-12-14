@@ -14,7 +14,8 @@ import { TmuxNotice } from '@/components/tmux-notice'
 import { ReleaseControl, ReportsDialog } from '@/components/autonomous'
 import { AppHeaderContext } from '@/components/app-header-actions'
 import { InboxView, type InboxTab } from '@/components/inbox-view'
-import { AgentPageEnabledContext, type BoardView } from '@/components/ui/view-tabs'
+import { AgentPageEnabledContext, AgentWaitingContext, type BoardView } from '@/components/ui/view-tabs'
+import { pipelineCards, pipelineWaiting } from '@/lib/pipeline'
 import { AgentCrewView } from '@/components/agent-crew/agent-crew-view'
 import { RemoteShareDialog } from '@/components/remote-share-dialog'
 import { NotificationToaster, type Toast } from '@/components/notification-toaster'
@@ -193,6 +194,8 @@ export default function HomePage() {
   const [remoteShareOpen, setRemoteShareOpen] = useState(false)
 
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
+  /** The pipeline card open in the Agent page's panel; the address's `task` while on that page. */
+  const [pipelineTaskId, setPipelineTaskId] = useState<string | null>(null)
   // The 終端機 page's shells live in core's store. A pane opened here shows at
   // once as pending; core has saved it once its start returns, and only then
   // can a rename reach core.
@@ -248,7 +251,8 @@ export default function HomePage() {
       const where = readViewUrl()
       // The Agent page is experimental: an address naming it while it is off opens the board.
       setView(where.view === 'agents' && state?.settings.agentCrew?.enabled === false ? 'board' : where.view)
-      setSelectedTaskId(where.taskId)
+      if (where.view === 'agents') setPipelineTaskId(where.taskId)
+      else setSelectedTaskId(where.taskId)
       clearRetiredKeys()
       setInboxTab(readInboxTab())
       setJiraScope(readJiraScope())
@@ -286,6 +290,7 @@ export default function HomePage() {
   }, [])
 
   const agentPage = agentCrew.enabled !== false
+  const agentWaiting = React.useMemo(() => pipelineCards(board).filter(pipelineWaiting).length, [board])
   useEffect(() => { if (!agentPage && view === 'agents') setView('board') }, [agentPage, view])
   const changeAgentPage = useCallback((next: boolean) => {
     setAgentCrew((current) => ({ ...current, enabled: next }))
@@ -322,7 +327,7 @@ export default function HomePage() {
   }, [])
 
   // Written only once restored, so the first render cannot overwrite what a reload should bring back.
-  useEffect(() => { if (loaded) writeViewUrl(view, selectedTaskId) }, [loaded, view, selectedTaskId])
+  useEffect(() => { if (loaded) writeViewUrl(view, view === 'agents' ? pipelineTaskId : selectedTaskId) }, [loaded, view, selectedTaskId, pipelineTaskId])
   useEffect(() => { if (loaded) writeInboxTab(inboxTab) }, [loaded, inboxTab])
   useEffect(() => { if (loaded) writeJiraScope(jiraScope) }, [loaded, jiraScope])
   useEffect(() => { if (loaded) writeGithubFilters(githubFilters) }, [loaded, githubFilters])
@@ -473,8 +478,18 @@ export default function HomePage() {
 
   // Stage notifications. Core already applied the per-kind switches; whether
   // the user is looking at the card is a UI fact, so that check lives here.
-  const openTaskRef = useRef(openTask)
-  openTaskRef.current = openTask
+  // A pipeline card waiting on the person opens in the Agent page's panel, where its gate is decided.
+  const openFromNotice = (taskId: string) => {
+    const task = findTask(board, taskId)
+    if (agentPage && task && pipelineWaiting(task)) {
+      setPipelineTaskId(taskId)
+      setView('agents')
+      return
+    }
+    openTask(taskId)
+  }
+  const openTaskRef = useRef(openFromNotice)
+  openTaskRef.current = openFromNotice
   const selectedRef = useRef(selectedTaskId)
   selectedRef.current = selectedTaskId
   const viewRef = useRef(view)
@@ -694,6 +709,7 @@ export default function HomePage() {
         <AppBackdrop appearance={appearance} />
         {loaded ? (
           <AgentPageEnabledContext.Provider value={agentPage}>
+          <AgentWaitingContext.Provider value={agentPage ? agentWaiting : 0}>
           <AppHeaderContext.Provider value={headerActions}>
             <div className="flex h-screen overflow-hidden">
               <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -828,6 +844,9 @@ export default function HomePage() {
                       terminals={gridTerminals}
                       recentProjects={recentProjects}
                       onShowTerminal={showGridTerminal}
+                      pipelineSettings={agentCrew.pipeline}
+                      openPipelineId={pipelineTaskId}
+                      onOpenPipeline={setPipelineTaskId}
                     />
                   </div>
                 )}
@@ -963,6 +982,7 @@ export default function HomePage() {
               onDismiss={dismissToast}
             />
           </AppHeaderContext.Provider>
+          </AgentWaitingContext.Provider>
           </AgentPageEnabledContext.Provider>
         ) : (
           <div className="flex min-h-screen items-center justify-center bg-background text-base text-muted-foreground">

@@ -187,3 +187,15 @@ test('agent-team AC-12: workers become members, captains go and their master car
   assert.equal(again.get('agentCrewNotice'), undefined, 'migrating twice changes nothing')
   assert.deepEqual(again.get('agents'), store.get('agents'))
 })
+
+test('agent-pipeline AC-15: a store without pipelines opens as before, and one with a pipeline keeps it untouched', async () => {
+  const plain = getStoreAtPath(await storeDirWith(v4()))
+  assert.equal(plain.get('board').in_progress[0].pipeline, undefined)
+  assert.equal(plain.get('settings').agentCrew?.pipeline, undefined)
+
+  const pipeline = { stages: ['implement'], config: { implement: { memberId: 'agent_1' } }, confirmPlan: false, maxRounds: 3, stage: 'implement', phase: 'running', round: 1, stageStartedAt: 1, feedback: 0, cardDefaults: {}, history: [], startedAt: 1 }
+  const withPipeline = { ...v4(), version: STATE_VERSION, board: { ...v4().board, in_progress: [{ ...v4().board.in_progress[0], pipeline }] }, settings: { agentCrew: { pipeline: { maxRounds: 2 } } } }
+  const store = getStoreAtPath(await storeDirWith(withPipeline))
+  assert.deepEqual(store.get('board').in_progress[0].pipeline, pipeline)
+  assert.deepEqual(store.get('settings').agentCrew.pipeline, { maxRounds: 2 })
+})
