@@ -96,7 +96,7 @@ export type {
   TodoStatus,
   TokenUsage,
 } from '../../packages/core/src/progress'
-export type { AvailableUpdate, UpdateCheckResult, ProgressNotifyPayload, ProgressUpdatePayload } from '../../packages/core/src/client'
+export type { AvailableUpdate, UpdateCheckResult, TmuxSetup, ProgressNotifyPayload, ProgressUpdatePayload } from '../../packages/core/src/client'
 export type {
   ChatMessage,
   ChatAttachment,

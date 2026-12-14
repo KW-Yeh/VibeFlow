@@ -10,6 +10,7 @@ import { DoneTaskSheet } from '@/components/done-task-sheet'
 import { EditTaskDialog, type EditTaskPayload } from '@/components/edit-task-dialog'
 import { NewTaskDialog, type NewTaskDraft, type NewTaskInitial } from '@/components/new-task-dialog'
 import { SettingsDialog } from '@/components/settings-dialog'
+import { TmuxNotice } from '@/components/tmux-notice'
 import { ReleaseControl, ReportsDialog } from '@/components/autonomous'
 import { AppHeaderContext } from '@/components/app-header-actions'
 import { InboxView, type InboxTab } from '@/components/inbox-view'
@@ -162,6 +163,7 @@ export default function HomePage() {
   const [openingUpdateTerminal, setOpeningUpdateTerminal] = useState(false)
   const [autoMode, setAutoMode] = useState(true)
   const [claudeFullscreen, setClaudeFullscreen] = useState(false)
+  const [tmuxPromptDismissed, setTmuxPromptDismissed] = useState(false)
   // Custom system prompt ('' = no additional system prompt).
   const [systemPrompt, setSystemPrompt] = useState('')
   // Global workstation path ('' = the ~/Desktop default is in effect).
@@ -228,6 +230,7 @@ export default function HomePage() {
         setConcurrency(state.settings.autonomous?.concurrency ?? 2)
         setAutoMode(state.settings.autoMode)
         setClaudeFullscreen(state.settings.claudeFullscreen === true)
+        setTmuxPromptDismissed(state.settings.tmuxPromptDismissed === true)
         setSystemPrompt(state.settings.systemPrompt ?? '')
         setWorkstationPath(state.settings.workstationPath ?? '')
         setJiraStoryPointsFields(state.settings.jira?.storyPointsFields ?? [])
@@ -264,6 +267,7 @@ export default function HomePage() {
       setConcurrency(state.settings.autonomous?.concurrency ?? 2)
       setAutoMode(state.settings.autoMode)
       setClaudeFullscreen(state.settings.claudeFullscreen === true)
+      setTmuxPromptDismissed(state.settings.tmuxPromptDismissed === true)
       setSystemPrompt(state.settings.systemPrompt ?? '')
       setWorkstationPath(state.settings.workstationPath ?? '')
       setJiraStoryPointsFields(state.settings.jira?.storyPointsFields ?? [])
@@ -701,7 +705,7 @@ export default function HomePage() {
                       ) : (
                         <>
                           VibeFlow v{availableUpdate.latestVersion} 已發布（目前 v{availableUpdate.currentVersion}）。
-                          按下更新會開啟系統終端機執行更新指令（Windows：<code>vibeflow update</code>；其他平台：<code>sudo vibeflow update</code>）。安裝完成後 host 會自動重新啟動。
+                          按下更新會開啟系統終端機執行 <code>vibeflow update</code>；需要管理員權限時，終端機會要求輸入密碼。安裝完成後 host 會自動重新啟動。
                         </>
                       )}
                       {updateLaunchError && <span role="alert" className="block text-destructive">{updateLaunchError}</span>}
@@ -721,6 +725,7 @@ export default function HomePage() {
                     </button>
                   </div>
                 )}
+                <TmuxNotice dismissed={tmuxPromptDismissed} onDismissed={() => setTmuxPromptDismissed(true)} />
                 <div className="min-h-0 flex-1">
                 <TerminalHostProvider
                   terminals={gridTerminals}

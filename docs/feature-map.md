@@ -27,6 +27,11 @@
 
 元件：`renderer/components/ui/view-tabs.tsx`、`app-header-actions.tsx`、`pages/home.tsx`。
 
+頁籤上方可能出現兩條提示：
+
+- **更新提示**：npm 有新版時出現，按「更新 VibeFlow」開系統終端機執行更新，只在安裝目錄不可寫入時加 `sudo`。**預期：** 安裝完成後 host 自動重新啟動成新版，頁面自動重新整理。規格：[npm-update-notice](features/npm-update-notice/spec.md)、[tmux-prompt-and-update-sudo](features/tmux-prompt-and-update-sudo/spec.md)。
+- **tmux 提示**：host 用 pty 時出現（Windows 除外）。沒有 tmux 時說明影響；macOS 有 Homebrew 時有「安裝 tmux」，開系統終端機執行 `brew install tmux`。tmux 已裝但 host 還在用 pty 時，改成提示重新啟動。「不再提示」寫入 `settings.tmuxPromptDismissed`，右邊的關閉按鈕只隱藏到下次載入。**預期：** 選「不再提示」後重新整理、重新啟動都不再出現。2026-12-14 實測「tmux 已裝、host 用 pty」與「不再提示」；「沒有 tmux」那一版沒有實測。規格：[tmux-prompt-and-update-sudo](features/tmux-prompt-and-update-sudo/spec.md)。元件：`tmux-notice.tsx`。
+
 ## 01｜看板
 
 **入口：** 頂列「看板」。三欄：待辦、進行中、已完成（名稱來自 `column-labels.ts`）。

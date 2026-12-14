@@ -107,7 +107,8 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 | `update-command.test.mjs` | `packages/cli/src/update-command.ts`, `main.ts` | global npm update command, source/local/npx/link refusal, npm failure and CLI dispatch |
 | `update-check.test.mjs` | `packages/cli/src/update-check.ts` | npm latest comparison, release status, the two-hour interval, and the installed-but-not-restarted notice |
 | `self-update.test.mjs` | `packages/cli/src/self-update.ts` | detecting a finished npm install, the replacement host's arguments, and the handed-over token |
-| `update-terminal.test.mjs` | `packages/cli/src/update-terminal.ts` | OS terminal command and privilege level, launch errors |
+| `update-terminal.test.mjs` | `packages/cli/src/update-terminal.ts` | OS terminal command, sudo only when the install is not writable, quoting of the host's paths, launch errors |
+| `tmux-setup.test.mjs` | `packages/cli/src/tmux-setup.ts` | when a pty host suggests tmux, finding Homebrew, the install terminal command |
 | `ui-consistency.test.mjs` | `renderer/**` (source grep) | design-system rules: radius ladder, focus rings, `DialogShell` headers, terminal inset, inert mermaid |
 | `web-server.test.mjs` | `packages/core/src/web-server.ts`, `ws-transport.ts` | loopback only, token → cookie, Host / Origin checks |
 

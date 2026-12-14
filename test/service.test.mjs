@@ -1285,6 +1285,15 @@ test('workspaceGrid:set stores the order of running cards and rejects anything e
   assert.throws(() => core.handlers['workspaceGrid:set']({ order: running, groups: ['bogus'] }), { code: 'INVALID_REQUEST' })
 })
 
+test('the tmux 「不再提示」 choice is a boolean kept in the store', async (t) => {
+  const { core } = await coreWithTask(t)
+  assert.equal(core.handlers['vibeflow:getState']().settings.tmuxPromptDismissed, undefined)
+  assert.throws(() => core.handlers['vibeflow:setSettings']({ tmuxPromptDismissed: 'yes' }), { code: 'INVALID_REQUEST' })
+  const state = core.handlers['vibeflow:setSettings']({ tmuxPromptDismissed: true })
+  assert.equal(state.settings.tmuxPromptDismissed, true)
+  assert.equal(getStore().get('settings').tmuxPromptDismissed, true)
+})
+
 test('the Claude fullscreen setting is a boolean that reaches the next launch', async (t) => {
   const { core, sessions, task } = await coreWithTask(t)
   assert.throws(() => core.handlers['vibeflow:setSettings']({ claudeFullscreen: 'yes' }), { code: 'INVALID_REQUEST' })

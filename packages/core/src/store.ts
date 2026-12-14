@@ -348,6 +348,8 @@ export interface AppSettings {
   appearance?: AppearanceSettings
   /** Launch Claude with its fullscreen renderer. Absent = off. Spec: docs/features/claude-fullscreen/. */
   claudeFullscreen?: boolean
+  /** The person chose 「不再提示」 for the tmux suggestion. Absent = not chosen. Spec: docs/features/tmux-prompt-and-update-sudo/. */
+  tmuxPromptDismissed?: boolean
   /** Features people opt into before they become the default. Absent = all off. */
   experimental?: ExperimentalSettings
   /** The experimental Agent page. Spec: docs/features/agent-crew/. */
