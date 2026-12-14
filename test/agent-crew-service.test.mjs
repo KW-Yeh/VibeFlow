@@ -76,6 +76,19 @@ function endTurn(task) {
   fs.writeFileSync(path.join(dir, `${Date.now()}-stop.json`), JSON.stringify({ hook_event_name: 'Stop' }))
 }
 
+/** Dispatch to a captain, retrying while the tracker has not yet read its Stop event. */
+async function dispatchOnceIdle(core, payload, timeoutMs = 5000) {
+  const deadline = Date.now() + timeoutMs
+  for (;;) {
+    try {
+      return await core.handlers['agents:dispatch'](payload)
+    } catch (err) {
+      if (err.code !== 'CAPTAIN_BUSY' || Date.now() > deadline) throw err
+      await new Promise((r) => setTimeout(r, 25))
+    }
+  }
+}
+
 function moveTo(core, id, column) {
   const board = state(core).board
   const task = find(core, id)
@@ -168,8 +181,7 @@ test('AC-16 / AC-18 / AC-19: a captain runs a master, caps its slaves and surviv
   // Busy until the master ends its turn.
   await assert.rejects(core.handlers['agents:dispatch']({ agentId: agent.id, title: 'T' }), { code: 'CAPTAIN_BUSY' })
   endTurn(master)
-  await new Promise((r) => setTimeout(r, 50))
-  const sent = await core.handlers['agents:dispatch']({ agentId: agent.id, title: 'Split this', description: 'two parts', projectPath, baseBranch: 'main' })
+  const sent = await dispatchOnceIdle(core, { agentId: agent.id, title: 'Split this', description: 'two parts', projectPath, baseBranch: 'main' })
   assert.equal(sent.delivered, true)
   assert.ok(state(core).board.backlog.length === 0, 'no card is created for a captain')
 
@@ -258,7 +270,7 @@ test('a temporary agent paints without a seat, and editing a card keeps it repol
 test('AC-13 via handlers: uploading on the default copies it into 「我的造型」 and applies it', async (t) => {
   const { core } = setup(t)
   getStore().set('settings', { ...getStore().get('settings'), agentCrew: {} })
-  const png = '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a4c50000000049454e44ae426082'
+  const png = '89504e470d0a1a0a0000000d49484452000000010000000108060000001f15c4890000000d4944415478da63f8ffff3f0005fe02fea7d6a4c50000000049454e44ae426082' // pragma: allowlist secret
   const result = core.handlers['skins:uploadAsset']({ slot: 'avatar:robot:idle', fileName: 'me.png', dataBase64: Buffer.from(png, 'hex').toString('base64') })
   assert.equal(result.forked, true)
   assert.match(result.skin, /^my-skin/)
