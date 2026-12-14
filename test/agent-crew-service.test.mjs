@@ -292,7 +292,7 @@ test('AC-1 / AC-6 / AC-9: a member\'s card launches with its instruction, experi
   assert.match(claude, /團隊成員「前端阿明」/)
   assert.ok(claude.indexOf('只用 Tailwind token') < claude.indexOf('測試用 makeRepo'), 'the instruction comes before the experience')
   const pluginDir = path.join(storeDir, 'agents', agent.id, 'plugin')
-  assert.ok(claude.includes(`--plugin-dir '${pluginDir}'`))
+  assert.ok(claude.includes(`--plugin-dir '${pluginDir.replace(/\\/g, '/')}'`))
   assert.ok(fs.existsSync(path.join(pluginDir, 'skills', 'ui-check', 'SKILL.md')))
 
   const codexCard = await backlogCard(projectPath, { title: 'X', agentCli: 'codex' })
@@ -330,7 +330,7 @@ test('AC-14 / AC-15 / AC-17: a member session runs in the picked folder with the
   assert.match(start.command, /團隊成員「阿明」/)
   assert.match(start.command, /測試用 makeRepo/)
   assert.match(start.command, /--model haiku/)
-  assert.ok(start.command.includes(`--plugin-dir '${path.join(storeDir, 'agents', agent.id, 'plugin')}'`))
+  assert.ok(start.command.includes(`--plugin-dir '${path.join(storeDir, 'agents', agent.id, 'plugin').replace(/\\/g, '/')}'`))
   assert.doesNotMatch(start.command, /--session-id|--dangerously-skip-permissions| -- '/)
   assert.ok(start.command.endsWith('; exec "$SHELL" -l'))
   const saved = state(core).terminals.find((x) => x.sessionKey === sessionKey)
