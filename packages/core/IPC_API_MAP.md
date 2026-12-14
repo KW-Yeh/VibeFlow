@@ -179,14 +179,21 @@ seat states are derived in `agent-crew.ts`, which the renderer bundles too.
 
 | Channel | Where | `VibeFlowApi` | Path in | Notes |
 |---|---|---|---|---|
-| `agents:runningIds` | core | `agents.runningIds()` | | Task ids whose session is alive (feeds the seat states) |
-| `agents:create` | core | `agents.create(input)` | `projectPath` (seat default) | `SEATS_FULL` past 12, `INVALID_NAME`; a captain also creates and starts its master card (`LAUNCH_FAILED`) |
-| `agents:update` | core | `agents.update(input)` | `projectPath` | A captain's CLI / model / effort / name also go to its master card |
-| `agents:remove` | core | `agents.remove(agentId)` | | Cards keep running and lose `agentId`; a captain's master card is deleted, slaves stay |
-| `agents:dispatch` | core | `agents.dispatch(input)` | `projectPath` (no task yet) | Worker: `SEAT_FULL` / `PROJECT_NOT_FOUND`, creates a card with `agentId` and starts it. Captain: `CAPTAIN_BUSY` unless it waits for input; the task goes through `mailbox` framed `from="agent-page"` |
-| `agents:restartCaptain` | core | `agents.restartCaptain(agentId)` | | Reset the master's run and start a new session; slaves keep running |
-| `agents:compactCaptain` | core | `agents.compactCaptain(agentId)` | | Types `/compact` into an idle master's session (`mailbox.userInput`) |
-| `agents:restyle` | core | `agents.restyle(input)` | | Skin card (`role: 'skin'`, repoless) on a skin folder, by a free worker or a temporary agent; `CAPTAIN_NOT_ALLOWED`, `SEAT_FULL`, `NO_BOARD_CLI` |
+| `agents:runningIds` | core | `agents.runningIds()` | | Task ids whose session is alive (feeds the member states) |
+| `agents:create` | core | `agents.create(input)` | | Name, avatar, limit, Library skills, instruction (to `<store>/agents/<id>/`); `SEATS_FULL` past 12, `INVALID_NAME` |
+| `agents:update` | core | `agents.update(input)` | | Same fields; only the person writes the instruction |
+| `agents:remove` | core | `agents.remove(agentId)` | | Cards keep running and lose `agentId`; the member's folder is deleted |
+| `agents:dismissNotice` | core | `agents.dismissNotice()` | | Clears `agentCrewNotice` (captains retired by the migration) |
+| `agents:dispatch` | core | `agents.dispatch({ agentId, taskId })` | | A Backlog card gets `agentId` and starts with its own settings; `SEAT_FULL`, `NOT_DISPATCHABLE` (`dispatchProblem`), `LAUNCH_FAILED` |
+| `agents:retro` | core | `agents.retro({ agentId, taskId })` | | Retro of one of its Done cards by hand (retry); `NOT_MEMBER_CARD`, `NOT_DONE`, `ALREADY_REVIEWED`, `RETRO_RUNNING` |
+| `agents:profile` | core | `agents.profile(agentId)` | | Instruction, experience, version, skills and version list |
+| `agents:version` | core | `agents.version({ agentId, n })` | | One version in full; `NOT_FOUND` |
+| `agents:setExperience` / `agents:saveSkill` / `agents:deleteSkill` / `agents:rollback` | core | `agents.setExperience` / `saveSkill` / `deleteSkill` / `rollback` | | Each a new version (`source` user / rollback), counted as seen; refused while a retro runs (`RETRO_RUNNING`) |
+| `agents:markSeen` | core | `agents.markSeen(agentId)` | | `seenVersion = version`: the page stops showing 新 |
+| `agents:export` | core | `agents.exportMembers({ agentIds } \| { all })` | | Member pack JSON text (`agent-bundle.ts`) |
+| `agents:importPreview` | core | `agents.importPreview(text)` | | Checks the whole pack (`INVALID_BUNDLE`, `BUNDLE_TOO_NEW`) and lists what each member holds |
+| `agents:import` | core | `agents.importMembers({ text, picks })` | | Adds or replaces the picked members; `SEATS_FULL`, `INVALID_NAME` |
+| `agents:restyle` | core | `agents.restyle(input)` | | Skin card (`role: 'skin'`, repoless) on a skin folder, by a temporary agent; `NO_BOARD_CLI`, `LAUNCH_FAILED` |
 | `usage:planSnapshot` | core | `usage.planSnapshot()` | | Reads `~/.claude/usage-snapshot.json` (written by the user's status line): `missing` / `invalid` / `ok` with 5h and 7d windows; no arguments |
 | `usage:codexSnapshot` | core | `usage.codexSnapshot()` | | Codex App Server rate limits, cached for 30 seconds. No arguments. Returns `ok` or `unavailable`. |
 | `skins:list` / `skins:getActive` / `skins:validate` | core | `skins.*` | | A broken active skin comes back as the default plus its error |

@@ -190,4 +190,43 @@ CLI 新增 `packages/cli/src/agent-command.ts`，提供 `vibeflow agent export|i
 
 ## 實作與驗證紀錄
 
-尚未實作。
+2026-12-14，branch `feat/agent-team`（worktree `.claude/worktrees/agent-team`）。
+
+| Phase | Commit | 內容 |
+|---|---|---|
+| 1+2 | 7f6ecbd | `AgentSeat` 改成成員、`retireCaptains` 遷移、`agent-members.ts`、派工改成挑既有待辦卡片，刪除隊長 |
+| 3 | afcb356 | `memberSystemPrompt`、成員 plugin（第二個 `--plugin-dir`）、成員的 `CODEX_HOME` |
+| 4 | 28abc40 | `agent-retro.ts`、清理時保存對話紀錄、每個成員一條佇列、`agents:retro` |
+| 5 | 0f3f06e | profile／版本／回滾／skill 的 handler、`agent-bundle.ts`、`vibeflow agent list\|export\|import` |
+| 6 | 7b32930 | Renderer：派工對話框、成員對話框、成員面板、匯入匯出、遷移通知、e2e |
+| 7 | 本次 | AGENTS.md、feature-map、cli-reference、IPC_API_MAP、test/README |
+
+與方案不同的地方：
+
+- `AgentSeat` 多了 `version`。頁面要判斷「新」，需要知道最新版本號；讀成員資料夾要多一次 IPC，所以改在寫版本時一起存進 store。使用者自己的修改與匯入直接算已看過。
+- 覆盤寫入前會再檢查一次版本號。覆盤期間如果經驗被改過（例如回滾），這次結果不寫入並標為失敗，可以重試。
+- 派工對話框依 2026-12-14 確認的畫面草稿，master、造型卡、slave、前置未完成的卡片仍列在清單中，但停用並寫出原因，沒有直接隱藏（spec AC-2 原本寫「不出現」）。
+- 版本只提供展開檢視（經驗全文、skill 清單、這版改了哪些 skill），沒有做逐行差異檢視。
+
+驗證（皆在 worktree 內執行）：
+
+- `npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json`：沒有錯誤。
+- `npm test`：885 個通過。基準時 `test/service.test.mjs:434`（Jev routing 時序）偶發失敗過一次，重跑通過，與這次改動無關。
+- `npm run build:web -- --webpack`：成功。worktree 的 `node_modules` 是 symlink，Turbopack 拒絕，所以改用 webpack。
+- `npm run test:e2e`：7 個通過，Agent 頁那段改成新增成員（含指示）並派一張既有待辦卡片。
+- 實際 Web UI（暫存 `--store-path`，`workstationPath` 與 repo 都在暫存目錄）：
+  - 舊 store（一個工作者、一個隊長）開啟後，工作者成為成員，隊長消失，通知出現一次，按 × 後不再出現（AC-12）。
+  - 從成員卡派一張 CLI 建立的待辦卡片（haiku）：卡片移到進行中並啟動，沿用 haiku（AC-1）。
+  - 完成並清理後，真的用 `claude -p --model haiku` 跑了一次覆盤：`retro.at` 寫入，用量記在成員上（約 6.5 萬 token，其中 cache 寫入約 3.9 萬）。這次沒有對話內容，所以回答沒有更新，沒有產生版本。
+  - 編輯經驗、新增 skill、回滾到 v1，各產生一個版本（AC-7 的版本部分）。
+  - 用 `vibeflow agent export` 匯出，再從頁面匯入：預覽顯示指示與經驗，同名時預設「老王 (2)」，匯入後版本歷史完整，多了一個「從成員包匯入」版本（AC-10、AC-11）。
+
+沒有驗到的部分：
+
+- **AC-5 的實際導正與 AC-9 的實際啟動。** 卡片上的 Claude 停在「信任這個資料夾嗎？」的提示，這要使用者自己按，所以 agent 沒有真的工作，也就沒有對話可以覆盤。Codex 卡片也沒有實際啟動。這兩項只有單元測試涵蓋：假的 agentRunner 確認導正會進到下一張卡的系統 prompt；啟動指令測試確認成員 skill 的 `--plugin-dir` 與 `CODEX_HOME`。
+- **AC-7 的差異檢視。** 沒有做，見上。
+- **「新」標記。** 只有單元測試，畫面上沒有實際看到它出現。
+
+成本提醒：`claude -p` 會載入使用者整個 Claude Code 環境，光這樣每次覆盤就要寫入約 4 萬 cache token。使用者的 Codex 預設模型在 ChatGPT 帳號下不支援，沒設模型的 Codex 卡片覆盤會失敗，失敗原因會顯示在成員面板。
+
+清理：暫存 store、demo repo、對照用的 origin/main worktree、`vf-96c694e3` tmux session、`app/`、`renderer/.next` 都已刪除。
