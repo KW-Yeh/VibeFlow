@@ -188,29 +188,20 @@ test('completed-card standalone terminals use the project after worktree cleanup
   assert.equal(cardIn(core, 'done', task.id).worktreePath, undefined)
 })
 
-test('terminal page layout places new terminals, saves valid moves and forgets closed terminals', async (t) => {
+test('standalone terminals keep their opening order, the 終端機 page has no layout, and layout:set takes card ids only', async (t) => {
   const { core, task } = await coreWithTask(t)
   const a = 'terminal_a1a1a1a1-a1a1-4a1a-8a1a-a1a1a1a1a1a1'
   const b = 'terminal_b2b2b2b2-b2b2-4b2b-8b2b-b2b2b2b2b2b2'
-  await core.handlers['terminal:start']({ sessionKey: a, projectPath: task.projectPath })
-  await core.handlers['terminal:start']({ sessionKey: b, projectPath: task.projectPath })
-  const page = () => core.handlers['vibeflow:getState']().terminalLayouts.page
-  const cellOf = (key) => page().find((c) => c.sessionKey === key)
-  assert.ok(cellOf(a) && cellOf(b))
-  assert.notDeepEqual([cellOf(a).group, cellOf(a).cell], [cellOf(b).group, cellOf(b).cell])
-  const swapped = page().map((c) =>
-    c.sessionKey === a ? { ...c, group: cellOf(b).group, cell: cellOf(b).cell }
-      : c.sessionKey === b ? { ...c, group: cellOf(a).group, cell: cellOf(a).cell } : c)
-  const before = { a: cellOf(a), b: cellOf(b) }
-  core.handlers['layout:set']({ scope: 'page', cells: swapped })
-  assert.deepEqual([cellOf(a).group, cellOf(a).cell], [before.b.group, before.b.cell])
-  assert.throws(() => core.handlers['layout:set']({ scope: 'page', cells: [...page(), { sessionKey: 'terminal_x', group: 9, cell: 0, span: 'one' }] }), { code: 'INVALID_REQUEST' })
-  assert.throws(() => core.handlers['layout:set']({ scope: 'page', cells: [{ ...cellOf(a) }, { ...cellOf(b), group: cellOf(a).group, cell: cellOf(a).cell }] }), { code: 'INVALID_REQUEST' })
+  const c = 'terminal_c3c3c3c3-c3c3-4c3c-8c3c-c3c3c3c3c3c3'
+  for (const key of [a, b, c]) await core.handlers['terminal:start']({ sessionKey: key, projectPath: task.projectPath })
+  const keys = () => core.handlers['vibeflow:getState']().terminals.map((x) => x.sessionKey).filter((k) => [a, b, c].includes(k))
+  assert.deepEqual(keys(), [a, b, c])
+  assert.equal('page' in core.handlers['vibeflow:getState']().terminalLayouts, false)
+  assert.throws(() => core.handlers['layout:set']({ scope: 'page', cells: [{ sessionKey: a, group: 0, cell: 0, span: 'one' }] }), { code: 'INVALID_REQUEST' })
   assert.throws(() => core.handlers['layout:set']({ scope: task.id, cells: [] }), { code: 'INVALID_REQUEST' })
   assert.throws(() => core.handlers['layout:set']({ scope: task.id, cells: [{ sessionKey: a, group: 0, cell: 0, span: 'all' }] }), { code: 'INVALID_REQUEST' })
   await core.handlers['pty:kill'](a)
-  assert.equal(cellOf(a), undefined)
-  assert.ok(cellOf(b))
+  assert.deepEqual(keys(), [b, c])
 })
 
 test('standalone terminals accept an existing absolute folder and reject invalid requests', async (t) => {
@@ -899,7 +890,7 @@ test('terminal:fork — forks the card\'s session into a terminal of its own, wi
   assert.deepEqual(state.terminalLayouts.workspace[task.id].map((c) => [c.sessionKey, c.cell, c.span]), [
     [task.id, 0, 'col'], [result.sessionKey, 1, 'col'],
   ])
-  assert.ok(state.terminalLayouts.page.some((c) => c.sessionKey === result.sessionKey))
+  assert.ok(state.terminals.some((c) => c.sessionKey === result.sessionKey))
   // A frontend attaching to the fork must not turn it into a plain terminal.
   await core.handlers['terminal:start']({ sessionKey: result.sessionKey, taskId: task.id })
   assert.equal(listTerminals().find((x) => x.sessionKey === result.sessionKey).forkSessionId, result.forkSessionId)
@@ -920,7 +911,7 @@ test('terminal:fork — forks the card\'s session into a terminal of its own, wi
   const layouts = core.handlers['vibeflow:getState']().terminalLayouts
   assert.equal(layouts.workspace[task.id].length, 4)
   assert.ok(!layouts.workspace[task.id].some((c) => c.sessionKey === fourth.sessionKey))
-  assert.ok(layouts.page.some((c) => c.sessionKey === fourth.sessionKey))
+  assert.ok(core.handlers['vibeflow:getState']().terminals.some((c) => c.sessionKey === fourth.sessionKey))
 
   // Closing a fork frees its cell; deleting the card forgets the workspace.
   await core.handlers['pty:kill'](result.sessionKey)

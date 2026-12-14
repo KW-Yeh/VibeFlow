@@ -68,7 +68,7 @@
 
 **入口：** 頂列「終端機」。
 
-- **04.1｜獨立終端機** ✅（空狀態）：「新增 Terminal」→ 選專案或資料夾。**預期：** 在那個目錄開一個不屬於任何卡片的 shell；畫面每四格成一組，新開的 Terminal 預設佔滿左右整排（一組兩個），可以拖曳位置、改成一格寬；重新整理後還在。沒有開任何 Terminal 時顯示「尚未開啟 Terminal」。規格：[terminal-grid](features/terminal-grid/spec.md)、[terminal-quadrants](features/terminal-quadrants/spec.md)。元件：`terminal-grid.tsx`、`standalone-terminal.tsx`、`terminal-host.tsx`。
+- **04.1｜獨立終端機** ✅（空狀態）：「新增 Terminal」→ 選專案或資料夾。**預期：** 在那個目錄開一個不屬於任何卡片的 shell；每個 Terminal 固定半寬、640px 高，依開啟順序兩個一排（頁面窄時一排一個），不能拖曳或改大小；關掉一個，後面的往前補；重新整理後還在。分岔和成員的 session 也排在這裡。沒有開任何 Terminal 時顯示「尚未開啟 Terminal」。規格：[terminal-grid](features/terminal-grid/spec.md)、[terminal-page-columns](features/terminal-page-columns/spec.md)。元件：`terminal-grid.tsx`、`standalone-terminal.tsx`、`terminal-host.tsx`。
 - **04.2｜拖曳文字到另一個 Terminal**：在一個 Terminal 選取文字 → 按住選取區拖到另一個 Terminal 放開（全螢幕 Claude 要先按住 Shift 才能選取）。**預期：** 文字以貼上（bracketed paste）的方式進入目標，不會自動按 Enter；拖回同一個 Terminal 沒有作用；只點一下選取區會取消選取。規格：[text-drag-and-pane-identity](features/text-drag-and-pane-identity/spec.md)。元件：`task-terminal.tsx`、`terminal-text-drag.ts`。
 
 ## 05｜下班派工與晨報
@@ -85,15 +85,18 @@
 
 **入口：** 頂列「Agent」（標「實驗」；設定 › 實驗功能可關閉，關閉時頁籤消失、網址指到它會回到看板）。
 
-- **06.1｜新增 Agent** ✅（空狀態）：「新增 Agent」→ 選工作者或隊長、名稱、CLI、模型、effort、預設專案、形象（可上傳圖片）、同時任務上限。**預期：** 出現一張閒置的卡；名稱重複或已滿 12 個時無法新增並說明原因。新增隊長會在看板建立並啟動它的 master 卡片。
-- **06.2｜派工**：席位卡「派工」→ 標題、描述、專案、base branch、模型／effort、附件。**預期：** 看板進行中出現帶 branch／worktree 的卡片並啟動；席位顯示「x / 上限」；滿額時派工按鈕停用並說明。派給隊長時任務直接交給 master，由它開 slave 卡片。
-- **06.3｜等你處理**：席位在等輸入或權限時顯示「前往處理」，儀表板「在等你」也列出。**預期：** 跳到那張卡的工作區。
-- **06.4｜席位詳情**：點席位頭像或名稱。**預期：** 側欄列出進行中與最近完成的卡片、編輯、移除（移除時卡片留在看板上繼續執行）。
-- **06.5｜隊長**：隊長卡顯示可接任務／協調中、旗下 slave「x / 上限」、上下文用量，「壓縮」「重開隊長」。
-- **06.6｜造型**：「造型：…」選單切換、還原預設、編輯圖片；「調整風格」開一張造型卡交給 Agent。**預期：** 換造型、上傳圖片、`vibeflow skin apply` 後頁面不需重新整理就換上；壞掉的造型退回預設並提示。
-- **06.7｜卡牌版面與樣板**：套用 `scene.layout: "card"` 的造型。**預期：** 每個席位是一張卡（內建集換卡樣式或造型的 `card.html`），按鈕在卡片下方，點卡片開席位詳情；造型有 `scene.html` 時背景換成它；改樣板檔後頁面自動更新；樣板含腳本或外部網址時造型判定無效並提示。
+- **06.1｜新增成員** ✅（空狀態）：「新增成員」→ 名稱、指示、同時任務上限、Library skill、形象（可上傳圖片）。**預期：** 出現一張閒置的成員卡，名稱下方顯示「經驗 v0」；名稱重複（不分大小寫）或已滿 12 個時無法新增並說明原因。
+- **06.2｜派工** ✅：成員卡「派工」→ 從待辦挑一張卡片（可搜尋）→「派工並開始」。**預期：** 卡片移到進行中並啟動，沿用卡片自己的 CLI、模型與 effort；成員顯示「x / 上限」；滿額時派工按鈕停用並說明。master、造型卡、由 master 啟動的卡片、前置卡片未完成的卡片會列出但不能選，並寫出原因。
+- **06.3｜等你處理**：成員在等輸入或權限時顯示「前往處理」，儀表板「在等你」也列出。**預期：** 跳到那張卡的工作區。
+- **06.4｜成員面板** ✅：點成員頭像或名稱。**預期：** 側欄列出指示、經驗（可編輯）、版本（可展開、可「回到這版」）、成員 skill（新增、編輯、刪除）、Library skill、進行中與最近完成的卡片。每次修改都會成為新版本；覆盤進行中時不能修改。打開面板後，卡片上的「新」標記消失。底部有移除、匯出、編輯（移除時卡片留在看板上繼續執行，成員資料夾刪除）。
+- **06.5｜覆盤** ✅：成員的卡片在「完成並清理」後，背景用卡片自己的 CLI 與模型覆盤。**預期：** 成員卡顯示「覆盤中」；完成後有學到東西就多一個版本、標「新」，最近完成的卡片顯示「已覆盤 vN」或「已覆盤，沒有新經驗」；失敗時面板顯示原因與「重試」，經驗不變。還沒覆盤的完成卡片可以按「覆盤」手動執行。
+- **06.6｜造型**：「造型：…」選單切換、還原預設、編輯圖片；「調整風格」開一張造型卡，交給臨時 Agent 執行（不佔成員名額）。**預期：** 換造型、上傳圖片、`vibeflow skin apply` 後頁面不需重新整理就換上；壞掉的造型退回預設並提示。
+- **06.7｜卡牌版面與樣板**：套用 `scene.layout: "card"` 的造型。**預期：** 每個成員是一張卡（內建集換卡樣式或造型的 `card.html`），按鈕在卡片下方，點卡片開成員面板；造型有 `scene.html` 時背景換成它；改樣板檔後頁面自動更新；樣板含腳本或外部網址時造型判定無效並提示。
 - **06.8｜方案用量**：儀表板「方案用量」區塊（造型 widget `plan-usage`）。**預期：** 有 `~/.claude/usage-snapshot.json` 時顯示 5 小時與每週的剩餘百分比、距重置時間、快照更新時間，每 60 秒重讀；沒有檔案時說明要由 Claude Code 的 status line 寫出它；格式錯誤時提示。Codex 透過 App Server 獨立查詢相同區間，失敗不影響 Claude Code。
-- 規格：[agent-crew](features/agent-crew/spec.md)、[agent-skin-templates](features/agent-skin-templates/spec.md)、[plan-usage](features/plan-usage/spec.md)。元件：`agent-crew/*.tsx`、`lib/use-agent-skin.ts`。CLI：`vibeflow skin init|validate|apply|reset|list|schema`。
+- **06.9｜匯入與匯出成員** ✅：頁首「匯出全部」、面板「匯出」下載 `.vibeflow-agents.json`；頁首「匯入成員」→ 選擇成員包。**預期：** 匯入前列出每個成員的指示、經驗、skill（含腳本會標出）與這台缺少的 Library skill，並提醒只匯入信任的來源；同名時可另外加入（預設「名稱 (2)」）或覆蓋。格式錯誤或版本太新時整份拒絕。CLI：`vibeflow agent list|export|import`。
+- **06.11｜成員 session**：成員卡或成員面板「開啟 session」→ 選專案資料夾、CLI、模型（預帶上次的選擇）→「開始」。**預期：** 切到終端機頁，新的 Terminal（標題「成員 · 資料夾」）在那個資料夾啟動 agent，帶著成員的指示、經驗與 skill，不建 branch、不覆盤；成員卡上的按鈕變成指向它的連結，點了跳到那個 Terminal；每個成員一次一個，關掉 Terminal 後可以再開。移除成員時 session 留著。⚠️ 會真的啟動 agent，只在臨時 store 上測試。
+- **06.10｜隊長移除通知**：舊資料裡有隊長或工作者時，第一次打開 Agent 頁會看到一則通知（隊長移除，它的 master 卡片留在看板上；工作者成為成員）。**預期：** 按 × 後不再出現。
+- 規格：[agent-crew](features/agent-crew/spec.md)、[agent-team](features/agent-team/spec.md)、[agent-skin-templates](features/agent-skin-templates/spec.md)、[plan-usage](features/plan-usage/spec.md)。元件：`agent-crew/*.tsx`、`lib/use-agent-skin.ts`。CLI：`vibeflow skin init|validate|apply|reset|list|schema`、`vibeflow agent list|export|import`。
 
 ## 07｜設定
 

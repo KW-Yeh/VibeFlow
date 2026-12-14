@@ -17,7 +17,6 @@ import {
   listTerminals,
   forkTerminals,
   getTerminalLayouts,
-  setPageLayout,
   setWorkspaceLayout,
   setWorkspaceGrid,
   removeTask,
@@ -101,6 +100,7 @@ import {
   deleteEntry as deleteLibraryEntry,
   importEntry as importLibraryEntry,
   libraryLaunchInfo,
+  buildCodexHome,
   libraryPaths,
   libraryRoot,
   listLibrary,
@@ -112,7 +112,7 @@ import {
   type LibraryKind,
 } from './library'
 import { builtinSkillsDir, removedBuiltinSkills, restoreBuiltinSkill } from './library-builtins'
-import { buildAgentCommand, executorSessionId, nightShiftBrief, taskAgent, taskModel, type MasterContext } from './launch'
+import { buildAgentCommand, executorSessionId, nightShiftBrief, taskAgent, taskModel, type MasterContext, type MemberLaunch } from './launch'
 import { dispatchable, releaseCandidates, waitingOnDependencies } from './release'
 import { columnLabel } from './column-labels'
 import { createReporter, isReportId, readReport } from './report'
@@ -123,6 +123,7 @@ import { inboxDir, inboxReady, pendingMessages, prepareInbox } from './inbox'
 import { createNotifier } from './notifier'
 import { readyDependents } from './dependencies'
 import type { Activity, ProgressNotification, TaskProgress, TokenUsage } from './progress'
+import { addUsage, emptyUsage } from './progress'
 import { EventBus } from './events'
 import type { SessionBackend } from './session-backend'
 import { getPlatform } from './platform'
@@ -138,14 +139,29 @@ import { removeBackground, writeBackground } from './appearance'
 import {
   MAX_SEATS,
   assignedCards,
-  captainOfMaster,
-  seatKind,
+  dispatchProblem,
   seatLimit,
   seatLimitProblem,
   seatNameProblem,
-  seatStatus,
-  slaveLimitProblem,
 } from './agent-crew'
+import {
+  buildMemberPlugin,
+  commitVersion,
+  currentVersion,
+  memberDir,
+  memberSkillDirs,
+  memberSkillNameProblem,
+  readExperience,
+  readInstructions,
+  readProfile,
+  readSkills,
+  readVersion,
+  removeMemberFiles,
+  writeInstructions,
+  type SkillFiles,
+} from './agent-members'
+import { exportMembers, importMembers, parseBundle, previewBundle, type ImportPick } from './agent-bundle'
+import { condenseTurns, parseRetro, readRetroOutput, readTurns, retroArgs, retroPrompt } from './agent-retro'
 import {
   clearSkinSlot,
   forkSkin,
@@ -298,6 +314,8 @@ export class InvalidRequestError extends Error {
 }
 
 const STANDALONE_KEY = /^terminal_[0-9a-f-]{36}$/
+// Model ids go into the launch command unquoted.
+const SESSION_MODEL = /^[A-Za-z0-9._:-]+$/
 
 const MAX_MESSAGE_LENGTH = 20_000
 
@@ -461,10 +479,23 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     .catch(() => {})
 
   const home = homeDir ?? os.homedir()
+  /** Codex cards of members with skills write their rollouts under the member's own CODEX_HOME. */
+  function memberCodexHomes(): string[] {
+    try {
+      const storeDir = path.dirname(getStorePath())
+      return listAgents().map((s) => path.join(memberDir(storeDir, s.id), 'codex-home')).filter((dir) => fs.existsSync(dir))
+    } catch {
+      return []
+    }
+  }
   const progress = createProgressTracker({
     homeDir: home,
     ignoredSessions: (taskId) => forkTerminals(taskId).map((t) => t.forkSessionId!),
-    codexHomes: () => [path.join(home, '.codex'), ...(libraryCodexHome ? [libraryCodexHome] : [])],
+    codexHomes: () => [
+      path.join(home, '.codex'),
+      ...(libraryCodexHome ? [libraryCodexHome] : []),
+      ...memberCodexHomes(),
+    ],
     onUpdate: (taskId, value) => {
       bus.emit('progress:update', { taskId, progress: value })
       notifier.retry(taskId)
@@ -555,6 +586,18 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     const snapshot = progress.snapshot(task.id)
     if (!wasTracking) progress.untrack(task.id)
     return snapshot?.totalUsage ?? task.usage
+  }
+
+  /** The current run's main transcript files, found while its worktree still exists. */
+  function runTranscripts(task: Task): string[] {
+    const target = progressTarget(task)
+    if (!target) return []
+    const wasTracking = progress.isTracking(task.id)
+    progress.track(target)
+    progress.snapshot(task.id)
+    const files = progress.transcripts(task.id)
+    if (!wasTracking) progress.untrack(task.id)
+    return files
   }
 
   /** Cards whose new session is starting: a second request would start a second one. */
@@ -739,8 +782,6 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     const task = requireTask(taskId)
     const column = columnOf(task.id)
     if (column !== 'backlog') throw new Error(`只有待辦的卡片可以啟動（目前在${columnLabel(column)}）`)
-    const limited = slaveLimitProblem(listAgents(), getState().board, task)
-    if (limited) throw coded('SLAVE_LIMIT', limited)
     const started = moveToColumn(task.id, 'in_progress', {
       launchedAt: Date.now(),
       launchError: undefined,
@@ -1069,6 +1110,38 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     return task.jevRoute?.status === 'routing' ? undefined : task.jevRoute
   }
 
+  /**
+   * The member a card belongs to, as its launch needs it (agent-team): its
+   * instruction and experience, and its skills plus the Library skills it
+   * picked that are not on for every card.
+   */
+  async function memberLaunchInfo(task: Task): Promise<MemberLaunch | undefined> {
+    const seat = task.agentId ? listAgents().find((s) => s.id === task.agentId) : undefined
+    return seat ? memberLaunchFor(seat, taskAgent(task), task.worktreePath) : undefined
+  }
+
+  async function memberLaunchFor(seat: AgentSeat, agent: AgentCliId, cwd: string | undefined): Promise<MemberLaunch> {
+    const storeDir = crewStoreDir()
+    const root = await libraryRoot()
+    const picked = new Set(seat.librarySkills ?? [])
+    const fromLibrary = picked.size
+      ? listLibrary(root).filter((e) => e.kind === 'skill' && !e.enabled && picked.has(e.name)).map((e) => ({ name: e.name, dir: e.path }))
+      : []
+    const own = memberSkillDirs(storeDir, seat.id)
+    const ownNames = new Set(own.map((s) => s.name))
+    const skills = [...own, ...fromLibrary.filter((s) => !ownNames.has(s.name))]
+    const member: MemberLaunch = {
+      name: seat.name,
+      instructions: readInstructions(storeDir, seat.id),
+      experience: readExperience(storeDir, seat.id),
+    }
+    if (!skills.length) return member
+    if (agent === 'claude') return { ...member, pluginDir: buildMemberPlugin(storeDir, seat.id, skills) }
+    const codexHome = path.join(memberDir(storeDir, seat.id), 'codex-home')
+    buildCodexHome(root, cwd, undefined, undefined, { codexHome, skills })
+    return { ...member, codexHome }
+  }
+
   async function launchCommand(task: Task, intent: LaunchIntent, continuation?: string): Promise<string> {
     const settings = getSettings()
     const library = await libraryLaunchInfo(task.worktreePath)
@@ -1133,17 +1206,10 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         preface,
         continuation,
         masterContext: masterContextOf(task),
-        captain: captainOptions(task),
+        member: await memberLaunchInfo(task),
       },
       task.workspacePath
     )
-  }
-
-  /** A master that is a captain's: its seat name and slave limit go into its prompt. */
-  function captainOptions(task: Task): { name: string; limit: number } | undefined {
-    if (!isMasterTask(task)) return undefined
-    const seat = captainOfMaster(listAgents(), task.id)
-    return seat ? { name: seat.name, limit: seatLimit(seat) } : undefined
   }
 
   async function forkCommand(task: Task, forkSessionId: string): Promise<string> {
@@ -1160,7 +1226,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         autoMode: task.autoMode ?? settings.autoMode,
         claudeFullscreen: settings.claudeFullscreen === true,
         masterContext: masterContextOf(task),
-        captain: captainOptions(task),
+        member: await memberLaunchInfo(task),
       },
       task.workspacePath
     ).replace(/\r$/, '')
@@ -1216,9 +1282,6 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       try {
         await handlers['vibeflow:startTask'](next.id)
       } catch (err) {
-        // A captain at its slave limit: the card queues in Backlog and the
-        // captain hears when a slot frees (slot_freed).
-        if ((err as { code?: string }).code === 'SLAVE_LIMIT') continue
         // Nobody is waiting on this call: the card goes back to Backlog with
         // the reason, and its master hears of it, unless provisioning did so.
         if (!findTask(next.id)?.launchError) returnUnstarted(next.id, (err as Error).message)
@@ -1446,6 +1509,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   const crewStoreDir = () => path.dirname(getStorePath())
   /** Dispatches between their slot check and their card reaching In Progress. */
   const dispatching = new Map<string, number>()
+  const openingSessions = new Set<string>()
 
   function requireSeat(seatId: unknown): AgentSeat {
     const seat = listAgents().find((s) => s.id === str(seatId, 'agentId'))
@@ -1460,13 +1524,10 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
 
   interface SeatPayload {
     name?: unknown
-    kind?: unknown
-    agentCli?: unknown
-    model?: unknown
-    effort?: unknown
-    projectPath?: unknown
     avatar?: unknown
     maxConcurrent?: unknown
+    librarySkills?: unknown
+    instructions?: unknown
   }
 
   /** The seat fields a payload sets; absent keeps, '' / null clears an optional one. */
@@ -1477,13 +1538,13 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       if (problem) throw coded('INVALID_NAME', problem)
       patch.name = (p.name as string).trim()
     }
-    if (p.agentCli !== undefined) patch.agentCli = agentId(p.agentCli)
-    if (p.model !== undefined) patch.model = p.model === null ? undefined : str(p.model, 'model').trim() || undefined
-    if (p.effort !== undefined) {
-      if (p.effort !== null && !AGENT_EFFORTS.includes(p.effort as AgentEffort)) invalid('unknown effort')
-      patch.effort = (p.effort as AgentEffort | null) ?? undefined
+    if (p.librarySkills !== undefined) {
+      if (!Array.isArray(p.librarySkills) || p.librarySkills.some((n) => typeof n !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(n))) {
+        invalid('librarySkills must be Library skill names')
+      }
+      const names = [...new Set(p.librarySkills as string[])]
+      patch.librarySkills = names.length ? names : undefined
     }
-    if (p.projectPath !== undefined) patch.projectPath = p.projectPath === null ? undefined : str(p.projectPath, 'projectPath').trim() || undefined
     if (p.avatar !== undefined) {
       if (p.avatar !== null && !/^[a-z0-9-]{1,32}$/.test(str(p.avatar, 'avatar'))) invalid('avatar must be an avatar id')
       patch.avatar = (p.avatar as string | null) ?? undefined
@@ -1494,18 +1555,6 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       patch.maxConcurrent = p.maxConcurrent as number
     }
     return patch
-  }
-
-  /** A seat's state right now, from the board, the tracker and the live sessions. */
-  async function liveSeatStatus(seat: AgentSeat) {
-    const board = getState().board
-    const alive = new Set(await sessions.list())
-    const progressById: Record<string, TaskProgress | null> = {}
-    for (const t of board.in_progress) {
-      if (!progress.isTracking(t.id)) trackProgress(t)
-      progressById[t.id] = progress.isTracking(t.id) ? progress.snapshot(t.id) : null
-    }
-    return seatStatus(seat, board, progressById, alive)
   }
 
   /** Drop a seat and every card's link to it; the cards stay and keep running (D1). */
@@ -1525,7 +1574,6 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     }
   }
 
-  /** A captain's new master card, started at once. */
   // On Windows the agent a session just ran keeps its folder open for a few
   // seconds after the kill; the card goes now and the folder as soon as it is free.
   function removeFolderWhenFree(folder: string, attempt = 0): void {
@@ -1540,64 +1588,99 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     }
   }
 
-  async function startCaptain(seat: AgentSeat): Promise<void> {
-    const { task: master } = await createTaskFromInput({
-      role: 'master',
-      title: `隊長：${seat.name}`,
-      description: '這張卡是 Agent 頁的隊長：任務會從 Agent 頁送進來，拆成卡片並啟動。',
-      agentCli: seat.agentCli,
-      model: seat.model,
-      effort: seat.effort,
-      agentId: seat.id,
-    })
-    saveSeat({ ...seat, masterTaskId: master.id })
-    bus.emit('state:changed', getState())
-    await startTask(master.id)
-  }
-
-  function dispatchText(p: { title: string; description?: string; projectPath?: string; baseBranch?: string; attachments: string[] }): string {
-    const lines = [`任務標題：${p.title}`]
-    if (p.projectPath) lines.push(`專案路徑：${p.projectPath}`)
-    if (p.baseBranch) lines.push(`base branch：${p.baseBranch}`)
-    if (p.description?.trim()) lines.push('', '任務描述：', p.description.trim())
-    if (p.attachments.length) lines.push('', '附件：', ...p.attachments.map((a) => `- ${a}`))
-    return lines.join('\n')
-  }
-
-  // A captain's slave that leaves In Progress frees a slot; the master hears it
-  // when cards wait in Backlog (agent-crew D13). Compared against the last board seen.
-  const slavesSeen = new Map<string, Set<string>>()
-  function checkFreedSlots(): void {
-    let board: BoardState
-    let seats: AgentSeat[]
+  /** A person's change to a member's experience or skills: a new version, refused while a retro runs. */
+  function commitMemberEdit(seat: AgentSeat, edit: { experience: string; skills: Record<string, SkillFiles>; summary: string; from?: number }) {
+    if (seat.retro?.state === 'running') throw coded('RETRO_RUNNING', '這個成員正在覆盤，等它結束再改')
+    let n: number
     try {
-      board = getState().board
-      seats = listAgents()
-    } catch {
-      return
+      n = commitVersion(crewStoreDir(), seat.id, {
+        experience: edit.experience,
+        skills: edit.skills,
+        source: edit.from ? { kind: 'rollback', from: edit.from } : { kind: 'user' },
+        summary: edit.summary,
+      }).n
+    } catch (err) {
+      throw coded('INVALID_REQUEST', (err as Error).message)
     }
-    const titles = new Map(COLUMNS.flatMap((col) => board[col]).map((t) => [t.id, t.title]))
-    for (const seat of seats) {
-      if (seatKind(seat) !== 'captain' || !seat.masterTaskId) continue
-      const now = new Set(assignedCards(seat, board).map((t) => t.id))
-      const before = slavesSeen.get(seat.id)
-      slavesSeen.set(seat.id, now)
-      if (!before) continue
-      const freed = [...before].filter((id) => !now.has(id))
-      if (!freed.length) continue
-      const queued = board.backlog.filter((t) => t.masterId === seat.masterTaskId).map((t) => t.id)
-      notifier.slotFreed(
-        seat.masterTaskId,
-        freed.map((id) => ({ id, title: titles.get(id) ?? id })),
-        { running: now.size, limit: seatLimit(seat) },
-        queued,
-      )
-    }
+    const latest = listAgents().find((s) => s.id === seat.id)
+    if (latest) saveSeat({ ...latest, version: n, seenVersion: n })
+    bus.emit('state:changed', getState())
+    return readProfile(crewStoreDir(), seat.id)
   }
-  checkFreedSlots()
-  const stopSlotWatch = bus.on((channel) => {
-    if (channel === 'state:changed') checkFreedSlots()
-  })
+
+  function setSeatRetro(memberId: string, retro: AgentSeat['retro'], usage?: TokenUsage): void {
+    const seat = listAgents().find((s) => s.id === memberId)
+    if (!seat) return
+    const next: AgentSeat = { ...seat }
+    if (retro) next.retro = retro
+    else delete next.retro
+    if (usage) next.retroUsage = addUsage(seat.retroUsage ?? emptyUsage(), usage)
+    saveSeat(next)
+  }
+
+  function outcomeLine(outcome: TaskOutcome | undefined): string | undefined {
+    if (!outcome) return undefined
+    const commits = outcome.commits.slice(0, 10).map((c) => c.subject).filter(Boolean)
+    return `${outcome.commits.length} 個 commit，${outcome.files.length} 個檔案，+${outcome.additions} −${outcome.deletions}${commits.length ? `：${commits.join('；')}` : ''}`
+  }
+
+  /** One retro at a time per member, so two never write over each other's experience. */
+  const retroQueues = new Map<string, Promise<void>>()
+  function queueRetro(memberId: string, taskId: string): Promise<void> {
+    const run = (retroQueues.get(memberId) ?? Promise.resolve()).then(() => runRetro(memberId, taskId))
+    retroQueues.set(memberId, run)
+    void run.finally(() => {
+      if (retroQueues.get(memberId) === run) retroQueues.delete(memberId)
+    })
+    return run
+  }
+
+  async function runRetro(memberId: string, taskId: string): Promise<void> {
+    const seat = listAgents().find((s) => s.id === memberId)
+    const task = findTask(taskId)
+    if (!seat || !task) return
+    setSeatRetro(memberId, { state: 'running', taskId })
+    bus.emit('state:changed', getState())
+    try {
+      const storeDir = crewStoreDir()
+      fs.mkdirSync(memberDir(storeDir, memberId), { recursive: true })
+      const current = { experience: readExperience(storeDir, memberId), skills: readSkills(storeDir, memberId) }
+      const baseVersion = currentVersion(storeDir, memberId)
+      const prompt = retroPrompt({
+        memberName: seat.name,
+        instructions: readInstructions(storeDir, memberId),
+        ...current,
+        card: { title: task.title, description: task.description, outcome: outcomeLine(task.outcome) },
+        transcript: condenseTurns(readTurns(task.retro?.transcripts ?? [])),
+      })
+      const agent = taskAgent(task)
+      const stdout = await agentRunner(agent, retroArgs(agent, launchModel(task, settledRoute(task))), prompt, {
+        cwd: memberDir(storeDir, memberId),
+        timeout: 5 * 60_000,
+        maxBuffer: 2 * 1024 * 1024,
+      })
+      const { answer, usage } = readRetroOutput(agent, stdout)
+      if (usage) setSeatRetro(memberId, { state: 'running', taskId }, usage)
+      const result = parseRetro(answer, current)
+      if (currentVersion(storeDir, memberId) !== baseVersion) throw new Error('覆盤期間經驗被改過，這次結果沒有寫入：請重新覆盤')
+      const version = result.changed
+        ? commitVersion(storeDir, memberId, {
+          experience: result.experience,
+          skills: result.skills,
+          source: { kind: 'retro', taskId, title: task.title },
+          summary: result.summary,
+        }).n
+        : undefined
+      const latest = findTask(taskId)
+      if (latest) updateTask(taskId, { retro: { ...latest.retro, at: Date.now(), ...(version ? { version } : {}) } })
+      const member = version ? listAgents().find((s) => s.id === memberId) : undefined
+      if (member) saveSeat({ ...member, version })
+      setSeatRetro(memberId, undefined)
+    } catch (err) {
+      setSeatRetro(memberId, { state: 'failed', taskId, error: (err as Error).message.slice(0, 300) })
+    }
+    bus.emit('state:changed', getState())
+  }
 
   /** Which skin a skin card or the page means: `{ new: name }` makes one first. */
   function skinTarget(value: unknown): { name: string; created: boolean } {
@@ -1664,7 +1747,6 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     'vibeflow:setBoard': (board) => {
       setBoard(validBoard(board))
       scheduleRelease()
-      checkFreedSlots()
       return getState()
     },
 
@@ -2145,6 +2227,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         ...(projectPath ? { projectPath } : {}),
         ...(p.taskId ? { taskId: p.taskId } : {}),
         ...(saved?.forkSessionId ? { forkSessionId: saved.forkSessionId } : {}),
+        ...(saved?.memberId ? { memberId: saved.memberId } : {}),
       })
       standaloneTerminals.set(key, cwd)
       if (!p.taskId && projectPath) recordRecentProject(getStore(), cwd)
@@ -2186,23 +2269,14 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     'layout:set': (payload) => {
       const p = obj<{ scope: unknown; cells: unknown }>(payload, 'payload')
       const scope = str(p.scope, 'scope')
-      if (scope === 'page') {
-        const problem = layoutProblem(p.cells)
-        if (problem) invalid(problem)
-        const cells = p.cells as LayoutCell[]
-        const known = new Set(listTerminals().map((t) => t.sessionKey))
-        if (cells.some((c) => !known.has(c.sessionKey))) invalid('unknown terminal in layout')
-        setPageLayout(cells)
-      } else {
-        const task = requireTask(scope)
-        const problem = layoutProblem(p.cells, { maxTerminals: WORKSPACE_LIMIT, singleGroup: true })
-        if (problem) invalid(problem)
-        const cells = p.cells as LayoutCell[]
-        const known = new Set([task.id, ...forkTerminals(task.id).map((t) => t.sessionKey)])
-        if (cells.some((c) => !known.has(c.sessionKey))) invalid('unknown terminal in layout')
-        if (!cells.some((c) => c.sessionKey === task.id)) invalid('the card\'s own terminal must stay in its layout')
-        setWorkspaceLayout(task.id, cells)
-      }
+      const task = requireTask(scope)
+      const problem = layoutProblem(p.cells, { maxTerminals: WORKSPACE_LIMIT, singleGroup: true })
+      if (problem) invalid(problem)
+      const cells = p.cells as LayoutCell[]
+      const known = new Set([task.id, ...forkTerminals(task.id).map((t) => t.sessionKey)])
+      if (cells.some((c) => !known.has(c.sessionKey))) invalid('unknown terminal in layout')
+      if (!cells.some((c) => c.sessionKey === task.id)) invalid('the card\'s own terminal must stay in its layout')
+      setWorkspaceLayout(task.id, cells)
       const state = getState()
       bus.emit('state:changed', state)
       return state
@@ -2492,6 +2566,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         outcome = (await captureTaskOutcome(worktree, task.baseBranch ?? 'main')) ?? undefined
       }
       // Last read of the run's transcripts while the worktree they are keyed by still exists.
+      const learns = Boolean(task.agentId && task.launchedAt && !task.retro?.at)
+      const transcripts = learns ? runTranscripts(task) : []
       const usage = usageThroughCurrentRun(task)
       progress.untrack(task.id)
       if (task.projectPath && task.worktreePath) {
@@ -2505,10 +2581,13 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         worktreePath: undefined,
         ...(outcome ? { outcome } : {}),
         ...(usage ? { usage } : {}),
+        ...(learns ? { retro: { transcripts } } : {}),
       })
+      if (learns && columnOf(task.id) === 'done' && listAgents().some((s) => s.id === task.agentId)) {
+        queueRetro(task.agentId!, task.id)
+      }
       await carryOnAfterDone(task.id)
       scheduleRelease()
-      checkFreedSlots()
       return getState()
     },
 
@@ -2534,7 +2613,6 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       if (isRepolessTask(task) && task.workspacePath) removeFolderWhenFree(task.workspacePath)
       clearConversation(task.id)
       removeTask(task.id)
-      checkFreedSlots()
       return getState()
     },
 
@@ -2585,123 +2663,188 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
 
     'agents:create': async (payload) => {
       const p = obj<SeatPayload>(payload, 'payload')
-      if (listAgents().length >= MAX_SEATS) throw coded('SEATS_FULL', `最多 ${MAX_SEATS} 個 Agent`)
-      if (p.kind !== undefined && p.kind !== 'worker' && p.kind !== 'captain') invalid('kind must be worker | captain')
+      if (listAgents().length >= MAX_SEATS) throw coded('SEATS_FULL', `最多 ${MAX_SEATS} 個成員`)
       if (p.name === undefined) invalid('name is required')
+      const instructions = p.instructions === undefined ? '' : str(p.instructions, 'instructions')
       const patch = seatPatch(p)
       const seat: AgentSeat = {
         id: `agent_${randomUUID().slice(0, 8)}`,
         name: patch.name!,
-        ...(p.kind === 'captain' ? { kind: 'captain' as const } : {}),
-        agentCli: patch.agentCli ?? 'claude',
-        ...(patch.model ? { model: patch.model } : {}),
-        ...(patch.effort ? { effort: patch.effort } : {}),
-        ...(patch.projectPath ? { projectPath: patch.projectPath } : {}),
         ...(patch.avatar ? { avatar: patch.avatar } : {}),
         ...(patch.maxConcurrent ? { maxConcurrent: patch.maxConcurrent } : {}),
+        ...(patch.librarySkills ? { librarySkills: patch.librarySkills } : {}),
         createdAt: Date.now(),
       }
+      if (instructions.trim()) writeInstructions(crewStoreDir(), seat.id, instructions)
       saveSeat(seat)
       bus.emit('state:changed', getState())
-      if (seatKind(seat) === 'captain') {
-        try {
-          await startCaptain(seat)
-        } catch (err) {
-          // The seat stays and shows the error; 重開隊長 tries again.
-          bus.emit('state:changed', getState())
-          throw coded('LAUNCH_FAILED', `已新增隊長，但 master 卡片啟動失敗：${(err as Error).message}`)
-        }
-      }
-      return { state: getState(), agent: listAgents().find((s) => s.id === seat.id) ?? seat }
+      return { state: getState(), agent: seat }
     },
 
     'agents:update': (payload) => {
       const p = obj<SeatPayload & { agentId: unknown }>(payload, 'payload')
       const seat = requireSeat(p.agentId)
-      if (p.kind !== undefined) invalid('kind cannot change')
       const next = { ...seat, ...seatPatch(p, seat.id) }
+      if (!next.librarySkills) delete next.librarySkills
+      if (p.instructions !== undefined) writeInstructions(crewStoreDir(), seat.id, str(p.instructions, 'instructions'))
       saveSeat(next)
-      // A captain's CLI, model and effort live on its master card: they take
-      // effect the next time the captain restarts.
-      if (seatKind(next) === 'captain' && next.masterTaskId && findTask(next.masterTaskId)) {
-        updateTask(next.masterTaskId, {
-          agentCli: next.agentCli,
-          model: next.model,
-          effort: next.effort ?? findTask(next.masterTaskId)?.effort,
-          ...(next.name !== seat.name ? { title: `隊長：${next.name}` } : {}),
-        })
-      }
       bus.emit('state:changed', getState())
       return getState()
     },
 
-    // Removing a seat never stops its cards: they stay on the board, running,
-    // just no longer anyone's. A captain's master card goes (its folder too);
-    // its slaves stay.
+    // Removing a member never stops its cards: they stay on the board, running,
+    // just no longer anyone's. Its instruction, experience and skills go.
     'agents:remove': async (agentIdValue) => {
       const seat = requireSeat(agentIdValue)
-      if (seatKind(seat) === 'captain' && seat.masterTaskId && findTask(seat.masterTaskId)) {
-        await handlers['vibeflow:deleteTask'](seat.masterTaskId)
+      for (const terminal of listTerminals()) {
+        if (terminal.memberId !== seat.id) continue
+        const { memberId: _gone, ...rest } = terminal
+        saveTerminal(rest)
       }
       forgetSeat(seat.id)
-      slavesSeen.delete(seat.id)
+      removeMemberFiles(crewStoreDir(), seat.id)
       bus.emit('state:changed', getState())
       return getState()
     },
 
-    'agents:dispatch': async (payload) => {
-      const p = obj<{
-        agentId: unknown; title: unknown; description?: unknown; projectPath?: unknown; baseBranch?: unknown
-        model?: unknown; effort?: unknown; attachments?: unknown
-      }>(payload, 'payload')
+    // Run a member's retro on one of its Done cards by hand: a retry after a
+    // failure, or a card that was never looked back on.
+    'agents:retro': (payload) => {
+      const p = obj<{ agentId: unknown; taskId: unknown }>(payload, 'payload')
       const seat = requireSeat(p.agentId)
-      const title = str(p.title, 'title').trim()
-      if (!title) invalid('title must not be empty')
-      const description = p.description === undefined ? undefined : str(p.description, 'description')
-      const baseBranch = p.baseBranch === undefined || p.baseBranch === null ? undefined : str(p.baseBranch, 'baseBranch').trim() || undefined
-      const projectPath = (p.projectPath === undefined || p.projectPath === null ? undefined : str(p.projectPath, 'projectPath').trim()) || seat.projectPath
-      if (p.attachments !== undefined && !Array.isArray(p.attachments)) invalid('attachments must be an array')
-      const attachments = (p.attachments ?? []) as AttachmentInput[]
+      const task = requireTask(p.taskId)
+      if (task.agentId !== seat.id) throw coded('NOT_MEMBER_CARD', '這張卡片不屬於這個成員')
+      if (columnOf(task.id) !== 'done') throw coded('NOT_DONE', '只有已完成的卡片可以覆盤')
+      if (task.retro?.at) throw coded('ALREADY_REVIEWED', '這張卡片已經覆盤過')
+      if (seat.retro?.state === 'running' && seat.retro.taskId === task.id) throw coded('RETRO_RUNNING', '這張卡片正在覆盤')
+      void queueRetro(seat.id, task.id)
+      return getState()
+    },
 
-      if (seatKind(seat) === 'captain') {
-        const status = await liveSeatStatus(seat)
-        const master = seat.masterTaskId ? findTask(seat.masterTaskId) : null
-        if (!status.hasSlot || !master?.worktreePath) {
-          throw coded('CAPTAIN_BUSY', '隊長現在不能接任務：要等它結束目前這一回合（「可接任務」）才能派工')
-        }
-        const written = attachments.length ? writeAttachments(master.worktreePath, attachments).map((a) => a.path) : []
-        await attachAgent(master.id)
-        await mailbox.deliver(master.id, frameMessage('agent-page', dispatchText({ title, description, projectPath, baseBranch, attachments: written })))
+    'agents:profile': (agentIdValue) => {
+      const seat = requireSeat(agentIdValue)
+      return readProfile(crewStoreDir(), seat.id)
+    },
+
+    'agents:version': (payload) => {
+      const p = obj<{ agentId: unknown; n: unknown }>(payload, 'payload')
+      const seat = requireSeat(p.agentId)
+      const version = readVersion(crewStoreDir(), seat.id, typeof p.n === 'number' ? p.n : NaN)
+      if (!version) throw coded('NOT_FOUND', `找不到版本 ${String(p.n)}`)
+      return version
+    },
+
+    'agents:setExperience': (payload) => {
+      const p = obj<{ agentId: unknown; experience: unknown }>(payload, 'payload')
+      const seat = requireSeat(p.agentId)
+      const storeDir = crewStoreDir()
+      return commitMemberEdit(seat, {
+        experience: str(p.experience, 'experience').trim(),
+        skills: readSkills(storeDir, seat.id),
+        summary: '編輯經驗',
+      })
+    },
+
+    'agents:rollback': (payload) => {
+      const p = obj<{ agentId: unknown; n: unknown }>(payload, 'payload')
+      const seat = requireSeat(p.agentId)
+      const version = readVersion(crewStoreDir(), seat.id, typeof p.n === 'number' ? p.n : NaN)
+      if (!version) throw coded('NOT_FOUND', `找不到版本 ${String(p.n)}`)
+      return commitMemberEdit(seat, { experience: version.experience, skills: version.skills, summary: `回到 v${version.n}`, from: version.n })
+    },
+
+    'agents:saveSkill': (payload) => {
+      const p = obj<{ agentId: unknown; name: unknown; content: unknown }>(payload, 'payload')
+      const seat = requireSeat(p.agentId)
+      const problem = memberSkillNameProblem(p.name)
+      if (problem) invalid(problem)
+      const name = p.name as string
+      const skills = readSkills(crewStoreDir(), seat.id)
+      skills[name] = { ...(skills[name] ?? {}), 'SKILL.md': str(p.content, 'content') }
+      return commitMemberEdit(seat, { experience: readExperience(crewStoreDir(), seat.id), skills, summary: `編輯 skill ${name}` })
+    },
+
+    'agents:deleteSkill': (payload) => {
+      const p = obj<{ agentId: unknown; name: unknown }>(payload, 'payload')
+      const seat = requireSeat(p.agentId)
+      const name = str(p.name, 'name')
+      const skills = readSkills(crewStoreDir(), seat.id)
+      if (!skills[name]) throw coded('NOT_FOUND', `找不到 skill：${name}`)
+      delete skills[name]
+      return commitMemberEdit(seat, { experience: readExperience(crewStoreDir(), seat.id), skills, summary: `刪除 skill ${name}` })
+    },
+
+    'agents:markSeen': (agentIdValue) => {
+      const seat = requireSeat(agentIdValue)
+      const version = currentVersion(crewStoreDir(), seat.id)
+      if ((seat.seenVersion ?? 0) !== version) {
+        saveSeat({ ...seat, seenVersion: version })
         bus.emit('state:changed', getState())
-        return { state: getState(), delivered: true }
       }
+      return getState()
+    },
 
-      // Worker: the slot check and the reservation happen in one synchronous
-      // stretch, so two quick dispatches can never both take the last slot.
+    'agents:export': (payload) => {
+      const p = obj<{ agentIds?: unknown; all?: unknown }>(payload, 'payload')
+      const seats = p.all === true
+        ? listAgents()
+        : (Array.isArray(p.agentIds) ? p.agentIds : invalid('agentIds must be an array')).map((id) => requireSeat(id))
+      if (!seats.length) invalid('nothing to export')
+      return { text: exportMembers(crewStoreDir(), seats), names: seats.map((s) => s.name) }
+    },
+
+    'agents:importPreview': async (text) => {
+      const bundle = parseBundle(str(text, 'text'))
+      const library = listLibrary(await libraryRoot()).filter((e) => e.kind === 'skill').map((e) => e.name)
+      return previewBundle(bundle, listAgents(), library)
+    },
+
+    'agents:import': (payload) => {
+      const p = obj<{ text: unknown; picks: unknown }>(payload, 'payload')
+      const bundle = parseBundle(str(p.text, 'text'))
+      if (!Array.isArray(p.picks) || !p.picks.length) invalid('picks must be a non-empty array')
+      const picks: ImportPick[] = (p.picks as unknown[]).map((raw) => {
+        const pick = obj<{ index: unknown; name: unknown; replaceId?: unknown }>(raw, 'pick')
+        if (typeof pick.index !== 'number' || !Number.isInteger(pick.index)) invalid('pick.index must be an integer')
+        return {
+          index: pick.index,
+          name: str(pick.name, 'pick.name').trim(),
+          ...(pick.replaceId !== undefined && pick.replaceId !== null ? { replaceId: str(pick.replaceId, 'pick.replaceId') } : {}),
+        }
+      })
+      const { seats, imported } = importMembers(crewStoreDir(), listAgents(), bundle, picks, seatNameProblem)
+      setAgents(seats)
+      bus.emit('state:changed', getState())
+      return { state: getState(), imported: imported.map((s) => s.id) }
+    },
+
+    'agents:dismissNotice': () => {
+      getStore().delete('agentCrewNotice')
+      bus.emit('state:changed', getState())
+      return getState()
+    },
+
+    // Hand a Backlog card to a member and start it (agent-team D1). The slot
+    // check and the reservation happen in one synchronous stretch, so two quick
+    // dispatches can never both take the last slot.
+    'agents:dispatch': async (payload) => {
+      const p = obj<{ agentId: unknown; taskId: unknown }>(payload, 'payload')
+      const seat = requireSeat(p.agentId)
+      const task = requireTask(p.taskId)
       const limit = seatLimit(seat)
       const pending = dispatching.get(seat.id) ?? 0
       const running = assignedCards(seat, getState().board).length
       if (running + pending >= limit) throw coded('SEAT_FULL', `已達同時任務上限 ${running} / ${limit}`)
+      const problem = dispatchProblem(getState().board, task.id)
+      if (problem) throw coded('NOT_DISPATCHABLE', problem)
       dispatching.set(seat.id, pending + 1)
       try {
-        if (!projectPath) throw coded('PROJECT_NOT_FOUND', '尚未選擇專案資料夾')
-        if (p.effort !== undefined && !AGENT_EFFORTS.includes(p.effort as AgentEffort)) invalid('unknown effort')
-        const { task } = await createTaskFromInput({
-          projectPath,
-          title,
-          description,
-          baseBranch,
-          agentCli: seat.agentCli,
-          model: p.model === undefined ? seat.model : str(p.model, 'model').trim() || undefined,
-          effort: (p.effort as AgentEffort | undefined) ?? seat.effort,
-          attachments,
-          agentId: seat.id,
-        }, { translateTitle: titleTranslator })
+        updateTask(task.id, { agentId: seat.id })
         bus.emit('state:changed', getState())
         try {
           await startTask(task.id)
         } catch (err) {
-          throw coded('LAUNCH_FAILED', `已建立卡片 ${task.id}，但啟動失敗：${(err as Error).message}`)
+          throw coded('LAUNCH_FAILED', `卡片 ${task.id} 啟動失敗：${(err as Error).message}`)
         }
         return { state: getState(), task: findTask(task.id) ?? task }
       } finally {
@@ -2711,82 +2854,75 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       }
     },
 
-    // A captain's master starts over in a new session; its slaves are not touched (D14).
-    'agents:restartCaptain': async (agentIdValue) => {
-      const seat = requireSeat(agentIdValue)
-      if (seatKind(seat) !== 'captain') invalid('only a captain restarts')
-      const master = seat.masterTaskId ? findTask(seat.masterTaskId) : null
-      if (!master) {
-        await startCaptain(seat)
-        return getState()
+    // A member's own session on the 終端機 page (agent-team D13–D16): no card,
+    // no worktree, no retro. One per member; asking again returns the open one.
+    'agents:openSession': async (payload) => {
+      const p = obj<{ agentId: unknown; projectPath: unknown; agentCli: unknown; model?: unknown }>(payload, 'payload')
+      const seat = requireSeat(p.agentId)
+      const cwd = str(p.projectPath, 'projectPath')
+      if (!path.isAbsolute(cwd) || !fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) {
+        invalid('projectPath must be an existing absolute directory')
       }
-      const column = columnOf(master.id)
-      if (column === 'backlog') {
-        await startTask(master.id)
-        return getState()
+      const agent = str(p.agentCli, 'agentCli')
+      if (agent !== 'claude' && agent !== 'codex') invalid('agentCli must be claude or codex')
+      const model = p.model === undefined || p.model === '' ? undefined : str(p.model, 'model')
+      if (model !== undefined && !SESSION_MODEL.test(model)) invalid('invalid model')
+      const open = listTerminals().find((t) => t.memberId === seat.id)
+      if (open || openingSessions.has(seat.id)) throw coded('SESSION_OPEN', `${seat.name} 已經有一個 session`)
+      openingSessions.add(seat.id)
+      try {
+        const settings = getSettings()
+        const sessionKey = `terminal_${randomUUID()}`
+        const command = buildAgentCommand(
+          {
+            id: seat.id, title: seat.name, description: '', agentCli: agent, model, effort: undefined,
+            worktreePath: undefined, runId: undefined, projectPath: cwd, branch: '', baseBranch: undefined,
+            role: undefined, masterId: undefined, projects: undefined, nightPrep: undefined,
+          },
+          settings.systemPrompt ?? '',
+          {
+            includeTaskPrompt: false,
+            library: (await libraryLaunchInfo(cwd)) ?? undefined,
+            autoMode: false,
+            claudeFullscreen: settings.claudeFullscreen === true,
+            member: await memberLaunchFor(seat, agent, cwd),
+          }
+        ).replace(/\r$/, '') + '; exec "$SHELL" -l'
+        saveTerminal({ sessionKey, title: `${seat.name} · ${path.basename(cwd)}`, projectPath: cwd, memberId: seat.id })
+        standaloneTerminals.set(sessionKey, cwd)
+        recordRecentProject(getStore(), cwd)
+        saveSeat({ ...seat, sessionDefaults: { projectPath: cwd, agentCli: agent, ...(model ? { model } : {}) } })
+        await sessions.start(sessionKey, { cwd, command })
+        bus.emit('state:changed', getState())
+        return { sessionKey }
+      } finally {
+        openingSessions.delete(seat.id)
       }
-      if (column !== 'in_progress') throw coded('NOT_IN_PROGRESS', '隊長的 master 卡片已經不在進行中')
-      await handlers['vibeflow:resetTaskRun'](master.id)
-      const fresh = requireTask(master.id)
-      await startTaskSession(fresh, fresh.id, { taskId: fresh.id, launch: {} })
-      bus.emit('state:changed', getState())
-      return getState()
-    },
-
-    // Ask the captain's agent to compact its context (D14): typed like a
-    // person's keys, only while it waits for input so nothing is interrupted.
-    'agents:compactCaptain': async (agentIdValue) => {
-      const seat = requireSeat(agentIdValue)
-      if (seatKind(seat) !== 'captain' || !seat.masterTaskId) invalid('only a captain compacts')
-      const status = await liveSeatStatus(seat)
-      if (status.status !== 'idle') throw coded('CAPTAIN_BUSY', '隊長正在工作或等待權限；等它結束這一回合再壓縮')
-      await attachAgent(seat.masterTaskId)
-      mailbox.userInput(seat.masterTaskId, '/compact')
-      await sleep(150)
-      mailbox.userInput(seat.masterTaskId, '\r')
-      return { sent: true }
     },
 
     // 調整風格: a skin card in the skin's folder, started at once (D8, D9).
     'agents:restyle': async (payload) => {
-      const p = obj<{ description: unknown; skin: unknown; agentId?: unknown; attachments?: unknown }>(payload, 'payload')
+      const p = obj<{ description: unknown; skin: unknown; attachments?: unknown }>(payload, 'payload')
       const description = str(p.description, 'description').trim()
       if (!description) invalid('description must not be empty')
       if (p.attachments !== undefined && !Array.isArray(p.attachments)) invalid('attachments must be an array')
-      let seat: AgentSeat | undefined
-      if (p.agentId !== undefined && p.agentId !== null) {
-        seat = requireSeat(p.agentId)
-        if (seatKind(seat) === 'captain') throw coded('CAPTAIN_NOT_ALLOWED', '隊長不執行造型卡，請選工作者或臨時 Agent')
-        const running = assignedCards(seat, getState().board).length + (dispatching.get(seat.id) ?? 0)
-        if (running >= seatLimit(seat)) throw coded('SEAT_FULL', `已達同時任務上限 ${running} / ${seatLimit(seat)}`)
-      }
       const target = skinTarget(p.skin)
-      if (seat) dispatching.set(seat.id, (dispatching.get(seat.id) ?? 0) + 1)
+      const { task } = await createTaskFromInput({
+        role: 'skin',
+        skinName: target.name,
+        workDir: skinDir(crewStoreDir(), target.name),
+        title: `造型：${target.name}`,
+        description,
+        attachments: (p.attachments ?? []) as AttachmentInput[],
+      })
+      if (target.created) skinsChanged()
+      bus.emit('state:changed', getState())
       try {
-        const { task } = await createTaskFromInput({
-          role: 'skin',
-          skinName: target.name,
-          workDir: skinDir(crewStoreDir(), target.name),
-          title: `造型：${target.name}`,
-          description,
-          attachments: (p.attachments ?? []) as AttachmentInput[],
-          ...(seat ? { agentCli: seat.agentCli, model: seat.model, effort: seat.effort, agentId: seat.id } : {}),
-        })
-        if (target.created) skinsChanged()
-        bus.emit('state:changed', getState())
-        try {
-          await startTask(task.id)
-        } catch (err) {
-          throw coded('LAUNCH_FAILED', `已建立造型卡 ${task.id}，但啟動失敗：${(err as Error).message}`)
-        }
-        return { state: getState(), task: findTask(task.id) ?? task }
-      } finally {
-        if (seat) {
-          const left = (dispatching.get(seat.id) ?? 1) - 1
-          if (left > 0) dispatching.set(seat.id, left)
-          else dispatching.delete(seat.id)
-        }
+        await startTask(task.id)
+      } catch (err) {
+        throw coded('LAUNCH_FAILED', `已建立造型卡 ${task.id}，但啟動失敗：${(err as Error).message}`)
       }
+      return { state: getState(), task: findTask(task.id) ?? task }
     },
 
     // --- plan usage ---
@@ -2927,7 +3063,6 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     },
     shutdown() {
       stopReleaseWatch()
-      stopSlotWatch()
       reporter.stop()
       heartbeat.stop()
       cancelJiraLogin()

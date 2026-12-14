@@ -81,17 +81,25 @@ sends, the launch environment). The invariants to keep when changing that code:
 - The launch environment (`boardEnvPrefix` in `launch.ts`) exports `VIBEFLOW_TASK_ID`,
   `VIBEFLOW_STORE_DIR`, `VIBEFLOW_CLI` / `VIBEFLOW_CLI_LOADER`, `VIBEFLOW_ARTIFACTS_DIR`, …;
   `VIBEFLOW_CLI` absent = the board is read-only, and card-writing code must degrade.
-- **Agent page (experimental, `docs/features/agent-crew/`)**: seats live in `VibeFlowState.agents`
-  and every seat state is derived from the board and progress in `agent-crew.ts` (no stored status).
-  A dispatch is a normal card with `agentId`; a captain is a resident master card
-  (`captainSystemPrompt`, `SLAVE_LIMIT`, `slot_freed`); a skin card has `role: 'skin'` and, like a
-  master, no repo — git code asks `isRepolessTask`, master-only behaviour still asks `isMasterTask`.
+- **Agent page (experimental, `docs/features/agent-crew/`, members in `docs/features/agent-team/`)**:
+  members live in `VibeFlowState.agents` (list fields only); their instruction, experience, versions
+  and skills live in `<store>/agents/<id>/` (`agent-members.ts`), never in the store. Every member
+  state is derived from the board and progress in `agent-crew.ts` (no stored status). A dispatch
+  sets `agentId` on an existing Backlog card and starts it with the card's own CLI, model and effort
+  (`dispatchProblem` says which cards qualify); the member reaches the launch only as
+  `memberSystemPrompt` and its skills (a second `--plugin-dir`, or its own `CODEX_HOME`). A retro
+  (`agent-retro.ts`) runs headless after a member's card is cleaned up in Done, one at a time per
+  member; the agent only answers JSON, which the host checks before `commitVersion` writes it.
+  A skin card has `role: 'skin'`, runs by a temporary agent and, like a master, has no repo — git
+  code asks `isRepolessTask`, master-only behaviour still asks `isMasterTask`.
   A skin reaches the app's own document only as data (`<img src="data:">`, text nodes, validated
   `#rrggbb` mapped to `--crew-*` variables, predefined animation classes). Its HTML/CSS templates
   (`card.html`, `scene.html`, `skin-template.ts`) run only inside `skin-frame.tsx`:
   `sandbox="allow-same-origin"`, never `allow-scripts`, with a no-network CSP, filled through
   `data-bind` with `textContent` — buttons stay outside the frame. `settings.agentCrew.skin`
   is written only by `skins:apply` / `vibeflow skin apply` after validation.
+  A member's session (`agents:openSession`) is a standalone terminal with `memberId`, not a card:
+  no worktree, no board CLI, no retro; one per member.
 - Library skills reach cards as a session-only plugin (`--plugin-dir`), except those the
   user's own `~/.claude/skills` already holds (`SKILL_CONTRACTS` in `library.ts`); Codex gets
   `CODEX_HOME=<library>/codex-home` and also reads `~/.agents/skills` by itself, which
@@ -127,7 +135,8 @@ packages/                  npm workspaces (see packages/core/IPC_API_MAP.md)
 │   ├── status-keys.ts / status-tags.ts  reserved status tags (`status:<key>`) and the one status writer
 │   ├── heartbeat.ts / quota-probe.ts  per-card usage-limit timers and the provider probe
 │   ├── release.ts / report.ts  release slots and order; batch reports (table, narrative, retention)
-│   ├── agent-crew.ts      Agent page: seat rules and states, dashboard — types-only (renderer-safe)
+│   ├── agent-crew.ts      Agent page: member rules and states, dispatchable cards, dashboard — types-only (renderer-safe)
+│   ├── agent-members.ts / agent-retro.ts / agent-bundle.ts  member files and versions / retros / member packs
 │   ├── skins.ts           Agent page skins: schema, validation, loading, uploads (`<store>/skins/<name>/`)
 │   ├── skin-template.ts   skin HTML templates: bindings, checks, frame CSP, built-in trading card — no imports
 │   ├── progress-tracker.ts finds and tails each running card's transcripts + hook events
@@ -157,7 +166,7 @@ renderer/                  Next.js app (Pages Router)
 │   ├── workspace-task-rail.tsx   the workspace page's foldable list: running cards, then Backlog (drag up to start)
 │   ├── resume-summary.tsx        one line above a running card's terminal: its state and the reason behind it
 │   ├── backlog-task-pane.tsx     a Backlog card picked in the workspace: its content, 編輯 and 開始
-│   ├── agent-crew/        the experimental Agent page: seats, dispatch, captains, dashboard, skin menu/editor
+│   ├── agent-crew/        the experimental Agent page: members, dispatch, member panel, import/export, dashboard, skin menu/editor
 │   └── ui/button.tsx      shadcn button
 ├── lib/
 │   ├── types.ts           re-exports domain types FROM core (single source of truth)

@@ -69,7 +69,7 @@ export function shellArgs(shell: string, command?: string): string[] {
 
 /**
  * Git for Windows' `bin\bash.exe` launcher cuts its command line at about
- * 8191 characters, so a long launch command (a captain's or a skin card's
+ * 8191 characters, so a long launch command (a master's or a skin card's
  * system prompt) reached bash with an unclosed quote. Past this many
  * characters the command goes to bash through a private file instead: bash
  * reads it, deletes it and evals it.

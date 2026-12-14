@@ -62,31 +62,25 @@ import type { LaunchIntent, TaskSummary } from './service'
 import type { JevKeyStatus } from './jev-credentials'
 import type { ScrollState, StartResult } from './session-backend'
 import type { AgentSeat } from './store'
+import type { MemberProfile, MemberVersion } from './agent-members'
+import type { ImportPick, MemberPreview } from './agent-bundle'
 import type { ActiveSkin, SkinListEntry, SkinState, SkinValidation } from './skins'
 import type { PlanUsageSnapshot } from './plan-usage'
 import type { CodexUsageSnapshot } from './codex-usage'
 
-/** What a seat is created or edited with; '' / null clears an optional field. */
+/** What a member is created or edited with; null clears an optional field. */
 export interface SeatInput {
   name?: string
-  kind?: 'worker' | 'captain'
-  agentCli?: AgentCliId
-  model?: string | null
-  effort?: AgentEffort | null
-  projectPath?: string | null
   avatar?: string | null
   maxConcurrent?: number
+  /** Library skills the member carries; [] clears. */
+  librarySkills?: string[]
+  instructions?: string
 }
 
 export interface DispatchInput {
   agentId: string
-  title: string
-  description?: string
-  projectPath?: string
-  baseBranch?: string | null
-  model?: string
-  effort?: AgentEffort
-  attachments?: AttachmentInput[]
+  taskId: string
 }
 
 export interface SkinEditResult {
@@ -443,11 +437,24 @@ export function createBridge(t: BridgeTransport) {
       t.invoke('agents:create', input),
     update: (input: SeatInput & { agentId: string }): Promise<VibeFlowState> => t.invoke('agents:update', input),
     remove: (agentId: string): Promise<VibeFlowState> => t.invoke('agents:remove', agentId),
-    dispatch: (input: DispatchInput): Promise<{ state: VibeFlowState; task?: Task; delivered?: boolean }> =>
+    dispatch: (input: DispatchInput): Promise<{ state: VibeFlowState; task: Task }> =>
       t.invoke('agents:dispatch', input),
-    restartCaptain: (agentId: string): Promise<VibeFlowState> => t.invoke('agents:restartCaptain', agentId),
-    compactCaptain: (agentId: string): Promise<{ sent: boolean }> => t.invoke('agents:compactCaptain', agentId),
-    restyle: (input: { description: string; skin: string | { new: string }; agentId?: string | null; attachments?: AttachmentInput[] }): Promise<{ state: VibeFlowState; task: Task }> =>
+    dismissNotice: (): Promise<VibeFlowState> => t.invoke('agents:dismissNotice'),
+    /** A member's own session on the 終端機 page; `SESSION_OPEN` when it already has one. */
+    openSession: (input: { agentId: string; projectPath: string; agentCli: AgentCliId; model?: string }): Promise<{ sessionKey: string }> =>
+      t.invoke('agents:openSession', input),
+    retro: (input: { agentId: string; taskId: string }): Promise<VibeFlowState> => t.invoke('agents:retro', input),
+    profile: (agentId: string): Promise<MemberProfile> => t.invoke('agents:profile', agentId),
+    version: (input: { agentId: string; n: number }): Promise<MemberVersion> => t.invoke('agents:version', input),
+    setExperience: (input: { agentId: string; experience: string }): Promise<MemberProfile> => t.invoke('agents:setExperience', input),
+    rollback: (input: { agentId: string; n: number }): Promise<MemberProfile> => t.invoke('agents:rollback', input),
+    saveSkill: (input: { agentId: string; name: string; content: string }): Promise<MemberProfile> => t.invoke('agents:saveSkill', input),
+    deleteSkill: (input: { agentId: string; name: string }): Promise<MemberProfile> => t.invoke('agents:deleteSkill', input),
+    markSeen: (agentId: string): Promise<VibeFlowState> => t.invoke('agents:markSeen', agentId),
+    exportMembers: (input: { agentIds: string[] } | { all: true }): Promise<{ text: string; names: string[] }> => t.invoke('agents:export', input),
+    importPreview: (text: string): Promise<MemberPreview[]> => t.invoke('agents:importPreview', text),
+    importMembers: (input: { text: string; picks: ImportPick[] }): Promise<{ state: VibeFlowState; imported: string[] }> => t.invoke('agents:import', input),
+    restyle: (input: { description: string; skin: string | { new: string }; attachments?: AttachmentInput[] }): Promise<{ state: VibeFlowState; task: Task }> =>
       t.invoke('agents:restyle', input),
   },
   usage: {

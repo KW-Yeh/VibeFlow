@@ -128,14 +128,21 @@ test('resolveAutonomousSettings falls back on junk and keeps valid values', () =
   assert.equal(resolveAutonomousSettings({ autonomous: { reportAgent: 'codex' } }).reportModel, undefined)
 })
 
-test('a store without terminal layouts lays its terminals out four to a group in saved order', async () => {
-  const keys = ['t1', 't2', 't3', 't4', 't5'].map((k) => `terminal_${k}`)
+test('a store without terminal layouts gets an empty workspace layout and no page layout', async () => {
+  const keys = ['t1', 't2'].map((k) => `terminal_${k}`)
   const store = getStoreAtPath(await storeDirWith({ ...v4(), terminals: keys.map((sessionKey) => ({ sessionKey, title: sessionKey })) }))
-  const layouts = store.get('terminalLayouts')
-  assert.deepEqual(layouts.workspace, {})
-  assert.deepEqual(layouts.page.map((c) => [c.sessionKey, c.group, c.cell, c.span]), [
-    [keys[0], 0, 0, 'one'], [keys[1], 0, 1, 'one'], [keys[2], 0, 2, 'one'], [keys[3], 0, 3, 'one'], [keys[4], 1, 0, 'one'],
-  ])
+  assert.deepEqual(store.get('terminalLayouts'), { workspace: {} })
+  assert.deepEqual(store.get('terminals').map((t) => t.sessionKey), keys)
+})
+
+test('a stored 終端機 page layout is dropped and the card workspaces are kept', async () => {
+  const workspace = { b: [{ sessionKey: 'b', group: 0, cell: 0, span: 'all' }] }
+  const store = getStoreAtPath(await storeDirWith({
+    ...v4(),
+    terminals: [{ sessionKey: 'terminal_t1', title: 't1' }],
+    terminalLayouts: { page: [{ sessionKey: 'terminal_t1', group: 0, cell: 0, span: 'row' }], workspace },
+  }))
+  assert.deepEqual(store.get('terminalLayouts'), { workspace })
 })
 
 test('a store without a workspace grid gets an empty one, and board writes keep it matched to the running cards', async () => {
@@ -146,4 +153,37 @@ test('a store without a workspace grid gets an empty one, and board writes keep 
   assert.deepEqual(store.get('workspaceGrid').order, ['b', 'n'])
   writeBoard(store, { ...board, in_progress: [{ id: 'n', title: 'N', branch: 'vf-n' }], done: [...board.done, ...board.in_progress] })
   assert.deepEqual(store.get('workspaceGrid').order, ['n'])
+})
+
+test('agent-team AC-12: workers become members, captains go and their master cards stay as plain masters', async () => {
+  const store = getStoreAtPath(await storeDirWith({
+    ...v4(),
+    version: 6,
+    board: {
+      backlog: [],
+      in_progress: [
+        { id: 'm', title: '隊長：Cap', branch: '', role: 'master', agentId: 'agent_cap' },
+        { id: 's', title: 'S', branch: 'vf-s', masterId: 'm' },
+        { id: 'w', title: 'W', branch: 'vf-w', agentId: 'agent_w' },
+      ],
+      done: [],
+    },
+    agents: [
+      { id: 'agent_w', name: '阿明', agentCli: 'codex', model: 'gpt', effort: 'high', projectPath: '/p', avatar: 'robot', maxConcurrent: 2, createdAt: 1 },
+      { id: 'agent_cap', name: 'Cap', kind: 'captain', agentCli: 'claude', masterTaskId: 'm', maxConcurrent: 3, createdAt: 2 },
+    ],
+  }))
+  assert.deepEqual(store.get('agents'), [{ id: 'agent_w', name: '阿明', avatar: 'robot', maxConcurrent: 2, createdAt: 1 }])
+  const board = normalizeBoard(store.get('board'))
+  const card = (id) => board.in_progress.find((t) => t.id === id)
+  assert.equal(card('m').role, 'master')
+  assert.equal(card('m').agentId, undefined)
+  assert.equal(card('s').masterId, 'm')
+  assert.equal(card('w').agentId, 'agent_w')
+  assert.equal(store.get('agentCrewNotice'), 'captains_removed')
+
+  store.delete('agentCrewNotice')
+  const again = getStoreAtPath(path.dirname(store.path))
+  assert.equal(again.get('agentCrewNotice'), undefined, 'migrating twice changes nothing')
+  assert.deepEqual(again.get('agents'), store.get('agents'))
 })

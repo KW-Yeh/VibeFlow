@@ -9,7 +9,7 @@ import { SECTION_LABEL } from '@/components/ui/section-label'
 import { Select } from '@/components/ui/select'
 import { listSkins, restyleAgents } from '@/lib/api'
 import { filesToAttachmentInputs } from '@/lib/file-attachments'
-import type { AgentSeat, AttachmentInput, SkinListEntry } from '@/lib/types'
+import type { AttachmentInput, SkinListEntry } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 import { errorMessage } from './crew-parts'
@@ -18,17 +18,14 @@ const NEW = '__new__'
 
 /**
  * 「調整風格」(D8): a skin card for an Agent to edit a skin folder and apply it.
- * The executor is a worker with a free slot, or a temporary Agent that belongs
- * to no seat (D11).
+ * A temporary Agent that belongs to no member runs it (agent-team D12).
  */
 export function RestyleDialog({
   activeSkin,
-  freeWorkers,
   onCreated,
   onClose,
 }: {
   activeSkin: string | null
-  freeWorkers: AgentSeat[]
   onCreated: (taskId: string) => void
   onClose: () => void
 }) {
@@ -36,7 +33,6 @@ export function RestyleDialog({
   const [skins, setSkins] = useState<SkinListEntry[]>([])
   const [target, setTarget] = useState<string>(activeSkin ?? NEW)
   const [newName, setNewName] = useState('my-style')
-  const [executor, setExecutor] = useState<string>('')
   const [attachments, setAttachments] = useState<AttachmentInput[]>([])
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -60,7 +56,6 @@ export function RestyleDialog({
       const result = await restyleAgents({
         description: description.trim(),
         skin: target === NEW ? { new: newName.trim() } : target,
-        agentId: executor || null,
         attachments: attachments.length ? attachments : undefined,
       })
       if (result?.task) onCreated(result.task.id)
@@ -114,7 +109,7 @@ export function RestyleDialog({
           autoFocus
         />
       </label>
-      <div className="grid grid-cols-2 gap-3">
+      <div>
         <div className="space-y-1.5">
           <p className={SECTION_LABEL}>修改哪一份造型</p>
           <Select aria-label="造型" value={target} onChange={setTarget} options={skinOptions} />
@@ -125,16 +120,8 @@ export function RestyleDialog({
             </>
           )}
         </div>
-        <div className="space-y-1.5">
-          <p className={SECTION_LABEL}>交給誰做</p>
-          <Select
-            aria-label="執行者"
-            value={executor}
-            onChange={setExecutor}
-            options={[{ value: '', label: '臨時 Agent（不佔席位）' }, ...freeWorkers.map((s) => ({ value: s.id, label: s.name }))]}
-          />
-        </div>
       </div>
+      <p className="text-xs text-muted-foreground">造型卡由臨時 Agent 執行，不佔成員的名額。</p>
       <div className="space-y-1.5">
         <div className="flex items-center gap-2">
           <p className={SECTION_LABEL}>參考圖片</p>

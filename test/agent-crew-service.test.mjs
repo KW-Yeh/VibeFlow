@@ -9,7 +9,7 @@ import { EventBus } from '../packages/core/src/events.ts'
 import { createNodePlatform, setPlatform } from '../packages/core/src/platform.ts'
 import { getStore, isRepolessTask } from '../packages/core/src/store.ts'
 import { createTaskFromInput } from '../packages/core/src/tasks.ts'
-import { createNotifier } from '../packages/core/src/notifier.ts'
+import { commitVersion, listVersions, readInstructions } from '../packages/core/src/agent-members.ts'
 import { buildAgentCommand, executorSessionId } from '../packages/core/src/launch.ts'
 import { claudeProjectDir } from '../packages/core/src/progress-tracker.ts'
 import { makeRepo } from './support/repo.mjs'
@@ -46,11 +46,11 @@ test.after(() => {
   fs.rmSync(home, { recursive: true, force: true })
 })
 
-function setup(t) {
+function setup(t, extra = {}) {
   getStore().set('agents', [])
   getStore().set('board', { backlog: [], in_progress: [], done: [] })
   const sessions = fakeSessions()
-  const core = createCore({ sessions, bus: new EventBus(), version: '9.9.9', homeDir: home, prStatus: async () => null })
+  const core = createCore({ sessions, bus: new EventBus(), version: '9.9.9', homeDir: home, prStatus: async () => null, ...extra })
   t.after(() => core.shutdown())
   return { core, sessions }
 }
@@ -87,166 +87,141 @@ function moveTo(core, id, column) {
   return core.handlers['vibeflow:setBoard'](next)
 }
 
-test('AC-2: seats need a unique name and stop at 12', async (t) => {
+async function backlogCard(projectPath, extra = {}) {
+  const { task } = await createTaskFromInput({ projectPath, title: 'Card', ...extra })
+  return task
+}
+
+test('AC-2: members need a unique name and stop at 12; the instruction goes to their folder', async (t) => {
   const { core } = setup(t)
-  const { agent } = await core.handlers['agents:create']({ name: 'Dolly' })
+  const { agent } = await core.handlers['agents:create']({ name: 'Dolly', instructions: '你負責前端', librarySkills: ['pr', 'pr'] })
   assert.match(agent.id, /^agent_[0-9a-f]{8}$/)
+  assert.deepEqual(agent.librarySkills, ['pr'])
   assert.equal(state(core).agents.length, 1)
+  assert.equal(readInstructions(storeDir, agent.id), '你負責前端')
   await assert.rejects(core.handlers['agents:create']({ name: 'dolly' }), { code: 'INVALID_NAME' })
   await assert.rejects(core.handlers['agents:create']({ name: 'x', maxConcurrent: 5 }), { code: 'INVALID_REQUEST' })
+  await assert.rejects(core.handlers['agents:create']({ name: 'x', librarySkills: ['../up'] }), { code: 'INVALID_REQUEST' })
   for (let i = 0; i < 11; i++) await core.handlers['agents:create']({ name: `s${i}` })
   await assert.rejects(core.handlers['agents:create']({ name: 'thirteen' }), { code: 'SEATS_FULL' })
-  core.handlers['agents:update']({ agentId: agent.id, name: 'Molly', maxConcurrent: 2 })
-  assert.equal(state(core).agents[0].name, 'Molly')
-  assert.equal(state(core).agents[0].maxConcurrent, 2)
+  core.handlers['agents:update']({ agentId: agent.id, name: 'Molly', maxConcurrent: 2, librarySkills: [], instructions: '改做後端' })
+  const seat = state(core).agents[0]
+  assert.equal(seat.name, 'Molly')
+  assert.equal(seat.maxConcurrent, 2)
+  assert.equal(seat.librarySkills, undefined)
+  assert.equal(readInstructions(storeDir, agent.id), '改做後端')
 })
 
-test('AC-3 / AC-5 / AC-20: dispatching starts a card per free slot; Done frees one', async (t) => {
+test('AC-1 / AC-3: dispatching hands that Backlog card to the member and starts it with its own settings', async (t) => {
   const { core, sessions } = setup(t)
   const projectPath = await repo(t)
-  const { agent } = await core.handlers['agents:create']({ name: 'W', projectPath, maxConcurrent: 2, model: 'sonnet' })
-  const first = await core.handlers['agents:dispatch']({ agentId: agent.id, title: 'One' })
-  assert.equal(columnOf(core, first.task.id), 'in_progress')
+  const { agent } = await core.handlers['agents:create']({ name: 'W', maxConcurrent: 2 })
+  const one = await backlogCard(projectPath, { title: 'One', model: 'sonnet' })
+  const first = await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: one.id })
+  assert.equal(first.task.id, one.id, 'no new card')
+  assert.equal(state(core).board.backlog.length, 0)
+  assert.equal(columnOf(core, one.id), 'in_progress')
   assert.equal(first.task.agentId, agent.id)
-  assert.equal(first.task.model, 'sonnet', 'the seat\'s model')
+  assert.equal(first.task.model, 'sonnet', 'the card\'s own model')
   assert.ok(first.task.worktreePath && first.task.branch, 'its own branch and worktree')
-  assert.ok(sessions.alive.has(first.task.id))
-  const second = await core.handlers['agents:dispatch']({ agentId: agent.id, title: 'Two' })
-  await assert.rejects(core.handlers['agents:dispatch']({ agentId: agent.id, title: 'Three' }), { code: 'SEAT_FULL' })
-  moveTo(core, second.task.id, 'done')
-  const third = await core.handlers['agents:dispatch']({ agentId: agent.id, title: 'Three' })
-  assert.equal(columnOf(core, third.task.id), 'in_progress')
+  assert.ok(sessions.alive.has(one.id))
+  const two = await backlogCard(projectPath, { title: 'Two' })
+  const three = await backlogCard(projectPath, { title: 'Three' })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: two.id })
+  await assert.rejects(core.handlers['agents:dispatch']({ agentId: agent.id, taskId: three.id }), { code: 'SEAT_FULL' })
+  assert.equal(columnOf(core, three.id), 'backlog')
+  assert.equal(find(core, three.id).agentId, undefined)
+  moveTo(core, two.id, 'done')
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: three.id })
+  assert.equal(columnOf(core, three.id), 'in_progress')
+})
+
+test('AC-2 / AC-3: a card that left Backlog, or is not a member\'s to take, is refused and holds no slot', async (t) => {
+  const { core } = setup(t)
+  const projectPath = await repo(t)
+  const { agent } = await core.handlers['agents:create']({ name: 'W' })
+  const card = await backlogCard(projectPath)
+  moveTo(core, card.id, 'in_progress')
+  await assert.rejects(core.handlers['agents:dispatch']({ agentId: agent.id, taskId: card.id }), { code: 'NOT_DISPATCHABLE' })
+  const { task: master } = await createTaskFromInput({ role: 'master', title: 'M' })
+  await assert.rejects(core.handlers['agents:dispatch']({ agentId: agent.id, taskId: master.id }), { code: 'NOT_DISPATCHABLE' })
+  const ok = await backlogCard(projectPath)
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: ok.id })
+  assert.equal(columnOf(core, ok.id), 'in_progress')
 })
 
 test('two quick dispatches never both take the last slot', async (t) => {
   const { core } = setup(t)
   const projectPath = await repo(t)
-  const { agent } = await core.handlers['agents:create']({ name: 'W', projectPath })
+  const { agent } = await core.handlers['agents:create']({ name: 'W' })
+  const a = await backlogCard(projectPath, { title: 'A' })
+  const b = await backlogCard(projectPath, { title: 'B' })
   const results = await Promise.allSettled([
-    core.handlers['agents:dispatch']({ agentId: agent.id, title: 'A' }),
-    core.handlers['agents:dispatch']({ agentId: agent.id, title: 'B' }),
+    core.handlers['agents:dispatch']({ agentId: agent.id, taskId: a.id }),
+    core.handlers['agents:dispatch']({ agentId: agent.id, taskId: b.id }),
   ])
   assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1)
   assert.equal(results.find((r) => r.status === 'rejected').reason.code, 'SEAT_FULL')
 })
 
-test('a dispatch that cannot start goes back to Backlog and frees its slot', async (t) => {
+test('a dispatch that cannot start goes back to Backlog, keeps its member and frees its slot', async (t) => {
   const { core } = setup(t)
   const projectPath = await repo(t)
-  const { agent } = await core.handlers['agents:create']({ name: 'W', projectPath })
-  await assert.rejects(core.handlers['agents:dispatch']({ agentId: agent.id, title: 'Bad', baseBranch: 'no-such-branch' }), { code: 'LAUNCH_FAILED' })
-  const card = state(core).board.backlog[0]
+  const { agent } = await core.handlers['agents:create']({ name: 'W' })
+  const bad = await backlogCard(projectPath, { title: 'Bad', baseBranch: 'no-such-branch' })
+  await assert.rejects(core.handlers['agents:dispatch']({ agentId: agent.id, taskId: bad.id }), { code: 'LAUNCH_FAILED' })
+  const card = find(core, bad.id)
+  assert.equal(columnOf(core, bad.id), 'backlog')
   assert.equal(card.agentId, agent.id)
   assert.ok(card.launchError)
-  const ok = await core.handlers['agents:dispatch']({ agentId: agent.id, title: 'Good' })
-  assert.equal(columnOf(core, ok.task.id), 'in_progress')
+  const good = await backlogCard(projectPath, { title: 'Good' })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: good.id })
+  assert.equal(columnOf(core, good.id), 'in_progress')
 })
 
-test('AC-6: removing a busy seat leaves its card running', async (t) => {
+test('AC-13: removing a busy member leaves its card running and drops its folder', async (t) => {
   const { core, sessions } = setup(t)
   const projectPath = await repo(t)
-  const { agent } = await core.handlers['agents:create']({ name: 'W', projectPath })
-  const { task } = await core.handlers['agents:dispatch']({ agentId: agent.id, title: 'Keep me' })
+  const { agent } = await core.handlers['agents:create']({ name: 'W', instructions: 'x' })
+  const card = await backlogCard(projectPath, { title: 'Keep me' })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: card.id })
   await core.handlers['agents:remove'](agent.id)
   assert.equal(state(core).agents.length, 0)
-  assert.equal(columnOf(core, task.id), 'in_progress')
-  assert.equal(find(core, task.id).agentId, undefined)
-  assert.ok(sessions.alive.has(task.id), 'session not stopped')
+  assert.equal(columnOf(core, card.id), 'in_progress')
+  assert.equal(find(core, card.id).agentId, undefined)
+  assert.ok(sessions.alive.has(card.id), 'session not stopped')
+  assert.equal(fs.existsSync(path.join(storeDir, 'agents', agent.id)), false)
 })
 
-test('AC-16 / AC-18 / AC-19: a captain runs a master, caps its slaves and survives a restart', async (t) => {
+test('the captains-removed notice is shown once', (t) => {
+  const { core } = setup(t)
+  getStore().set('agentCrewNotice', 'captains_removed')
+  assert.equal(state(core).agentCrewNotice, 'captains_removed')
+  core.handlers['agents:dismissNotice']()
+  assert.equal(state(core).agentCrewNotice, undefined)
+})
+
+test('AC-15 / agent-team D12: a skin card runs in the skin folder on a temporary agent, has no git, and keeps the folder when done', async (t) => {
   const { core, sessions } = setup(t)
-  const projectPath = await repo(t)
-  const { agent } = await core.handlers['agents:create']({ name: 'Cap', kind: 'captain', maxConcurrent: 1 })
-  const seat = state(core).agents[0]
-  const master = find(core, seat.masterTaskId)
-  assert.equal(master.role, 'master')
-  assert.equal(master.agentId, agent.id)
-  assert.equal(columnOf(core, master.id), 'in_progress')
-  const launch = sessions.starts.find((s) => s.key === master.id).command
-  assert.match(launch, /隊長「Cap」/)
-  assert.match(launch, /最多 1 張/)
-
-  // Busy until the master ends its turn.
-  await assert.rejects(core.handlers['agents:dispatch']({ agentId: agent.id, title: 'T' }), { code: 'CAPTAIN_BUSY' })
-  endTurn(master)
-  await new Promise((r) => setTimeout(r, 50))
-  const sent = await core.handlers['agents:dispatch']({ agentId: agent.id, title: 'Split this', description: 'two parts', projectPath, baseBranch: 'main' })
-  assert.equal(sent.delivered, true)
-  assert.ok(state(core).board.backlog.length === 0, 'no card is created for a captain')
-
-  // The master's slaves: the first starts, the second is refused and queues.
-  const { task: s1 } = await createTaskFromInput({ projectPath, title: 'part 1', masterId: master.id })
-  const { task: s2 } = await createTaskFromInput({ projectPath, title: 'part 2', masterId: master.id })
-  await core.handlers['vibeflow:startTask'](s1.id)
-  await assert.rejects(core.handlers['vibeflow:startTask'](s2.id), { code: 'SLAVE_LIMIT' })
-  assert.equal(columnOf(core, s2.id), 'backlog')
-  assert.equal(find(core, s2.id).launchError, undefined, 'queued, not failed')
-  await assert.rejects(createTaskFromInput({ projectPath, title: 'part 3', masterId: master.id, status: 'in_progress' }), { code: 'SLAVE_LIMIT' })
-
-  // s1 leaves In Progress: the master hears a slot freed, once.
-  const writesBefore = sessions.writes.length
-  moveTo(core, s1.id, 'done')
-  await new Promise((r) => setTimeout(r, 2500))
-  const typed = sessions.writes.slice(writesBefore).filter((w) => w.key === master.id).map((w) => w.data).join('')
-  assert.match(typed, /名額空出/)
-  assert.match(typed, new RegExp(s2.id))
-  await core.handlers['vibeflow:startTask'](s2.id)
-
-  // Restart: new run of the master, slave untouched.
-  const runBefore = find(core, master.id).runId
-  await core.handlers['agents:restartCaptain'](agent.id)
-  assert.notEqual(find(core, master.id).runId, runBefore)
-  assert.ok(sessions.alive.has(master.id))
-  assert.equal(columnOf(core, s2.id), 'in_progress')
-  assert.ok(sessions.alive.has(s2.id))
-
-  // Remove: the master card goes, the slave stays and loses its master.
-  await core.handlers['agents:remove'](agent.id)
-  assert.equal(find(core, master.id), undefined)
-  assert.equal(columnOf(core, s2.id), 'in_progress')
-  assert.equal(find(core, s2.id).masterId, undefined)
-})
-
-test('the notifier says a slot freed only when cards queue and a slot is open', async () => {
-  const delivered = []
-  const n = createNotifier({ cardOf: () => null, canReceive: async () => 'yes', deliver: async (m, text) => delivered.push(text) })
-  n.slotFreed('m', [{ id: 'a', title: 'A' }], { running: 1, limit: 1 }, ['b'])
-  n.slotFreed('m', [{ id: 'a', title: 'A' }], { running: 0, limit: 1 }, [])
-  n.slotFreed('m', [{ id: 'a', title: 'A' }], { running: 0, limit: 1 }, ['b'])
-  await new Promise((r) => setTimeout(r, 10))
-  assert.equal(delivered.length, 1)
-  assert.match(delivered[0], /卡片 a「A」.*名額空出.*b/)
-})
-
-test('AC-15: a skin card runs in the skin folder, has no git, and keeps the folder when done', async (t) => {
-  const { core, sessions } = setup(t)
-  const projectPath = await repo(t)
-  const { agent } = await core.handlers['agents:create']({ name: 'Painter', projectPath })
-  const { task } = await core.handlers['agents:restyle']({ description: '改成綿羊牧場', skin: { new: 'sheep' }, agentId: agent.id })
+  const { task } = await core.handlers['agents:restyle']({ description: '改成綿羊牧場', skin: { new: 'sheep' } })
   assert.equal(task.role, 'skin')
   assert.ok(isRepolessTask(task))
   const skinFolder = path.join(storeDir, 'skins', 'sheep')
   assert.equal(path.resolve(find(core, task.id).worktreePath), path.resolve(skinFolder))
   assert.equal(task.branch, '')
-  assert.equal(task.agentId, agent.id)
+  assert.equal(task.agentId, undefined)
   const launch = sessions.starts.find((s) => s.key === task.id).command
   assert.match(launch, /造型卡 agent/)
   assert.match(launch, /skin apply --store-path/)
   assert.match(launch, /改成綿羊牧場/)
   assert.deepEqual(await core.handlers['git:getDiff'](task.id), [])
   assert.equal(await core.handlers['git:listCommits'](task.id), null)
-  // The painter is busy with it (limit 1); a captain can never paint.
-  await assert.rejects(core.handlers['agents:dispatch']({ agentId: agent.id, title: 'x' }), { code: 'SEAT_FULL' })
-  const { agent: cap } = await core.handlers['agents:create']({ name: 'Cap', kind: 'captain' })
-  await assert.rejects(core.handlers['agents:restyle']({ description: 'x', skin: 'sheep', agentId: cap.id }), { code: 'CAPTAIN_NOT_ALLOWED' })
   assert.throws(() => core.handlers['skins:rename']({ from: 'sheep', to: 'lamb' }), { code: 'SKIN_IN_USE' })
   moveTo(core, task.id, 'done')
   await core.handlers['vibeflow:cleanupTask'](task.id)
   assert.ok(fs.existsSync(path.join(skinFolder, 'skin.json')), 'the skin is the result')
   await core.handlers['vibeflow:deleteTask'](task.id)
   assert.ok(fs.existsSync(path.join(skinFolder, 'skin.json')), 'deleting the card keeps the skin')
-  await core.handlers['agents:remove'](cap.id)
 })
 
 test('a temporary agent paints without a seat, and editing a card keeps it repoless', async (t) => {
@@ -300,4 +275,259 @@ test('AC-12: a store from before the Agent page opens with no seats and the defa
   assert.deepEqual(await core.handlers['agents:runningIds'](), [])
   const { state: after } = await core.handlers['agents:create']({ name: '新來的' }).then((r) => ({ state: r.state ?? state(core) }))
   assert.equal(after.agents.length, 1)
+})
+
+test('AC-1 / AC-6 / AC-9: a member\'s card launches with its instruction, experience and skills', async (t) => {
+  const { core, sessions } = setup(t)
+  const projectPath = await repo(t)
+  const { agent } = await core.handlers['agents:create']({ name: '前端阿明', instructions: '只用 Tailwind token', maxConcurrent: 3 })
+  commitVersion(storeDir, agent.id, {
+    experience: '測試用 makeRepo', skills: { 'ui-check': { 'SKILL.md': '---\nname: ui-check\ndescription: check ui\n---\nlook\n' } },
+    source: { kind: 'user' }, summary: 's',
+  })
+
+  const claudeCard = await backlogCard(projectPath, { title: 'C', agentCli: 'claude' })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: claudeCard.id })
+  const claude = sessions.starts.find((s) => s.key === claudeCard.id).command
+  assert.match(claude, /團隊成員「前端阿明」/)
+  assert.ok(claude.indexOf('只用 Tailwind token') < claude.indexOf('測試用 makeRepo'), 'the instruction comes before the experience')
+  const pluginDir = path.join(storeDir, 'agents', agent.id, 'plugin')
+  assert.ok(claude.includes(`--plugin-dir '${pluginDir}'`))
+  assert.ok(fs.existsSync(path.join(pluginDir, 'skills', 'ui-check', 'SKILL.md')))
+
+  const codexCard = await backlogCard(projectPath, { title: 'X', agentCli: 'codex' })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: codexCard.id })
+  const codex = sessions.starts.find((s) => s.key === codexCard.id).command
+  const codexHome = path.join(storeDir, 'agents', agent.id, 'codex-home')
+  assert.ok(codex.includes(`CODEX_HOME='${codexHome}'`))
+  assert.ok(fs.existsSync(path.join(codexHome, 'skills', 'ui-check', 'SKILL.md')))
+  assert.match(codex, /只用 Tailwind token/)
+
+  core.handlers['agents:update']({ agentId: agent.id, instructions: '改用 CSS modules' })
+  const plain = await backlogCard(projectPath, { title: 'P' })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: plain.id })
+  assert.match(sessions.starts.find((s) => s.key === plain.id).command, /改用 CSS modules/)
+
+  const other = await backlogCard(projectPath, { title: 'Nobody' })
+  await core.handlers['vibeflow:startTask'](other.id)
+  assert.doesNotMatch(sessions.starts.find((s) => s.key === other.id).command, /團隊成員/)
+})
+
+test('AC-14 / AC-15 / AC-17: a member session runs in the picked folder with the member, one at a time, and remembers the pick', async (t) => {
+  const { core, sessions } = setup(t)
+  getStore().set('terminals', [])
+  const projectPath = await repo(t)
+  const { agent } = await core.handlers['agents:create']({ name: '阿明', instructions: '只用 Tailwind token' })
+  commitVersion(storeDir, agent.id, {
+    experience: '測試用 makeRepo', skills: { 'ui-check': { 'SKILL.md': '---\nname: ui-check\ndescription: check ui\n---\nlook\n' } },
+    source: { kind: 'user' }, summary: 's',
+  })
+
+  const { sessionKey } = await core.handlers['agents:openSession']({ agentId: agent.id, projectPath, agentCli: 'claude', model: 'haiku' })
+  const start = sessions.starts.find((s) => s.key === sessionKey)
+  assert.equal(start.cwd, projectPath)
+  assert.match(start.command, /^claude /, 'no board environment: the session is not a card')
+  assert.match(start.command, /團隊成員「阿明」/)
+  assert.match(start.command, /測試用 makeRepo/)
+  assert.match(start.command, /--model haiku/)
+  assert.ok(start.command.includes(`--plugin-dir '${path.join(storeDir, 'agents', agent.id, 'plugin')}'`))
+  assert.doesNotMatch(start.command, /--session-id|--dangerously-skip-permissions| -- '/)
+  assert.ok(start.command.endsWith('; exec "$SHELL" -l'))
+  const saved = state(core).terminals.find((x) => x.sessionKey === sessionKey)
+  assert.deepEqual([saved.memberId, saved.projectPath, saved.title], [agent.id, projectPath, `阿明 · ${path.basename(projectPath)}`])
+  assert.deepEqual(state(core).agents[0].sessionDefaults, { projectPath, agentCli: 'claude', model: 'haiku' })
+
+  await assert.rejects(core.handlers['agents:openSession']({ agentId: agent.id, projectPath, agentCli: 'claude' }), { code: 'SESSION_OPEN' })
+  await assert.rejects(core.handlers['agents:openSession']({ agentId: agent.id, projectPath, agentCli: 'claude', model: 'x; rm -rf ~' }), { code: 'INVALID_REQUEST' })
+  await assert.rejects(core.handlers['agents:openSession']({ agentId: agent.id, projectPath: 'relative', agentCli: 'claude' }), { code: 'INVALID_REQUEST' })
+
+  // A page attaching to the session keeps it the member's.
+  await core.handlers['terminal:start']({ sessionKey, projectPath })
+  assert.equal(state(core).terminals.find((x) => x.sessionKey === sessionKey).memberId, agent.id)
+
+  await core.handlers['pty:kill'](sessionKey)
+  assert.equal(state(core).terminals.some((x) => x.memberId === agent.id), false)
+  const codex = await core.handlers['agents:openSession']({ agentId: agent.id, projectPath, agentCli: 'codex' })
+  const codexStart = sessions.starts.find((s) => s.key === codex.sessionKey).command
+  assert.ok(codexStart.includes(`CODEX_HOME='${path.join(storeDir, 'agents', agent.id, 'codex-home')}'`))
+  assert.doesNotMatch(codexStart, /--model/)
+  assert.deepEqual(state(core).agents[0].sessionDefaults, { projectPath, agentCli: 'codex' })
+})
+
+test('AC-16 / removing a member: its session stays open, no longer the member\'s, and nothing is looked back on', async (t) => {
+  const { runner, calls } = fakeRetroRunner([])
+  const { core } = setup(t, { agentRunner: runner })
+  getStore().set('terminals', [])
+  const projectPath = await repo(t)
+  const { agent } = await core.handlers['agents:create']({ name: 'W', instructions: 'x' })
+  const { sessionKey } = await core.handlers['agents:openSession']({ agentId: agent.id, projectPath, agentCli: 'claude' })
+  await core.handlers['pty:kill'](sessionKey)
+  const again = await core.handlers['agents:openSession']({ agentId: agent.id, projectPath, agentCli: 'claude' })
+  await core.handlers['agents:remove'](agent.id)
+  const kept = state(core).terminals.find((x) => x.sessionKey === again.sessionKey)
+  assert.ok(kept)
+  assert.equal(kept.memberId, undefined)
+  assert.equal(kept.title, `W · ${path.basename(projectPath)}`)
+  assert.equal(calls.length, 0)
+})
+
+/** A fake headless agent: answers retros in order and records what it was asked. */
+function fakeRetroRunner(answers) {
+  const calls = []
+  let active = 0
+  const runner = async (bin, args, input) => {
+    active++
+    calls.push({ bin, args, input, concurrent: active })
+    await new Promise((r) => setTimeout(r, 30))
+    active--
+    const next = answers.shift()
+    if (next instanceof Error) throw next
+    return JSON.stringify({ result: typeof next === 'string' ? next : JSON.stringify(next), is_error: false, usage: { input_tokens: 10, output_tokens: 5, cache_read_input_tokens: 0, cache_creation_input_tokens: 0 } })
+  }
+  return { runner, calls }
+}
+
+async function until(check, what) {
+  for (let i = 0; i < 200; i++) {
+    if (check()) return
+    await new Promise((r) => setTimeout(r, 25))
+  }
+  assert.fail(`timed out waiting for ${what}`)
+}
+
+async function finishCard(core, task, said) {
+  const card = find(core, task.id)
+  const dir = claudeProjectDir(home, card.worktreePath)
+  fs.mkdirSync(dir, { recursive: true })
+  fs.writeFileSync(path.join(dir, `${executorSessionId(card.id, card.runId)}.jsonl`), [
+    { type: 'user', timestamp: new Date().toISOString(), message: { role: 'user', content: card.title } },
+    { type: 'assistant', message: { content: [{ type: 'text', text: '用 fs.mkdtemp 建了 repo' }] } },
+    { type: 'user', message: { role: 'user', content: said } },
+  ].map((l) => JSON.stringify(l)).join('\n') + '\n')
+  moveTo(core, task.id, 'done')
+  await core.handlers['vibeflow:cleanupTask'](task.id)
+}
+
+test('AC-4 / AC-5: a member\'s card reaching Done is looked back on, and the next card carries what was learned', async (t) => {
+  const { runner, calls } = fakeRetroRunner([{ changed: true, summary: '測試改用 makeRepo', experience: '- 測試一律用 makeRepo', skills: [] }])
+  const { core, sessions } = setup(t, { agentRunner: runner })
+  const projectPath = await repo(t)
+  const { agent } = await core.handlers['agents:create']({ name: '阿明', instructions: '只做後端' })
+  const first = await backlogCard(projectPath, { title: '補測試', model: 'haiku' })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: first.id })
+  await finishCard(core, first, '測試一律用 makeRepo，不要自己 mkdtemp')
+
+  await until(() => find(core, first.id).retro?.at, 'the retro')
+  assert.equal(calls.length, 1)
+  assert.equal(calls[0].bin, 'claude')
+  assert.ok(calls[0].args.includes('haiku'), 'the card\'s own model (D11)')
+  assert.match(calls[0].input, /測試一律用 makeRepo，不要自己 mkdtemp/)
+  assert.match(calls[0].input, /只做後端/)
+  const seat = state(core).agents[0]
+  assert.equal(seat.retro, undefined)
+  assert.equal(seat.retroUsage.input, 10)
+  assert.equal(seat.version, 1)
+  assert.equal(seat.seenVersion, undefined, 'a retro\'s version is new to the person')
+  assert.equal(find(core, first.id).retro.version, 1)
+  const versions = listVersions(storeDir, agent.id)
+  assert.deepEqual(versions.map((v) => [v.n, v.source.kind, v.source.taskId, v.summary]), [[1, 'retro', first.id, '測試改用 makeRepo']])
+
+  const next = await backlogCard(projectPath, { title: '再補一個' })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: next.id })
+  assert.match(sessions.starts.find((s) => s.key === next.id).command, /測試一律用 makeRepo/)
+  await assert.rejects(Promise.resolve().then(() => core.handlers['agents:retro']({ agentId: agent.id, taskId: first.id })), { code: 'ALREADY_REVIEWED' })
+})
+
+test('AC-8: a failed retro keeps the experience and can be retried; two Done cards are looked back on one after the other', async (t) => {
+  const { runner, calls } = fakeRetroRunner([
+    new Error('usage limit'),
+    { changed: true, summary: 'A', experience: '- A', skills: [] },
+    { changed: true, summary: 'B', experience: '- A\n- B', skills: [] },
+    { changed: true, summary: 'C', experience: '- A\n- B\n- C', skills: [] },
+  ])
+  const { core } = setup(t, { agentRunner: runner })
+  const projectPath = await repo(t)
+  const { agent } = await core.handlers['agents:create']({ name: 'W', maxConcurrent: 3 })
+  const a = await backlogCard(projectPath, { title: 'A' })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: a.id })
+  await finishCard(core, a, 'a')
+  await until(() => state(core).agents[0].retro?.state === 'failed', 'the failure')
+  assert.match(state(core).agents[0].retro.error, /usage limit/)
+  assert.equal(listVersions(storeDir, agent.id).length, 0)
+  assert.equal(find(core, a.id).retro.at, undefined)
+
+  core.handlers['agents:retro']({ agentId: agent.id, taskId: a.id })
+  await until(() => find(core, a.id).retro?.at, 'the retry')
+  assert.equal(state(core).agents[0].retro, undefined)
+
+  const b = await backlogCard(projectPath, { title: 'B' })
+  const c = await backlogCard(projectPath, { title: 'C' })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: b.id })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: c.id })
+  await Promise.all([finishCard(core, b, 'b'), finishCard(core, c, 'c')])
+  await until(() => find(core, b.id).retro?.at && find(core, c.id).retro?.at, 'both retros')
+  assert.ok(calls.every((call) => call.concurrent === 1), 'never two retros of one member at once')
+  assert.match(calls[3].input, /- A\n- B/, 'the second builds on the first')
+  assert.deepEqual(listVersions(storeDir, agent.id).map((v) => v.summary), ['A', 'B', 'C'])
+})
+
+test('cards of no member, or of a removed one, are not looked back on', async (t) => {
+  const { runner, calls } = fakeRetroRunner([])
+  const { core } = setup(t, { agentRunner: runner })
+  const projectPath = await repo(t)
+  const plain = await backlogCard(projectPath, { title: 'plain' })
+  await core.handlers['vibeflow:startTask'](plain.id)
+  await finishCard(core, plain, 'x')
+  const { agent } = await core.handlers['agents:create']({ name: 'Gone' })
+  const card = await backlogCard(projectPath, { title: 'orphan' })
+  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: card.id })
+  await core.handlers['agents:remove'](agent.id)
+  await finishCard(core, card, 'y')
+  await new Promise((r) => setTimeout(r, 100))
+  assert.equal(calls.length, 0)
+  assert.equal(find(core, plain.id).retro, undefined)
+})
+
+test('AC-6 / AC-7: a person edits the experience and skills, rolls back, and every change is a version', async (t) => {
+  const { core } = setup(t)
+  const { agent } = await core.handlers['agents:create']({ name: 'W' })
+  const id = agent.id
+  let profile = core.handlers['agents:setExperience']({ agentId: id, experience: '- 我寫的' })
+  assert.equal(profile.version, 1)
+  profile = core.handlers['agents:saveSkill']({ agentId: id, name: 'notes', content: '---\nname: notes\ndescription: n\n---\nx\n' })
+  assert.deepEqual(profile.skills.map((s) => [s.name, s.by]), [['notes', 'user']])
+  assert.throws(() => core.handlers['agents:saveSkill']({ agentId: id, name: 'Bad', content: 'x' }), { code: 'INVALID_REQUEST' })
+  assert.throws(() => core.handlers['agents:saveSkill']({ agentId: id, name: 'bad', content: 'no frontmatter' }), { code: 'INVALID_REQUEST' })
+  profile = core.handlers['agents:rollback']({ agentId: id, n: 1 })
+  assert.equal(profile.version, 3)
+  assert.equal(profile.skills.length, 0)
+  assert.deepEqual(profile.versions.map((v) => v.source.kind), ['user', 'user', 'rollback'])
+  assert.equal(core.handlers['agents:version']({ agentId: id, n: 2 }).skills.notes['SKILL.md'].includes('name: notes'), true)
+  assert.throws(() => core.handlers['agents:version']({ agentId: id, n: 9 }), { code: 'NOT_FOUND' })
+  assert.throws(() => core.handlers['agents:deleteSkill']({ agentId: id, name: 'notes' }), { code: 'NOT_FOUND' })
+
+  assert.equal(state(core).agents[0].version, 3)
+  assert.equal(state(core).agents[0].seenVersion, 3, 'a person\'s own edit counts as seen')
+  getStore().set('agents', state(core).agents.map((s) => ({ ...s, seenVersion: 1 })))
+  core.handlers['agents:markSeen'](id)
+  assert.equal(state(core).agents[0].seenVersion, 3)
+
+  getStore().set('agents', state(core).agents.map((s) => ({ ...s, retro: { state: 'running', taskId: 'x' } })))
+  assert.throws(() => core.handlers['agents:setExperience']({ agentId: id, experience: 'y' }), { code: 'RETRO_RUNNING' })
+})
+
+test('AC-10 via handlers: export, preview with a warning-worthy skill, and import under a free name', async (t) => {
+  const { core } = setup(t)
+  const { agent } = await core.handlers['agents:create']({ name: '阿明', instructions: '只做前端' })
+  core.handlers['agents:saveSkill']({ agentId: agent.id, name: 'tool', content: '---\nname: tool\ndescription: t\n---\n' })
+  const { text, names } = core.handlers['agents:export']({ agentIds: [agent.id] })
+  assert.deepEqual(names, ['阿明'])
+  const [preview] = await core.handlers['agents:importPreview'](text)
+  assert.equal(preview.suggestedName, '阿明 (2)')
+  await assert.rejects(Promise.resolve().then(() => core.handlers['agents:importPreview']('{}')), { code: 'INVALID_BUNDLE' })
+  const { imported } = core.handlers['agents:import']({ text, picks: [{ index: 0, name: preview.suggestedName }] })
+  assert.equal(state(core).agents.length, 2)
+  const profile = core.handlers['agents:profile'](imported[0])
+  assert.equal(profile.instructions, '只做前端')
+  assert.deepEqual(profile.skills.map((s) => s.name), ['tool'])
 })

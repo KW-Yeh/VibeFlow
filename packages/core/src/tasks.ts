@@ -14,7 +14,6 @@ import {
   type Task,
   type TaskRole,
 } from './store'
-import { slaveLimitProblem } from './agent-crew'
 import { generateBranchName, type TitleTranslator } from './branch-name'
 import {
   assertBranchAvailable,
@@ -192,11 +191,6 @@ export async function createTaskFromInput(
 
   const store = input.storePath ? getStoreAtPath(input.storePath) : getStore()
   if (input.masterId) assertMasterRef(store.get('board'), input.masterId)
-  // A captain's slaves are capped by the system, not by its prompt (agent-crew D13).
-  if (input.masterId && (input.status ?? 'backlog') === 'in_progress') {
-    const problem = slaveLimitProblem(store.get('agents') ?? [], normalizeBoard(store.get('board')), { id: taskId, masterId: input.masterId })
-    if (problem) throw taskError(problem, 'SLAVE_LIMIT')
-  }
   const after = uniqueIds(input.after)
   assertDependencies(store.get('board'), taskId, input.masterId, after)
 

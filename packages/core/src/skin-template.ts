@@ -102,7 +102,6 @@ export function frameDocument(template: string): string {
 export const BUILTIN_CARD_TEMPLATE = `<style>
   .frame { height: 100%; padding: 9px; border-radius: 16px; background: linear-gradient(135deg, #f5f7fa, #aab2bd 28%, #e9edf2 50%, #9aa3af 74%, #dde2e8); }
   .face { height: 100%; display: flex; flex-direction: column; gap: 6px; padding: 8px 10px; border-radius: 9px; overflow: hidden; background: var(--crew-surface, #222); }
-  [data-kind="captain"] .face { box-shadow: inset 0 0 0 2px var(--crew-accent); }
   .row { display: flex; align-items: center; gap: 6px; min-width: 0; }
   .grow { flex: 1; min-width: 0; }
   .line { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }

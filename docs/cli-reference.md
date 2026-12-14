@@ -272,6 +272,15 @@ are preserved by choosing a numbered filename. Core creates the Artifact root
 and `scratch/` at launch; agents receive their paths through the environment,
 not an injected prompt.
 
+## CLI agent (Agent page members)
+
+`vibeflow agent list` lists members. `vibeflow agent export <name>... [--out <file>]`
+(or `--all`) writes a member pack: one JSON file with each member's instruction,
+experience, versions, skills, Library skill names and limit. `vibeflow agent import
+<file>` checks the whole pack, prints what each member holds and asks before adding;
+`--yes` skips the question and is required with `--json`. A taken name becomes
+「名稱 (2)」. No running host is needed (docs/features/agent-team).
+
 ## CLI skin (Agent page)
 
 `vibeflow skin init <name>` writes a skeleton skin into `<store>/skins/<name>/` (`skin.json`,
@@ -294,10 +303,10 @@ wait for approval unless in auto mode, dispatch with `--after`, end the turn; an
 card with a `masterId` also gets `slaveSystemPrompt()`: which master's plan it
 belongs to and what its sibling cards do (`MasterContext`, built by `service.ts`
 since `launch.ts` reads no store) — background, not orders, and no duty to report.
-A captain's master (Agent page) also gets `captainSystemPrompt()`: tasks framed
-`from="agent-page"` count as confirmed, at most its limit of slaves in In Progress
-(`SLAVE_LIMIT`, a `slot_freed` note when one leaves), and `VF task list --master`
-after a restart. A skin card (`role: 'skin'`) gets `skinSystemPrompt()`: the skin
+A member's card (Agent page) also gets `memberSystemPrompt()`: the member's
+instruction, then its experience, which the instruction overrides; its member
+skills come as a second `--plugin-dir` (Claude) or its own `CODEX_HOME` whose
+skills win over a same-name one (Codex). A skin card (`role: 'skin'`) gets `skinSystemPrompt()`: the skin
 format and `VF skin validate|apply` on its own folder; it is refused without the board CLI. A Jev scout
 analysis, when there is one, follows the card text in the first prompt. A continuation
 (`task start --new-session`) sends the brief instead, and never routes again. Enabled Library

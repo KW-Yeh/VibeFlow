@@ -434,7 +434,7 @@ export const SKIN_GUIDE = [
   '    tag＝基礎／隊長；avatar 寫在 <img> 上（填入該狀態的形象圖與動畫）；hp＝剩餘上下文 0–100；damage＝目前任務的 token；',
   '    tokens＝席位累計 token；todos＝"完成/總數"；running／limit＝同時任務。',
   '  scene 可用：title、unit。',
-  '- 依狀態寫樣式：<html> 帶 data-status="idle|working|waiting|stopped|error"、data-kind="worker|captain"、data-waiting="input|permission|quota"，',
+  '- 依狀態寫樣式：<html> 帶 data-status="idle|working|waiting|stopped|error"、data-kind="worker"、data-waiting="input|permission|quota"，',
   '  以及 CSS 變數 --hp、--running、--limit、--done、--status-color、--crew-accent、--crew-surface、--crew-<狀態>。',
   '  例：[data-status="working"] .card { animation: glow 2s infinite; }　.bar { width: calc(var(--hp) * 1%); }',
   '- 樣板裡的圖片寫 asset:img/frame.png（<img src="asset:img/frame.png"> 或 url(asset:img/frame.png)），檔案要在造型資料夾內。',
@@ -454,26 +454,6 @@ export const SKIN_GUIDE = [
   '- vibeflow skin list | reset | schema',
   '都要帶上和看板相同的 --store-path（或 --profile）。',
 ].join('\n')
-
-/**
- * What a captain's master is told on top of the master prompt (agent-crew D12):
- * tasks arrive from the Agent page, its slaves are capped, and after a restart
- * it reads the board back before doing anything.
- */
-export function captainSystemPrompt(opts: { canWrite: boolean; limit: number; name: string }): string {
-  const lines = [
-    `你同時是 VibeFlow Agent 頁上的隊長「${opts.name}」。`,
-    '使用者會從 Agent 頁把任務送進來，格式是 <vibeflow from="agent-page"> 開頭的訊息，裡面有標題、描述、專案路徑、base branch 與附件路徑。',
-    '從 Agent 頁送來的任務視為使用者已確認要做：照上面的規劃原則拆卡，直接建卡並啟動，不必停下來等確認。',
-    `你旗下同時在進行中的卡片（slave）最多 ${opts.limit} 張，做完一輪在等使用者審的也算。`,
-    '名額滿了還要啟動卡片會被 VibeFlow 拒絕（SLAVE_LIMIT），那張卡會留在待辦排隊；有卡片離開進行中時 VibeFlow 會通知你「名額空出」，那時再啟動排隊中的下一張。',
-    '派完工就結束這一回合，回到可以接新任務的狀態；卡片做完一輪沒回報時 VibeFlow 會告訴你。你不會把卡片移到 Done。',
-  ]
-  if (opts.canWrite) {
-    lines.push('如果這是重新開始的新 session（看不到之前的對話），先用 VF task list --store-path "$VIBEFLOW_STORE_DIR" --master "$VIBEFLOW_TASK_ID" 讀回旗下卡片的現況再接著做。')
-  }
-  return lines.join('\n')
-}
 
 /**
  * What a skin card's agent is told: it edits one skin folder and applies it
@@ -592,6 +572,31 @@ function namespaceHash(namespace: string): string {
 }
 
 /** Options controlling how a launch command is built. */
+/** The team member a card belongs to (agent-team): what its agent is told and carries. */
+export interface MemberLaunch {
+  name: string
+  instructions: string
+  experience: string
+  /** A claude plugin with the member's skills. */
+  pluginDir?: string
+  /** A CODEX_HOME with the library's skills and the member's. */
+  codexHome?: string
+}
+
+/**
+ * The member's part of the system prompt: the person's instruction outranks
+ * the experience the member wrote for itself (agent-team D6).
+ */
+export function memberSystemPrompt(member: Pick<MemberLaunch, 'name' | 'instructions' | 'experience'>): string {
+  const instructions = member.instructions.trim()
+  const experience = member.experience.trim()
+  if (!instructions && !experience) return ''
+  const lines = [`你是 VibeFlow 團隊成員「${member.name}」，這張卡片指派給你。`]
+  if (instructions) lines.push('', '使用者給你的指示：', instructions)
+  if (experience) lines.push('', '以下是你從過去卡片累積的經驗，與上面的指示衝突時以指示為準：', experience)
+  return lines.join('\n')
+}
+
 export interface LaunchOptions {
   /**
    * Include the card title and description as the launch's initial message.
@@ -623,8 +628,6 @@ export interface LaunchOptions {
   preface?: LaunchPreface
   /** For a master's card: the plan it belongs to. */
   masterContext?: MasterContext
-  /** A master that is an Agent-page captain: its seat name and slave limit. */
-  captain?: { name: string; limit: number }
   /**
    * The first message of a session that carries on a card another session
    * worked on (continuation.ts). It stands in for the card text, which it
@@ -646,6 +649,7 @@ export interface LaunchOptions {
   forkSessionId?: string
   /** Launch Claude with its fullscreen renderer (`settings.claudeFullscreen`). Codex ignores it. */
   claudeFullscreen?: boolean
+  member?: MemberLaunch
 }
 
 /**
@@ -687,10 +691,10 @@ function assembleCommand(
     // Library skills ride in as a session-only plugin; --add-dir is what makes
     // its scripts readable and runnable from inside the worktree.
     const library = opts?.library
-    const libraryFlags = library
+    const libraryFlags = (library
       ? ` --plugin-dir ${shellQuote(toShellPath(library.pluginDir))}` +
         ` --add-dir ${shellQuote(toShellPath(library.libraryDir))}`
-      : ''
+      : '') + (opts?.member?.pluginDir ? ` --plugin-dir ${shellQuote(toShellPath(opts.member.pluginDir))}` : '')
     const flags = `--chrome${claudePermissionFlag(opts?.autoMode)}${modelFlag}${effortFlag}${settings}${addDir}${libraryFlags}`
     const sysFlag = systemPrompt
       ? ` --append-system-prompt ${shellQuote(systemPrompt)}`
@@ -720,9 +724,8 @@ function assembleCommand(
     ].filter(Boolean)
     // Codex discovers skills only from $CODEX_HOME/skills, so the library is
     // delivered by pointing the launch at the home VibeFlow assembled.
-    const codexHome = opts?.library
-      ? `CODEX_HOME=${shellQuote(toShellPath(opts.library.codexHome))} `
-      : ''
+    const home = opts?.member?.codexHome ?? opts?.library?.codexHome
+    const codexHome = home ? `CODEX_HOME=${shellQuote(toShellPath(home))} ` : ''
     cmd = `${codexHome}${['codex', ...args].join(' ')}\r`
   }
   // ponytail: warn at 200KB — macOS ARG_MAX is 1MB but prompts can grow
@@ -798,17 +801,15 @@ export function buildAgentCommand(
     .filter(Boolean)
     .join('\n\n')
   const canWrite = Boolean(opts?.boardCli?.cliPath)
-  const captain = task.role === 'master' && opts?.captain
-    ? captainSystemPrompt({ canWrite, limit: opts.captain.limit, name: opts.captain.name })
-    : null
   const role = task.role === 'master'
-    ? [masterSystemPrompt({ canWrite, autoMode: opts?.autoMode === true, nightPrep: task.nightPrep, projects: task.projects }), captain].filter(Boolean).join('\n\n')
+    ? masterSystemPrompt({ canWrite, autoMode: opts?.autoMode === true, nightPrep: task.nightPrep, projects: task.projects })
     : task.role === 'skin'
       ? skinSystemPrompt({ canWrite, skinName: task.skinName ?? '', skinDir: task.workDir ?? task.worktreePath ?? '' })
     : task.masterId
       ? slaveSystemPrompt({ canWrite, context: opts?.masterContext })
       : null
-  const sys = [custom, role].filter(Boolean).join('\n\n')
+  const member = opts?.member ? memberSystemPrompt(opts.member) : null
+  const sys = [custom, role, member].filter(Boolean).join('\n\n')
   const includeTaskPrompt = opts?.includeTaskPrompt !== false
   // Resuming restores the existing conversation verbatim. Do not submit a new
   // user turn automatically; the user can decide what to ask next.

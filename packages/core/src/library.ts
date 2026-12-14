@@ -634,6 +634,12 @@ function linkOrSkip(target: string, linkPath: string): boolean {
   return false
 }
 
+/** A member's own CODEX_HOME: the library's home plus the member's skills (agent-team). */
+export interface MemberCodexHome {
+  codexHome: string
+  skills: Array<{ name: string; dir: string }>
+}
+
 export interface CodexHomeResult {
   codexHome: string
   /** Skill names actually exposed, by the source that won. */
@@ -668,19 +674,21 @@ export function buildCodexHome(
   root: string,
   worktreePath?: string,
   userCodexHome = path.join(os.homedir(), '.codex'),
-  userAgentsSkills = userAgentsSkillsDir()
+  userAgentsSkills = userAgentsSkillsDir(),
+  member?: MemberCodexHome
 ): CodexHomeResult {
   const paths = libraryPaths(root)
-  const skillsDir = path.join(paths.codexHome, 'skills')
+  const codexHome = member?.codexHome ?? paths.codexHome
+  const skillsDir = path.join(codexHome, 'skills')
   fs.rmSync(skillsDir, { recursive: true, force: true })
   fs.mkdirSync(skillsDir, { recursive: true })
 
   for (const file of ['auth.json', 'config.toml']) {
-    linkOrSkip(path.join(userCodexHome, file), path.join(paths.codexHome, file))
+    linkOrSkip(path.join(userCodexHome, file), path.join(codexHome, file))
   }
 
   const result: CodexHomeResult = {
-    codexHome: paths.codexHome,
+    codexHome,
     project: [],
     user: [],
     library: [],
@@ -688,9 +696,16 @@ export function buildCodexHome(
   }
   const claimed = new Map<string, 'project' | 'user'>()
 
+  // A member's skills are what makes it that member, so they take their names first.
+  for (const skill of member?.skills ?? []) {
+    fs.cpSync(skill.dir, path.join(skillsDir, skill.name), { recursive: true, dereference: true })
+    claimed.set(skill.name, 'project')
+  }
+
   const projectDir = worktreePath ? projectSkillsDir(worktreePath) : undefined
   if (projectDir) {
     for (const name of skillNamesIn(projectDir)) {
+      if (claimed.has(name)) continue
       if (linkOrSkip(path.join(projectDir, name), path.join(skillsDir, name))) {
         result.project.push(name)
         claimed.set(name, 'project')

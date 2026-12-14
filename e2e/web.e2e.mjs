@@ -1129,54 +1129,33 @@ test('Web UI: terminal grid opens the card column directory and selected folders
       const screenBounds = screen.getBoundingClientRect()
       return screenBounds.bottom <= hostBounds.bottom + 1 && screenBounds.right <= hostBounds.right + 1
     }), null, { timeout: 5000 })
-  // Quadrants: a new terminal takes a full-width row, two to a group; each row is 316px high.
-  const wideBoxes = await Promise.all([0, 1, 2].map((index) => panes.nth(index).boundingBox()))
-  assert.ok(wideBoxes.every((box) => box && box.width > 340 && box.height === 316))
-  assert.ok(wideBoxes[1].y > wideBoxes[0].y && wideBoxes[1].x === wideBoxes[0].x)
-  assert.ok(wideBoxes[2].y > wideBoxes[0].y && wideBoxes[2].x === wideBoxes[0].x)
+  // Two columns in opening order, every terminal half width and 640px high; nothing to drag.
+  const boxes = await Promise.all([0, 1, 2].map((index) => panes.nth(index).boundingBox()))
+  assert.ok(boxes.every((box) => box && box.height === 640))
+  assert.ok(Math.abs(boxes[0].width - boxes[1].width) < 1 && Math.abs(boxes[0].width - boxes[2].width) < 1)
+  assert.ok(boxes[1].y === boxes[0].y && boxes[1].x > boxes[0].x)
+  assert.ok(boxes[2].y > boxes[0].y && boxes[2].x === boxes[0].x)
+  assert.equal(await page.locator('[aria-label^="移動 Terminal"]').count(), 0)
   const scrollback = panes.first().locator('.xterm-viewport')
   assert.equal(await scrollback.evaluate((element) => getComputedStyle(element).scrollbarWidth), 'thin')
   assert.equal(await scrollback.evaluate((element) => getComputedStyle(element).overflowY), 'scroll')
   const gridScroll = page.locator('.terminal-grid-scroll')
   assert.equal(await gridScroll.evaluate((element) => getComputedStyle(element).scrollbarWidth), 'thin')
   const gridBox = await gridScroll.boundingBox()
-  assert.ok(gridBox && Math.abs(wideBoxes[1].x + wideBoxes[1].width - (gridBox.x + gridBox.width - 16)) < 1)
+  assert.ok(gridBox && Math.abs(boxes[1].x + boxes[1].width - (gridBox.x + gridBox.width - 16)) < 1)
   await page.setViewportSize({ width: 1600, height: 800 })
-  const extraWideBoxes = await Promise.all([0, 1, 2].map((index) => panes.nth(index).boundingBox()))
-  assert.ok(extraWideBoxes[1].y > extraWideBoxes[0].y)
-  assert.ok(extraWideBoxes[2].y > extraWideBoxes[0].y)
-  assert.ok(extraWideBoxes.every((box) => box.width > wideBoxes[0].width))
+  const wideBoxes = await Promise.all([0, 1, 2].map((index) => panes.nth(index).boundingBox()))
+  assert.ok(wideBoxes[1].y === wideBoxes[0].y && wideBoxes.every((box) => box.width > boxes[0].width))
   await assertTerminalContentFits()
   await page.setViewportSize({ width: 480, height: 800 })
   const narrowBoxes = await Promise.all([0, 1, 2].map((index) => panes.nth(index).boundingBox()))
-  assert.ok(narrowBoxes[1].y > narrowBoxes[0].y)
-  assert.ok(narrowBoxes[2].y > narrowBoxes[0].y)
+  assert.ok(narrowBoxes[1].y > narrowBoxes[0].y && narrowBoxes[1].x === narrowBoxes[0].x)
   await assertTerminalContentFits()
   await page.setViewportSize({ width: 1280, height: 800 })
-
-  // Dragging the third terminal (next group) onto the second cell of the first group swaps it with the row that spans it, and core keeps the move.
-  const thirdKey = starts[2].key
-  const firstKey = core.handlers['vibeflow:getState']().terminalLayouts.page.find((c) => c.group === 0 && c.cell === 0).sessionKey
-  await page.evaluate((key) => {
-    const grip = document.querySelector(`[data-quadrant-pane="${key}"] [aria-label^="移動 Terminal"]`)
-    const transfer = new DataTransfer()
-    grip.dispatchEvent(new DragEvent('dragstart', { bubbles: true, dataTransfer: transfer }))
-    return new Promise((resolve) => setTimeout(() => {
-      const zone = document.querySelector('[aria-label="放到第 2 格"]')
-      zone.dispatchEvent(new DragEvent('dragover', { bubbles: true, cancelable: true, dataTransfer: transfer }))
-      zone.dispatchEvent(new DragEvent('drop', { bubbles: true, cancelable: true, dataTransfer: transfer }))
-      grip.dispatchEvent(new DragEvent('dragend', { bubbles: true, dataTransfer: transfer }))
-      resolve()
-    }, 50))
-  }, thirdKey)
-  for (let attempt = 0; core.handlers['vibeflow:getState']().terminalLayouts.page.find((c) => c.sessionKey === thirdKey).group !== 0 && attempt < 50; attempt++) {
-    await new Promise((resolve) => setTimeout(resolve, 100))
-  }
-  const moved = core.handlers['vibeflow:getState']().terminalLayouts.page
-  const placeOf = (key) => { const c = moved.find((x) => x.sessionKey === key); return [c.group, c.cell, c.span] }
-  assert.deepEqual([placeOf(thirdKey), placeOf(firstKey)], [[0, 0, 'row'], [1, 0, 'row']])
-  assert.equal(starts.length, 3, 'moving a terminal does not restart it')
-  await page.setViewportSize({ width: 1280, height: 800 })
+  assert.deepEqual(
+    await panes.evaluateAll((sections) => sections.map((section) => section.getAttribute('aria-label'))),
+    core.handlers['vibeflow:getState']().terminals.map((t) => `Terminal：${t.title}`)
+  )
   await page.getByText(runningCard.worktreePath).waitFor()
   const titles = page.getByRole('textbox', { name: /編輯 Terminal 標題/ })
   await titles.first().fill('My shell')
@@ -1197,6 +1176,10 @@ test('Web UI: terminal grid opens the card column directory and selected folders
   await closeDialog.getByRole('button', { name: '確認關閉' }).click()
   await page.waitForFunction(() => document.querySelectorAll('.xterm').length === 2)
   assert.equal(kills.length, 1)
+  // The ones after it move up without restarting.
+  const [left, right] = await Promise.all([0, 1].map((index) => panes.nth(index).boundingBox()))
+  assert.ok(left.y === right.y && right.x > left.x)
+  assert.equal(starts.length, 3)
   await page.getByRole('tab', { name: '看板' }).click()
   assert.equal(await page.getByRole('button', { name: '查看 Terminal：My shell' }).count(), 0)
   await page.getByRole('tab', { name: '終端機' }).click()
@@ -1417,7 +1400,7 @@ test('Web UI: multi-card workspace groups running cards, moves one to a half and
   assert.equal(state().settings.experimental.multiCardWorkspace, false)
 })
 
-test('Web UI: Agent page adds a seat, dispatches to it, follows a skin and hides when switched off', { skip: !hasWeb && 'run npm run build:web first', timeout: 90_000 }, async (t) => {
+test('Web UI: Agent page adds a member, dispatches a Backlog card to it, follows a skin and hides when switched off', { skip: !hasWeb && 'run npm run build:web first', timeout: 90_000 }, async (t) => {
   const browser = await launchBrowser()
   if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
   t.after(() => browser.close())
@@ -1451,7 +1434,7 @@ test('Web UI: Agent page adds a seat, dispatches to it, follows a skin and hides
   await agentTab().waitFor()
   assert.equal(readCodex.mock.callCount(), 0)
   await agentTab().click()
-  await page.getByText('還沒有 Agent', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '匯入成員' }).first().waitFor()
   const usage = page.getByRole('region', { name: '方案用量' })
   const codexUsage = usage.getByRole('region', { name: 'Codex' })
   await usage.getByText(/還沒有用量快照/).waitFor()
@@ -1476,31 +1459,55 @@ test('Web UI: Agent page adds a seat, dispatches to it, follows a skin and hides
   await usage.getByText('剩 63%').waitFor()
   assert.equal(readCodex.mock.callCount(), 2)
 
-  // A seat added from the page starts idle.
-  await page.getByRole('button', { name: '新增 Agent' }).first().click()
-  const seatDialog = page.getByRole('dialog', { name: '新增 Agent' })
-  await seatDialog.getByRole('textbox').first().fill('阿明')
+  // A member added from the page starts idle, with the instruction the person wrote.
+  await page.getByRole('button', { name: '新增成員' }).first().click()
+  const seatDialog = page.getByRole('dialog', { name: '新增成員' })
+  await seatDialog.getByRole('textbox', { name: '名稱' }).fill('阿明')
+  await seatDialog.getByRole('textbox', { name: '指示' }).fill('只寫文件')
   await seatDialog.getByRole('button', { name: '新增', exact: true }).click()
   await page.getByRole('article', { name: '阿明' }).waitFor()
   assert.equal(state().agents.length, 1)
+  assert.equal(core.handlers['agents:profile'](state().agents[0].id).instructions, '只寫文件')
   await page.getByRole('article', { name: '阿明' }).getByText('閒置').waitFor()
 
-  // A second seat with a default project takes a dispatch from its card.
-  await core.handlers['agents:create']({ name: '小美', projectPath })
+  // A second member takes a Backlog card: it moves to In Progress and starts (AC-1).
+  await core.handlers['vibeflow:createTask']({ title: 'Add a README', projectPath, baseBranch: null, model: 'haiku' })
+  await core.handlers['agents:create']({ name: '小美' })
   const seat = page.getByRole('article', { name: '小美' })
   await seat.waitFor()
   await seat.getByRole('button', { name: '派工', exact: true }).click()
   const dispatch = page.getByRole('dialog', { name: '派工給「小美」' })
-  await dispatch.getByRole('textbox').first().fill('Add a README')
-  await dispatch.getByRole('button', { name: '派工', exact: true }).click()
+  await dispatch.getByRole('radio', { name: /Add a README/ }).click()
+  await dispatch.getByRole('button', { name: '派工並開始' }).click()
   await dispatch.waitFor({ state: 'detached' })
   const card = state().board.in_progress.find((task) => task.title === 'Add a README')
-  assert.ok(card, 'the dispatch put a card in In Progress')
+  assert.ok(card, 'the dispatch put the card in In Progress')
   assert.equal(card.agentId, state().agents.find((a) => a.name === '小美').id)
+  assert.equal(card.model, 'haiku', 'the card keeps its own model')
   assert.ok(card.worktreePath, 'the card has its worktree')
   await seat.getByText('1 / 1', { exact: true }).waitFor()
   await seat.getByText('已達同時任務上限 1 / 1', { exact: false }).waitFor()
   assert.equal(await seat.getByRole('button', { name: '派工', exact: true }).isDisabled(), true, 'a full seat takes no more work')
+
+  // A member's own session opens on the 終端機 page; the member card then links to it (agent-team AC-14, AC-15).
+  core.handlers['env:detectAgents'] = async () => [{ id: 'claude', bin: 'claude', name: 'Claude Code' }]
+  core.handlers['agents:listModels'] = async () => ({ models: [] })
+  const ming = page.getByRole('article', { name: '阿明' })
+  await ming.getByRole('button', { name: '開啟 阿明 的 session' }).click()
+  const sessionDialog = page.getByRole('dialog', { name: '開啟「阿明」的 session' })
+  await chooseOption(sessionDialog.getByRole('combobox', { name: '專案資料夾' }), projectPath)
+  await sessionDialog.getByRole('button', { name: '開始' }).click()
+  await sessionDialog.waitFor({ state: 'detached' })
+  const sessionTitle = `阿明 · ${path.basename(projectPath)}`
+  await page.getByRole('region', { name: `Terminal：${sessionTitle}` }).waitFor()
+  assert.equal(await page.getByRole('tab', { name: '終端機' }).getAttribute('aria-selected'), 'true')
+  const memberSession = state().terminals.find((x) => x.memberId === state().agents.find((a) => a.name === '阿明').id)
+  assert.equal(memberSession?.title, sessionTitle)
+  await agentTab().click()
+  await ming.getByRole('button', { name: `前往 阿明 的 session：${sessionTitle}` }).click()
+  await page.waitForFunction((label) => document.activeElement?.getAttribute('aria-label') === label, `Terminal：${sessionTitle}`)
+  assert.equal(state().terminals.filter((x) => x.memberId).length, 1)
+  await agentTab().click()
 
   // A skin applied from outside the page shows without a reload.
   // The store is built once per process, so it may live in an earlier test's folder.
@@ -1515,7 +1522,7 @@ test('Web UI: Agent page adds a seat, dispatches to it, follows a skin and hides
   core.handlers['skins:apply'](name)
   await page.getByRole('heading', { name: '綿羊牧場' }).waitFor()
   await page.getByRole('article', { name: '阿明' }).getByText('吃草中').waitFor()
-  assert.ok(await page.getByRole('button', { name: '新增 Agent' }).first().isVisible(), 'a skin never renames a button (AC-10)')
+  assert.ok(await page.getByRole('button', { name: '新增成員' }).first().isVisible(), 'a skin never renames a button (AC-10)')
 
   // Layout card: the built-in trading card, filled with the seat's data.
   const rest = { ...skin, title: '綿羊牧場', unit: '綿羊', states: { idle: { label: '吃草中' } } }

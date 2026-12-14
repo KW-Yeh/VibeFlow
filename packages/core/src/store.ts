@@ -11,10 +11,7 @@ import type { TagColor } from './tag-colors'
 import type { ManualEffort } from './effort'
 import type { StatusKey } from './status-keys'
 import {
-  reconcilePage,
   reconcileWorkspace,
-  placeInPage,
-  removeFromPage,
   removeFromWorkspace,
   type LayoutCell,
   type TerminalLayouts,
@@ -175,6 +172,8 @@ export interface Task {
   statusNote?: TaskStatusNote
   /** Set when a night-shift batch sent the card out; absent = never dispatched. */
   dispatch?: TaskDispatch
+  /** Set on a member's card when it reaches Done (agent-team). */
+  retro?: TaskRetro
 }
 
 export interface TaskDispatch {
@@ -214,26 +213,55 @@ export function isRepolessTask(task: Pick<Task, 'role'>): boolean {
   return task.role === 'master' || task.role === 'skin'
 }
 
-/** One seat on the Agent page (agent-crew spec). Its state is derived from the board, never stored. */
+/**
+ * One team member on the Agent page (agent-team spec). Its running state is
+ * derived from the board; its instruction, experience, versions and skills
+ * live in `<storeDir>/agents/<id>/` (agent-members.ts).
+ */
 export interface AgentSeat {
   /** `agent_<8 chars>`. */
   id: string
   name: string
-  /** Absent = worker. A captain runs a resident master card (`masterTaskId`). */
-  kind?: 'worker' | 'captain'
-  agentCli: AgentCliId
-  /** Absent = leave it to Jev, as on a card. */
-  model?: string
-  effort?: AgentEffort
-  /** The dispatch form's default project. */
-  projectPath?: string
   /** An avatar id of the active skin; unknown = the skin's first. */
   avatar?: string
-  /** Concurrent cards (worker) or slaves (captain), 1–4. Absent = 1 / 3. */
+  /** Concurrent cards, 1–4. Absent = 1. */
   maxConcurrent?: number
-  /** A captain's resident master card. */
-  masterTaskId?: string
+  /** Library skills the member carries even where they are not enabled for every card. */
+  librarySkills?: string[]
+  /** A retro in flight or the last one that failed. Absent = none. */
+  retro?: MemberRetroState
+  /** Tokens its retros spent. */
+  retroUsage?: TokenUsage
+  /** Its newest experience version; absent = none yet. */
+  version?: number
+  /** The newest experience version the person has looked at. */
+  seenVersion?: number
+  /** What the person picked the last time they opened the member's session (agent-team D16). */
+  sessionDefaults?: MemberSessionDefaults
   createdAt: number
+}
+
+export interface MemberSessionDefaults {
+  projectPath: string
+  agentCli: AgentCliId
+  /** Absent = the CLI's default model. */
+  model?: string
+}
+
+export interface MemberRetroState {
+  state: 'running' | 'failed'
+  taskId: string
+  error?: string
+}
+
+/** A member's card after Done: where its transcripts are, and whether its retro ran. */
+export interface TaskRetro {
+  /** Transcript files kept at cleanup, for a retro run after the worktree is gone. */
+  transcripts?: string[]
+  /** Epoch ms the retro finished; absent = not run yet. */
+  at?: number
+  /** The experience version it wrote; absent with `at` = nothing worth keeping. */
+  version?: number
 }
 
 /** The Agent page's settings. Absent = on, built-in skin. */
@@ -471,8 +499,10 @@ export interface VibeFlowState {
   batches?: ReleaseBatch[]
   /** Batch reports, newest first. The report text lives in `<storeDir>/reports/<id>.md`. */
   reports?: ReportEntry[]
-  /** Agent page seats, in creation order. Absent = none (older stores need no migration). */
+  /** Agent page members, in creation order. Absent = none. */
   agents?: AgentSeat[]
+  /** A one-time notice for the Agent page, cleared once shown. */
+  agentCrewNotice?: 'captains_removed'
 }
 
 export interface ReleaseState {
@@ -527,6 +557,8 @@ export interface StandaloneTerminalEntry {
   taskId?: string
   /** Set on a fork of the card's conversation: the Claude session id the fork was started with. */
   forkSessionId?: string
+  /** Set on a member's session (agent-team D13): the member it belongs to. */
+  memberId?: string
 }
 
 const DEFAULT_BOARD: BoardState = {
@@ -582,6 +614,37 @@ function fromInventoryColumn(task: Task & { inventory?: LegacyInventory }): Task
 }
 
 /** v6: the 盤點 column and its two status tags are gone. Keyed on the field, like the other migrations. */
+const RETIRED_SEAT_FIELDS = ['kind', 'agentCli', 'model', 'effort', 'projectPath', 'masterTaskId'] as const
+
+/**
+ * Seats from before agent-team: workers keep their name, avatar and limit and
+ * drop their run settings; captains go, their master cards stay on the board as
+ * ordinary masters. Keyed on the fields, so a store an older binary rewrote is
+ * migrated again.
+ */
+function retireCaptains(store: JsonStore<VibeFlowState>): void {
+  const seats = (store.get('agents') ?? []) as Array<AgentSeat & Record<string, unknown>>
+  if (!seats.some((s) => RETIRED_SEAT_FIELDS.some((f) => f in s))) return
+  const captains = new Set(seats.filter((s) => s.kind === 'captain').map((s) => s.id))
+  const kept = seats.filter((s) => !captains.has(s.id)).map((s) => {
+    const next = { ...s }
+    for (const f of RETIRED_SEAT_FIELDS) delete next[f]
+    return next as AgentSeat
+  })
+  store.set('agents', kept)
+  if (!captains.size) return
+  const board = normalizeBoard(store.get('board'))
+  for (const col of COLUMN_IDS) {
+    board[col] = board[col].map((t) => {
+      if (!t.agentId || !captains.has(t.agentId)) return t
+      const { agentId: _gone, ...rest } = t
+      return rest
+    })
+  }
+  writeBoard(store, board)
+  store.set('agentCrewNotice', 'captains_removed')
+}
+
 function retireInventory(store: JsonStore<VibeFlowState>): void {
   const raw = store.get('board') as (Partial<BoardState> & { inventory?: unknown }) | undefined
   if (raw && 'inventory' in raw) {
@@ -643,14 +706,12 @@ function migrateStore(store: JsonStore<VibeFlowState>): void {
     store.set('recentProjects', recentProjectsFromBoard(store.get('board')))
   }
   if (!store.has('terminals')) store.set('terminals', [])
-  if (!store.has('terminalLayouts')) {
-    store.set('terminalLayouts', {
-      page: reconcilePage(undefined, (store.get('terminals') ?? []).map((t) => t.sessionKey), 'one'),
-      workspace: {},
-    })
-  }
+  const layouts = store.get('terminalLayouts') as (TerminalLayouts & { page?: unknown }) | undefined
+  if (!layouts) store.set('terminalLayouts', { workspace: {} })
+  else if ('page' in layouts) store.set('terminalLayouts', { workspace: layouts.workspace ?? {} })
   if (!store.has('tags')) store.set('tags', [])
   retireInventory(store)
+  retireCaptains(store)
   syncWorkspaceGrid(store)
   if (!store.has('release')) store.set('release', { enabled: false })
   if (!store.has('batches')) store.set('batches', [])
@@ -684,6 +745,7 @@ export function getState(): VibeFlowState {
     batches: store.get('batches') ?? [],
     reports: store.get('reports') ?? [],
     agents: store.get('agents') ?? [],
+    agentCrewNotice: store.get('agentCrewNotice'),
   }
 }
 
@@ -698,10 +760,6 @@ export function saveTerminal(entry: StandaloneTerminalEntry): void {
   getStore().set('terminals', index === -1
     ? [...current, entry]
     : current.map((t, i) => (i === index ? entry : t)))
-  if (index === -1) {
-    const layouts = storedLayouts()
-    writeLayouts({ ...layouts, page: placeInPage(layouts.page, entry.sessionKey) })
-  }
 }
 
 export function removeTerminals(sessionKeys: Iterable<string>): void {
@@ -711,15 +769,13 @@ export function removeTerminals(sessionKeys: Iterable<string>): void {
     getStore().set('terminals', current.filter((t) => !removing.has(t.sessionKey)))
   }
   const layouts = storedLayouts()
-  let page = layouts.page
   const workspace: Record<string, LayoutCell[]> = {}
-  for (const key of removing) page = removeFromPage(page, key)
   for (const [taskId, cells] of Object.entries(layouts.workspace)) {
     let next = cells
     for (const key of removing) next = removeFromWorkspace(next, taskId, key)
     workspace[taskId] = next
   }
-  writeLayouts({ page, workspace })
+  writeLayouts({ workspace })
 }
 
 export function forkTerminals(taskId: string): StandaloneTerminalEntry[] {
@@ -728,7 +784,7 @@ export function forkTerminals(taskId: string): StandaloneTerminalEntry[] {
 
 function storedLayouts(): TerminalLayouts {
   const stored = getStore().get('terminalLayouts')
-  return { page: stored?.page ?? [], workspace: stored?.workspace ?? {} }
+  return { workspace: stored?.workspace ?? {} }
 }
 
 function writeLayouts(next: TerminalLayouts): void {
@@ -743,11 +799,7 @@ export function getTerminalLayouts(): TerminalLayouts {
   for (const [taskId, cells] of Object.entries(stored.workspace)) {
     workspace[taskId] = reconcileWorkspace(cells, taskId, forkTerminals(taskId).map((t) => t.sessionKey))
   }
-  return { page: reconcilePage(stored.page, listTerminals().map((t) => t.sessionKey)), workspace }
-}
-
-export function setPageLayout(cells: LayoutCell[]): void {
-  writeLayouts({ ...storedLayouts(), page: cells })
+  return { workspace }
 }
 
 /** Null forgets the card's workspace layout (the card is gone). */

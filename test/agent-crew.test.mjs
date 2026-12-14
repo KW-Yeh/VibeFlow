@@ -3,26 +3,23 @@ import assert from 'node:assert/strict'
 import {
   cardRuntime,
   contextShare,
-  captainStatus,
   crewDashboard,
+  dispatchProblem,
+  dispatchableCards,
   seatLimit,
   seatLimitProblem,
   seatNameProblem,
   seatStatus,
-  slaveLimitProblem,
-  slaveSummary,
 } from '../packages/core/src/agent-crew.ts'
 
 const usage = (n) => ({ input: n, output: n, cacheRead: 0, cacheWrite: 0, reasoning: 0 })
 const card = (id, extra = {}) => ({ id, title: id, branch: '', createdAt: 1, ...extra })
 const board = (b = {}) => ({ backlog: [], in_progress: [], done: [], ...b })
-const worker = (extra = {}) => ({ id: 'agent_w', name: 'W', agentCli: 'claude', createdAt: 1, ...extra })
-const captain = (extra = {}) => ({ id: 'agent_c', name: 'C', kind: 'captain', agentCli: 'claude', masterTaskId: 'm', createdAt: 1, ...extra })
+const worker = (extra = {}) => ({ id: 'agent_w', name: 'W', createdAt: 1, ...extra })
 const act = (state, extra = {}) => ({ activity: { state, ...extra } })
 
-test('seat limits default by kind and stay within 1–4', () => {
+test('member limits default to 1 and stay within 1–4', () => {
   assert.equal(seatLimit(worker()), 1)
-  assert.equal(seatLimit(captain()), 3)
   assert.equal(seatLimit(worker({ maxConcurrent: 4 })), 4)
   assert.equal(seatLimit(worker({ maxConcurrent: 9 })), 1)
   assert.equal(seatLimitProblem(2), null)
@@ -84,54 +81,41 @@ test('a failed dispatch is an error until a later one starts; it holds no slot',
   assert.equal(seatStatus(seat, later, {}, new Set(['y'])).status, 'working')
 })
 
-test('a captain follows its master card', () => {
-  const seat = captain()
-  const live = board({ in_progress: [card('m', { role: 'master', agentId: 'agent_c' })] })
-  assert.equal(captainStatus(seat, live, { m: act('waiting', { waitingFor: 'input' }) }, new Set(['m'])).status, 'idle')
-  assert.equal(captainStatus(seat, live, { m: act('waiting', { waitingFor: 'input' }) }, new Set(['m'])).hasSlot, true)
-  assert.equal(captainStatus(seat, live, { m: act('working') }, new Set(['m'])).status, 'working')
-  assert.equal(captainStatus(seat, live, { m: act('waiting', { waitingFor: 'permission' }) }, new Set(['m'])).status, 'waiting')
-  assert.equal(captainStatus(seat, live, {}, new Set()).status, 'stopped')
-  const failed = board({ backlog: [card('m', { role: 'master', launchError: 'boom' })] })
-  assert.equal(captainStatus(seat, failed, {}, new Set()).status, 'error')
-  assert.equal(captainStatus(seat, board(), {}, new Set()).status, 'error', 'master gone')
-})
-
-test('AC-17: a slave waiting for review leaves its captain free to take work', () => {
-  const seat = captain()
-  const b = board({ in_progress: [card('m', { role: 'master' }), card('s1', { masterId: 'm' })], backlog: [card('s2', { masterId: 'm' })] })
-  const progress = { m: act('waiting', { waitingFor: 'input' }), s1: act('waiting', { waitingFor: 'input' }) }
-  assert.equal(seatStatus(seat, b, progress, new Set(['m', 's1'])).status, 'idle')
-  assert.deepEqual(slaveSummary(seat, b, progress, new Set(['m', 's1'])), { total: 1, working: 0, review: 1, permission: 0, queued: 1 })
-  const perm = slaveSummary(seat, b, { ...progress, s1: act('waiting', { waitingFor: 'permission' }) }, new Set(['m', 's1']))
-  assert.equal(perm.permission, 1)
-  assert.equal(perm.permissionTaskId, 's1')
-})
-
-test('D13: slaves of a captain are capped, waiting-for-review ones included', () => {
-  const seats = [captain({ maxConcurrent: 1 })]
-  const b = board({ in_progress: [card('s1', { masterId: 'm' })], backlog: [card('s2', { masterId: 'm' })] })
-  assert.match(slaveLimitProblem(seats, b, { id: 's2', masterId: 'm' }), /1 \/ 1/)
-  assert.equal(slaveLimitProblem(seats, board({ backlog: [card('s2', { masterId: 'm' })] }), { id: 's2', masterId: 'm' }), null)
-  assert.equal(slaveLimitProblem(seats, b, { id: 's9', masterId: 'other' }), null, 'a plain master is not capped')
-})
-
-test('AC-7: dashboard counts and tokens agree with the cards', () => {
-  const seats = [worker(), captain()]
+test('agent-team D2: only plain Backlog cards whose prerequisites are Done can be handed out', () => {
   const b = board({
-    in_progress: [card('a', { agentId: 'agent_w', usage: usage(1) }), card('m', { role: 'master', agentId: 'agent_c', usage: usage(2) }), card('s1', { masterId: 'm' })],
-    done: [card('d', { agentId: 'agent_w', usage: usage(10) }), card('s0', { masterId: 'm', usage: usage(3) }), card('k', { role: 'skin', usage: usage(4) })],
+    backlog: [
+      card('plain'),
+      card('mine', { agentId: 'agent_other', launchError: 'boom' }),
+      card('master', { role: 'master' }),
+      card('skin', { role: 'skin' }),
+      card('slave', { masterId: 'm' }),
+      card('waits', { after: ['open'] }),
+      card('ready', { after: ['closed'] }),
+    ],
+    in_progress: [card('open')],
+    done: [card('closed')],
   })
-  const progress = { a: { ...act('working'), totalUsage: usage(5) }, m: { ...act('waiting', { waitingFor: 'input' }), totalUsage: usage(7) }, s1: { ...act('working'), totalUsage: usage(1) } }
-  const d = crewDashboard(seats, b, progress, new Set(['a', 'm', 's1']))
+  assert.deepEqual(dispatchableCards(b).map((t) => t.id), ['plain', 'mine', 'ready'])
+  assert.match(dispatchProblem(b, 'open'), /不在待辦/)
+  assert.match(dispatchProblem(b, 'gone'), /不在待辦/)
+  assert.match(dispatchProblem(b, 'waits'), /前置/)
+  assert.match(dispatchProblem(b, 'slave'), /master/)
+})
+
+test('AC-7: dashboard counts and tokens agree with the cards, retros apart', () => {
+  const seats = [worker({ retroUsage: usage(2) }), { id: 'agent_x', name: 'X', createdAt: 1 }]
+  const b = board({
+    in_progress: [card('a', { agentId: 'agent_w', usage: usage(1) })],
+    done: [card('d', { agentId: 'agent_w', usage: usage(10) }), card('k', { role: 'skin', usage: usage(4) })],
+  })
+  const progress = { a: { ...act('working'), totalUsage: usage(5) } }
+  const d = crewDashboard(seats, b, progress, new Set(['a']))
   assert.deepEqual(d.counts, { idle: 1, working: 1, waiting: 0, stopped: 0, error: 0 })
   const w = d.rows.find((r) => r.id === 'agent_w')
   assert.equal(w.tokens.input, 15, 'live total of the running card + stored usage of the done one')
+  assert.equal(w.retro.input, 2)
   assert.equal(w.done, 1)
-  const c = d.rows.find((r) => r.id === 'agent_c')
-  assert.equal(c.coordination.input, 7)
-  assert.equal(c.tokens.input, 4)
-  assert.equal(c.done, 1)
+  assert.equal(d.rows.find((r) => r.id === 'agent_x').retro, undefined)
   const temp = d.rows.find((r) => r.id === 'temp')
   assert.equal(temp.tokens.input, 4)
   assert.equal(temp.done, 1)

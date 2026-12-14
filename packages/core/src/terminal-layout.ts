@@ -1,6 +1,5 @@
 /**
- * Quadrant layouts for terminals: the 終端機 page (groups of four cells, any
- * number of groups) and each card's workspace (one group, at most four).
+ * Quadrant layouts for the terminals in each card's workspace (one group, at most four).
  * Pure and import-free, so the renderer and core place terminals by the same rules.
  *
  * Cells: 0 top-left, 1 top-right, 2 bottom-left, 3 bottom-right.
@@ -18,7 +17,6 @@ export interface LayoutCell {
 }
 
 export interface TerminalLayouts {
-  page: LayoutCell[]
   /** Keyed by task id. The card's own terminal uses the task id as its session key. */
   workspace: Record<string, LayoutCell[]>
 }
@@ -98,30 +96,6 @@ function firstFreeCell(cells: LayoutCell[], group: number): CellIndex | undefine
   return CELLS.find((i) => !taken.has(i))
 }
 
-/**
- * A new terminal on the 終端機 page. By default it takes a whole free row (full
- * width), else any free cell, else a new group. `size: 'one'` is the layout
- * stores had before rows were the default: the first free cell, four to a group.
- */
-export function placeInPage(page: LayoutCell[], key: string, size: 'row' | 'one' = 'row'): LayoutCell[] {
-  if (page.some((c) => c.sessionKey === key)) return page
-  const groups = Array.from(new Set(page.map((c) => c.group))).sort((a, b) => a - b)
-  if (size === 'row') {
-    for (const group of groups) {
-      const taken = occupants(page, group)
-      for (const cell of [0, 2] as const) {
-        if (!taken.has(cell) && !taken.has((cell + 1) as CellIndex)) return [...page, { sessionKey: key, group, cell, span: 'row' }]
-      }
-    }
-  }
-  for (const group of groups) {
-    const free = firstFreeCell(page, group)
-    if (free !== undefined) return [...page, { sessionKey: key, group, cell: free, span: 'one' }]
-  }
-  const next = groups.length ? groups[groups.length - 1] + 1 : 0
-  return [...page, { sessionKey: key, group: next, cell: 0, span: size === 'row' ? 'row' : 'one' }]
-}
-
 /** The workspace of a card with only its own terminal. */
 export function soloWorkspace(taskId: string): LayoutCell[] {
   return [{ sessionKey: taskId, group: 0, cell: 0, span: 'all' }]
@@ -139,12 +113,6 @@ export function placeInWorkspace(cells: LayoutCell[] | undefined, taskId: string
   const free = firstFreeCell(current, 0)
   if (free !== undefined) return [...current, { sessionKey: key, group: 0, cell: free, span: 'one' }]
   return placeByShrinking(current, 0, key)
-}
-
-/** The page without `key`; groups left empty disappear. */
-export function removeFromPage(page: LayoutCell[], key: string): LayoutCell[] {
-  if (!page.some((c) => c.sessionKey === key)) return page
-  return compactGroups(page.filter((c) => c.sessionKey !== key))
 }
 
 /** The workspace without `key`; the card's own terminal alone takes the whole area again. */
@@ -254,18 +222,6 @@ export function layoutProblem(cells: unknown, opts: { maxTerminals?: number; sin
     }
   }
   return null
-}
-
-/**
- * The page layout matched to the terminals that exist: unknown keys dropped,
- * missing ones placed in order. Stores migrated from before layouts existed pass
- * `size: 'one'` and get one cell per terminal in their saved order.
- */
-export function reconcilePage(page: LayoutCell[] | undefined, keys: string[], size: 'row' | 'one' = 'row'): LayoutCell[] {
-  const known = new Set(keys)
-  let next = compactGroups((page ?? []).filter((c) => known.has(c.sessionKey)))
-  for (const key of keys) next = placeInPage(next, key, size)
-  return next
 }
 
 /**

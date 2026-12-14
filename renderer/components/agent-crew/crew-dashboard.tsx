@@ -74,24 +74,24 @@ function TokensBySeat({ dashboard }: { dashboard: Dashboard }) {
   const rows = dashboard.rows.map((r) => ({
     ...r,
     exec: tokensTotal(r.tokens),
-    coord: tokensTotal(r.coordination),
+    retro: tokensTotal(r.retro),
   }))
-  const max = Math.max(1, ...rows.map((r) => r.exec + r.coord))
-  if (!rows.length) return <p className="text-sm text-muted-foreground">還沒有 Agent。</p>
+  const max = Math.max(1, ...rows.map((r) => r.exec + r.retro))
+  if (!rows.length) return <p className="text-sm text-muted-foreground">還沒有成員。</p>
   return (
     <ul className="space-y-2">
       {rows.map((r) => (
         <li key={r.id} className="space-y-1 text-sm">
           <div className="flex items-center gap-2">
-            <span className="min-w-0 flex-1 truncate">{r.name}{r.kind === 'captain' ? '（隊長）' : ''}</span>
-            <span className="tabular-nums text-muted-foreground">{formatTokens(r.exec + r.coord)}</span>
+            <span className="min-w-0 flex-1 truncate">{r.name}{r.kind === 'temp' ? '（造型卡）' : ''}</span>
+            <span className="tabular-nums text-muted-foreground">{formatTokens(r.exec + r.retro)}</span>
           </div>
           <div className="flex h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
-            {r.coord > 0 && <span className="bg-[var(--crew-accent)]/50" style={{ width: `${(r.coord / max) * 100}%` }} />}
+            {r.retro > 0 && <span className="bg-[var(--crew-accent)]/50" style={{ width: `${(r.retro / max) * 100}%` }} />}
             <span className="bg-[var(--crew-accent)]" style={{ width: `${(r.exec / max) * 100}%` }} />
           </div>
-          {r.kind === 'captain' && (
-            <p className="text-xs text-muted-foreground">協調 {formatTokens(r.coord)} · 執行 {formatTokens(r.exec)}</p>
+          {r.retro > 0 && (
+            <p className="text-xs text-muted-foreground">覆盤 {formatTokens(r.retro)} · 卡片 {formatTokens(r.exec)}</p>
           )}
         </li>
       ))}

@@ -137,7 +137,7 @@ test('a long command goes to bash through a file it deletes, a short one stays o
 })
 
 // Git for Windows' bash.exe launcher cuts its command line near 8191 characters;
-// a captain's launch command is longer than that.
+// a master's launch command is longer than that.
 test('a launch command longer than the Windows command line limit still runs whole', { skip }, async (t) => {
   const { backend, cwd, exits, output } = await setup(t)
   const text = '隊長「提示」'.repeat(1500)

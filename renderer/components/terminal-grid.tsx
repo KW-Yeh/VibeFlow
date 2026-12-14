@@ -1,7 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { Plus, X } from 'lucide-react'
 import { TerminalSlot, useTerminalHost } from '@/components/terminal-host'
-import { DragGrip, QuadrantGrid } from '@/components/quadrant-grid'
 import { ProjectFolderPicker, isProjectMissing } from '@/components/project-folder-picker'
 import { DialogShell } from '@/components/ui/dialog-shell'
 import { ViewTabs, type BoardView } from '@/components/ui/view-tabs'
@@ -44,7 +43,6 @@ export function TerminalGrid({
   const terminalToClose = terminals.find((terminal) => terminal.sessionKey === terminalToCloseKey)
   const terminalRefs = useRef(new Map<string, HTMLElement>())
   const host = useTerminalHost()
-  const byKey = new Map(terminals.map((terminal) => [terminal.sessionKey, terminal]))
 
   useEffect(() => {
     if (view !== 'terminals' || !focusedSessionKey) return
@@ -72,16 +70,12 @@ export function TerminalGrid({
         </div>
       ) : (
         <div className="terminal-grid-scroll min-h-0 w-full flex-1 overflow-y-auto p-4">
-          <QuadrantGrid
-            cells={host.pageCells}
-            order={terminals.map((terminal) => terminal.sessionKey)}
-            rowHeight={316}
-            onChange={(cells) => host.saveLayout('page', cells)}
-            renderPane={(sessionKey, handle) => {
-              const terminal = byKey.get(sessionKey)!
+          <div className="grid grid-cols-1 gap-2 @2xl:grid-cols-2">
+            {terminals.map((terminal) => {
               const directory = host.directoryOf(terminal)
               return (
                 <section
+                  key={terminal.sessionKey}
                   ref={(node) => {
                     if (node) terminalRefs.current.set(terminal.sessionKey, node)
                     else terminalRefs.current.delete(terminal.sessionKey)
@@ -89,12 +83,11 @@ export function TerminalGrid({
                   tabIndex={-1}
                   aria-label={`Terminal：${terminal.title}`}
                   className={cn(
-                    'flex h-full w-full min-w-0 flex-col overflow-hidden rounded-md border bg-card outline-none',
+                    'flex h-[640px] min-w-0 flex-col overflow-hidden rounded-md border bg-card outline-none',
                     focusedSessionKey === terminal.sessionKey ? 'border-primary ring-2 ring-primary/30' : 'border-border'
                   )}
                 >
                   <div className="flex shrink-0 items-center gap-2 border-b border-border px-3 py-2">
-                    <DragGrip handle={handle} label={`移動 Terminal：${terminal.title}`} />
                     <TerminalTitleInput
                       title={terminal.title}
                       fallback={terminal.projectPath ? basenameFromPath(terminal.projectPath) : '~'}
@@ -115,8 +108,8 @@ export function TerminalGrid({
                   <TerminalSlot sessionKey={terminal.sessionKey} surface="terminals" />
                 </section>
               )
-            }}
-          />
+            })}
+          </div>
         </div>
       )}
 
