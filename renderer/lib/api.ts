@@ -58,6 +58,7 @@ import type {
   ActiveSkin,
   SkinSlots,
   SkinEditResult,
+  PlanUsageSnapshot,
 } from '@/lib/types'
 
 /**
@@ -848,6 +849,10 @@ export async function restyleAgents(input: {
 }) {
   const b = bridge()
   return b ? b.agents.restyle(input) : null
+}
+export async function getPlanUsage(): Promise<PlanUsageSnapshot | null> {
+  const b = bridge()
+  return b ? b.usage.planSnapshot() : null
 }
 export async function listSkins(): Promise<SkinListEntry[]> {
   const b = bridge()

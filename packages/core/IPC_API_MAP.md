@@ -187,6 +187,7 @@ seat states are derived in `agent-crew.ts`, which the renderer bundles too.
 | `agents:restartCaptain` | core | `agents.restartCaptain(agentId)` | | Reset the master's run and start a new session; slaves keep running |
 | `agents:compactCaptain` | core | `agents.compactCaptain(agentId)` | | Types `/compact` into an idle master's session (`mailbox.userInput`) |
 | `agents:restyle` | core | `agents.restyle(input)` | | Skin card (`role: 'skin'`, repoless) on a skin folder, by a free worker or a temporary agent; `CAPTAIN_NOT_ALLOWED`, `SEAT_FULL`, `NO_BOARD_CLI` |
+| `usage:planSnapshot` | core | `usage.planSnapshot()` | | Reads `~/.claude/usage-snapshot.json` (written by the user's status line): `missing` / `invalid` / `ok` with 5h and 7d windows; no arguments |
 | `skins:list` / `skins:getActive` / `skins:validate` | core | `skins.*` | | A broken active skin comes back as the default plus its error |
 | `skins:apply` | core | `skins.apply(name \| null)` | | Validates, then writes `settings.agentCrew.skin`; null = default |
 | `skins:fork` / `skins:rename` | core | `skins.fork` / `skins.rename` | | `SKIN_IN_USE` while a running skin card edits it |

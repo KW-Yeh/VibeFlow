@@ -31,6 +31,7 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 
 | Suite | Target | What it checks |
 |---|---|---|
+| `plan-usage.test.mjs` | `packages/core/src/plan-usage.ts` | reading the status line's usage snapshot: seconds → ms, a window past its reset reads as 0%, clamping, missing / broken / unusable files |
 | `terminal-files.test.mjs` | core `terminal-files.ts`, renderer `terminal-file-links.ts` | terminal path candidates, safe local resolution, bounded previews and error handling |
 | `agent-crew.test.mjs` | `packages/core/src/agent-crew.ts` | seat names and limits, seat / captain states from cards and progress, slave summary, `SLAVE_LIMIT` check, dashboard counts and tokens, context share |
 | `agent-crew-service.test.mjs` | `service.ts` `agents:*` / `skins:*` handlers | seats, dispatch and slot limits (incl. a double-click race), removal, captains (dispatch through the mailbox, `slot_freed`, restart), skin cards, uploads, `setSettings` agentCrew guard |

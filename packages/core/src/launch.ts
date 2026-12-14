@@ -415,7 +415,7 @@ export const SKIN_GUIDE = [
   '  "palette": { "accent": "#7cc35a", "surface": "#1f2a1c", "idle": "#9fd88a", "working": "#f2c14e",',
   '               "waiting": "#e07a5f", "stopped": "#9e9e9e", "error": "#ef5350" },   // 只接受 #rrggbb',
   '  "dashboard": [ { "widget": "status-counts", "title": "羊群狀態" }, { "widget": "tokens-by-seat" },',
-  '                 { "widget": "waiting-list" }, { "widget": "done-by-seat" } ]  // 每種 widget 最多一次，title ≤ 24 字',
+  '                 { "widget": "waiting-list" }, { "widget": "done-by-seat" }, { "widget": "plan-usage" } ]  // 每種 widget 最多一次，title ≤ 24 字；plan-usage = Claude 方案 5 小時／每週用量',
   '}',
   '',
   '## 圖片',

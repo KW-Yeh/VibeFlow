@@ -130,6 +130,7 @@ import type { PickFolderResult } from './folder-dialog'
 import { createHeartbeat, type HeartbeatClock, type ResumeResult } from './heartbeat'
 import { runAgentPrint } from './agent-print'
 import { probeAgent } from './quota-probe'
+import { readPlanUsage } from './plan-usage'
 import { taskStatus, type StatusKey } from './status-keys'
 import { resolveAppearanceSettings, resolveAutonomousSettings, type QuotaWait } from './store'
 import { removeBackground, writeBackground } from './appearance'
@@ -2784,6 +2785,10 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         }
       }
     },
+
+    // --- plan usage ---
+
+    'usage:planSnapshot': () => readPlanUsage(),
 
     // --- skins ---
 

@@ -1,6 +1,10 @@
+import { useEffect, useState } from 'react'
+
 import { Button } from '@/components/ui/button'
 import { SECTION_LABEL } from '@/components/ui/section-label'
-import type { CrewDashboard as Dashboard, ResolvedSkin, SeatStatusKind, SkinWidget } from '@/lib/types'
+import { getPlanUsage } from '@/lib/api'
+import { ago } from '@/lib/card-state'
+import type { CrewDashboard as Dashboard, PlanUsageSnapshot, PlanUsageWindow, ResolvedSkin, SeatStatusKind, SkinWidget } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 import { formatTokens, statusLabel, tokensTotal } from './crew-parts'
@@ -13,7 +17,10 @@ const DEFAULT_TITLES: Record<SkinWidget, string> = {
   'tokens-by-seat': '各 Agent token 累計',
   'waiting-list': '在等你',
   'done-by-seat': '已完成卡片',
+  'plan-usage': '方案用量',
 }
+
+const PLAN_USAGE_POLL_MS = 60_000
 
 /** The page's aside: the widgets, order and titles a skin picks (spec「儀表板」). */
 export function CrewDashboard({
@@ -34,6 +41,7 @@ export function CrewDashboard({
           {widget === 'tokens-by-seat' && <TokensBySeat dashboard={dashboard} />}
           {widget === 'waiting-list' && <WaitingList skin={skin} dashboard={dashboard} onOpenTask={onOpenTask} />}
           {widget === 'done-by-seat' && <DoneBySeat dashboard={dashboard} />}
+          {widget === 'plan-usage' && <PlanUsage />}
         </section>
       ))}
     </div>
@@ -121,5 +129,79 @@ function DoneBySeat({ dashboard }: { dashboard: Dashboard }) {
         </div>
       ))}
     </dl>
+  )
+}
+
+function usePlanUsage(): PlanUsageSnapshot | null {
+  const [snapshot, setSnapshot] = useState<PlanUsageSnapshot | null>(null)
+  useEffect(() => {
+    let live = true
+    const load = () => {
+      if (document.visibilityState === 'hidden') return
+      void getPlanUsage().then((s) => { if (live) setSnapshot(s) }).catch(() => {})
+    }
+    load()
+    const timer = window.setInterval(load, PLAN_USAGE_POLL_MS)
+    document.addEventListener('visibilitychange', load)
+    return () => {
+      live = false
+      window.clearInterval(timer)
+      document.removeEventListener('visibilitychange', load)
+    }
+  }, [])
+  return snapshot
+}
+
+function untilReset(resetsAt: number, now = Date.now()): string {
+  const m = Math.max(1, Math.ceil((resetsAt - now) / 60_000))
+  if (m < 60) return `${m} 分鐘後重置`
+  const h = Math.floor(m / 60)
+  if (h < 24) return `${h} 小時 ${m % 60} 分後重置`
+  return `${Math.floor(h / 24)} 天 ${h % 24} 小時後重置`
+}
+
+function PlanUsage() {
+  const snapshot = usePlanUsage()
+  if (!snapshot) return <p className="text-sm text-muted-foreground">讀取中…</p>
+  if (snapshot.status !== 'ok') {
+    return (
+      <p className="text-sm text-muted-foreground">
+        {snapshot.status === 'missing' ? '還沒有用量快照。在 Claude Code 的 status line 腳本把 rate_limits 寫到 ' : '用量快照的格式不正確：'}
+        <code className="break-all text-xs">{snapshot.path}</code>
+      </p>
+    )
+  }
+  const updated = ago(snapshot.capturedAt ?? undefined)
+  return (
+    <div className="space-y-3">
+      <PlanUsageBar label="5 小時" window={snapshot.fiveHour} />
+      <PlanUsageBar label="每週" window={snapshot.sevenDay} />
+      {updated && <p className="text-xs text-muted-foreground">Claude Code {updated}更新</p>}
+    </div>
+  )
+}
+
+function PlanUsageBar({ label, window: w }: { label: string; window: PlanUsageWindow | null }) {
+  const used = w ? Math.round(w.usedPercent) : 0
+  return (
+    <div className="space-y-1 text-sm">
+      <div className="flex items-center gap-2">
+        <span className="min-w-0 flex-1 truncate">{label}</span>
+        <span className="tabular-nums text-muted-foreground">剩 {100 - used}%</span>
+      </div>
+      <div
+        className="flex h-1.5 overflow-hidden rounded-full bg-muted"
+        role="meter"
+        aria-label={`${label}已用`}
+        aria-valuemin={0}
+        aria-valuemax={100}
+        aria-valuenow={used}
+      >
+        <span className={used >= 90 ? 'bg-destructive' : 'bg-[var(--crew-accent)]'} style={{ width: `${used}%` }} />
+      </div>
+      <p className="text-xs text-muted-foreground">
+        {!w ? '目前沒有進行中的區間' : `已用 ${used}%${w.reset ? ' · 已重置' : w.resetsAt ? ` · ${untilReset(w.resetsAt)}` : ''}`}
+      </p>
+    </div>
   )
 }

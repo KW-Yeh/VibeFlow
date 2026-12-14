@@ -134,3 +134,4 @@ export type {
   PaletteKey,
 } from '../../packages/core/src/skins'
 export type { SeatInput, DispatchInput, SkinEditResult, SkinSlots } from '../../packages/core/src/client'
+export type { PlanUsageSnapshot, PlanUsageWindow } from '../../packages/core/src/plan-usage'
