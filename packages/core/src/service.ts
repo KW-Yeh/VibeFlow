@@ -1684,6 +1684,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     'vibeflow:setSettings': (patch) => {
       const { appearance: _appearance, ...value } = obj<Partial<AppSettings>>(patch, 'patch')
       if (value.claudeFullscreen !== undefined && typeof value.claudeFullscreen !== 'boolean') invalid('claudeFullscreen must be a boolean')
+      if (value.tmuxPromptDismissed !== undefined && typeof value.tmuxPromptDismissed !== 'boolean') invalid('tmuxPromptDismissed must be a boolean')
       if (value.experimental !== undefined) {
         const flag = obj<{ multiCardWorkspace?: unknown }>(value.experimental, 'experimental').multiCardWorkspace
         if (flag !== undefined && typeof flag !== 'boolean') invalid('experimental.multiCardWorkspace must be a boolean')

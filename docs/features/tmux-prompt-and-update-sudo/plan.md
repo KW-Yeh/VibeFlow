@@ -174,3 +174,17 @@
 尚未驗證：
 
 - `needed: true` 與實際開啟安裝終端機，這台有 tmux 走不到，只有單元測試涵蓋。
+
+### 第 3 階段：「不再提示」設定欄位（2026-12-14）
+
+完成內容：
+
+- `packages/core/src/store.ts`：`AppSettings` 加 `tmuxPromptDismissed?: boolean`。選用欄位，沒有欄位等於沒選過，`STATE_VERSION` 不變，不需要 migration。
+- `packages/core/src/service.ts`：`vibeflow:setSettings` 驗證 `tmuxPromptDismissed` 必須是布林。
+- `packages/core/IPC_API_MAP.md`：`vibeflow:setSettings` 那一列註明這個欄位。
+
+驗證結果：
+
+- `test/service.test.mjs` 新增一個測試：新 store 讀到 `undefined`、傳入非布林被拒絕（`INVALID_REQUEST`）、寫入 `true` 後 handler 回傳與 store 檔都讀得到。`node scripts/run-tests.mjs ./test/service.test.mjs`：70 個通過。
+- `npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json`：通過。
+- `npm test`：873 個通過，0 失敗。
