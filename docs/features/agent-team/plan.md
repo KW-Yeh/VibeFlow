@@ -4,7 +4,7 @@
 - 對應 Spec：[spec.md](./spec.md)
 - Spec 確認依據：spec.md 2026-12-14 已確認（D1–D12）
 - 更新日期：2026-12-14
-- 確認紀錄：2026-12-14 使用者確認 Plan 並授權開始實作；commit、push 另依專案規則處理。
+- 確認紀錄：2026-12-14 使用者確認 Plan 並授權開始實作；commit、push 另依專案規則處理。2026-12-14 使用者確認追加的方案 9 與 Phase 8–9。
 
 ## 現有程式碼調查
 
@@ -117,6 +117,28 @@ CLI 新增 `packages/cli/src/agent-command.ts`，提供 `vibeflow agent export|i
 
 刪除 `startCaptain`、`checkFreedSlots`、`notifier.slotFreed`、`captainOptions`、`captainSystemPrompt`、`slaveLimitProblem`、`captainStatus`、`slaveSummary`、`captainOfMaster`、`agents:restartCaptain`、`agents:compactCaptain`，以及兩處 `SLAVE_LIMIT`。`assignedCards` 只剩「進行中而且 `agentId` 相符」。`agents:restyle` 不再收 `agentId`（D12）。儀表板拿掉隊長的「協調／執行」分段，每個成員多一欄「覆盤」token。
 
+### 9. 成員 session（D13–D16）
+
+現況：分岔對話（`forkConversation`，`service.ts`）已經是「在一個獨立 Terminal 跑 agent 指令」：它存一筆 `StandaloneTerminalEntry`，用 `buildAgentCommand` 組指令，`sessions.start(key, { cwd, command })`，指令結尾 `exec "$SHELL" -l`，agent 結束後畫面保留、留下一個 shell。成員 session 照這個做。
+
+- **資料**（兩個都是選填欄位，舊版程式會忽略，不需要遷移）：
+  - `StandaloneTerminalEntry.memberId`：這個 Terminal 是哪個成員的 session。成員卡片的連結就是「`listTerminals()` 裡 `memberId` 等於它的那一筆」，不另外存狀態，關掉 Terminal（`removeTerminals`）連結自然消失。
+  - `AgentSeat.sessionDefaults`：`{ projectPath, agentCli, model? }`，上次開 session 的選擇（D16）。不放進成員包。
+- **handler `agents:openSession({ agentId, projectPath, agentCli, model? })`**：
+  1. 驗證成員存在、資料夾是存在的絕對路徑、CLI 已安裝（`detectAgents`）。
+  2. 已有 `memberId` 相同的 Terminal → 回 `SESSION_OPEN` 和它的 `sessionKey`，不開第二個（D14）。同一個成員兩次快速點擊用 in-flight 標記擋掉，跟 `dispatching` 一樣。
+  3. 組指令：把 `memberLaunchInfo(task)` 拆成 `memberLaunchFor(seat, agentCli, cwd)`，派工和 session 共用。`buildAgentCommand` 傳一個只有 `agentCli`、`model`、`projectPath` 的假卡片，`includeTaskPrompt: false`（不送卡片內容，也沒有第一則訊息），帶 Library、使用者的 System Prompt 和 `member`。不帶 `boardCli`：session 不屬於任何卡片，`VIBEFLOW_TASK_ID` 沒有意義，看板對它是唯讀。Claude 不帶 `--session-id`。
+  4. `saveTerminal({ sessionKey, title: '<成員> · <資料夾名>', projectPath, memberId })`、`recordRecentProject`、`sessions.start`。
+  5. 存 `sessionDefaults`，emit `state:changed`，回 `{ sessionKey }`。
+- **重新整理或 host 重啟**：`terminal:start` 對已存在的 entry 照現狀處理（tmux 會重新接上；pty 重啟後是同資料夾的 shell）。spec 的「顯示原本的結束畫面」在 tmux 成立；pty 重啟時畫面沒了，這是現有獨立 Terminal 的限制，記在風險。
+- **不覆盤**（D15）：`cleanupTask` 只處理卡片，Terminal 關閉走 `teardownSession`，兩者無關，不需要改。
+- **移除成員**：`agents:remove` 把該成員 Terminal 的 `memberId` 清掉，Terminal 留著。
+- **Codex**：用 `memberLaunchFor` 產生成員的 `CODEX_HOME`；cwd 是選的資料夾，`buildCodexHome` 的專案 skill 從那裡讀。
+- **Renderer**：
+  - `member-session-dialog.tsx`：專案（`ProjectFolderPicker`）、CLI（已安裝的）、模型（`listAgentModels`，可留預設），預帶 `sessionDefaults`。
+  - 成員卡片（`agent-crew-view.tsx` 的 `SeatCard` 與卡牌版面的按鈕列）和成員面板：沒有 session 時是「開啟 session」，有的話是一個連結按鈕（Terminal 標題）。點連結 → `home.tsx` 已有的 `showGridTerminal(sessionKey)`（切到終端機頁、捲到並聚焦那個 Terminal）。Terminal 由 core 啟動，跟分岔一樣經 `state:changed` 的 `terminals` 進到頁面，renderer 不自己建 pending entry。
+  - 開啟成功後同樣切過去並聚焦。
+
 ## 預計修改
 
 | 檔案 | 修改內容 | 對應驗收條件 |
@@ -142,6 +164,8 @@ CLI 新增 `packages/cli/src/agent-command.ts`，提供 `vibeflow agent export|i
 | `e2e/web.e2e.mjs` | Agent 頁測試改成選既有卡片派工；新增覆盤（假 runner）、成長紀錄、匯出後匯入 | AC-1、AC-4、AC-10 |
 | `AGENTS.md`、`docs/feature-map.md`、`docs/cli-reference.md`、`test/README.md` | 移除隊長不變式，加上成員與覆盤的不變式；06.x 路徑；`vibeflow agent`；新測試檔 | 工程品質 |
 
+成員 session 另外修改：`store.ts`（兩個選填欄位）、`service.ts`（`agents:openSession`、`memberLaunchFor`、`agents:remove`）、`client.ts`、`renderer/lib/api.ts`、`agent-crew-view.tsx`、`seat-detail.tsx`、新增 `member-session-dialog.tsx`、`home.tsx`（把聚焦 Terminal 的函式傳給 Agent 頁）、`IPC_API_MAP.md`、`feature-map.md`（06.x）。終端機頁版面見 [terminal-page-columns](../terminal-page-columns/plan.md)。
+
 ## 實作順序
 
 每個階段結束都跑 `npx tsc --noEmit -p tsconfig.json` 和受影響的測試檔。
@@ -156,6 +180,11 @@ CLI 新增 `packages/cli/src/agent-command.ts`，提供 `vibeflow agent export|i
 
 開始 Phase 6 前，先讓你看成員詳細面板與派工對話框的畫面草稿，因為這兩個畫面是全新的。
 
+追加（2026-12-14）：
+
+8. **終端機頁固定兩欄**：依 [terminal-page-columns/plan.md](../terminal-page-columns/plan.md)。先做，因為成員 session 要開在這一頁。
+9. **成員 session**：core（`memberLaunchFor`、`agents:openSession`、移除成員時清 `memberId`）→ renderer（對話框、卡片與面板的按鈕或連結、跳到終端機頁）→ 文件。驗證：`agent-crew-service` 加案例（開 session 的指令含成員 prompt 與 skill、不帶卡片內容與 board CLI、第二次回 `SESSION_OPEN`、`sessionDefaults`、移除成員後 Terminal 留著）、`npm test`、`npm run test:e2e`（加一段開 session 並看到連結），再在暫存 store 實際開一個 Claude 和一個 Codex 的 session。
+
 ## 風險與依賴
 
 - **覆盤品質**：覆盤可能寫進錯的心得，或越寫越長。處理方式：指示優先於經驗、每次留版本可回滾、經驗有長度上限；AC-5 用一個明確的導正驗證效果。
@@ -167,6 +196,9 @@ CLI 新增 `packages/cli/src/agent-command.ts`，提供 `vibeflow agent export|i
 - **刪除隊長的範圍**：會動到 notifier、master 卡片的 prompt 和 6 個 renderer 檔案。既有隊長的 master 卡片會變成一般 master 卡片，之後拿到的是一般 master 的 prompt，不再有隊長的限制。
 - **契約變動**：handler table、`client.ts` 型別、`AgentSeat` 形狀、CLI 新指令都會變，TUI 也要確認沒有讀到被刪除的欄位（Phase 1 用 grep 檢查 `packages/tui`）。
 - **新增相依套件**：不需要。
+
+- **成員 session 的權限**：session 直接在使用者選的資料夾執行，不像卡片有 worktree 隔離；權限與一般獨立 Terminal 的 agent 相同。Claude 第一次進入沒信任過的資料夾會出現信任提示，要使用者自己按。
+- **pty 重啟**：用 node-pty（沒有 tmux）時 host 重啟後 session 消失，Terminal 變成同資料夾的 shell，連結仍在。
 
 ## 驗證計畫
 
