@@ -149,3 +149,28 @@
 
 - 沒有在 Web UI 實際按下「更新 VibeFlow」，也沒有實際跑一次 npm 更新。這要等到有新版可更新時才走得到，留到第 7 階段整體驗證。
 - Linux 終端機只驗證了組出的參數。
+
+### 第 2 階段：tmux 偵測與安裝終端機（2026-12-14）
+
+完成內容：
+
+- `packages/cli/src/tmux-setup.ts`（新增）：`findBrew` 依序找 `/opt/homebrew/bin/brew`、`/usr/local/bin/brew`、PATH，只在 macOS 回傳；`tmuxSetup` 算出 Web UI 要的狀態；`openTmuxInstallTerminal` 用第 1 階段抽出的 `openTerminal` 開終端機，以 brew 的絕對路徑執行 `install tmux`。
+- `packages/cli/src/host.ts`：新增 `host:tmuxSetup`、`host:openTmuxInstallTerminal`。後者不收參數，`canInstall` 為 false 時拒絕。
+- `packages/core/src/client.ts`：`TmuxSetup` 型別、`getTmuxSetup()`、`openTmuxInstallTerminal()`；`renderer/lib/types.ts` 轉出型別，`renderer/lib/api.ts` 加 wrapper（沒有 bridge 時回傳 null 或不做事）。
+- `packages/core/IPC_API_MAP.md`、`test/README.md` 已更新。
+
+和方案不同的地方：
+
+- `TmuxSetup` 多了 `restartToUse`：host 是 pty、但現在已經裝了 tmux。按下「安裝 tmux」並裝好後重新整理頁面，`needed` 會變成 false，沒有這個欄位提示就會直接消失，使用者不知道要重新啟動。spec 的行為表要求「提示改為說明裝好後要先結束執行中的卡片，再重新啟動」，這個欄位讓重新整理後也能維持這個提示。
+- 方案寫「`needed` 只在 host 的後端是 pty 時才可能為 true」，實作照做。用 `--backend pty` 強制 pty、但有 tmux 的 host 會得到 `restartToUse: true`，可以用「不再提示」關掉。
+
+驗證結果：
+
+- `node scripts/run-tests.mjs ./test/tmux-setup.test.mjs`：6 個通過。
+- `npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json`：通過。
+- `npm test`：872 個通過，0 失敗。
+- 實機：用臨時 store 以 `startHost` 起 pty 和 tmux 兩種 host（`--port 47839`），透過 WebSocket 呼叫新 channel。pty host 回傳 `{"needed":false,"restartToUse":true,"canInstall":false,"installHint":"brew install tmux"}`（這台已有 tmux）；tmux host 的 `restartToUse` 為 false；兩者的 `host:openTmuxInstallTerminal` 都被拒絕，沒有開啟終端機。測試後已刪除臨時 store 與腳本，`tmux -L vibeflow` 沒有留下測試 session。
+
+尚未驗證：
+
+- `needed: true` 與實際開啟安裝終端機，這台有 tmux 走不到，只有單元測試涵蓋。

@@ -14,6 +14,8 @@ import { getSettings, getStorePath } from '../../core/src/store'
 import { packageName } from './update-command'
 import { createUpdateMonitor, UPDATE_CHECK_INTERVAL_MS } from './update-check'
 import { needsSudo, openUpdateTerminal } from './update-terminal'
+import { findBrew, openTmuxInstallTerminal, tmuxSetup } from './tmux-setup'
+import { hasTmux } from '../../core/src/tmux-backend'
 import { INSTALL_POLL_INTERVAL_MS, watchInstalledVersion } from './self-update'
 
 /**
@@ -108,6 +110,12 @@ export async function startHost(options: HostOptions): Promise<HostStart> {
     })
     // An unavailable registry leaves the last successful result intact.
     const checkUpdates = () => void updates.refresh().catch(() => {})
+    const currentTmuxSetup = () => tmuxSetup({
+      platform: process.platform,
+      backend: sessions.kind,
+      tmux: sessions.kind === 'pty' && hasTmux(),
+      brew: findBrew(),
+    })
     let stopping: Promise<void> | null = null
     const handlers: CoreHandlers = {
       ...core.handlers,
@@ -126,6 +134,12 @@ export async function startHost(options: HostOptions): Promise<HostStart> {
       'host:openUpdateTerminal': () => {
         if (!updates.status() || !options.cliEntry || !packageRoot) throw new Error('目前沒有可從全域 npm 安裝更新的版本。')
         return openUpdateTerminal({ sudo: needsSudo(packageRoot), node: process.execPath, cliEntry: options.cliEntry })
+      },
+      'host:tmuxSetup': () => currentTmuxSetup(),
+      'host:openTmuxInstallTerminal': () => {
+        const brew = findBrew()
+        if (!brew || !currentTmuxSetup().canInstall) throw new Error('目前不需要安裝 tmux，或這台電腦無法自動安裝。')
+        return openTmuxInstallTerminal(brew)
       },
     }
     const server = await startWebServer({

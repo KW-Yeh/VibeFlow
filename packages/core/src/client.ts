@@ -123,6 +123,18 @@ export interface AvailableUpdate {
   restartBlocked?: string
 }
 
+/** Whether the Web UI should suggest tmux. Spec: docs/features/tmux-prompt-and-update-sudo/. */
+export interface TmuxSetup {
+  /** The host runs on node-pty because tmux is missing (never on Windows). */
+  needed: boolean
+  /** tmux is installed now, but this host started without it: a restart switches to it. */
+  restartToUse: boolean
+  /** macOS with Homebrew: the host can open a terminal running `brew install tmux`. */
+  canInstall: boolean
+  /** The command to show; empty on Windows. */
+  installHint: string
+}
+
 /** `unsupported`: source, npx or local installs, which `vibeflow update` refuses. */
 export type UpdateCheckResult =
   | { status: 'unsupported'; currentVersion: string }
@@ -149,6 +161,8 @@ export function createBridge(t: BridgeTransport) {
   getUpdateStatus: (): Promise<AvailableUpdate | null> => t.invoke('host:updateStatus'),
   checkForUpdate: (): Promise<UpdateCheckResult> => t.invoke('host:checkUpdate'),
   openUpdateTerminal: (): Promise<void> => t.invoke('host:openUpdateTerminal'),
+  getTmuxSetup: (): Promise<TmuxSetup> => t.invoke('host:tmuxSetup'),
+  openTmuxInstallTerminal: (): Promise<void> => t.invoke('host:openTmuxInstallTerminal'),
   onUpdateAvailable: (callback: (update: AvailableUpdate | null) => void): (() => void) =>
     t.on('update:available', (payload) => callback(payload as AvailableUpdate | null)),
   /**

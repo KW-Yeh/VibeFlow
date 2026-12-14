@@ -32,7 +32,9 @@ Channels added since the inventory:
 | `host:info` / `host:shutdown` | `vibeflow` host only (`packages/cli/src/host.ts`) |
 | `host:updateStatus` / event `update:available` | Host's latest npm release check, broadcast when a newer version appears or clears. `installedVersion` / `restartBlocked` are set when a newer install is on disk but the host could not restart into it by itself (TUI host, or pty sessions running) |
 | `host:checkUpdate` | Settings dialog's manual npm check: re-queries `latest` now and returns `unsupported` / `current` / `available` (rejects when the registry is unreachable); a change is broadcast as `update:available` too |
-| `host:openUpdateTerminal` | Host opens a native terminal with the fixed update command when an npm update is available |
+| `host:openUpdateTerminal` | Host opens a native terminal that updates the host's own install (its node and CLI entry); `sudo` only when a directory npm rewrites is not writable |
+| `host:tmuxSetup` | Whether a pty host should suggest tmux: `needed`, `restartToUse` (installed after the host started), `canInstall` (macOS with Homebrew), `installHint` |
+| `host:openTmuxInstallTerminal` | Host opens a native terminal running Homebrew's `install tmux`; refused unless `canInstall` |
 | `progress:get` | A running card's progress (todos, token usage, activity) read from its agent transcript; `null` until there is one (`progress-tracker.ts`) |
 | event `progress:update` | `{ taskId, progress }` on every change to a tracked card's progress |
 | event `progress:notify` | `{ taskId, title, notifications }` stage notifications, already filtered by `settings.notifications` |

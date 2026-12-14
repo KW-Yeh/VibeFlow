@@ -2,6 +2,7 @@ import type {
   ScrollState,
   AvailableUpdate,
   UpdateCheckResult,
+  TmuxSetup,
   AgentCli,
   AgentCliId,
   StatusKey,
@@ -98,6 +99,16 @@ export async function checkForUpdate(): Promise<UpdateCheckResult | null> {
 export async function openUpdateTerminal(): Promise<void> {
   const b = bridge()
   if (b) await b.openUpdateTerminal()
+}
+
+export async function getTmuxSetup(): Promise<TmuxSetup | null> {
+  const b = bridge()
+  return b ? b.getTmuxSetup() : null
+}
+
+export async function openTmuxInstallTerminal(): Promise<void> {
+  const b = bridge()
+  if (b) await b.openTmuxInstallTerminal()
 }
 
 export function onUpdateAvailable(callback: (update: AvailableUpdate | null) => void): () => void {
