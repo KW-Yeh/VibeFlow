@@ -2,9 +2,9 @@ import { useEffect, useState } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { SECTION_LABEL } from '@/components/ui/section-label'
-import { getPlanUsage } from '@/lib/api'
+import { getCodexUsage, getPlanUsage } from '@/lib/api'
 import { ago } from '@/lib/card-state'
-import type { CrewDashboard as Dashboard, PlanUsageSnapshot, PlanUsageWindow, ResolvedSkin, SeatStatusKind, SkinWidget } from '@/lib/types'
+import type { CodexUsageSnapshot, CrewDashboard as Dashboard, PlanUsageSnapshot, PlanUsageWindow, ResolvedSkin, SeatStatusKind, SkinWidget } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 import { formatTokens, statusLabel, tokensTotal } from './crew-parts'
@@ -132,23 +132,37 @@ function DoneBySeat({ dashboard }: { dashboard: Dashboard }) {
   )
 }
 
-function usePlanUsage(): PlanUsageSnapshot | null {
-  const [snapshot, setSnapshot] = useState<PlanUsageSnapshot | null>(null)
+type Usage = PlanUsageSnapshot | CodexUsageSnapshot
+
+function usePlanUsage(read: () => Promise<Usage | null>) {
+  const [snapshot, setSnapshot] = useState<Usage | null>(null)
   useEffect(() => {
     let live = true
-    const load = () => {
-      if (document.visibilityState === 'hidden') return
-      void getPlanUsage().then((s) => { if (live) setSnapshot(s) }).catch(() => {})
+    const dashboard = window.matchMedia('(min-width: 80rem)')
+    let pending = false
+    const load = async () => {
+      if (!dashboard.matches || pending || document.visibilityState === 'hidden') return
+      pending = true
+      try {
+        const result = await read()
+        if (live) setSnapshot(result ?? { status: 'unavailable' })
+      } catch {
+        if (live) setSnapshot({ status: 'unavailable' })
+      } finally {
+        pending = false
+      }
     }
-    load()
+    void load()
     const timer = window.setInterval(load, PLAN_USAGE_POLL_MS)
+    dashboard.addEventListener('change', load)
     document.addEventListener('visibilitychange', load)
     return () => {
       live = false
       window.clearInterval(timer)
+      dashboard.removeEventListener('change', load)
       document.removeEventListener('visibilitychange', load)
     }
-  }, [])
+  }, [read])
   return snapshot
 }
 
@@ -161,7 +175,37 @@ function untilReset(resetsAt: number, now = Date.now()): string {
 }
 
 function PlanUsage() {
-  const snapshot = usePlanUsage()
+  const claude = usePlanUsage(getPlanUsage)
+  const codex = usePlanUsage(getCodexUsage)
+  return (
+    <div className="space-y-4">
+      <UsageGroup name="Claude Code" snapshot={claude} />
+      <UsageGroup name="Codex" snapshot={codex} />
+    </div>
+  )
+}
+
+function UsageGroup({ name, snapshot }: { name: string; snapshot: Usage | null }) {
+  const updated = snapshot?.status === 'ok' && ago(snapshot.capturedAt ?? undefined)
+  return (
+    <section aria-label={name} className="space-y-2">
+      <div className="flex items-center justify-between gap-2">
+        <h4 className="text-sm font-medium">{name}</h4>
+        {updated && <span className="text-xs text-muted-foreground">{updated}更新</span>}
+      </div>
+      <UsageDetails name={name} snapshot={snapshot} />
+    </section>
+  )
+}
+
+function UsageDetails({ name, snapshot }: { name: string; snapshot: Usage | null }) {
+  if (snapshot?.status === 'unavailable') {
+    return (
+      <p className="text-sm text-muted-foreground">
+        暫時無法取得用量。{name === 'Codex' ? '請確認已安裝 Codex CLI 並以 ChatGPT 帳號登入。' : '請稍後再試。'}
+      </p>
+    )
+  }
   if (!snapshot) return <p className="text-sm text-muted-foreground">讀取中…</p>
   if (snapshot.status !== 'ok') {
     return (
@@ -171,12 +215,10 @@ function PlanUsage() {
       </p>
     )
   }
-  const updated = ago(snapshot.capturedAt ?? undefined)
   return (
     <div className="space-y-3">
       <PlanUsageBar label="5 小時" window={snapshot.fiveHour} />
       <PlanUsageBar label="每週" window={snapshot.sevenDay} />
-      {updated && <p className="text-xs text-muted-foreground">Claude Code {updated}更新</p>}
     </div>
   )
 }
@@ -187,11 +229,12 @@ function PlanUsageBar({ label, window: w }: { label: string; window: PlanUsageWi
     <div className="space-y-1 text-sm">
       <div className="flex items-center gap-2">
         <span className="min-w-0 flex-1 truncate">{label}</span>
-        <span className="tabular-nums text-muted-foreground">剩 {100 - used}%</span>
+        <span className="tabular-nums text-muted-foreground">{w ? `剩 ${100 - used}%` : '—'}</span>
       </div>
       <div
         className="flex h-1.5 overflow-hidden rounded-full bg-muted"
-        role="meter"
+        role={w ? 'meter' : undefined}
+        aria-hidden={!w}
         aria-label={`${label}已用`}
         aria-valuemin={0}
         aria-valuemax={100}

@@ -131,6 +131,7 @@ import { createHeartbeat, type HeartbeatClock, type ResumeResult } from './heart
 import { runAgentPrint } from './agent-print'
 import { probeAgent } from './quota-probe'
 import { readPlanUsage } from './plan-usage'
+import { createCodexUsageReader } from './codex-usage'
 import { taskStatus, type StatusKey } from './status-keys'
 import { resolveAppearanceSettings, resolveAutonomousSettings, type QuotaWait } from './store'
 import { removeBackground, writeBackground } from './appearance'
@@ -446,6 +447,7 @@ export interface Core {
 export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAuthStatus, acliRunner, jiraAuthStatus, modelCatalog, jevRouter, titleTranslator, prStatus = lookUpPr, quotaProbe = probeAgent, heartbeatClock, resumeSettleMs = 5000, agentRunner = runAgentPrint }: CoreOptions): Core {
   const sink = bus.sink()
   const models = modelCatalog ?? createModelCatalog({ version })
+  const readCodexUsage = createCodexUsageReader(version)
   const router = jevRouter ?? createJevRouter({ getApiKey: readJevApiKey })
   const routing = new Map<string, Promise<Task['jevRoute']>>()
   const standaloneTerminals = new Map<string, string>()
@@ -2789,6 +2791,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     // --- plan usage ---
 
     'usage:planSnapshot': () => readPlanUsage(),
+    'usage:codexSnapshot': () => readCodexUsage(),
 
     // --- skins ---
 

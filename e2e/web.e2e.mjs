@@ -1434,6 +1434,13 @@ test('Web UI: Agent page adds a seat, dispatches to it, follows a skin and hides
   }
   const core = createCore({ sessions, bus, version: '9.9.9' })
   core.handlers['vibeflow:setBoard']({ backlog: [], in_progress: [], done: [] })
+  core.handlers['usage:planSnapshot'] = () => ({ status: 'missing', path: '~/.claude/usage-snapshot.json' })
+  const readCodex = t.mock.fn(() => ({
+    status: 'ok', capturedAt: Date.now(),
+    fiveHour: { usedPercent: 23, resetsAt: Date.now() + 3600000, reset: false },
+    sevenDay: { usedPercent: 8, resetsAt: Date.now() + 86400000, reset: false },
+  }))
+  core.handlers['usage:codexSnapshot'] = readCodex
   const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'crew-e2e' })
   t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
@@ -1441,9 +1448,35 @@ test('Web UI: Agent page adds a seat, dispatches to it, follows a skin and hides
   const state = () => core.handlers['vibeflow:getState']()
   const agentTab = () => page.getByRole('tab', { name: /^Agent/ }).filter({ visible: true })
 
-  // A seat added from the page starts idle.
+  await agentTab().waitFor()
+  assert.equal(readCodex.mock.callCount(), 0)
   await agentTab().click()
   await page.getByText('還沒有 Agent', { exact: true }).waitFor()
+  const usage = page.getByRole('region', { name: '方案用量' })
+  const codexUsage = usage.getByRole('region', { name: 'Codex' })
+  await usage.getByText(/還沒有用量快照/).waitFor()
+  await codexUsage.getByText('剩 77%').waitFor()
+  await codexUsage.getByText('剩 92%').waitFor()
+  assert.equal(await codexUsage.getByRole('meter', { name: '5 小時已用' }).getAttribute('aria-valuenow'), '23')
+  const evidence = process.env.VIBEFLOW_E2E_ARTIFACTS
+  if (evidence) {
+    fs.mkdirSync(evidence, { recursive: true })
+    await usage.screenshot({ path: path.join(evidence, 'plan-usage.png') })
+  }
+  await page.getByRole('tab', { name: '看板', exact: true }).filter({ visible: true }).click()
+  await usage.waitFor({ state: 'detached' })
+  assert.equal(readCodex.mock.callCount(), 1)
+  core.handlers['usage:planSnapshot'] = () => ({
+    status: 'ok', capturedAt: Date.now(), path: '~/.claude/usage-snapshot.json',
+    fiveHour: { usedPercent: 37, resetsAt: null, reset: false }, sevenDay: null,
+  })
+  readCodex.mock.mockImplementation(() => ({ status: 'unavailable' }))
+  await agentTab().click()
+  await codexUsage.getByText(/暫時無法取得用量/).waitFor()
+  await usage.getByText('剩 63%').waitFor()
+  assert.equal(readCodex.mock.callCount(), 2)
+
+  // A seat added from the page starts idle.
   await page.getByRole('button', { name: '新增 Agent' }).first().click()
   const seatDialog = page.getByRole('dialog', { name: '新增 Agent' })
   await seatDialog.getByRole('textbox').first().fill('阿明')

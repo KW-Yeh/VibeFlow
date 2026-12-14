@@ -50,3 +50,10 @@
 - AC-2：`usage:planSnapshot` handler 不接受參數，回傳上述結果。
 - AC-3：預設造型的儀表板出現「方案用量」區塊；`skin.json` 寫 `{ "widget": "plan-usage" }` 能通過驗證。
 - AC-4：實際 Web UI 中，有檔案時顯示兩條進度條，無檔案時顯示設定說明。
+
+## Codex（2026-12-14）
+
+同一個 widget 分別顯示 Claude Code 與 Codex。Codex 透過本機 CLI 的官方 App Server 查詢，不啟動模型回合。頁面可見時每 60 秒更新，切回頁面立即請求。主機在 30 秒內共用一次查詢結果。資料只留在記憶體。
+
+- AC-5：優先選 codex 額度，按 300 與 10080 分鐘識別區間，順序可互換。缺失的區間不推算剩餘比例。
+- AC-6：未安裝、未登入、查詢失敗或無對應額度時提示檢查 CLI 與 ChatGPT 登入。Claude 快照缺失時仍能顯示 Codex，反之亦然。

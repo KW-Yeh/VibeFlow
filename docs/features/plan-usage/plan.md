@@ -35,3 +35,9 @@ type PlanUsageSnapshot =
 | `renderer/components/agent-crew/crew-dashboard.tsx` | `PlanUsage` widget |
 | `test/plan-usage.test.mjs`（新增）、`test/README.md` | AC-1 |
 | `docs/README.md`、`docs/feature-map.md` | 索引與路徑 |
+
+## Codex 整合（2026-12-14）
+
+1. 沿用模型清單的 App Server 初始化與逾時清理，獨立呼叫 account/rateLimits/read。合併同時查詢，短暫快取於記憶體，不變更持久化格式。
+2. 檢查 service、client、Web bridge 與所有 widget 使用端。保留 Claude 的 handler，新增 Codex 查詢，兩者共用進度條。
+3. 驗證區間判別、錯誤隔離與程序關閉。跑兩份型別檢查、單元測試、Web build 與實際瀏覽器 E2E。
