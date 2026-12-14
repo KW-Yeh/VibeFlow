@@ -25,6 +25,10 @@ import { SkinEditor } from './skin-editor'
 import { SkinFrame } from './skin-frame'
 import { SkinMenu } from './skin-menu'
 import { paletteStyle } from './skin-style'
+import { PipelineDispatchDialog, PipelineSettingsDialog } from './pipeline/pipeline-dialogs'
+import { PipelinePanel } from './pipeline/pipeline-panel'
+import { PipelineSection } from './pipeline/pipeline-section'
+import { GATE_COPY, pipelineCards, pipelineWaiting, sortPipelineCards, STAGE_LABELS, type PipelineSettings } from '@/lib/pipeline'
 
 interface Notice {
   tone: 'error' | 'info'
@@ -56,6 +60,11 @@ export interface AgentCrewViewProps {
   recentProjects: RecentProjectEntry[]
   /** The 終端機 page, scrolled to this terminal. */
   onShowTerminal: (sessionKey: string) => void
+  /** `settings.agentCrew.pipeline`: what a pipeline dispatch starts from. */
+  pipelineSettings: PipelineSettings | undefined
+  /** The pipeline card open in the side panel (the address's `task` on this page). */
+  openPipelineId: string | null
+  onOpenPipeline: (taskId: string | null) => void
 }
 
 export function AgentCrewView({
@@ -73,6 +82,9 @@ export function AgentCrewView({
   terminals,
   recentProjects,
   onShowTerminal,
+  pipelineSettings,
+  openPipelineId,
+  onOpenPipeline,
 }: AgentCrewViewProps) {
   const active = view === 'agents'
   const { active: activeSkin } = useAgentSkin(skinSetting)
@@ -87,6 +99,8 @@ export function AgentCrewView({
   const [importOpen, setImportOpen] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(null)
+  const [pipelineDispatchOpen, setPipelineDispatchOpen] = useState(false)
+  const [pipelineSettingsOpen, setPipelineSettingsOpen] = useState(false)
   // Read when a skin card is created; a ref so the callback never sees a stale value.
   const appliedAtRef = useRef(skinAppliedAt)
   appliedAtRef.current = skinAppliedAt
@@ -117,8 +131,13 @@ export function AgentCrewView({
   }, [seats, board, progress, runningIds])
   const dashboard = useMemo(() => crewDashboard(seats, board, progress, runningIds), [seats, board, progress, runningIds])
 
+  const pipelineWaitingCards = useMemo(() => sortPipelineCards(pipelineCards(board)).filter(pipelineWaiting), [board])
+  const pipelineWaitingIds = pipelineWaitingCards.map((t) => t.id)
   const withSlot = seats.filter((s) => statuses.get(s.id)?.hasSlot).length
-  const waiting = seats.filter((s) => statuses.get(s.id)?.status === 'waiting').length
+  const waiting = seats.filter((s) => {
+    const st = statuses.get(s.id)
+    return st?.status === 'waiting' && !(st.taskId && pipelineWaitingIds.includes(st.taskId))
+  }).length + pipelineWaitingCards.length
   const shown = filter === 'all' ? seats : seats.filter((s) => statuses.get(s.id)?.status === filter)
   const detailSeat = seats.find((s) => s.id === detailSeatId) ?? null
   const full = seats.length >= MAX_SEATS
@@ -131,6 +150,13 @@ export function AgentCrewView({
 
   const allCards = useMemo(() => [...board.backlog, ...board.in_progress, ...board.done], [board])
   const cardById = useMemo(() => new Map(allCards.map((t) => [t.id, t])), [allCards])
+  const openPipelineTask = openPipelineId ? cardById.get(openPipelineId) : undefined
+  // A waiting pipeline card is decided in the panel, not in its workspace.
+  const openWaiting = (taskId: string) => {
+    const task = cardById.get(taskId)
+    if (task && pipelineWaiting(task)) onOpenPipeline(taskId)
+    else onOpenWorkspace(taskId)
+  }
 
   const run = (promise: Promise<unknown>, done?: string) => {
     setNotice(null)
@@ -215,6 +241,17 @@ export function AgentCrewView({
                 </div>
               )}
 
+              <PipelineSection
+                board={board}
+                seats={seats}
+                statuses={statuses}
+                progress={progress}
+                openId={openPipelineId}
+                onOpen={onOpenPipeline}
+                onDispatch={() => setPipelineDispatchOpen(true)}
+                onSettings={() => setPipelineSettingsOpen(true)}
+              />
+
               <div role="radiogroup" aria-label="依狀態篩選" className={cn('flex w-fit flex-wrap gap-1.5', panel)}>
                 {FILTERS.map((f) => {
                   const count = f === 'all' ? seats.length : dashboard.counts[f]
@@ -270,7 +307,7 @@ export function AgentCrewView({
                         onSelect={() => setDetailSeatId(seat.id)}
                         onDispatch={() => setDispatchSeat(seat)}
                         session={<MemberSessionButton seat={seat} session={sessionOf(seat.id)} onOpen={() => setSessionSeat(seat)} onShow={onShowTerminal} />}
-                        onOpenWorkspace={onOpenWorkspace}
+                        onOpenWorkspace={openWaiting}
                         onOpenSheet={onOpenTaskSheet}
                       />
                     )
@@ -281,7 +318,15 @@ export function AgentCrewView({
           </main>
           </div>
           <aside className="hidden w-80 shrink-0 overflow-y-auto border-l border-border bg-[var(--crew-surface)] p-4 xl:block">
-            {active && <CrewDashboard skin={skin} dashboard={dashboard} onOpenTask={onOpenWorkspace} />}
+            {active && (
+              <CrewDashboard
+                skin={skin}
+                dashboard={dashboard}
+                onOpenTask={openWaiting}
+                pipelineWaiting={pipelineWaitingCards.map((t) => ({ taskId: t.id, title: t.title, status: t.pipeline?.gate ? GATE_COPY[t.pipeline.gate.kind].title : '' }))}
+                onOpenPipeline={onOpenPipeline}
+              />
+            )}
           </aside>
         </div>
       )}
@@ -349,6 +394,31 @@ export function AgentCrewView({
             onClose={() => setImportOpen(false)}
           />
         )}
+        {active && openPipelineTask && (
+          <PipelinePanel
+            key="pipeline-panel"
+            task={openPipelineTask}
+            seats={seats}
+            waitingIds={pipelineWaitingIds}
+            onNavigate={onOpenPipeline}
+            onOpenWorkspace={(id) => { onOpenPipeline(null); onOpenWorkspace(id) }}
+            onClose={() => onOpenPipeline(null)}
+          />
+        )}
+        {pipelineDispatchOpen && (
+          <PipelineDispatchDialog
+            key="pipeline-dispatch"
+            board={board}
+            seats={seats}
+            statuses={statuses}
+            settings={pipelineSettings}
+            onStarted={(task) => setNotice({ tone: 'info', text: `「${task.title}」開始走流程。` })}
+            onClose={() => setPipelineDispatchOpen(false)}
+          />
+        )}
+        {pipelineSettingsOpen && (
+          <PipelineSettingsDialog key="pipeline-settings" seats={seats} settings={pipelineSettings} onClose={() => setPipelineSettingsOpen(false)} />
+        )}
         {skin && editorOpen && <SkinEditor key="skin-editor" skin={skin} onClose={() => setEditorOpen(false)} />}
         {restyleOpen && (
           <RestyleDialog
@@ -404,7 +474,7 @@ function SeatCard({
       {status.status === 'error' && status.taskId && (
         <Button variant="outline" size="sm" onClick={() => onOpenSheet(status.taskId!)}>查看錯誤</Button>
       )}
-      {status.status === 'waiting' && status.taskId && (
+      {(status.status === 'waiting' || (task && pipelineWaiting(task))) && status.taskId && (
         <Button size="sm" onClick={() => onOpenWorkspace(status.taskId!)}>前往處理</Button>
       )}
       {status.status === 'stopped' && status.taskId && (
@@ -473,7 +543,10 @@ function SeatCard({
       {task && status.status !== 'error' && (
         <div className="space-y-1 rounded-md bg-muted/40 px-2.5 py-2">
           <p className="truncate text-sm">{task.title}</p>
-          <p className="truncate text-xs text-muted-foreground">{task.projectName}{task.branch ? ` · ${task.branch}` : ''}</p>
+          <p className="truncate text-xs text-muted-foreground">
+            {task.pipeline ? `流程 · ${STAGE_LABELS[task.pipeline.stage]}${task.pipeline.gate ? ` · 等你${GATE_COPY[task.pipeline.gate.kind].title}` : ''} · ` : ''}
+            {task.projectName}{task.branch ? ` · ${task.branch}` : ''}
+          </p>
           {todos && (
             <div className="flex items-center gap-2">
               <div className="h-1 flex-1 overflow-hidden rounded-full bg-muted" aria-hidden>

@@ -112,6 +112,21 @@ import {
   type LibraryKind,
 } from './library'
 import { builtinSkillsDir, removedBuiltinSkills, restoreBuiltinSkill } from './library-builtins'
+import { createPipelineEngine, pipelineDir, PipelineError, type GateAction } from './pipeline-engine'
+import { builtinPrScripts, createPrWatcher, fetchPendingReviews, postReviewReplies, type PrWatcher, type ReviewReply } from './pr-watcher'
+import {
+  PIPELINE_STAGES,
+  STAGE_LABELS,
+  clampRounds,
+  isPipelineStage,
+  normalizeStages,
+  pipelineConfigProblem,
+  type PersonChoice,
+  type PipelineRun,
+  type PipelineSettings,
+  type PipelineStageConfig,
+  type PipelineStagesConfig,
+} from './pipeline'
 import { buildAgentCommand, executorSessionId, nightShiftBrief, taskAgent, taskModel, type MasterContext, type MemberLaunch } from './launch'
 import { dispatchable, releaseCandidates, waitingOnDependencies } from './release'
 import { columnLabel } from './column-labels'
@@ -352,6 +367,32 @@ function strList(value: unknown, name: string): string[] {
   return value
 }
 
+function stageConfigValue(value: unknown, name: string): PipelineStageConfig {
+  const v = obj<Record<string, unknown>>(value, name)
+  const out: PipelineStageConfig = {}
+  if (v.memberId !== undefined && v.memberId !== null && v.memberId !== '') out.memberId = str(v.memberId, `${name}.memberId`)
+  if (v.agentCli !== undefined && v.agentCli !== null && v.agentCli !== '') {
+    if (v.agentCli !== 'claude' && v.agentCli !== 'codex') invalid(`${name}.agentCli must be claude or codex`)
+    out.agentCli = v.agentCli
+  }
+  if (v.model !== undefined && v.model !== null && v.model !== '') out.model = str(v.model, `${name}.model`).trim().slice(0, 200)
+  if (v.effort !== undefined && v.effort !== null && v.effort !== '') {
+    if (!AGENT_EFFORTS.includes(v.effort as AgentEffort)) invalid(`${name}.effort is unknown`)
+    out.effort = v.effort as AgentEffort
+  }
+  return out
+}
+
+function stagesConfigValue(value: unknown): PipelineStagesConfig {
+  const v = obj<Record<string, unknown>>(value, 'config')
+  const out: PipelineStagesConfig = {}
+  for (const [key, entry] of Object.entries(v)) {
+    if (!isPipelineStage(key)) invalid(`unknown stage ${key}`)
+    if (entry !== undefined && entry !== null) out[key] = stageConfigValue(entry, `config.${key}`)
+  }
+  return out
+}
+
 function obj<T>(value: unknown, name: string): T {
   if (!value || typeof value !== 'object' || Array.isArray(value)) invalid(`${name} must be an object`)
   return value as T
@@ -434,6 +475,13 @@ export interface CoreOptions {
   resumeSettleMs?: number
   /** Runs a headless agent (report narratives); tests pass a fake one. */
   agentRunner?: typeof runAgentPrint
+  /** Watches pipeline PRs in the background; tests pass a fake one. */
+  prWatcher?: PrWatcher
+  /** Reads and answers a PR's review items for the pipeline; tests pass a fake one. */
+  prReview?: {
+    fetch(cwd: string, pr: number): Promise<string>
+    reply(cwd: string, pr: number, rows: ReviewReply[]): Promise<void>
+  }
 }
 
 const LIMIT_TEXT = /hit your [\w -]*limit|usage limit reached/i
@@ -462,7 +510,7 @@ export interface Core {
  * take ids; a standalone shell may take a selected folder when no task exists.
  * No channel accepts a client-supplied shell command. Events use one bus.
  */
-export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAuthStatus, acliRunner, jiraAuthStatus, modelCatalog, jevRouter, titleTranslator, prStatus = lookUpPr, quotaProbe = probeAgent, heartbeatClock, resumeSettleMs = 5000, agentRunner = runAgentPrint }: CoreOptions): Core {
+export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAuthStatus, acliRunner, jiraAuthStatus, modelCatalog, jevRouter, titleTranslator, prStatus = lookUpPr, quotaProbe = probeAgent, heartbeatClock, resumeSettleMs = 5000, agentRunner = runAgentPrint, prWatcher, prReview }: CoreOptions): Core {
   const sink = bus.sink()
   const models = modelCatalog ?? createModelCatalog({ version })
   const readCodexUsage = createCodexUsageReader(version)
@@ -502,6 +550,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       mailbox.poke(taskId)
       quotaFromActivity(taskId, value.activity)
       settleIdleDispatched(taskId, value.activity)
+      pipelines.onActivity(taskId, value.activity)
     },
     onNotify: (taskId, list) => {
       const prefs = resolveNotificationSettings(getSettings())
@@ -778,7 +827,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   }
 
   /** Backlog → In Progress, agent started. */
-  async function startTask(taskId: string): Promise<{ state: VibeFlowState; task: Task }> {
+  /** `brief` replaces the card text as the first message (a pipeline stage). */
+  async function startTask(taskId: string, brief?: string): Promise<{ state: VibeFlowState; task: Task }> {
     const task = requireTask(taskId)
     const column = columnOf(task.id)
     if (column !== 'backlog') throw new Error(`只有待辦的卡片可以啟動（目前在${columnLabel(column)}）`)
@@ -787,7 +837,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       launchError: undefined,
     })
     bus.emit('state:changed', getState())
-    await startTaskSession(started, task.id, { taskId: task.id, launch: {} })
+    await startTaskSession(started, task.id, { taskId: task.id, launch: {} }, brief)
     return { state: getState(), task: findTask(task.id) ?? started }
   }
 
@@ -1017,6 +1067,71 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     // No store yet: the tags are added with the first write that needs them.
   }
 
+  /** Dispatches between their slot check and their card reaching In Progress. */
+  const dispatching = new Map<string, number>()
+
+  function reserveSlot(seatId: string): () => void {
+    dispatching.set(seatId, (dispatching.get(seatId) ?? 0) + 1)
+    let released = false
+    return () => {
+      if (released) return
+      released = true
+      const left = (dispatching.get(seatId) ?? 1) - 1
+      if (left > 0) dispatching.set(seatId, left)
+      else dispatching.delete(seatId)
+    }
+  }
+
+  const prScripts = builtinPrScripts(builtinSkillsDir)
+  const review = prReview ?? {
+    fetch: (cwd: string, pr: number) => fetchPendingReviews(prScripts, cwd, pr),
+    reply: (cwd: string, pr: number, rows: ReviewReply[]) => postReviewReplies(prScripts, cwd, pr, rows),
+  }
+  const pipelines = createPipelineEngine({
+    now: () => Date.now(),
+    findTask: (taskId) => findTask(taskId) ?? undefined,
+    columnOf,
+    board: () => getState().board,
+    seats: () => listAgents(),
+    updateTask,
+    changed: () => bus.emit('state:changed', getState()),
+    slotFree: (seat, taskId) => {
+      const others = assignedCards(seat, getState().board).filter((t) => t.id !== taskId).length
+      return others + (dispatching.get(seat.id) ?? 0) < seatLimit(seat)
+    },
+    reserve: reserveSlot,
+    startFromBacklog: async (taskId, brief) => {
+      await startTask(taskId, brief)
+    },
+    continueWith: async (taskId, brief) => {
+      await continueTask(taskId, true, () => brief)
+    },
+    stopSession: (taskId) => teardownTask(taskId),
+    sessionAlive: (taskId) => sessions.isAlive(taskId),
+    activity: (taskId) => agentActivity(taskId),
+    deliver: async (taskId, text) => {
+      await attachAgent(taskId)
+      await mailbox.deliver(taskId, frameMessage(null, text))
+    },
+    runTranscripts,
+    artifactsDir: (task) => (task.worktreePath && task.workspacePath ? agentArtifactsPath(task.workspacePath, task.worktreePath) : undefined),
+    prStatus: (worktree) => prStatus(worktree),
+    watcher: prWatcher ?? createPrWatcher(prScripts),
+    watchStateFile: (taskId) => {
+      const dir = pipelineDir(path.dirname(getStorePath()), taskId)
+      fs.mkdirSync(dir, { recursive: true })
+      return path.join(dir, 'pr-watch.json')
+    },
+    fetchPending: (worktree, pr) => review.fetch(worktree, pr),
+    postReplies: (worktree, pr, rows) => review.reply(worktree, pr, rows),
+    createCard: async (from, title, description) => {
+      await createTaskFromInput({ projectPath: from.projectPath, title, description, ...(from.baseBranch ? { baseBranch: from.baseBranch } : {}) })
+    },
+    retro: (memberId, taskId, runEntryId) => {
+      void queueRetro(memberId, taskId, runEntryId)
+    },
+  })
+
   // Cards already running when the host starts (tmux kept them alive, or an
   // agent finished while nothing watched) are followed without a frontend.
   try {
@@ -1029,10 +1144,19 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   // A switch left on keeps releasing; every board change may free a slot or ready a card.
   // Deferred: a tick may start a card, which needs the whole core built first.
   const scheduleRelease = () => queueMicrotask(() => void releaseTick())
+  const schedulePipelines = () => queueMicrotask(() => void pipelines.tick().catch(() => {}))
   const stopReleaseWatch = bus.on((channel) => {
-    if (channel === 'state:changed') scheduleRelease()
+    if (channel !== 'state:changed') return
+    scheduleRelease()
+    schedulePipelines()
   })
   scheduleRelease()
+  try {
+    pipelines.resume()
+  } catch {
+    // No store yet: no pipeline is running.
+  }
+  schedulePipelines()
   try {
     reporter.resumePending()
   } catch {
@@ -1507,8 +1631,15 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   // --- Agent page (agent-crew) ---
 
   const crewStoreDir = () => path.dirname(getStorePath())
-  /** Dispatches between their slot check and their card reaching In Progress. */
-  const dispatching = new Map<string, number>()
+
+  async function pipelineCall<T>(fn: () => Promise<T>): Promise<T> {
+    try {
+      return await fn()
+    } catch (err) {
+      if (err instanceof PipelineError) throw coded(err.code, err.message)
+      throw err
+    }
+  }
   const openingSessions = new Set<string>()
 
   function requireSeat(seatId: unknown): AgentSeat {
@@ -1626,8 +1757,9 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
 
   /** One retro at a time per member, so two never write over each other's experience. */
   const retroQueues = new Map<string, Promise<void>>()
-  function queueRetro(memberId: string, taskId: string): Promise<void> {
-    const run = (retroQueues.get(memberId) ?? Promise.resolve()).then(() => runRetro(memberId, taskId))
+  function queueRetro(memberId: string, taskId: string, runEntryId?: string): Promise<void> {
+    if (runEntryId) setRunRetro(taskId, runEntryId, { state: 'running' })
+    const run = (retroQueues.get(memberId) ?? Promise.resolve()).then(() => runRetro(memberId, taskId, runEntryId))
     retroQueues.set(memberId, run)
     void run.finally(() => {
       if (retroQueues.get(memberId) === run) retroQueues.delete(memberId)
@@ -1635,10 +1767,20 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     return run
   }
 
-  async function runRetro(memberId: string, taskId: string): Promise<void> {
+  /** One pipeline run's retro state, kept on the run itself. */
+  function setRunRetro(taskId: string, runEntryId: string, retro: NonNullable<PipelineRun['retro']>): void {
+    const task = findTask(taskId)
+    if (!task?.pipeline) return
+    updateTask(taskId, { pipeline: { ...task.pipeline, history: task.pipeline.history.map((r) => (r.id === runEntryId ? { ...r, retro } : r)) } })
+  }
+
+  /** `runEntryId` = one stage of a pipeline card: only that session's transcripts, plus what later stages said about it. */
+  async function runRetro(memberId: string, taskId: string, runEntryId?: string): Promise<void> {
     const seat = listAgents().find((s) => s.id === memberId)
     const task = findTask(taskId)
     if (!seat || !task) return
+    const stageRun = runEntryId ? task.pipeline?.history.find((r) => r.id === runEntryId) : undefined
+    if (runEntryId && !stageRun) return
     setSeatRetro(memberId, { state: 'running', taskId })
     bus.emit('state:changed', getState())
     try {
@@ -1651,7 +1793,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         instructions: readInstructions(storeDir, memberId),
         ...current,
         card: { title: task.title, description: task.description, outcome: outcomeLine(task.outcome) },
-        transcript: condenseTurns(readTurns(task.retro?.transcripts ?? [])),
+        transcript: condenseTurns(readTurns((stageRun ? stageRun.transcripts : task.retro?.transcripts) ?? [])),
+        ...(stageRun ? { stage: STAGE_LABELS[stageRun.stage], signals: stageRun.signals } : {}),
       })
       const agent = taskAgent(task)
       const stdout = await agentRunner(agent, retroArgs(agent, launchModel(task, settledRoute(task))), prompt, {
@@ -1672,12 +1815,14 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         }).n
         : undefined
       const latest = findTask(taskId)
-      if (latest) updateTask(taskId, { retro: { ...latest.retro, at: Date.now(), ...(version ? { version } : {}) } })
+      if (stageRun) setRunRetro(taskId, stageRun.id, { state: 'done', ...(version ? { version } : {}) })
+      else if (latest) updateTask(taskId, { retro: { ...latest.retro, at: Date.now(), ...(version ? { version } : {}) } })
       const member = version ? listAgents().find((s) => s.id === memberId) : undefined
       if (member) saveSeat({ ...member, version })
       setSeatRetro(memberId, undefined)
     } catch (err) {
       setSeatRetro(memberId, { state: 'failed', taskId, error: (err as Error).message.slice(0, 300) })
+      if (stageRun) setRunRetro(taskId, stageRun.id, { state: 'failed', error: (err as Error).message.slice(0, 300) })
     }
     bus.emit('state:changed', getState())
   }
@@ -2565,8 +2710,10 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       if (worktree) {
         outcome = (await captureTaskOutcome(worktree, task.baseBranch ?? 'main')) ?? undefined
       }
+      // A pipeline card learns per stage: its open session gets its retro here.
+      if (task.pipeline) await pipelines.closeOnDone(task.id)
       // Last read of the run's transcripts while the worktree they are keyed by still exists.
-      const learns = Boolean(task.agentId && task.launchedAt && !task.retro?.at)
+      const learns = Boolean(task.agentId && task.launchedAt && !task.retro?.at && !task.pipeline)
       const transcripts = learns ? runTranscripts(task) : []
       const usage = usageThroughCurrentRun(task)
       progress.untrack(task.id)
@@ -2710,9 +2857,16 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     // Run a member's retro on one of its Done cards by hand: a retry after a
     // failure, or a card that was never looked back on.
     'agents:retro': (payload) => {
-      const p = obj<{ agentId: unknown; taskId: unknown }>(payload, 'payload')
+      const p = obj<{ agentId: unknown; taskId: unknown; runId?: unknown }>(payload, 'payload')
       const seat = requireSeat(p.agentId)
       const task = requireTask(p.taskId)
+      if (p.runId !== undefined) {
+        const run = task.pipeline?.history.find((r) => r.id === str(p.runId, 'runId'))
+        if (!run || run.memberId !== seat.id) throw coded('NOT_MEMBER_CARD', '這一段不屬於這個成員')
+        if (run.retro?.state !== 'failed') throw coded('ALREADY_REVIEWED', '這一段沒有失敗的覆盤')
+        void queueRetro(seat.id, task.id, run.id)
+        return getState()
+      }
       if (task.agentId !== seat.id) throw coded('NOT_MEMBER_CARD', '這張卡片不屬於這個成員')
       if (columnOf(task.id) !== 'done') throw coded('NOT_DONE', '只有已完成的卡片可以覆盤')
       if (task.retro?.at) throw coded('ALREADY_REVIEWED', '這張卡片已經覆盤過')
@@ -2837,7 +2991,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       if (running + pending >= limit) throw coded('SEAT_FULL', `已達同時任務上限 ${running} / ${limit}`)
       const problem = dispatchProblem(getState().board, task.id)
       if (problem) throw coded('NOT_DISPATCHABLE', problem)
-      dispatching.set(seat.id, pending + 1)
+      const release = reserveSlot(seat.id)
       try {
         updateTask(task.id, { agentId: seat.id })
         bus.emit('state:changed', getState())
@@ -2848,10 +3002,95 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         }
         return { state: getState(), task: findTask(task.id) ?? task }
       } finally {
-        const left = (dispatching.get(seat.id) ?? 1) - 1
-        if (left > 0) dispatching.set(seat.id, left)
-        else dispatching.delete(seat.id)
+        release()
       }
+    },
+
+    // --- stage pipeline (agent-pipeline) ---
+
+    // The defaults 流程派工 starts from: a member, CLI, model and effort per stage, and the round limit.
+    'pipeline:saveSettings': (payload) => {
+      const p = obj<{ stages?: unknown; maxRounds?: unknown }>(payload, 'payload')
+      if (p.maxRounds !== undefined && clampRounds(p.maxRounds) !== p.maxRounds) invalid('maxRounds must be an integer from 1 to 5')
+      const pipeline: PipelineSettings = {
+        stages: p.stages === undefined ? getSettings().agentCrew?.pipeline?.stages ?? {} : stagesConfigValue(p.stages),
+        maxRounds: p.maxRounds === undefined ? clampRounds(getSettings().agentCrew?.pipeline?.maxRounds) : (p.maxRounds as number),
+      }
+      setSettings({ agentCrew: { ...getSettings().agentCrew, pipeline } })
+      bus.emit('state:changed', getState())
+      return getState()
+    },
+
+    // 流程派工: a Backlog card goes through the stages, starting now or once the first member has a slot.
+    'pipeline:start': async (payload) => {
+      const p = obj<{ taskId: unknown; stages: unknown; config: unknown; confirmPlan?: unknown; maxRounds?: unknown }>(payload, 'payload')
+      const task = requireTask(p.taskId)
+      const stages = strList(p.stages, 'stages')
+      if (!stages.every(isPipelineStage)) invalid('stages must be stage ids')
+      if (p.confirmPlan !== undefined && typeof p.confirmPlan !== 'boolean') invalid('confirmPlan must be a boolean')
+      if (p.maxRounds !== undefined && clampRounds(p.maxRounds) !== p.maxRounds) invalid('maxRounds must be an integer from 1 to 5')
+      const config = stagesConfigValue(p.config)
+      const problem = dispatchProblem(getState().board, task.id)
+      if (problem) throw coded('NOT_DISPATCHABLE', problem)
+      if (task.noBranch || task.inPlace) throw coded('NOT_DISPATCHABLE', '階段流程需要卡片有自己的 git branch')
+      const configProblem = pipelineConfigProblem(stages as typeof PIPELINE_STAGES[number][], config, listAgents())
+      if (configProblem) throw coded('INVALID_PIPELINE', configProblem)
+      if (!(await boardCliLaunchInfo())?.cliPath) throw coded('NO_BOARD_CLI', '這個環境沒有 board CLI（VIBEFLOW_CLI），agent 無法回報階段結果')
+      await pipelineCall(() => pipelines.start({
+        taskId: task.id,
+        stages: normalizeStages(stages as typeof PIPELINE_STAGES[number][]),
+        config,
+        confirmPlan: p.confirmPlan !== false,
+        maxRounds: p.maxRounds === undefined ? clampRounds(getSettings().agentCrew?.pipeline?.maxRounds) : (p.maxRounds as number),
+      }))
+      return { state: getState(), task: findTask(task.id) ?? task }
+    },
+
+    // `vibeflow task stage done`: the stage says it is finished; the host acts when its turn ends.
+    'pipeline:report': async (payload) => {
+      const p = obj<{ taskId: unknown; verdict?: unknown }>(payload, 'payload')
+      const task = requireTask(p.taskId)
+      if (p.verdict !== undefined && p.verdict !== 'pass' && p.verdict !== 'fail') invalid('verdict must be pass or fail')
+      const pipeline = await pipelineCall(async () => pipelines.report(task.id, p.verdict as 'pass' | 'fail' | undefined))
+      bus.emit('state:changed', getState())
+      return { taskId: task.id, stage: pipeline.stage, ...(pipeline.step ? { step: pipeline.step } : {}), ...(pipeline.reported?.verdict ? { verdict: pipeline.reported.verdict } : {}) }
+    },
+
+    // A person's decision at an open gate; `gateAt` names the gate so a stale page cannot decide a newer one.
+    'pipeline:decide': async (payload) => {
+      const p = obj<{ taskId: unknown; gateAt: unknown; action: unknown; note?: unknown; memberId?: unknown }>(payload, 'payload')
+      const task = requireTask(p.taskId)
+      const action = str(p.action, 'action') as GateAction
+      if (typeof p.gateAt !== 'number' && action !== 'stop') invalid('gateAt must be a number')
+      await pipelineCall(() => pipelines.decide({
+        taskId: task.id,
+        gateAt: typeof p.gateAt === 'number' ? p.gateAt : 0,
+        action,
+        note: p.note === undefined ? undefined : str(p.note, 'note').slice(0, 8000),
+        memberId: p.memberId === undefined ? undefined : str(p.memberId, 'memberId'),
+      }))
+      return getState()
+    },
+
+    // 確認 PR 回覆: the replies as the person edited and ticked them, and their choices on 需要你決定.
+    'pipeline:replies': async (payload) => {
+      const p = obj<{ taskId: unknown; gateAt: unknown; replies: unknown; decisions?: unknown }>(payload, 'payload')
+      const task = requireTask(p.taskId)
+      if (typeof p.gateAt !== 'number') invalid('gateAt must be a number')
+      if (!Array.isArray(p.replies)) invalid('replies must be an array')
+      const replies = (p.replies as unknown[]).map((r, i) => {
+        const row = obj<{ id: unknown; body: unknown; send: unknown }>(r, `replies[${i}]`)
+        if (typeof row.id !== 'number' || !Number.isInteger(row.id)) invalid(`replies[${i}].id must be an integer`)
+        if (typeof row.send !== 'boolean') invalid(`replies[${i}].send must be a boolean`)
+        return { id: row.id as number, body: str(row.body, `replies[${i}].body`).slice(0, 20000), send: row.send as boolean }
+      })
+      const decisions: Record<number, PersonChoice> = {}
+      for (const [id, choice] of Object.entries(p.decisions === undefined ? {} : obj<Record<string, unknown>>(p.decisions, 'decisions'))) {
+        if (choice !== 'fix' && choice !== 'reply' && choice !== 'card') invalid('decisions must be fix, reply or card')
+        decisions[Number(id)] = choice
+      }
+      await pipelineCall(() => pipelines.confirmReplies({ taskId: task.id, gateAt: p.gateAt as number, replies, decisions }))
+      return getState()
     },
 
     // A member's own session on the 終端機 page (agent-team D13–D16): no card,
@@ -3063,6 +3302,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     },
     shutdown() {
       stopReleaseWatch()
+      pipelines.stopAll()
       reporter.stop()
       heartbeat.stop()
       cancelJiraLogin()

@@ -280,7 +280,7 @@ export function resolveSystemPrompt(custom?: string | null): string {
  * one launch that adds text of VibeFlow's own, because a master is useless
  * without knowing the CLI that makes it one.
  */
-const BOARD_CLI_SETUP = [
+export const BOARD_CLI_SETUP = [
   '先定義這個 shell 函式，之後所有指令都用它，並且一律帶上 --store-path "$VIBEFLOW_STORE_DIR"：',
   '  VF() { if [ -n "$VIBEFLOW_CLI_LOADER" ]; then node --experimental-strip-types --import "$VIBEFLOW_CLI_LOADER" "$VIBEFLOW_CLI" "$@"; else node "$VIBEFLOW_CLI" "$@"; fi; }',
 ]

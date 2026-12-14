@@ -62,6 +62,7 @@ export function dispatchProblem(board: BoardState, taskId: string): string | nul
   if (task.role === 'master') return 'master 卡片不能派給成員'
   if (task.role === 'skin') return '造型卡不能派給成員'
   if (task.masterId) return '這張卡片由它的 master 啟動'
+  if (task.pipeline) return '這張卡片正在等階段流程的成員空位'
   const done = new Set(board.done.map((t) => t.id))
   if ((task.after ?? []).some((id) => !done.has(id))) return '這張卡片的前置卡片還沒完成'
   return null

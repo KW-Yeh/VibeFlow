@@ -281,6 +281,15 @@ experience, versions, skills, Library skill names and limit. `vibeflow agent imp
 `--yes` skips the question and is required with `--json`. A taken name becomes
 「名稱 (2)」. No running host is needed (docs/features/agent-team).
 
+## CLI stage (agent-pipeline)
+
+`vibeflow task stage done [--verdict pass|fail] [--task <id>]` is what an agent runs when its
+pipeline stage is finished (docs/features/agent-pipeline). It needs the running host
+(`pipeline:report`), takes the card from `VIBEFLOW_TASK_ID`, and only records the report:
+the host acts once the agent's turn ends — it checks the stage (git facts, Artifacts, locked
+test files) and hands the card to the next member, or opens a gate on the Agent page.
+`--verdict` is required in a verify stage and refused elsewhere.
+
 ## CLI skin (Agent page)
 
 `vibeflow skin init <name>` writes a skeleton skin into `<store>/skins/<name>/` (`skin.json`,

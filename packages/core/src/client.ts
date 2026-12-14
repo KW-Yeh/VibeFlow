@@ -40,6 +40,8 @@ export interface TerminalForkedPayload {
   inWorkspace: boolean
 }
 import type { SubAgentRun } from './subagents'
+import type { PersonChoice, PipelineSettings, PipelineStageId, PipelineStagesConfig, PipelineVerdict, PipelineStep } from './pipeline'
+import type { GateAction } from './pipeline-engine'
 import type { DeliveryVia } from './mailbox'
 import type { ProgressNotification, TaskProgress } from './progress'
 import type { ChatAttachment, Conversation } from './chat-store'
@@ -443,7 +445,8 @@ export function createBridge(t: BridgeTransport) {
     /** A member's own session on the 終端機 page; `SESSION_OPEN` when it already has one. */
     openSession: (input: { agentId: string; projectPath: string; agentCli: AgentCliId; model?: string }): Promise<{ sessionKey: string }> =>
       t.invoke('agents:openSession', input),
-    retro: (input: { agentId: string; taskId: string }): Promise<VibeFlowState> => t.invoke('agents:retro', input),
+    /** `runId` = one stage of a pipeline card whose retro failed. */
+    retro: (input: { agentId: string; taskId: string; runId?: string }): Promise<VibeFlowState> => t.invoke('agents:retro', input),
     profile: (agentId: string): Promise<MemberProfile> => t.invoke('agents:profile', agentId),
     version: (input: { agentId: string; n: number }): Promise<MemberVersion> => t.invoke('agents:version', input),
     setExperience: (input: { agentId: string; experience: string }): Promise<MemberProfile> => t.invoke('agents:setExperience', input),
@@ -456,6 +459,19 @@ export function createBridge(t: BridgeTransport) {
     importMembers: (input: { text: string; picks: ImportPick[] }): Promise<{ state: VibeFlowState; imported: string[] }> => t.invoke('agents:import', input),
     restyle: (input: { description: string; skin: string | { new: string }; attachments?: AttachmentInput[] }): Promise<{ state: VibeFlowState; task: Task }> =>
       t.invoke('agents:restyle', input),
+  },
+  // --- stage pipeline (agent-pipeline) ---
+  pipeline: {
+    saveSettings: (input: PipelineSettings): Promise<VibeFlowState> => t.invoke('pipeline:saveSettings', input),
+    start: (input: { taskId: string; stages: PipelineStageId[]; config: PipelineStagesConfig; confirmPlan: boolean; maxRounds?: number }): Promise<{ state: VibeFlowState; task: Task }> =>
+      t.invoke('pipeline:start', input),
+    /** `vibeflow task stage done`. */
+    report: (input: { taskId: string; verdict?: PipelineVerdict }): Promise<{ taskId: string; stage: PipelineStageId; step?: PipelineStep; verdict?: PipelineVerdict }> =>
+      t.invoke('pipeline:report', input),
+    decide: (input: { taskId: string; gateAt: number; action: GateAction; note?: string; memberId?: string }): Promise<VibeFlowState> =>
+      t.invoke('pipeline:decide', input),
+    replies: (input: { taskId: string; gateAt: number; replies: { id: number; body: string; send: boolean }[]; decisions: Record<number, PersonChoice> }): Promise<VibeFlowState> =>
+      t.invoke('pipeline:replies', input),
   },
   usage: {
     /** The Claude plan limits the user's status line last wrote (docs/features/plan-usage). */

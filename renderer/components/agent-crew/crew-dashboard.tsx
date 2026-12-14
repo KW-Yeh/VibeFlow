@@ -27,10 +27,15 @@ export function CrewDashboard({
   skin,
   dashboard,
   onOpenTask,
+  pipelineWaiting = [],
+  onOpenPipeline,
 }: {
   skin: ResolvedSkin
   dashboard: Dashboard
   onOpenTask: (taskId: string) => void
+  /** Pipeline cards at a gate (agent-pipeline): listed with the members waiting. */
+  pipelineWaiting?: { taskId: string; title: string; status: string }[]
+  onOpenPipeline?: (taskId: string) => void
 }) {
   return (
     <div className="space-y-5">
@@ -39,7 +44,7 @@ export function CrewDashboard({
           <h3 className={SECTION_LABEL}>{title ?? DEFAULT_TITLES[widget]}</h3>
           {widget === 'status-counts' && <StatusCounts skin={skin} counts={dashboard.counts} />}
           {widget === 'tokens-by-seat' && <TokensBySeat dashboard={dashboard} />}
-          {widget === 'waiting-list' && <WaitingList skin={skin} dashboard={dashboard} onOpenTask={onOpenTask} />}
+          {widget === 'waiting-list' && <WaitingList skin={skin} dashboard={dashboard} onOpenTask={onOpenTask} pipelineWaiting={pipelineWaiting} onOpenPipeline={onOpenPipeline} />}
           {widget === 'done-by-seat' && <DoneBySeat dashboard={dashboard} />}
           {widget === 'plan-usage' && <PlanUsage />}
         </section>
@@ -99,11 +104,34 @@ function TokensBySeat({ dashboard }: { dashboard: Dashboard }) {
   )
 }
 
-function WaitingList({ skin, dashboard, onOpenTask }: { skin: ResolvedSkin; dashboard: Dashboard; onOpenTask: (taskId: string) => void }) {
-  if (!dashboard.waiting.length) return <p className="text-sm text-muted-foreground">沒有 Agent 在等你。</p>
+function WaitingList({
+  skin,
+  dashboard,
+  onOpenTask,
+  pipelineWaiting,
+  onOpenPipeline,
+}: {
+  skin: ResolvedSkin
+  dashboard: Dashboard
+  onOpenTask: (taskId: string) => void
+  pipelineWaiting: { taskId: string; title: string; status: string }[]
+  onOpenPipeline?: (taskId: string) => void
+}) {
+  const pipelineIds = new Set(pipelineWaiting.map((w) => w.taskId))
+  const seatsWaiting = dashboard.waiting.filter((w) => !w.taskId || !pipelineIds.has(w.taskId))
+  if (!seatsWaiting.length && !pipelineWaiting.length) return <p className="text-sm text-muted-foreground">沒有 Agent 在等你。</p>
   return (
     <ul className="space-y-1.5">
-      {dashboard.waiting.map((w) => (
+      {pipelineWaiting.map((w) => (
+        <li key={w.taskId} className="flex items-center gap-2 text-sm">
+          <span className="min-w-0 flex-1 truncate">
+            {w.title}
+            <span className="ml-1.5 text-xs text-warning">流程 · {w.status}</span>
+          </span>
+          {onOpenPipeline && <Button variant="outline" size="sm" className="h-7" onClick={() => onOpenPipeline(w.taskId)}>前往處理</Button>}
+        </li>
+      ))}
+      {seatsWaiting.map((w) => (
         <li key={w.id} className="flex items-center gap-2 text-sm">
           <span className="min-w-0 flex-1 truncate">
             {w.name}

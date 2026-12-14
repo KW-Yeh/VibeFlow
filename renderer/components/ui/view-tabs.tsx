@@ -19,6 +19,9 @@ const VIEWS: { id: BoardView; label: string; icon: LucideIcon; badge?: string }[
 /** Whether the experimental Agent page is on (`settings.agentCrew.enabled !== false`). */
 export const AgentPageEnabledContext = createContext(true)
 
+/** How many pipeline cards wait on the person: shown on the Agent tab (agent-pipeline). */
+export const AgentWaitingContext = createContext(0)
+
 /**
  * Where the underline last stood. Every page draws its own copy of these tabs
  * and a switch shows a different copy, so the copy coming into view starts its
@@ -36,6 +39,7 @@ export function ViewTabs({
 }) {
   const reducedMotion = useReducedMotion() ?? false
   const agentPage = useContext(AgentPageEnabledContext)
+  const agentWaiting = useContext(AgentWaitingContext)
   const views = agentPage ? VIEWS : VIEWS.filter((v) => v.id !== 'agents')
   const listRef = useRef<HTMLDivElement>(null)
   const x = useMotionValue(0)
@@ -100,6 +104,9 @@ export function ViewTabs({
           >
             <view.icon aria-hidden="true" className="size-4 shrink-0" />
             {view.label}
+            {view.id === 'agents' && agentWaiting > 0 && (
+              <span aria-label={`${agentWaiting} 張流程卡等你`} className="min-w-4 rounded-full bg-warning px-1 py-px text-center text-[10px] font-semibold leading-none text-background">{agentWaiting}</span>
+            )}
             {view.badge && (
               <span className="rounded-xs bg-primary/15 px-1 py-px text-[10px] font-medium leading-none text-primary">{view.badge}</span>
             )}

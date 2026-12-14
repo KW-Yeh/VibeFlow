@@ -100,6 +100,14 @@ sends, the launch environment). The invariants to keep when changing that code:
   is written only by `skins:apply` / `vibeflow skin apply` after validation.
   A member's session (`agents:openSession`) is a standalone terminal with `memberId`, not a card:
   no worktree, no board CLI, no retro; one per member.
+- **Stage pipeline (experimental, `docs/features/agent-pipeline/`)**: a card's `pipeline` field drives
+  hand-offs in `pipeline-engine.ts`; each stage swaps the card's `agentId` / CLI / model / effort and
+  continues it with `continueTask` (same branch and worktree), and `pipeline.cardDefaults` puts them
+  back when it ends. An agent's `vibeflow task stage done` only records a report; the engine acts
+  when the turn ends. Pipeline cards are out of the night shift (`release.ts`) and plain dispatch
+  (`dispatchProblem`); their retros run per stage (`runRetro(…, runEntryId)`), never per card.
+  PR feedback is watched by the host (`pr-watcher.ts`), and replies go out only from the person's
+  確認回覆 (`pipeline:replies`).
 - Library skills reach cards as a session-only plugin (`--plugin-dir`), except those the
   user's own `~/.claude/skills` already holds (`SKILL_CONTRACTS` in `library.ts`); Codex gets
   `CODEX_HOME=<library>/codex-home` and also reads `~/.agents/skills` by itself, which
