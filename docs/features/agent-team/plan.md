@@ -1,0 +1,193 @@
+# Plan：Agent 團隊成員與自我成長
+
+- 狀態：已確認
+- 對應 Spec：[spec.md](./spec.md)
+- Spec 確認依據：spec.md 2026-12-14 已確認（D1–D12）
+- 更新日期：2026-12-14
+- 確認紀錄：2026-12-14 使用者確認 Plan 並授權開始實作；commit、push 另依專案規則處理。
+
+## 現有程式碼調查
+
+| 檔案 | 現有行為、可重用模式與調查依據 |
+|---|---|
+| `packages/core/src/store.ts:218` | `AgentSeat` 有 `kind`、`agentCli`、`model`、`effort`、`projectPath`、`avatar`、`maxConcurrent`、`masterTaskId`。席位存在 `VibeFlowState.agents`，`listAgents()` / `setAgents()` 讀寫。`migrateStore`（:638）依欄位是否存在做遷移，`STATE_VERSION = 6`。`Task.agentId` 已存在。 |
+| `packages/core/src/agent-crew.ts` | 純函式、renderer 可用：`seatKind`、`seatLimit`、`assignedCards`、`captainOfMaster`、`slaveLimitProblem`、`seatStatus` / `captainStatus` / `slaveSummary`、`crewDashboard`。隊長相關的有 5 個函式。 |
+| `packages/core/src/service.ts:2586-2800` | `agents:create/update/remove/dispatch/restartCaptain/compactCaptain/restyle`。`agents:dispatch` 用 `dispatching` Map 在同一段同步程式裡檢查名額並預留，避免兩次派工同時搶到最後一個名額，新派工沿用這個模式。`startTask`（:738）只接受待辦卡片，移到進行中後呼叫 `startTaskSession`，失敗時退回待辦。 |
+| `service.ts` 隊長相關 | `startCaptain`（:1543）、`checkFreedSlots` / `slavesSeen` / `notifier.slotFreed`（:1567-1600）、`captainOptions`（:1143，用於啟動與分岔）、`startTask` 裡的 `SLAVE_LIMIT`（:742）、`carryOnAfterDone` 裡的 `SLAVE_LIMIT`（:1221）、`agents:restyle` 的 `CAPTAIN_NOT_ALLOWED`。 |
+| `service.ts:1095-1140`、`forkCommand`（:1149） | 卡片的啟動指令都由 `buildAgentCommand(task, settings.systemPrompt, { library, captain, masterContext, … })` 組成；啟動與分岔是兩個呼叫點，成員內容要兩邊都帶。 |
+| `packages/core/src/launch.ts:780-839` | `buildAgentCommand` 把 Library prompt、使用者系統 prompt 和角色 prompt（master / skin / slave）組成 `sys`。`assembleCommand` 裡，Claude 用 `--append-system-prompt` 和一個 `--plugin-dir`；Codex 把 `sys` 併進 prompt，skill 靠 `CODEX_HOME` 帶入。 |
+| `packages/core/src/library.ts:561-600、756-817` | `buildPluginDir` 每次啟動都重建一個所有卡片共用的 plugin（註解寫明不能隨卡片變動）；`buildCodexHome` 重建共用的 `codex-home`。已啟用的 Library skill 本來就會帶給每一張卡片。 |
+| `claude --help` | `--plugin-dir` 可以重複（`--plugin-dir A --plugin-dir B`），所以成員 skill 可以另外放一個 plugin，不必改動共用的那個。 |
+| `service.ts:456-467` | progress tracker 的 `codexHomes()` 列出要掃描 Codex rollout 的目錄；改用成員自己的 `CODEX_HOME` 時要把它加進來，否則讀不到 Codex 卡片的進度。 |
+| `packages/core/src/agent-print.ts`、`service.ts:890-900` | `runAgentPrint` 以 stdin 傳 prompt 做非互動執行；週報敘述用 `claude -p --permission-mode dontAsk --no-session-persistence` / `codex exec --skip-git-repo-check --ephemeral --sandbox read-only`。`createCore({ agentRunner })` 可注入假的 runner，測試與 e2e 都能用。 |
+| `service.ts:2484-2513` `vibeflow:cleanupTask` | 卡片完成時的收尾：拆 session、擷取 `outcome`（commit 與 diff 統計）、結算 `usage`、移除 worktree、`carryOnAfterDone`。覆盤要在這裡觸發，對話紀錄的路徑要在移除 worktree 之前取得。 |
+| `packages/core/src/progress-tracker.ts` | 依卡片找出 Claude 的 `~/.claude/projects/<cwd>/<session>.jsonl` 與 Codex 的 rollout，已經知道每張卡有哪些對話紀錄檔。 |
+| `packages/core/src/skins.ts` | 每份造型存在 `<storeDir>/skins/<name>/`，有驗證、大小限制和上傳處理。成員資料夾照同樣方式放在 `<storeDir>/agents/<id>/`。 |
+| `packages/cli/src/skin-command.ts` | `vibeflow skin …` 直接讀寫 store 目錄、不需要 host，`vibeflow agent …` 照這個模式寫。 |
+| `renderer/components/agent-crew/` | `seat-dialog.tsx`（新增與編輯，含類型、CLI、模型、effort、專案）、`dispatch-dialog.tsx`（新建卡片的表單）、`seat-detail.tsx`（側欄）、`agent-crew-view.tsx`、`card-face.tsx`、`crew-dashboard.tsx`、`restyle-dialog.tsx`（可選執行者），其中 6 個檔案有隊長相關的程式。 |
+| `e2e/web.e2e.mjs:1420` | Agent 頁的 e2e 是用 `agents:create({ projectPath })` 加上派工表單新建卡片，要改寫成選既有卡片。 |
+| 測試 | `test/agent-crew.test.mjs`（純函式）、`test/agent-crew-service.test.mjs`（handler 與啟動指令）、`test/store-migration.test.mjs`、`test/claude.test.mjs`、`test/master-cards.test.mjs`（啟動指令）。 |
+| 文件 | `AGENTS.md` 的 Agent page 段落寫了隊長的不變式（`captainSystemPrompt`、`SLAVE_LIMIT`、`slot_freed`）；`docs/feature-map.md` 06.1、06.2、06.5、06.6；`docs/cli-reference.md:297`；`packages/core/IPC_API_MAP.md`。 |
+
+## 方案與取捨
+
+### 1. 成員資料分兩處存
+
+store 裡的 `AgentSeat` 只留清單層級的欄位：`id`、`name`、`avatar`、`maxConcurrent`、`createdAt`，另外新增 `librarySkills?: string[]`、`retro?: { state: 'running' | 'failed'; taskId: string; error?: string }`、`seenVersion?: number`、`retroUsage?: TokenUsage`（覆盤累計的 token）。內容放在 `<storeDir>/agents/<id>/`：
+
+```
+instructions.md        使用者的指示
+experience.md          目前的經驗
+versions/<n>.json      { n, at, source: { kind: 'retro' | 'user' | 'rollback' | 'import', taskId?, title? }, summary, experience, skills: { [name]: string } }
+skills/<name>/SKILL.md 成員自己的 skill
+plugin/                啟動時產生（.claude-plugin/plugin.json + skills/），不打包
+codex-home/            啟動時產生，不打包
+```
+
+理由：內容可能很長，又有版本歷史，放在 store JSON 裡會讓每次 `state:changed` 都把它推給所有前端。資料夾也讓匯出只是讀這個目錄。替代做法是全部放進 store，比較簡單，但會讓 state 越來越大，不採用。
+
+`Task` 新增 `retro?: { at: number; version?: number }`，記錄這張卡已覆盤過（`version` 不存在表示「沒有更新」），供手動覆盤判斷。
+
+### 2. 遷移
+
+依資料形狀判斷，不升版號，與 `migrateStore` 現有寫法一致：
+
+- 席位有 `kind: 'captain'` 時移除這個席位，它的 master 卡片拿掉 `agentId`，旗下 slave 不動；寫入 `agentCrewNotice: 'captains_removed'`，Agent 頁顯示一次後清除。
+- 其餘席位刪掉 `kind`、`agentCli`、`model`、`effort`、`projectPath`、`masterTaskId`。
+- 成員資料夾不在遷移時建立，第一次讀取時檔案不存在就當作空的。
+
+可以重複執行，舊版程式讀到新 store 時只會看到缺少的可選欄位。
+
+### 3. 派工
+
+`agents:dispatch` 改收 `{ agentId, taskId }`。可派卡片的條件寫成純函式 `dispatchableCards(board)`，放在 `agent-crew.ts`，前端用它列清單，handler 用同一個函式再檢查一次（D2）。名額的預留沿用 `dispatching` Map。通過檢查後 `updateTask(taskId, { agentId })`，再呼叫 `startTask(taskId)`；`startTask` 會再確認卡片仍在待辦，失敗時沿用既有的退回待辦流程。
+
+### 4. 啟動時帶上成員
+
+`LaunchOptions` 新增 `member?: { name; instructions; experience; pluginDir?; codexHome? }`。
+
+- `buildAgentCommand` 在 `sys` 最後附上成員段落：先寫「你是團隊成員 {name}」，接著是指示，最後是經驗並註明「與指示衝突時以指示為準」。指示和經驗都空時不附加。master、造型卡不會有 `agentId`，所以不必另外判斷。
+- Claude 多帶一個 `--plugin-dir <member>/plugin`，內容是成員 skill，加上勾選但沒有全域啟用的 Library skill。
+- Codex 只能有一個 `CODEX_HOME`，所以為有 skill 的成員產生 `<member>/codex-home`：內容是共用 `codex-home` 加上成員 skill，同名時成員的優先。這個目錄要加進 progress tracker 的 `codexHomes()`。
+- 啟動和分岔的兩個呼叫點都由 `memberLaunchInfo(task)` 取得資料。
+- 同一個成員的兩張卡片同時啟動時，plugin 和 codex-home 可能被同時重建，所以先寫到暫存目錄再 rename，而且內容 hash 沒變就不重建。
+
+替代做法是把成員 skill 合併進共用 plugin，但共用 plugin 被所有卡片共用，不能隨成員改變，不採用。
+
+### 5. 覆盤
+
+新增 `packages/core/src/agent-retro.ts`，分成純函式和執行兩部分：
+
+- 輸入整理：`condenseTranscript(files)` 從對話紀錄取出使用者訊息（全部保留）和 agent 的文字回覆，略過工具輸出；從後往前截到約 60,000 字元。另外附上卡片標題、描述、`outcome`（commit 與 diff 統計）、目前的指示、經驗和 skill 清單與內容。
+- 輸出格式：要求 agent 只回一段 JSON：`{ "changed": boolean, "summary": string, "experience": string, "skills": [{ "name", "content" }], "removeSkills": [name] }`。`parseRetro` 驗證格式，`experience` 不得超過 4,000 字，skill 名稱只允許 `[a-z0-9-]`，內容須有 frontmatter `name` 與 `description`。檔案由 host 寫入，agent 不直接碰檔案系統。
+- 執行：用卡片的 CLI 和模型。Claude 是 `-p --permission-mode dontAsk --no-session-persistence --output-format json`，從結果讀出 `usage`；Codex 是 `exec --skip-git-repo-check --ephemeral --sandbox read-only --json`，從事件讀出 usage。cwd 為成員資料夾，逾時 5 分鐘。
+- 佇列：每個成員一條 promise 鏈，依序執行。
+- 觸發：`vibeflow:cleanupTask` 在移除 worktree 之前用 progress tracker 取得對話紀錄的檔案清單。卡片有 `agentId` 和 `launchedAt`，而且成員還在時，把覆盤排進佇列，不 await。
+- 結果：成功時寫入 `experience.md` 與 skill，新增一筆 `versions/<n>.json`，`Task.retro` 記下版本，並把覆盤的 usage 累加到成員（`AgentSeat.retroUsage`）。失敗時 `AgentSeat.retro = { state: 'failed', … }`。兩種情況都會 emit `state:changed`。
+- 手動與重試：`agents:retro({ agentId, taskId })` 只接受屬於這個成員、已完成而且沒有 `Task.retro` 的卡片。手動覆盤時 worktree 已經不在，Claude 用 `claudeProjectDir(home, 原 worktreePath)` 找對話紀錄，所以 `cleanupTask` 改成保留 `worktreePath` 的最後值，放在 `Task.retro.transcripts`，存檔案路徑清單。
+
+替代做法是讓卡片的 agent 在結束前自己寫心得，但 spec D5 已排除。
+
+### 6. 檢視、編輯、版本
+
+新增 handler（全部只收 `agentId`，不收路徑）：
+
+- `agents:profile(agentId)`：回傳指示、經驗、目前版本、skill（名稱、內容、最後修改來源）、版本清單（不含全文）。
+- `agents:version({ agentId, n })`：回傳一個版本的全文，給差異檢視用。
+- `agents:setInstructions`、`agents:setExperience`（後者會產生 `user` 版本）、`agents:rollback({ agentId, n })`（產生 `rollback` 版本，經驗和 skill 都還原）。
+- `agents:saveSkill`、`agents:deleteSkill`（使用者編輯成員 skill，也會留版本）。
+- `agents:markSeen(agentId)`：更新 `seenVersion`。
+
+差異檢視沿用 `react-diff-viewer-continued`。
+
+### 7. 成員包
+
+新增 `packages/core/src/agent-bundle.ts`，全是純函式：
+
+- `buildBundle(members)` 產生 `{ schemaVersion: 1, kind: 'vibeflow-agents', exportedAt, members: [{ name, instructions, experience, versions, skills: { [name]: { files: { [relPath]: string } } }, librarySkills }] }`。
+- `parseBundle(text)` 檢查版本、大小（整包 5 MB 上限）、skill 檔案路徑不得跳出資料夾、只收文字檔；回傳預覽資料與問題清單，並標出含腳本的 skill（副檔名不是 `.md`）。
+
+Handler 有三個：`agents:export({ agentIds | all })` 回傳 JSON 字串，前端用 Blob 下載；`agents:importPreview(text)` 回傳預覽；`agents:import({ text, picks: [{ index, name, overwrite }] })` 建立或覆蓋成員。
+
+CLI 新增 `packages/cli/src/agent-command.ts`，提供 `vibeflow agent export|import`，直接讀寫 store 目錄，與 `skin` 相同。`import` 會在終端機印出預覽，要求輸入 `y` 確認，`--yes` 可略過確認。
+
+不用 zip：Node 沒有內建 zip，加套件要另外徵得同意；成員內容都是文字，JSON 就夠用。
+
+### 8. 移除隊長，調整造型卡
+
+刪除 `startCaptain`、`checkFreedSlots`、`notifier.slotFreed`、`captainOptions`、`captainSystemPrompt`、`slaveLimitProblem`、`captainStatus`、`slaveSummary`、`captainOfMaster`、`agents:restartCaptain`、`agents:compactCaptain`，以及兩處 `SLAVE_LIMIT`。`assignedCards` 只剩「進行中而且 `agentId` 相符」。`agents:restyle` 不再收 `agentId`（D12）。儀表板拿掉隊長的「協調／執行」分段，每個成員多一欄「覆盤」token。
+
+## 預計修改
+
+| 檔案 | 修改內容 | 對應驗收條件 |
+|---|---|---|
+| `packages/core/src/store.ts` | `AgentSeat` 新欄位、刪除舊欄位；`Task.retro`；`agentCrewNotice`；`migrateStore` 遷移席位與隊長 | AC-12 |
+| `packages/core/src/agent-crew.ts` | 刪除隊長函式；`dispatchableCards`；`assignedCards` 簡化；儀表板加覆盤 usage | AC-2、AC-3 |
+| `packages/core/src/agent-members.ts`（新增） | 成員資料夾讀寫、版本、skill、plugin 與 codex-home 產生（暫存目錄加 rename、hash 判斷） | AC-1、AC-6、AC-7、AC-9 |
+| `packages/core/src/agent-retro.ts`（新增） | 對話紀錄整理、prompt、輸出解析與驗證、執行參數與 usage 解析 | AC-4、AC-5、AC-8 |
+| `packages/core/src/agent-bundle.ts`（新增） | 成員包產生與解析 | AC-10、AC-11 |
+| `packages/core/src/launch.ts` | `LaunchOptions.member`；成員系統 prompt；第二個 `--plugin-dir`；Codex 使用成員的 `CODEX_HOME`；刪除 `captainSystemPrompt` | AC-1、AC-5、AC-6、AC-9 |
+| `packages/core/src/service.ts` | 新派工；啟動與分岔帶上成員；`cleanupTask` 觸發覆盤與佇列；新 handler；`codexHomes()` 加入成員目錄；移除隊長；`agents:restyle` 不再收 `agentId` | AC-1 到 AC-13 |
+| `packages/core/src/notifier.ts` | 刪除 `slotFreed` | 工程品質 |
+| `packages/core/src/client.ts`、`renderer/lib/api.ts` | 新方法、刪除隊長方法；`SeatInput` / `DispatchInput` 型別 | 全部 |
+| `packages/core/IPC_API_MAP.md` | 更新 handler 表 | 工程品質 |
+| `packages/cli/src/agent-command.ts`（新增）、`packages/cli/src/main.ts` | `vibeflow agent export|import`、`--help` | AC-11 |
+| `renderer/components/agent-crew/seat-dialog.tsx` | 只留名稱、形象、上限、指示、Library skill | AC-1 |
+| `renderer/components/agent-crew/dispatch-dialog.tsx` | 改寫成卡片挑選（篩選、空狀態、唯讀預覽） | AC-2、AC-3 |
+| `renderer/components/agent-crew/seat-detail.tsx` | 分頁：指派卡片、指示、經驗、skill、成長紀錄（差異、回滾、手動覆盤） | AC-4、AC-6、AC-7、AC-8 |
+| `renderer/components/agent-crew/member-import-dialog.tsx`（新增） | 匯入預覽、改名、覆蓋確認、警語 | AC-10 |
+| `renderer/components/agent-crew/agent-crew-view.tsx`、`card-face.tsx`、`crew-dashboard.tsx`、`restyle-dialog.tsx`、`crew-parts.tsx` | 移除隊長；頁首匯出與匯入；成員卡顯示版本、未讀、覆盤中或失敗；儀表板覆盤欄；隊長移除的一次性提示；造型卡不能選執行者 | AC-4、AC-12、AC-13 |
+| `test/agent-crew.test.mjs`、`test/agent-crew-service.test.mjs`、`test/store-migration.test.mjs`、`test/claude.test.mjs`、`test/master-cards.test.mjs` | 改寫隊長與派工案例，新增遷移、成員啟動指令案例 | 全部 |
+| `test/agent-members.test.mjs`、`test/agent-retro.test.mjs`、`test/agent-bundle.test.mjs`、`test/agent-command.test.mjs`（新增） | 新模組與 CLI | AC-4 到 AC-11 |
+| `e2e/web.e2e.mjs` | Agent 頁測試改成選既有卡片派工；新增覆盤（假 runner）、成長紀錄、匯出後匯入 | AC-1、AC-4、AC-10 |
+| `AGENTS.md`、`docs/feature-map.md`、`docs/cli-reference.md`、`test/README.md` | 移除隊長不變式，加上成員與覆盤的不變式；06.x 路徑；`vibeflow agent`；新測試檔 | 工程品質 |
+
+## 實作順序
+
+每個階段結束都跑 `npx tsc --noEmit -p tsconfig.json` 和受影響的測試檔。
+
+1. **資料與遷移**：修改 `store.ts`、`agent-crew.ts`，新增 `agent-members.ts`，刪除 core 裡的隊長程式。驗證：`store-migration`、`agent-crew`、`agent-members` 測試，加上 `npm test`，確認刪除隊長後其他測試沒有壞。
+2. **派工既有卡片**：改寫 `agents:dispatch`，加上 `dispatchableCards`。驗證：`agent-crew-service` 的派工案例（成功、滿額、卡片已移走、啟動失敗、競爭）。
+3. **啟動帶上成員**：修改 `launch.ts`、`memberLaunchInfo`、plugin 與 codex-home、`codexHomes()`。驗證：啟動指令測試（Claude 和 Codex、有無 skill、分岔），以及在暫存 store 實際啟動一張 Claude 卡片和一張 Codex 卡片，確認 skill 看得到。
+4. **覆盤**：新增 `agent-retro.ts`，接到 `cleanupTask`，加入佇列、手動覆盤與重試、usage。驗證：用假 `agentRunner` 測成功、沒有更新、格式錯誤、逾時、兩張卡片依序覆盤；再用真的 Claude 在暫存 store 跑一次 AC-5。
+5. **檢視、編輯與成員包**：新增 profile、版本、回滾、skill、匯出匯入的 handler，`agent-bundle.ts`，以及 CLI。驗證：`agent-bundle`、`agent-command` 測試，CLI 匯出後在另一個暫存 store 匯入。
+6. **Renderer**：依「預計修改」改元件。驗證：renderer tsc、`npm test`（ui-consistency）、`npm run build:web`、`npm run test:e2e`，再到 dev Web UI 實際走過 06.x 的路徑。
+7. **文件**：更新 AGENTS.md、feature-map、cli-reference、IPC_API_MAP、test/README，並在本 Plan 記錄實作結果。
+
+開始 Phase 6 前，先讓你看成員詳細面板與派工對話框的畫面草稿，因為這兩個畫面是全新的。
+
+## 風險與依賴
+
+- **覆盤品質**：覆盤可能寫進錯的心得，或越寫越長。處理方式：指示優先於經驗、每次留版本可回滾、經驗有長度上限；AC-5 用一個明確的導正驗證效果。
+- **覆盤成本**：每張完成的卡片都要多跑一次模型，用的是卡片自己的模型（D11）。對話紀錄截到約 60,000 字元以控制成本。
+- **CLI 輸出格式**：`claude -p --output-format json` 與 `codex exec --json` 的 usage 欄位要在 Phase 4 實際跑一次確認。取不到 usage 時覆盤照常寫入，只是不計 token，並在 Plan 記錄這個限制。
+- **對話紀錄的位置**：Claude 的對話紀錄以 worktree 路徑命名，worktree 刪除後檔案仍在 `~/.claude/projects/`，但路徑要事先保存（方案 5）。Codex 的 rollout 改由成員的 `CODEX_HOME` 寫入，所以 progress tracker 和覆盤都要掃到那裡。
+- **成員的 CODEX_HOME**：Codex 的登入資料在使用者的 `~/.codex`，共用 `codex-home` 目前是用 link 帶入（`buildCodexHome`）。成員的 codex-home 要用同樣的方式，Phase 3 要實測 Codex 是否仍是登入狀態。
+- **匯入的內容等同系統 prompt**：一份惡意的成員包可以操縱 agent。處理方式：匯入前顯示全文預覽與警語，標出含腳本的 skill，CLI 也要求確認。覆盤產生的 skill 只能是文字，不能帶腳本。
+- **刪除隊長的範圍**：會動到 notifier、master 卡片的 prompt 和 6 個 renderer 檔案。既有隊長的 master 卡片會變成一般 master 卡片，之後拿到的是一般 master 的 prompt，不再有隊長的限制。
+- **契約變動**：handler table、`client.ts` 型別、`AgentSeat` 形狀、CLI 新指令都會變，TUI 也要確認沒有讀到被刪除的欄位（Phase 1 用 grep 檢查 `packages/tui`）。
+- **新增相依套件**：不需要。
+
+## 驗證計畫
+
+| 檢查 | 命令或操作 | 對應驗收條件 |
+|---|---|---|
+| core 型別 | `npx tsc --noEmit -p tsconfig.json` | 工程品質 |
+| renderer 型別 | `npx tsc --noEmit -p renderer/tsconfig.json` | 工程品質 |
+| 單元與 handler 測試 | `npm test`（迭代時用 `node scripts/run-tests.mjs ./test/<file>.test.mjs`） | AC-2 到 AC-12 |
+| Web UI 建置 | `npm run build:web` | 工程品質 |
+| E2E | `npm run test:e2e` | AC-1、AC-4、AC-10 |
+| 實際啟動 | 暫存 store（`--store-path`，`workstationPath` 指到暫存目錄）＋暫存 repo：成員有指示和一個 skill，派一張 Claude 卡片和一張 Codex 卡片，確認系統 prompt 與 skill | AC-1、AC-9 |
+| 覆盤實測 | 同一個暫存環境，在卡片上送一句導正，拖到已完成，確認經驗新版本含導正；再派一張，確認新 session 帶著它 | AC-4、AC-5 |
+| 匯出匯入實測 | 頁面匯出，在第二個暫存 store 匯入；CLI 也做一次 | AC-10、AC-11 |
+| 遷移實測 | 準備含一個工作者和一個隊長的舊 store，用新版開啟 | AC-12 |
+| 畫面 | dev Web UI 走過 06.x 路徑並截圖 | AC-1 到 AC-13 |
+| 清理 | 刪除暫存 store、repo、worktree、`tmux -L vibeflow` 的 `vf-*` session、截圖 | 專案規則 |
+
+## 待確認事項
+
+- 無
+
+## 實作與驗證紀錄
+
+尚未實作。
