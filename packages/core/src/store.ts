@@ -235,6 +235,8 @@ export interface AgentSeat {
   retro?: MemberRetroState
   /** Tokens its retros spent. */
   retroUsage?: TokenUsage
+  /** Its newest experience version; absent = none yet. */
+  version?: number
   /** The newest experience version the person has looked at. */
   seenVersion?: number
   createdAt: number

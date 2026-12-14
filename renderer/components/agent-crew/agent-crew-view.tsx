@@ -1,4 +1,4 @@
-import { AlertTriangle, Crown, Palette, Plus, RotateCcw, Shrink, X } from 'lucide-react'
+import { AlertTriangle, Download, Loader2, Palette, Plus, RotateCcw, Upload, X } from 'lucide-react'
 import { AnimatePresence } from 'motion/react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
@@ -6,9 +6,9 @@ import { AppHeaderActions } from '@/components/app-header-actions'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { ViewTabs, type BoardView } from '@/components/ui/view-tabs'
-import { contextShare as shareOf, crewDashboard, MAX_SEATS, seatStatus, slaveSummary, type CrewDashboard as DashboardData } from '@/lib/agent-crew'
-import { agentRunningIds, compactCaptain, onTermExit, restartCaptain } from '@/lib/api'
-import type { AgentSeat, BoardState, RecentProjectEntry, SeatStatus, SeatStatusKind, Task, TaskProgress } from '@/lib/types'
+import { crewDashboard, MAX_SEATS, seatStatus, type CrewDashboard as DashboardData } from '@/lib/agent-crew'
+import { agentRunningIds, dismissAgentNotice, onTermExit } from '@/lib/api'
+import type { AgentSeat, BoardState, SeatStatus, SeatStatusKind, Task, TaskProgress, VibeFlowState } from '@/lib/types'
 import { useAgentSkin } from '@/lib/use-agent-skin'
 import { cn } from '@/lib/utils'
 
@@ -16,6 +16,7 @@ import { CardFace } from './card-face'
 import { CrewDashboard } from './crew-dashboard'
 import { errorMessage, SeatAvatar, StatusPill, statusLabel } from './crew-parts'
 import { DispatchDialog } from './dispatch-dialog'
+import { downloadMembers, MemberImportDialog } from './member-transfer'
 import { RestyleDialog } from './restyle-dialog'
 import { SeatDetail } from './seat-detail'
 import { SeatDialog } from './seat-dialog'
@@ -43,8 +44,8 @@ export interface AgentCrewViewProps {
   skinSetting: string | null
   /** `settings.agentCrew.skinAppliedAt`: moves when a skin is applied on purpose. */
   skinAppliedAt: number | null
-  recentProjects: RecentProjectEntry[]
-  pickFolder: () => Promise<string | null>
+  /** One-time notice after the store moved captains and workers to members. */
+  notice: VibeFlowState['agentCrewNotice']
   /** A running card's workspace. */
   onOpenWorkspace: (taskId: string) => void
   /** Any card's sheet (a failed dispatch back in Backlog, a done card). */
@@ -60,8 +61,7 @@ export function AgentCrewView({
   seats,
   skinSetting,
   skinAppliedAt,
-  recentProjects,
-  pickFolder,
+  notice: storeNotice,
   onOpenWorkspace,
   onOpenTaskSheet,
 }: AgentCrewViewProps) {
@@ -74,6 +74,8 @@ export function AgentCrewView({
   const [detailSeatId, setDetailSeatId] = useState<string | null>(null)
   const [editorOpen, setEditorOpen] = useState(false)
   const [restyleOpen, setRestyleOpen] = useState(false)
+  const [importOpen, setImportOpen] = useState(false)
+  const [exporting, setExporting] = useState(false)
   const [notice, setNotice] = useState<Notice | null>(null)
   // Read when a skin card is created; a ref so the callback never sees a stale value.
   const appliedAtRef = useRef(skinAppliedAt)
@@ -105,11 +107,9 @@ export function AgentCrewView({
   }, [seats, board, progress, runningIds])
   const dashboard = useMemo(() => crewDashboard(seats, board, progress, runningIds), [seats, board, progress, runningIds])
 
-  const captains = seats.filter((s) => s.kind === 'captain').length
   const withSlot = seats.filter((s) => statuses.get(s.id)?.hasSlot).length
   const waiting = seats.filter((s) => statuses.get(s.id)?.status === 'waiting').length
   const shown = filter === 'all' ? seats : seats.filter((s) => statuses.get(s.id)?.status === filter)
-  const freeWorkers = seats.filter((s) => s.kind !== 'captain' && statuses.get(s.id)?.hasSlot)
   const detailSeat = seats.find((s) => s.id === detailSeatId) ?? null
   const full = seats.length >= MAX_SEATS
   const rowById = new Map(dashboard.rows.map((r) => [r.id, r]))
@@ -146,7 +146,7 @@ export function AgentCrewView({
                 <div className="min-w-0 flex-1">
                   <h2 className="truncate text-xl font-semibold">{skin.title}</h2>
                   <p className="text-sm text-muted-foreground">
-                    {seats.length} 個 {skin.unit}（含 {captains} 個隊長）· {withSlot} 個還有空位可派工 · {waiting} 個在等你
+                    {seats.length} 個 {skin.unit} · {withSlot} 個還有空位可派工 · {waiting} 個在等你
                   </p>
                 </div>
                 <SkinMenu active={activeSkin!} onEdit={() => setEditorOpen(true)} onError={(text) => setNotice({ tone: 'error', text })} />
@@ -154,12 +154,40 @@ export function AgentCrewView({
                   <Palette />
                   調整風格
                 </Button>
-                <Button size="sm" onClick={() => setSeatDialog('new')} disabled={full} title={full ? `席位已達上限 ${MAX_SEATS}` : undefined}>
+                {seats.length > 0 && (
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={exporting}
+                    onClick={() => {
+                      setExporting(true)
+                      run(downloadMembers({ all: true }, 'vibeflow-members').finally(() => setExporting(false)))
+                    }}
+                  >
+                    {exporting ? <Loader2 className="animate-spin" /> : <Download />}
+                    匯出全部
+                  </Button>
+                )}
+                <Button variant="outline" size="sm" onClick={() => setImportOpen(true)} disabled={full} title={full ? `成員已達上限 ${MAX_SEATS}` : undefined}>
+                  <Upload />
+                  匯入成員
+                </Button>
+                <Button size="sm" onClick={() => setSeatDialog('new')} disabled={full} title={full ? `成員已達上限 ${MAX_SEATS}` : undefined}>
                   <Plus />
-                  新增 Agent
+                  新增成員
                 </Button>
               </div>
-              {full && <p className="text-xs text-muted-foreground">席位已達上限 {MAX_SEATS} 個；移除一個才能再新增。</p>}
+              {full && <p className="text-xs text-muted-foreground">成員已達上限 {MAX_SEATS} 個；移除一個才能再新增或匯入。</p>}
+              {storeNotice === 'captains_removed' && (
+                <div role="status" className="flex items-start gap-2 rounded-md bg-primary/10 py-2 pl-3 pr-1.5 text-sm text-primary">
+                  <p className="min-w-0 flex-1 py-0.5">
+                    Agent 頁改成團隊成員：原本的工作者都成了成員（CLI、模型與預設專案改由卡片決定），隊長已移除，它的 master 卡片留在看板上當一般 master。
+                  </p>
+                  <IconButton aria-label="關閉通知" onClick={() => run(dismissAgentNotice())} className="size-6 shrink-0 p-1 text-current">
+                    <X className="size-3.5" />
+                  </IconButton>
+                </div>
+              )}
               {activeSkin?.error && (
                 <p role="alert" className="flex items-start gap-2 rounded-md bg-warning/15 px-3 py-2 text-sm text-warning">
                   <AlertTriangle className="mt-0.5 size-4 shrink-0" />
@@ -200,8 +228,11 @@ export function AgentCrewView({
                 <div className={cn('flex flex-col items-center gap-3 rounded-xl border border-dashed border-border px-6 py-12 text-center', panel && 'bg-background/85')}>
                   <SeatAvatar skin={skin} seat={{ name: '', avatar: undefined }} index={0} status="idle" size={72} />
                   <p className="font-medium">還沒有 {skin.unit}</p>
-                  <p className="max-w-sm text-sm text-muted-foreground">新增一個工作者直接派任務，或新增一個隊長，讓它替你拆任務、開卡、追進度。</p>
-                  <Button size="sm" onClick={() => setSeatDialog('new')}><Plus />新增 Agent</Button>
+                  <p className="max-w-sm text-sm text-muted-foreground">新增一個成員，寫下它負責什麼，再把待辦卡片派給它。每張卡片完成後它會覆盤，把學到的帶到下一張。</p>
+                  <div className="flex gap-2">
+                    <Button size="sm" onClick={() => setSeatDialog('new')}><Plus />新增成員</Button>
+                    <Button variant="outline" size="sm" onClick={() => setImportOpen(true)}><Upload />匯入成員</Button>
+                  </div>
                 </div>
               ) : (
                 <div
@@ -214,24 +245,7 @@ export function AgentCrewView({
                   {shown.map((seat) => {
                     const index = seats.indexOf(seat)
                     const status = statuses.get(seat.id)!
-                    return seat.kind === 'captain' ? (
-                      <CaptainCard
-                        key={seat.id}
-                        seat={seat}
-                        index={index}
-                        status={status}
-                        skin={skin}
-                        board={board}
-                        progress={progress}
-                        runningIds={runningIds}
-                        row={rowById.get(seat.id)}
-                        onSelect={() => setDetailSeatId(seat.id)}
-                        onDispatch={() => setDispatchSeat(seat)}
-                        onOpenTask={onOpenWorkspace}
-                        onCompact={() => run(compactCaptain(seat.id), '已請隊長壓縮上下文。')}
-                        onRestart={() => run(restartCaptain(seat.id), '已用新的 session 重開隊長。')}
-                      />
-                    ) : (
+                    return (
                       <SeatCard
                         key={seat.id}
                         seat={seat}
@@ -266,8 +280,6 @@ export function AgentCrewView({
             seat={seatDialog === 'new' ? null : seatDialog}
             seats={seats}
             skin={skin}
-            recentProjects={recentProjects}
-            pickFolder={pickFolder}
             onClose={() => setSeatDialog(null)}
           />
         )}
@@ -275,9 +287,10 @@ export function AgentCrewView({
           <DispatchDialog
             key="dispatch-dialog"
             seat={dispatchSeat}
-            recentProjects={recentProjects}
-            pickFolder={pickFolder}
-            onDispatched={() => setNotice({ tone: 'info', text: dispatchSeat.kind === 'captain' ? `已交給隊長「${dispatchSeat.name}」。` : `已派工給「${dispatchSeat.name}」。` })}
+            status={statuses.get(dispatchSeat.id) ?? seatStatus(dispatchSeat, board, progress, runningIds)}
+            seats={seats}
+            board={board}
+            onDispatched={(task) => setNotice({ tone: 'info', text: `已把「${task.title}」派給「${dispatchSeat.name}」，卡片已開始執行。` })}
             onClose={() => setDispatchSeat(null)}
           />
         )}
@@ -296,12 +309,20 @@ export function AgentCrewView({
             onClose={() => setDetailSeatId(null)}
           />
         )}
+        {importOpen && (
+          <MemberImportDialog
+            key="member-import"
+            seats={seats}
+            maxSeats={MAX_SEATS}
+            onImported={(names) => setNotice({ tone: 'info', text: `已匯入 ${names.length} 個成員：${names.join('、')}。` })}
+            onClose={() => setImportOpen(false)}
+          />
+        )}
         {skin && editorOpen && <SkinEditor key="skin-editor" skin={skin} onClose={() => setEditorOpen(false)} />}
         {restyleOpen && (
           <RestyleDialog
             key="restyle-dialog"
             activeSkin={activeSkin?.requested && !activeSkin.error ? activeSkin.requested : null}
-            freeWorkers={freeWorkers}
             onCreated={(taskId) => setNotice({ tone: 'info', text: `已建立造型卡 ${taskId}，Agent 套用後頁面會自動換上。`, skinCard: { taskId, appliedAt: appliedAtRef.current } })}
             onClose={() => setRestyleOpen(false)}
           />
@@ -406,9 +427,7 @@ function SeatCard({
         <SeatAvatar skin={skin} seat={seat} index={index} status={status.status} />
         <span className="min-w-0 flex-1">
           <span className="block truncate font-medium">{seat.name}</span>
-          <span className="block truncate text-xs text-muted-foreground">
-            {seat.agentCli}{seat.model ? ` · ${seat.model}` : ''}{seat.effort ? ` · ${seat.effort}` : ''}
-          </span>
+          <MemberLine seat={seat} />
         </span>
       </button>
       <div className="flex items-center gap-2">
@@ -437,161 +456,16 @@ function SeatCard({
   )
 }
 
-function CaptainCard({
-  seat,
-  index,
-  status,
-  skin,
-  board,
-  progress,
-  runningIds,
-  row,
-  onSelect,
-  onDispatch,
-  onOpenTask,
-  onCompact,
-  onRestart,
-}: {
-  seat: AgentSeat
-  index: number
-  status: SeatStatus
-  skin: NonNullable<ReturnType<typeof useAgentSkin>['active']>['skin']
-  board: BoardState
-  progress: Record<string, TaskProgress | null | undefined>
-  runningIds: Set<string> | null
-  row?: DashboardData['rows'][number]
-  onSelect: () => void
-  onDispatch: () => void
-  onOpenTask: (taskId: string) => void
-  onCompact: () => void
-  onRestart: () => void
-}) {
-  const summary = slaveSummary(seat, board, progress, runningIds)
-  const slaves = board.in_progress.filter((t) => seat.masterTaskId && t.masterId === seat.masterTaskId)
-  const master = seat.masterTaskId ? progress[seat.masterTaskId] : undefined
-  const contextShare = shareOf(master?.contextTokens)
-  const masterAlive = status.status !== 'stopped' && status.status !== 'error'
-  const pill = status.status === 'idle'
-    ? <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--crew-idle)]/15 px-2 py-0.5 text-xs font-medium text-[var(--crew-idle)]">可接任務</span>
-    : status.status === 'working'
-      ? <span className="inline-flex items-center gap-1.5 rounded-full bg-[var(--crew-working)]/15 px-2 py-0.5 text-xs font-medium text-[var(--crew-working)]">協調中</span>
-      : <StatusPill skin={skin} status={status} />
-  const warning = summary.permission > 0 && summary.permissionTaskId && (
-    <button
-      type="button"
-      onClick={() => onOpenTask(summary.permissionTaskId!)}
-      className="flex items-center gap-1.5 rounded-md bg-warning/15 px-2.5 py-1.5 text-left text-xs text-warning outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-    >
-      <AlertTriangle className="size-3.5" />
-      {summary.permission} 張 slave 在等權限，前往處理
-    </button>
-  )
-  const slaveList = (
-    <div className="space-y-1.5">
-      <p className="flex items-center text-xs text-muted-foreground">
-        旗下 slave
-        <span className="ml-auto tabular-nums">{summary.total} / {status.limit}</span>
-      </p>
-      {slaves.length === 0 ? (
-        <p className="text-xs text-muted-foreground">目前沒有進行中的 slave。{summary.queued ? `${summary.queued} 張在待辦排隊。` : ''}</p>
-      ) : (
-        <ul className="space-y-1">
-          {slaves.map((t) => (
-            <li key={t.id}>
-              <button
-                type="button"
-                onClick={() => onOpenTask(t.id)}
-                className="flex w-full items-center gap-2 rounded-sm px-1 py-0.5 text-left text-sm outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50"
-              >
-                <span className="min-w-0 flex-1 truncate">{t.title}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      )}
-      {summary.total > 0 && (
-        <p className="text-xs text-muted-foreground">工作中 {summary.working} · 等你審 {summary.review}{summary.queued ? ` · 排隊 ${summary.queued}` : ''}</p>
-      )}
-    </div>
-  )
-  const contextBar = (
-    <div className="space-y-1.5">
-      <p className="flex items-center text-xs text-muted-foreground">
-        上下文用量（約）
-        <span className="ml-auto tabular-nums">{Math.round(contextShare * 100)}%</span>
-      </p>
-      <div className="h-1.5 overflow-hidden rounded-full bg-muted" aria-hidden>
-        <div className={cn('h-full', contextShare > 0.8 ? 'bg-[var(--crew-waiting)]' : 'bg-[var(--crew-accent)]')} style={{ width: `${contextShare * 100}%` }} />
-      </div>
-      <div className="flex gap-2">
-        <Button variant="ghost" size="sm" disabled={status.status !== 'idle'} onClick={onCompact} title={status.status !== 'idle' ? '隊長回到「可接任務」時才能壓縮' : undefined}>
-          <Shrink />壓縮
-        </Button>
-        <Button variant="ghost" size="sm" onClick={onRestart}><RotateCcw />重開隊長</Button>
-      </div>
-    </div>
-  )
-  const buttons = (
-    <div className="mt-auto flex flex-wrap gap-2">
-      <Button size="sm" onClick={onDispatch} disabled={!status.hasSlot} title={status.hasSlot ? undefined : '隊長正在忙，回到「可接任務」再派工'}>派工給隊長</Button>
-      {seat.masterTaskId && masterAlive && (
-        <Button variant="outline" size="sm" onClick={() => onOpenTask(seat.masterTaskId!)}>開啟隊長工作區</Button>
-      )}
-    </div>
-  )
-  if (skin.card) {
-    return (
-      <article aria-label={`隊長 ${seat.name}`} className="flex max-w-full flex-col gap-2" style={{ width: skin.card.width }}>
-        <CardFace
-          skin={skin}
-          seat={seat}
-          index={index}
-          status={status}
-          statusText={status.status === 'idle' ? '可接任務' : status.status === 'working' ? '協調中' : statusLabel(skin, status)}
-          hint={status.status === 'error' ? status.error : skin.states[status.status].hint}
-          progress={master}
-          row={row}
-          onSelect={onSelect}
-        />
-        {warning}
-        <div className="space-y-3 rounded-xl border border-border bg-[var(--crew-surface)] p-3">
-          {slaveList}
-          {contextBar}
-        </div>
-        {buttons}
-      </article>
-    )
-  }
+
+/** Under a member's name: its experience version, and whether a retro runs or failed. */
+function MemberLine({ seat }: { seat: AgentSeat }) {
+  const unseen = (seat.version ?? 0) > (seat.seenVersion ?? 0)
   return (
-    <article aria-label={`隊長 ${seat.name}`} className="flex flex-col gap-3 rounded-xl border border-[var(--crew-accent)]/60 bg-[var(--crew-surface)] p-4 sm:col-span-2">
-      <div className="flex items-start gap-3">
-        <button
-          type="button"
-          onClick={onSelect}
-          className="flex min-w-0 flex-1 items-center gap-3 rounded-lg text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-        >
-          <SeatAvatar skin={skin} seat={seat} index={index} status={status.status} size={64} />
-          <span className="min-w-0 flex-1">
-            <span className="flex items-center gap-1.5">
-              <span className="truncate font-medium">{seat.name}</span>
-              <span className="inline-flex items-center gap-1 rounded-xs bg-[var(--crew-accent)]/15 px-1.5 py-0.5 text-xs text-[var(--crew-accent)]">
-                <Crown className="size-3" />隊長
-              </span>
-            </span>
-            <span className="block truncate text-xs text-muted-foreground">
-              {seat.agentCli}{seat.model ? ` · ${seat.model}` : ''}{seat.effort ? ` · ${seat.effort}` : ''}
-            </span>
-          </span>
-        </button>
-        {pill}
-      </div>
-      {status.status === 'error' && status.error && <p className="text-xs text-[var(--crew-error)]">{status.error}</p>}
-      {warning}
-      <div className="grid gap-3 sm:grid-cols-2">
-        {slaveList}
-        {contextBar}
-      </div>
-      {buttons}
-    </article>
+    <span className="flex items-center gap-1.5 truncate text-xs text-muted-foreground">
+      <span>經驗 v{seat.version ?? 0}</span>
+      {unseen && <span className="rounded-xs bg-primary/15 px-1 text-primary">新</span>}
+      {seat.retro?.state === 'running' && <span className="flex items-center gap-1"><Loader2 className="size-3 animate-spin" />覆盤中</span>}
+      {seat.retro?.state === 'failed' && <span className="text-[var(--crew-error)]">覆盤失敗</span>}
+    </span>
   )
 }

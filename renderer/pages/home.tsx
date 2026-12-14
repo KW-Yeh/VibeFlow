@@ -201,6 +201,7 @@ export default function HomePage() {
   const [terminalLayouts, setTerminalLayouts] = useState<TerminalLayouts>({ page: [], workspace: {} })
   const [multiCard, setMultiCard] = useState(false)
   const [seats, setSeats] = useState<AgentSeat[]>([])
+  const [agentCrewNotice, setAgentCrewNotice] = useState<VibeFlowState['agentCrewNotice']>(undefined)
   const [agentCrew, setAgentCrew] = useState<AgentCrewSettings>({})
   const [workspaceGrid, setWorkspaceGridState] = useState<WorkspaceGrid>({ order: [], groups: [] })
   const [terminalFocus, setTerminalFocus] = useState<{ sessionKey: string; nonce: number } | null>(null)
@@ -238,6 +239,7 @@ export default function HomePage() {
         setMultiCard(state.settings.experimental?.multiCardWorkspace === true)
         if (state.workspaceGrid) setWorkspaceGridState(state.workspaceGrid)
         setSeats(state.agents ?? [])
+        setAgentCrewNotice(state.agentCrewNotice)
         setAgentCrew(state.settings.agentCrew ?? {})
       }
       const where = readViewUrl()
@@ -274,6 +276,7 @@ export default function HomePage() {
       setMultiCard(state.settings.experimental?.multiCardWorkspace === true)
       if (state.workspaceGrid) setWorkspaceGridState(state.workspaceGrid)
       setSeats(state.agents ?? [])
+        setAgentCrewNotice(state.agentCrewNotice)
       setAgentCrew(state.settings.agentCrew ?? {})
     })
   }, [])
@@ -814,8 +817,7 @@ export default function HomePage() {
                       seats={seats}
                       skinSetting={agentCrew.skin ?? null}
                       skinAppliedAt={agentCrew.skinAppliedAt ?? null}
-                      recentProjects={recentProjects}
-                      pickFolder={pickProjectFolder}
+                      notice={agentCrewNotice}
                       onOpenWorkspace={openTask}
                       onOpenTaskSheet={handleOpenEditTask}
                     />

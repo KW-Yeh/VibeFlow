@@ -368,6 +368,8 @@ test('AC-4 / AC-5: a member\'s card reaching Done is looked back on, and the nex
   const seat = state(core).agents[0]
   assert.equal(seat.retro, undefined)
   assert.equal(seat.retroUsage.input, 10)
+  assert.equal(seat.version, 1)
+  assert.equal(seat.seenVersion, undefined, 'a retro\'s version is new to the person')
   assert.equal(find(core, first.id).retro.version, 1)
   const versions = listVersions(storeDir, agent.id)
   assert.deepEqual(versions.map((v) => [v.n, v.source.kind, v.source.taskId, v.summary]), [[1, 'retro', first.id, '測試改用 makeRepo']])
@@ -446,7 +448,9 @@ test('AC-6 / AC-7: a person edits the experience and skills, rolls back, and eve
   assert.throws(() => core.handlers['agents:version']({ agentId: id, n: 9 }), { code: 'NOT_FOUND' })
   assert.throws(() => core.handlers['agents:deleteSkill']({ agentId: id, name: 'notes' }), { code: 'NOT_FOUND' })
 
-  assert.equal(state(core).agents[0].seenVersion, undefined)
+  assert.equal(state(core).agents[0].version, 3)
+  assert.equal(state(core).agents[0].seenVersion, 3, 'a person\'s own edit counts as seen')
+  getStore().set('agents', state(core).agents.map((s) => ({ ...s, seenVersion: 1 })))
   core.handlers['agents:markSeen'](id)
   assert.equal(state(core).agents[0].seenVersion, 3)
 

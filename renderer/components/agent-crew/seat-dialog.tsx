@@ -1,48 +1,41 @@
 import { ImagePlus, Loader2 } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState } from 'react'
 
-import { ProjectFolderPicker } from '@/components/project-folder-picker'
 import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog-shell'
 import { fieldClass } from '@/components/ui/field'
 import { SECTION_LABEL } from '@/components/ui/section-label'
 import { Select } from '@/components/ui/select'
-import { createAgent, detectAgents, listAgentModels, updateAgent, uploadSkinAsset } from '@/lib/api'
-import type { AgentCli, AgentCliId, AgentEffort, AgentModel, AgentSeat, RecentProjectEntry, ResolvedSkin } from '@/lib/types'
+import { createAgent, getMemberProfile, listLibrary, updateAgent, uploadSkinAsset } from '@/lib/api'
+import type { AgentSeat, LibraryEntry, ResolvedSkin } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 import { errorMessage } from './crew-parts'
 import { readImageFile } from './read-image'
 
-const EFFORTS: AgentEffort[] = ['auto', 'low', 'medium', 'high', 'xhigh', 'max']
+const INSTRUCTIONS_WARN = 4000
 
+/** New or edit member: what only the person sets (agent-team D4). Experience and skills live in its panel. */
 export function SeatDialog({
   seat,
   seats,
   skin,
-  recentProjects,
-  pickFolder,
   onClose,
 }: {
-  /** null = a new seat. */
+  /** null = a new member. */
   seat: AgentSeat | null
   seats: AgentSeat[]
   skin: ResolvedSkin
-  recentProjects: RecentProjectEntry[]
-  pickFolder: () => Promise<string | null>
   onClose: () => void
 }) {
   const editing = seat !== null
-  const [kind, setKind] = useState<'worker' | 'captain'>(seat?.kind ?? 'worker')
   const [name, setName] = useState(seat?.name ?? '')
-  const [agentCli, setAgentCli] = useState<AgentCliId>(seat?.agentCli ?? 'claude')
-  const [model, setModel] = useState(seat?.model ?? '')
-  const [effort, setEffort] = useState<string>(seat?.effort ?? '')
-  const [projectPath, setProjectPath] = useState<string | null>(seat?.projectPath ?? null)
+  const [instructions, setInstructions] = useState('')
+  const [loaded, setLoaded] = useState(!editing)
+  const [library, setLibrary] = useState<LibraryEntry[]>([])
+  const [librarySkills, setLibrarySkills] = useState<string[]>(seat?.librarySkills ?? [])
   const [avatar, setAvatar] = useState<string | null>(seat?.avatar ?? skin.avatars[seats.length % skin.avatars.length]?.id ?? null)
-  const [maxConcurrent, setMaxConcurrent] = useState<number>(seat?.maxConcurrent ?? (kind === 'captain' ? 3 : 1))
-  const [clis, setClis] = useState<AgentCli[]>([])
-  const [models, setModels] = useState<AgentModel[]>([])
+  const [maxConcurrent, setMaxConcurrent] = useState<number>(seat?.maxConcurrent ?? 1)
   const [saving, setSaving] = useState(false)
   const [uploading, setUploading] = useState(false)
   const [error, setError] = useState<string | null>(null)
@@ -50,20 +43,22 @@ export function SeatDialog({
   const [uploaded, setUploaded] = useState<{ id: string; url: string } | null>(null)
   const fileRef = useRef<HTMLInputElement>(null)
 
-  useEffect(() => { void detectAgents().then(setClis) }, [])
+  useEffect(() => { void listLibrary().then((list) => setLibrary(list.filter((e) => e.kind === 'skill'))) }, [])
   useEffect(() => {
+    if (!seat) return
     let live = true
-    void listAgentModels(agentCli).then((list) => { if (live) setModels(list?.models ?? []) })
+    void getMemberProfile(seat.id)
+      .then((p) => { if (live && p) setInstructions(p.instructions) })
+      .catch((e) => { if (live) setError(errorMessage(e)) })
+      .finally(() => { if (live) setLoaded(true) })
     return () => { live = false }
-  }, [agentCli])
-  useEffect(() => {
-    if (!editing) setMaxConcurrent(kind === 'captain' ? 3 : 1)
-  }, [kind, editing])
+  }, [seat])
 
   const nameTaken = useMemo(
-    () => seats.some((s) => s.id !== seat?.id && s.name.trim() === name.trim()),
+    () => seats.some((s) => s.id !== seat?.id && s.name.trim().toLowerCase() === name.trim().toLowerCase()),
     [seats, seat, name]
   )
+  const missing = librarySkills.filter((n) => library.length > 0 && !library.some((e) => e.name === n))
 
   async function upload(file: File) {
     setUploadError(null)
@@ -85,18 +80,10 @@ export function SeatDialog({
   async function submit() {
     setError(null)
     setSaving(true)
-    const input = {
-      name: name.trim(),
-      agentCli,
-      model: model || null,
-      effort: (effort || null) as AgentEffort | null,
-      projectPath,
-      avatar,
-      maxConcurrent,
-    }
+    const input = { name: name.trim(), avatar, maxConcurrent, librarySkills, instructions }
     try {
       if (seat) await updateAgent({ ...input, agentId: seat.id })
-      else await createAgent({ ...input, kind })
+      else await createAgent(input)
       onClose()
     } catch (e) {
       setError(errorMessage(e))
@@ -105,13 +92,12 @@ export function SeatDialog({
     }
   }
 
-  const cliOptions = (clis.length ? clis : [{ id: 'claude', name: 'Claude Code' } as AgentCli]).map((c) => ({ value: c.id, label: c.name }))
-  const modelOptions = [{ value: '', label: '預設（交給 Jev／CLI）' }, ...models.map((m) => ({ value: m.id, label: m.label }))]
-  if (model && !models.some((m) => m.id === model)) modelOptions.push({ value: model, label: model })
+  const toggleSkill = (skillName: string) =>
+    setLibrarySkills((prev) => (prev.includes(skillName) ? prev.filter((n) => n !== skillName) : [...prev, skillName]))
 
   return (
     <DialogShell
-      title={editing ? `編輯 ${seat.name}` : '新增 Agent'}
+      title={editing ? `編輯 ${seat.name}` : '新增成員'}
       showHeader
       saving={saving}
       onClose={onClose}
@@ -121,81 +107,36 @@ export function SeatDialog({
         <div className="flex items-center justify-end gap-2">
           {error && <p role="alert" className="mr-auto text-sm text-destructive">{error}</p>}
           <Button variant="ghost" onClick={onClose} disabled={saving}>取消</Button>
-          <Button onClick={() => void submit()} disabled={saving || !name.trim() || nameTaken}>
+          <Button onClick={() => void submit()} disabled={saving || !loaded || !name.trim() || nameTaken}>
             {saving && <Loader2 className="animate-spin" />}
             {editing ? '儲存' : '新增'}
           </Button>
         </div>
       }
     >
-      {!editing && (
-        <div className="space-y-1.5">
-          <p className={SECTION_LABEL}>類型</p>
-          <div role="radiogroup" aria-label="類型" className="grid grid-cols-2 gap-2">
-            {(['worker', 'captain'] as const).map((k) => (
-              <button
-                key={k}
-                type="button"
-                role="radio"
-                aria-checked={kind === k}
-                onClick={() => setKind(k)}
-                className={cn(
-                  'rounded-lg border p-3 text-left text-sm outline-none transition-colors motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
-                  kind === k ? 'border-primary bg-primary/10' : 'border-border hover:bg-accent'
-                )}
-              >
-                <span className="block font-medium">{k === 'worker' ? '工作者' : '隊長'}</span>
-                <span className="mt-0.5 block text-xs text-muted-foreground">
-                  {k === 'worker' ? '派一個任務就開一張卡，自己做完。' : '常駐的 master，替你拆任務、開 slave 卡並追進度。'}
-                </span>
-              </button>
-            ))}
-          </div>
-        </div>
-      )}
-
       <label className="block space-y-1.5">
         <span className={SECTION_LABEL}>名稱</span>
         <input className={fieldClass} value={name} maxLength={24} onChange={(e) => setName(e.target.value)} autoFocus />
-        {nameTaken && <span className="block text-xs text-destructive">已經有叫這個名字的 Agent。</span>}
+        {nameTaken && <span className="block text-xs text-destructive">已經有叫這個名字的成員。</span>}
       </label>
 
-      <div className="grid grid-cols-3 gap-3">
-        <div className="space-y-1.5">
-          <p className={SECTION_LABEL}>Agent CLI</p>
-          <Select aria-label="Agent CLI" value={agentCli} onChange={(v) => { setAgentCli(v as AgentCliId); setModel('') }} options={cliOptions} />
-        </div>
-        <div className="space-y-1.5">
-          <p className={SECTION_LABEL}>模型</p>
-          <Select aria-label="模型" value={model} onChange={setModel} options={modelOptions} />
-        </div>
-        <div className="space-y-1.5">
-          <p className={SECTION_LABEL}>Effort</p>
-          <Select
-            aria-label="Effort"
-            value={effort}
-            onChange={setEffort}
-            options={[{ value: '', label: '預設' }, ...EFFORTS.map((e) => ({ value: e, label: e }))]}
-          />
-        </div>
-      </div>
-
-      <div className="space-y-1.5">
-        <p className={SECTION_LABEL}>預設專案（可留空，派工時再選）</p>
-        <ProjectFolderPicker
-          projectPath={projectPath}
-          recentProjects={recentProjects}
-          disabled={saving}
-          onSelect={setProjectPath}
-          onBrowse={() => void pickFolder().then((p) => { if (p) setProjectPath(p) })}
+      <label className="block space-y-1.5">
+        <span className={SECTION_LABEL}>指示</span>
+        <textarea
+          className={cn(fieldClass, 'h-auto min-h-28 py-2')}
+          value={instructions}
+          disabled={!loaded}
+          placeholder="這個成員負責什麼、一定要遵守什麼。例：只改 packages/core，測試用 makeRepo。"
+          onChange={(e) => setInstructions(e.target.value)}
         />
-        {projectPath && (
-          <Button variant="link" size="sm" className="h-auto px-0" onClick={() => setProjectPath(null)}>清除預設專案</Button>
-        )}
-      </div>
+        <span className="block text-xs text-muted-foreground">
+          只有你能改，優先於覆盤學到的經驗。每張派給它的卡片都會帶著。
+          {instructions.length > INSTRUCTIONS_WARN && <span className="text-warning"> 已超過 {INSTRUCTIONS_WARN} 字，會佔掉不少上下文。</span>}
+        </span>
+      </label>
 
       <div className="space-y-1.5">
-        <p className={SECTION_LABEL}>同時任務上限{kind === 'captain' ? '（旗下 slave 同時在進行中的數量）' : ''}</p>
+        <p className={SECTION_LABEL}>同時任務上限</p>
         <Select
           aria-label="同時任務上限"
           value={String(maxConcurrent)}
@@ -203,6 +144,33 @@ export function SeatDialog({
           options={[1, 2, 3, 4].map((n) => ({ value: String(n), label: String(n) }))}
           className="w-24"
         />
+      </div>
+
+      <div className="space-y-1.5">
+        <p className={SECTION_LABEL}>Library skill</p>
+        {library.length === 0 && missing.length === 0 ? (
+          <p className="text-xs text-muted-foreground">Library 裡還沒有 skill。</p>
+        ) : (
+          <div className="flex flex-wrap gap-1.5">
+            {[...library.map((e) => e.name), ...missing].map((skillName) => (
+              <button
+                key={skillName}
+                type="button"
+                aria-pressed={librarySkills.includes(skillName)}
+                onClick={() => toggleSkill(skillName)}
+                className={cn(
+                  'h-7 rounded-full border px-3 text-xs outline-none transition-colors motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+                  librarySkills.includes(skillName) ? 'border-primary bg-primary/10 text-foreground' : 'border-border text-muted-foreground hover:text-foreground',
+                  missing.includes(skillName) && 'line-through'
+                )}
+                title={missing.includes(skillName) ? '這台的 Library 沒有這個 skill，啟動時略過' : undefined}
+              >
+                {skillName}
+              </button>
+            ))}
+          </div>
+        )}
+        <p className="text-xs text-muted-foreground">勾選的 skill 跟著這個成員的卡片走，就算 Library 沒有對所有卡片啟用。</p>
       </div>
 
       <div className="space-y-1.5">

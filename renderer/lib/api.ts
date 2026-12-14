@@ -54,6 +54,10 @@ import type {
   TerminalForkedPayload,
   SeatInput,
   DispatchInput,
+  ImportPick,
+  MemberPreview,
+  MemberProfile,
+  MemberVersion,
   SkinListEntry,
   ActiveSkin,
   SkinSlots,
@@ -834,18 +838,57 @@ export async function dispatchToAgent(input: DispatchInput) {
   const b = bridge()
   return b ? b.agents.dispatch(input) : null
 }
-export async function restartCaptain(agentId: string): Promise<VibeFlowState | null> {
+export async function dismissAgentNotice(): Promise<VibeFlowState | null> {
   const b = bridge()
-  return b ? b.agents.restartCaptain(agentId) : null
+  return b ? b.agents.dismissNotice() : null
 }
-export async function compactCaptain(agentId: string): Promise<{ sent: boolean } | null> {
+export async function retroMember(input: { agentId: string; taskId: string }): Promise<VibeFlowState | null> {
   const b = bridge()
-  return b ? b.agents.compactCaptain(agentId) : null
+  return b ? b.agents.retro(input) : null
+}
+export async function getMemberProfile(agentId: string): Promise<MemberProfile | null> {
+  const b = bridge()
+  return b ? b.agents.profile(agentId) : null
+}
+export async function getMemberVersion(input: { agentId: string; n: number }): Promise<MemberVersion | null> {
+  const b = bridge()
+  return b ? b.agents.version(input) : null
+}
+export async function setMemberExperience(input: { agentId: string; experience: string }): Promise<MemberProfile | null> {
+  const b = bridge()
+  return b ? b.agents.setExperience(input) : null
+}
+export async function rollbackMember(input: { agentId: string; n: number }): Promise<MemberProfile | null> {
+  const b = bridge()
+  return b ? b.agents.rollback(input) : null
+}
+export async function saveMemberSkill(input: { agentId: string; name: string; content: string }): Promise<MemberProfile | null> {
+  const b = bridge()
+  return b ? b.agents.saveSkill(input) : null
+}
+export async function deleteMemberSkill(input: { agentId: string; name: string }): Promise<MemberProfile | null> {
+  const b = bridge()
+  return b ? b.agents.deleteSkill(input) : null
+}
+export async function markMemberSeen(agentId: string): Promise<VibeFlowState | null> {
+  const b = bridge()
+  return b ? b.agents.markSeen(agentId) : null
+}
+export async function exportMembers(input: { agentIds: string[] } | { all: true }): Promise<{ text: string; names: string[] } | null> {
+  const b = bridge()
+  return b ? b.agents.exportMembers(input) : null
+}
+export async function previewMemberImport(text: string): Promise<MemberPreview[] | null> {
+  const b = bridge()
+  return b ? b.agents.importPreview(text) : null
+}
+export async function importMembers(input: { text: string; picks: ImportPick[] }): Promise<{ state: VibeFlowState; imported: string[] } | null> {
+  const b = bridge()
+  return b ? b.agents.importMembers(input) : null
 }
 export async function restyleAgents(input: {
   description: string
   skin: string | { new: string }
-  agentId?: string | null
   attachments?: AttachmentInput[]
 }) {
   const b = bridge()

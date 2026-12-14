@@ -1586,16 +1586,19 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   /** A person's change to a member's experience or skills: a new version, refused while a retro runs. */
   function commitMemberEdit(seat: AgentSeat, edit: { experience: string; skills: Record<string, SkillFiles>; summary: string; from?: number }) {
     if (seat.retro?.state === 'running') throw coded('RETRO_RUNNING', '這個成員正在覆盤，等它結束再改')
+    let n: number
     try {
-      commitVersion(crewStoreDir(), seat.id, {
+      n = commitVersion(crewStoreDir(), seat.id, {
         experience: edit.experience,
         skills: edit.skills,
         source: edit.from ? { kind: 'rollback', from: edit.from } : { kind: 'user' },
         summary: edit.summary,
-      })
+      }).n
     } catch (err) {
       throw coded('INVALID_REQUEST', (err as Error).message)
     }
+    const latest = listAgents().find((s) => s.id === seat.id)
+    if (latest) saveSeat({ ...latest, version: n, seenVersion: n })
     bus.emit('state:changed', getState())
     return readProfile(crewStoreDir(), seat.id)
   }
@@ -1665,6 +1668,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         : undefined
       const latest = findTask(taskId)
       if (latest) updateTask(taskId, { retro: { ...latest.retro, at: Date.now(), ...(version ? { version } : {}) } })
+      const member = version ? listAgents().find((s) => s.id === memberId) : undefined
+      if (member) saveSeat({ ...member, version })
       setSeatRetro(memberId, undefined)
     } catch (err) {
       setSeatRetro(memberId, { state: 'failed', taskId, error: (err as Error).message.slice(0, 300) })
@@ -2733,7 +2738,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return commitMemberEdit(seat, {
         experience: str(p.experience, 'experience').trim(),
         skills: readSkills(storeDir, seat.id),
-        summary: '使用者編輯經驗',
+        summary: '編輯經驗',
       })
     },
 

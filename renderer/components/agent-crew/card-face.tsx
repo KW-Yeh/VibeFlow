@@ -27,18 +27,16 @@ export interface CardFaceProps {
  */
 export function CardFace({ skin, seat, index, status, statusText, hint, task, progress, todos, row, onSelect }: CardFaceProps) {
   const card = skin.card!
-  const captain = seat.kind === 'captain'
   const avatar = avatarFor(skin, seat, index)
   const hp = Math.round((1 - contextShare(progress?.contextTokens)) * 100)
   const used = tokensTotal(progress?.totalUsage ?? task?.usage)
-  const seatTokens = tokensTotal(row?.tokens) + tokensTotal(row?.coordination)
+  const seatTokens = tokensTotal(row?.tokens) + tokensTotal(row?.retro)
   const done = row?.done ?? 0
-  // A captain's task is its own master card; its title says nothing new.
-  const title = !captain && task ? task.title : ''
+  const title = task ? task.title : ''
   const data: SkinFrameData = {
     values: {
       name: seat.name,
-      tag: captain ? '隊長' : '基礎',
+      tag: '成員',
       unit: skin.unit,
       status: statusText,
       hint: hint ?? '',
@@ -48,14 +46,14 @@ export function CardFace({ skin, seat, index, status, statusText, hint, task, pr
       branch: title ? task?.branch ?? '' : '',
       todos: todos ? `${todos.done}/${todos.total}` : '',
       damage: used ? formatTokens(used) : '',
-      model: [seat.agentCli, seat.model, seat.effort].filter(Boolean).join(' · '),
+      model: `經驗 v${seat.version ?? 0}`,
       done: String(done),
       running: String(status.running),
       limit: String(status.limit),
       tokens: formatTokens(seatTokens),
     },
     vars: { '--hp': hp, '--running': status.running, '--limit': status.limit, '--done': done, '--status-color': `var(--crew-${status.status})` },
-    attrs: { status: status.status, kind: captain ? 'captain' : 'worker', waiting: status.waitingFor },
+    attrs: { status: status.status, kind: 'worker', waiting: status.waitingFor },
     ...(avatar ? { avatar: { src: avatar.sprites[status.status], animationClass: ANIMATION_CLASS[avatar.animation[status.status]] } } : {}),
   }
   return (

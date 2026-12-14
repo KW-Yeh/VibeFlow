@@ -1417,7 +1417,7 @@ test('Web UI: multi-card workspace groups running cards, moves one to a half and
   assert.equal(state().settings.experimental.multiCardWorkspace, false)
 })
 
-test('Web UI: Agent page adds a seat, dispatches to it, follows a skin and hides when switched off', { skip: !hasWeb && 'run npm run build:web first', timeout: 90_000 }, async (t) => {
+test('Web UI: Agent page adds a member, dispatches a Backlog card to it, follows a skin and hides when switched off', { skip: !hasWeb && 'run npm run build:web first', timeout: 90_000 }, async (t) => {
   const browser = await launchBrowser()
   if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
   t.after(() => browser.close())
@@ -1451,7 +1451,7 @@ test('Web UI: Agent page adds a seat, dispatches to it, follows a skin and hides
   await agentTab().waitFor()
   assert.equal(readCodex.mock.callCount(), 0)
   await agentTab().click()
-  await page.getByText('還沒有 Agent', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '匯入成員' }).first().waitFor()
   const usage = page.getByRole('region', { name: '方案用量' })
   const codexUsage = usage.getByRole('region', { name: 'Codex' })
   await usage.getByText(/還沒有用量快照/).waitFor()
@@ -1476,27 +1476,31 @@ test('Web UI: Agent page adds a seat, dispatches to it, follows a skin and hides
   await usage.getByText('剩 63%').waitFor()
   assert.equal(readCodex.mock.callCount(), 2)
 
-  // A seat added from the page starts idle.
-  await page.getByRole('button', { name: '新增 Agent' }).first().click()
-  const seatDialog = page.getByRole('dialog', { name: '新增 Agent' })
-  await seatDialog.getByRole('textbox').first().fill('阿明')
+  // A member added from the page starts idle, with the instruction the person wrote.
+  await page.getByRole('button', { name: '新增成員' }).first().click()
+  const seatDialog = page.getByRole('dialog', { name: '新增成員' })
+  await seatDialog.getByRole('textbox', { name: '名稱' }).fill('阿明')
+  await seatDialog.getByRole('textbox', { name: '指示' }).fill('只寫文件')
   await seatDialog.getByRole('button', { name: '新增', exact: true }).click()
   await page.getByRole('article', { name: '阿明' }).waitFor()
   assert.equal(state().agents.length, 1)
+  assert.equal(core.handlers['agents:profile'](state().agents[0].id).instructions, '只寫文件')
   await page.getByRole('article', { name: '阿明' }).getByText('閒置').waitFor()
 
-  // A second seat with a default project takes a dispatch from its card.
-  await core.handlers['agents:create']({ name: '小美', projectPath })
+  // A second member takes a Backlog card: it moves to In Progress and starts (AC-1).
+  await core.handlers['vibeflow:createTask']({ title: 'Add a README', projectPath, baseBranch: null, model: 'haiku' })
+  await core.handlers['agents:create']({ name: '小美' })
   const seat = page.getByRole('article', { name: '小美' })
   await seat.waitFor()
   await seat.getByRole('button', { name: '派工', exact: true }).click()
   const dispatch = page.getByRole('dialog', { name: '派工給「小美」' })
-  await dispatch.getByRole('textbox').first().fill('Add a README')
-  await dispatch.getByRole('button', { name: '派工', exact: true }).click()
+  await dispatch.getByRole('radio', { name: /Add a README/ }).click()
+  await dispatch.getByRole('button', { name: '派工並開始' }).click()
   await dispatch.waitFor({ state: 'detached' })
   const card = state().board.in_progress.find((task) => task.title === 'Add a README')
-  assert.ok(card, 'the dispatch put a card in In Progress')
+  assert.ok(card, 'the dispatch put the card in In Progress')
   assert.equal(card.agentId, state().agents.find((a) => a.name === '小美').id)
+  assert.equal(card.model, 'haiku', 'the card keeps its own model')
   assert.ok(card.worktreePath, 'the card has its worktree')
   await seat.getByText('1 / 1', { exact: true }).waitFor()
   await seat.getByText('已達同時任務上限 1 / 1', { exact: false }).waitFor()
@@ -1515,7 +1519,7 @@ test('Web UI: Agent page adds a seat, dispatches to it, follows a skin and hides
   core.handlers['skins:apply'](name)
   await page.getByRole('heading', { name: '綿羊牧場' }).waitFor()
   await page.getByRole('article', { name: '阿明' }).getByText('吃草中').waitFor()
-  assert.ok(await page.getByRole('button', { name: '新增 Agent' }).first().isVisible(), 'a skin never renames a button (AC-10)')
+  assert.ok(await page.getByRole('button', { name: '新增成員' }).first().isVisible(), 'a skin never renames a button (AC-10)')
 
   // Layout card: the built-in trading card, filled with the seat's data.
   const rest = { ...skin, title: '綿羊牧場', unit: '綿羊', states: { idle: { label: '吃草中' } } }

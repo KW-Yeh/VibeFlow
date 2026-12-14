@@ -1,93 +1,59 @@
-import { Loader2, Paperclip, X } from 'lucide-react'
-import { useEffect, useRef, useState } from 'react'
+import { Loader2, Search } from 'lucide-react'
+import { useMemo, useState } from 'react'
 
-import { ProjectFolderPicker } from '@/components/project-folder-picker'
 import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog-shell'
 import { fieldClass } from '@/components/ui/field'
-import { IconButton } from '@/components/ui/icon-button'
-import { SECTION_LABEL } from '@/components/ui/section-label'
-import { Select } from '@/components/ui/select'
-import { dispatchToAgent, getGitInfo, listAgentModels } from '@/lib/api'
-import { filesToAttachmentInputs } from '@/lib/file-attachments'
-import type { AgentEffort, AgentModel, AgentSeat, AttachmentInput, RecentProjectEntry } from '@/lib/types'
+import { dispatchProblem } from '@/lib/agent-crew'
+import { dispatchToAgent } from '@/lib/api'
+import type { AgentSeat, BoardState, SeatStatus, Task } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 import { errorMessage } from './crew-parts'
 
-const EFFORTS: AgentEffort[] = ['auto', 'low', 'medium', 'high', 'xhigh', 'max']
+function cardMeta(task: Task): string {
+  const cli = task.agentCli === 'codex' ? 'Codex' : 'Claude'
+  return [task.projectName, cli, task.model, task.effort].filter(Boolean).join(' · ')
+}
 
+/** 派工 (agent-team D1): pick a Backlog card; it moves to In Progress and starts with its own settings. */
 export function DispatchDialog({
   seat,
-  recentProjects,
-  pickFolder,
+  status,
+  seats,
+  board,
   onDispatched,
   onClose,
 }: {
   seat: AgentSeat
-  recentProjects: RecentProjectEntry[]
-  pickFolder: () => Promise<string | null>
-  onDispatched: (taskId: string | undefined) => void
+  status: SeatStatus
+  seats: AgentSeat[]
+  board: BoardState
+  onDispatched: (task: Task) => void
   onClose: () => void
 }) {
-  const captain = seat.kind === 'captain'
-  const [title, setTitle] = useState('')
-  const [description, setDescription] = useState('')
-  const [projectPath, setProjectPath] = useState<string | null>(seat.projectPath ?? null)
-  const [branches, setBranches] = useState<string[]>([])
-  const [baseBranch, setBaseBranch] = useState('')
-  const [model, setModel] = useState(seat.model ?? '')
-  const [effort, setEffort] = useState<string>(seat.effort ?? '')
-  const [models, setModels] = useState<AgentModel[]>([])
-  const [attachments, setAttachments] = useState<AttachmentInput[]>([])
+  const [query, setQuery] = useState('')
+  const [picked, setPicked] = useState<string | null>(null)
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const fileRef = useRef<HTMLInputElement>(null)
+  const left = status.limit - status.running
 
-  useEffect(() => {
-    if (captain) return
-    let live = true
-    void listAgentModels(seat.agentCli).then((list) => { if (live) setModels(list?.models ?? []) })
-    return () => { live = false }
-  }, [captain, seat.agentCli])
-
-  useEffect(() => {
-    if (captain || !projectPath) { setBranches([]); return }
-    let live = true
-    void getGitInfo(projectPath).then((info) => {
-      if (!live || !info) return
-      setBranches(info.branches)
-      setBaseBranch(info.defaultBase ?? '')
-    })
-    return () => { live = false }
-  }, [captain, projectPath])
-
-  async function addFiles(files: FileList | File[]) {
-    try {
-      const inputs = await filesToAttachmentInputs(files)
-      setAttachments((prev) => [...prev, ...inputs])
-    } catch (e) {
-      setError(errorMessage(e))
-    }
-  }
+  const rows = useMemo(() => {
+    const q = query.trim().toLowerCase()
+    return board.backlog
+      .filter((t) => !q || t.title.toLowerCase().includes(q) || (t.projectName ?? '').toLowerCase().includes(q))
+      .map((task) => ({ task, problem: dispatchProblem(board, task.id) }))
+      .sort((a, b) => Number(a.problem !== null) - Number(b.problem !== null))
+  }, [board, query])
+  const pickedRow = rows.find((r) => r.task.id === picked && r.problem === null)
 
   async function submit() {
+    if (!pickedRow) return
     setError(null)
     setSaving(true)
     try {
-      const result = await dispatchToAgent({
-        agentId: seat.id,
-        title: title.trim(),
-        description: description.trim() || undefined,
-        ...(captain ? {} : {
-          projectPath: projectPath ?? undefined,
-          baseBranch: baseBranch || null,
-          model: model || undefined,
-          effort: (effort || undefined) as AgentEffort | undefined,
-        }),
-        attachments: attachments.length ? attachments : undefined,
-      })
-      onDispatched(result?.task?.id)
+      const result = await dispatchToAgent({ agentId: seat.id, taskId: pickedRow.task.id })
+      if (result?.task) onDispatched(result.task)
       onClose()
     } catch (e) {
       setError(errorMessage(e))
@@ -96,117 +62,68 @@ export function DispatchDialog({
     }
   }
 
-  const modelOptions = [{ value: '', label: '席位預設' }, ...models.map((m) => ({ value: m.id, label: m.label }))]
-  if (model && !models.some((m) => m.id === model)) modelOptions.push({ value: model, label: model })
-  const canSubmit = title.trim() && (captain || projectPath)
+  const ownerOf = (task: Task) => (task.agentId && task.agentId !== seat.id ? seats.find((s) => s.id === task.agentId)?.name : undefined)
 
   return (
     <DialogShell
-      title={captain ? `派工給隊長「${seat.name}」` : `派工給「${seat.name}」`}
-      description={captain ? '任務會直接交給隊長，由它拆成 slave 卡片並啟動。' : '送出後會建立一張卡片並立即啟動。'}
+      title={`派工給「${seat.name}」`}
+      description="從待辦挑一張卡片。送出後卡片移到進行中並啟動，沿用卡片自己的 CLI、模型與 effort。"
       showHeader
       saving={saving}
       onClose={onClose}
-      contentClassName="max-w-xl"
-      bodyClassName="space-y-4"
+      contentClassName="max-w-lg"
+      bodyClassName="space-y-3"
       footer={
         <div className="flex items-center justify-end gap-2">
           {error && <p role="alert" className="mr-auto text-sm text-destructive">{error}</p>}
           <Button variant="ghost" onClick={onClose} disabled={saving}>取消</Button>
-          <Button onClick={() => void submit()} disabled={saving || !canSubmit}>
+          <Button onClick={() => void submit()} disabled={saving || !pickedRow || left <= 0}>
             {saving && <Loader2 className="animate-spin" />}
-            派工
+            派工並開始
           </Button>
         </div>
       }
     >
-      <label className="block space-y-1.5">
-        <span className={SECTION_LABEL}>標題</span>
-        <input className={fieldClass} value={title} onChange={(e) => setTitle(e.target.value)} autoFocus />
+      <label className="relative block">
+        <Search className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" aria-hidden />
+        <input className={cn(fieldClass, 'pl-8')} placeholder="搜尋待辦卡片" aria-label="搜尋待辦卡片" value={query} onChange={(e) => setQuery(e.target.value)} autoFocus />
       </label>
-      <label className="block space-y-1.5">
-        <span className={SECTION_LABEL}>描述</span>
-        <textarea
-          className={cn(fieldClass, 'min-h-28 resize-y')}
-          value={description}
-          onChange={(e) => setDescription(e.target.value)}
-          onPaste={(e) => {
-            if (e.clipboardData.files.length) {
-              e.preventDefault()
-              void addFiles(e.clipboardData.files)
-            }
-          }}
-        />
-      </label>
-      {!captain && (
-        <>
-          <div className="space-y-1.5">
-            <p className={SECTION_LABEL}>專案</p>
-            <ProjectFolderPicker
-              projectPath={projectPath}
-              recentProjects={recentProjects}
-              disabled={saving}
-              onSelect={setProjectPath}
-              onBrowse={() => void pickFolder().then((p) => { if (p) setProjectPath(p) })}
-            />
-          </div>
-          <div className="grid grid-cols-3 gap-3">
-            <div className="space-y-1.5">
-              <p className={SECTION_LABEL}>Base branch</p>
-              <Select
-                aria-label="Base branch"
-                value={baseBranch}
-                onChange={setBaseBranch}
-                options={[{ value: '', label: '預設' }, ...branches.map((b) => ({ value: b, label: b }))]}
-              />
-            </div>
-            <div className="space-y-1.5">
-              <p className={SECTION_LABEL}>模型</p>
-              <Select aria-label="模型" value={model} onChange={setModel} options={modelOptions} />
-            </div>
-            <div className="space-y-1.5">
-              <p className={SECTION_LABEL}>Effort</p>
-              <Select
-                aria-label="Effort"
-                value={effort}
-                onChange={setEffort}
-                options={[{ value: '', label: '席位預設' }, ...EFFORTS.map((e) => ({ value: e, label: e }))]}
-              />
-            </div>
-          </div>
-        </>
-      )}
-      <div className="space-y-1.5">
-        <div className="flex items-center gap-2">
-          <p className={SECTION_LABEL}>附件</p>
-          <Button variant="ghost" size="sm" onClick={() => fileRef.current?.click()}>
-            <Paperclip />
-            加入檔案
-          </Button>
-        </div>
-        <input
-          ref={fileRef}
-          type="file"
-          multiple
-          className="hidden"
-          onChange={(e) => {
-            if (e.target.files?.length) void addFiles(e.target.files)
-            e.target.value = ''
-          }}
-        />
-        {attachments.length > 0 && (
-          <ul className="space-y-1">
-            {attachments.map((a, i) => (
-              <li key={`${a.name}-${i}`} className="flex items-center gap-2 rounded-md bg-muted/40 px-2 py-1 text-sm">
-                <span className="min-w-0 flex-1 truncate">{a.name}</span>
-                <IconButton aria-label={`移除 ${a.name}`} onClick={() => setAttachments((prev) => prev.filter((_, j) => j !== i))}>
-                  <X className="size-3.5" />
-                </IconButton>
+      {board.backlog.length === 0 ? (
+        <p className="py-6 text-center text-sm text-muted-foreground">待辦沒有卡片。先在看板新增一張，再回來派工。</p>
+      ) : rows.length === 0 ? (
+        <p className="py-6 text-center text-sm text-muted-foreground">沒有符合的卡片。</p>
+      ) : (
+        <ul role="radiogroup" aria-label="待辦卡片" className="max-h-80 space-y-1.5 overflow-y-auto">
+          {rows.map(({ task, problem }) => {
+            const owner = ownerOf(task)
+            return (
+              <li key={task.id}>
+                <button
+                  type="button"
+                  role="radio"
+                  aria-checked={picked === task.id}
+                  disabled={problem !== null}
+                  onClick={() => setPicked(task.id)}
+                  className={cn(
+                    'w-full rounded-md border px-3 py-2 text-left outline-none transition-colors motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:cursor-not-allowed disabled:opacity-55',
+                    picked === task.id ? 'border-primary bg-primary/10' : 'border-border hover:bg-accent'
+                  )}
+                >
+                  <span className="block truncate text-sm">{task.title}</span>
+                  <span className="block truncate text-xs text-muted-foreground">
+                    {problem ?? cardMeta(task)}
+                    {!problem && owner ? ` · 上次派給「${owner}」` : ''}
+                  </span>
+                  {!problem && task.launchError && <span className="block truncate text-xs text-destructive">上次啟動失敗：{task.launchError}</span>}
+                </button>
               </li>
-            ))}
-          </ul>
-        )}
-      </div>
+            )
+          })}
+        </ul>
+      )}
+      <p className="text-xs text-muted-foreground">
+        {left > 0 ? `「${seat.name}」目前 ${status.running} / ${status.limit}，還能接 ${left} 張。` : `「${seat.name}」已達同時任務上限 ${status.running} / ${status.limit}。`}
+      </p>
     </DialogShell>
   )
 }

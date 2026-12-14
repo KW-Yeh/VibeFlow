@@ -203,7 +203,9 @@ export function importMembers(
     removeMemberFiles(storeDir, seat.id)
     writeInstructions(storeDir, seat.id, member.instructions)
     restoreVersions(storeDir, seat.id, member.versions)
-    commitVersion(storeDir, seat.id, { experience: member.experience, skills: member.skills, source: { kind: 'import' }, summary: '從成員包匯入', at })
+    const { n } = commitVersion(storeDir, seat.id, { experience: member.experience, skills: member.skills, source: { kind: 'import' }, summary: '從成員包匯入', at })
+    seat.version = n
+    seat.seenVersion = n
     next = replacing ? next.map((s) => (s.id === seat.id ? seat : s)) : [...next, seat]
     imported.push(seat)
   }
