@@ -1,6 +1,6 @@
 import { AlertTriangle, Download, Loader2, Palette, Plus, RotateCcw, Upload, X } from 'lucide-react'
 import { AnimatePresence } from 'motion/react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import { AppHeaderActions } from '@/components/app-header-actions'
 import { Button } from '@/components/ui/button'
@@ -8,7 +8,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { ViewTabs, type BoardView } from '@/components/ui/view-tabs'
 import { crewDashboard, MAX_SEATS, seatStatus, type CrewDashboard as DashboardData } from '@/lib/agent-crew'
 import { agentRunningIds, dismissAgentNotice, onTermExit } from '@/lib/api'
-import type { AgentSeat, BoardState, SeatStatus, SeatStatusKind, Task, TaskProgress, VibeFlowState } from '@/lib/types'
+import type { AgentSeat, BoardState, RecentProjectEntry, SeatStatus, SeatStatusKind, StandaloneTerminalEntry, Task, TaskProgress, VibeFlowState } from '@/lib/types'
 import { useAgentSkin } from '@/lib/use-agent-skin'
 import { cn } from '@/lib/utils'
 
@@ -16,6 +16,7 @@ import { CardFace } from './card-face'
 import { CrewDashboard } from './crew-dashboard'
 import { errorMessage, SeatAvatar, StatusPill, statusLabel } from './crew-parts'
 import { DispatchDialog } from './dispatch-dialog'
+import { MemberSessionButton, MemberSessionDialog } from './member-session-dialog'
 import { downloadMembers, MemberImportDialog } from './member-transfer'
 import { RestyleDialog } from './restyle-dialog'
 import { SeatDetail } from './seat-detail'
@@ -50,6 +51,11 @@ export interface AgentCrewViewProps {
   onOpenWorkspace: (taskId: string) => void
   /** Any card's sheet (a failed dispatch back in Backlog, a done card). */
   onOpenTaskSheet: (taskId: string) => void
+  /** Standalone terminals: a member's session is the one with its `memberId`. */
+  terminals: StandaloneTerminalEntry[]
+  recentProjects: RecentProjectEntry[]
+  /** The 終端機 page, scrolled to this terminal. */
+  onShowTerminal: (sessionKey: string) => void
 }
 
 export function AgentCrewView({
@@ -64,6 +70,9 @@ export function AgentCrewView({
   notice: storeNotice,
   onOpenWorkspace,
   onOpenTaskSheet,
+  terminals,
+  recentProjects,
+  onShowTerminal,
 }: AgentCrewViewProps) {
   const active = view === 'agents'
   const { active: activeSkin } = useAgentSkin(skinSetting)
@@ -71,6 +80,7 @@ export function AgentCrewView({
   const [filter, setFilter] = useState<SeatStatusKind | 'all'>('all')
   const [seatDialog, setSeatDialog] = useState<AgentSeat | 'new' | null>(null)
   const [dispatchSeat, setDispatchSeat] = useState<AgentSeat | null>(null)
+  const [sessionSeat, setSessionSeat] = useState<AgentSeat | null>(null)
   const [detailSeatId, setDetailSeatId] = useState<string | null>(null)
   const [editorOpen, setEditorOpen] = useState(false)
   const [restyleOpen, setRestyleOpen] = useState(false)
@@ -116,6 +126,8 @@ export function AgentCrewView({
   // A skin's background template sits behind the page: keep the page's words on a panel.
   const panel = skin?.scene.html ? 'rounded-xl bg-background/85 p-3' : undefined
   const sceneData = useMemo(() => ({ values: { title: skin?.title ?? '', unit: skin?.unit ?? '' } }), [skin?.title, skin?.unit])
+
+  const sessionOf = (seatId: string) => terminals.find((t) => t.memberId === seatId)
 
   const allCards = useMemo(() => [...board.backlog, ...board.in_progress, ...board.done], [board])
   const cardById = useMemo(() => new Map(allCards.map((t) => [t.id, t])), [allCards])
@@ -257,6 +269,7 @@ export function AgentCrewView({
                         row={rowById.get(seat.id)}
                         onSelect={() => setDetailSeatId(seat.id)}
                         onDispatch={() => setDispatchSeat(seat)}
+                        session={<MemberSessionButton seat={seat} session={sessionOf(seat.id)} onOpen={() => setSessionSeat(seat)} onShow={onShowTerminal} />}
                         onOpenWorkspace={onOpenWorkspace}
                         onOpenSheet={onOpenTaskSheet}
                       />
@@ -304,9 +317,27 @@ export function AgentCrewView({
             board={board}
             progress={progress}
             onEdit={() => { setSeatDialog(detailSeat); setDetailSeatId(null) }}
+            session={(
+              <MemberSessionButton
+                seat={detailSeat}
+                session={sessionOf(detailSeat.id)}
+                size="default"
+                onOpen={() => { setSessionSeat(detailSeat); setDetailSeatId(null) }}
+                onShow={(key) => { setDetailSeatId(null); onShowTerminal(key) }}
+              />
+            )}
             onOpenWorkspace={(id) => { setDetailSeatId(null); onOpenWorkspace(id) }}
             onOpenSheet={(id) => { setDetailSeatId(null); onOpenTaskSheet(id) }}
             onClose={() => setDetailSeatId(null)}
+          />
+        )}
+        {sessionSeat && (
+          <MemberSessionDialog
+            key="member-session"
+            seat={sessionSeat}
+            recentProjects={recentProjects}
+            onOpened={onShowTerminal}
+            onClose={() => setSessionSeat(null)}
           />
         )}
         {importOpen && (
@@ -348,6 +379,7 @@ function SeatCard({
   row,
   onSelect,
   onDispatch,
+  session,
   onOpenWorkspace,
   onOpenSheet,
 }: {
@@ -360,6 +392,7 @@ function SeatCard({
   row?: DashboardData['rows'][number]
   onSelect: () => void
   onDispatch: () => void
+  session: ReactNode
   onOpenWorkspace: (taskId: string) => void
   onOpenSheet: (taskId: string) => void
 }) {
@@ -387,6 +420,7 @@ function SeatCard({
           )}
         </>
       )}
+      {session}
     </>
   )
   const fullNote = !status.hasSlot && <p className="text-xs text-muted-foreground">{fullReason}；到工作區收尾一張卡就能再派工。</p>

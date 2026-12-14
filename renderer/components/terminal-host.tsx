@@ -2,7 +2,7 @@ import { createContext, useContext, useLayoutEffect, useMemo, useRef, type React
 import { createPortal } from 'react-dom'
 import { StandaloneTerminal } from '@/components/standalone-terminal'
 import type { LayoutCell, StandaloneTerminalEntry, TerminalLayouts } from '@/lib/types'
-import { reconcilePage, reconcileWorkspace } from '@/lib/terminal-layout'
+import { reconcileWorkspace } from '@/lib/terminal-layout'
 
 /** 'terminals' for the 終端機 page, `workspace:<taskId>` for a card's workspace. */
 export type TerminalSurface = 'terminals' | `workspace:${string}`
@@ -11,7 +11,6 @@ interface TerminalHostValue {
   terminals: StandaloneTerminalEntry[]
   activeSurfaces: ReadonlySet<TerminalSurface>
   containerFor: (sessionKey: string) => HTMLDivElement
-  pageCells: LayoutCell[]
   workspaceCells: (taskId: string) => LayoutCell[]
   saveLayout: (scope: string, cells: LayoutCell[]) => void
   closeTerminal: (sessionKey: string) => void
@@ -86,7 +85,6 @@ export function TerminalHostProvider({
     terminals,
     activeSurfaces,
     containerFor,
-    pageCells: reconcilePage(layouts.page, terminals.map((t) => t.sessionKey)),
     workspaceCells: (taskId) => reconcileWorkspace(
       layouts.workspace[taskId],
       taskId,

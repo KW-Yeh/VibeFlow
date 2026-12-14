@@ -1,5 +1,5 @@
 import { ChevronDown, ChevronRight, Download, Loader2, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog-shell'
@@ -51,6 +51,7 @@ export function SeatDetail({
   board,
   progress,
   onEdit,
+  session,
   onOpenWorkspace,
   onOpenSheet,
   onClose,
@@ -62,6 +63,8 @@ export function SeatDetail({
   board: BoardState
   progress: Record<string, TaskProgress | null | undefined>
   onEdit: () => void
+  /** The member's session link or the button that opens one. */
+  session: ReactNode
   onOpenWorkspace: (taskId: string) => void
   onOpenSheet: (taskId: string) => void
   onClose: () => void
@@ -138,7 +141,8 @@ export function SeatDetail({
             {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
             <div className="flex justify-between gap-2">
               <Button variant="ghost" onClick={() => setConfirming(true)}><Trash2 />移除</Button>
-              <div className="flex gap-2">
+              <div className="flex min-w-0 gap-2">
+                {session}
                 <Button variant="outline" onClick={() => void act(() => downloadMembers({ agentIds: [seat.id] }, seat.name))}><Download />匯出</Button>
                 <Button variant="outline" onClick={onEdit}><Pencil />編輯</Button>
               </div>

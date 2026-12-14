@@ -262,3 +262,25 @@ CLI 新增 `packages/cli/src/agent-command.ts`，提供 `vibeflow agent export|i
 成本提醒：`claude -p` 會載入使用者整個 Claude Code 環境，光這樣每次覆盤就要寫入約 4 萬 cache token。使用者的 Codex 預設模型在 ChatGPT 帳號下不支援，沒設模型的 Codex 卡片覆盤會失敗，失敗原因會顯示在成員面板。
 
 清理：暫存 store、demo repo、對照用的 origin/main worktree、`vf-96c694e3` tmux session、`app/`、`renderer/.next` 都已刪除。
+
+### 追加：成員 session（Phase 9，2026-12-14）
+
+實作：`agents:openSession`（`service.ts`）、`memberLaunchFor`（派工與 session 共用）、`StandaloneTerminalEntry.memberId`、`AgentSeat.sessionDefaults`、`terminal:start` 重新接上時保留 `memberId`、`agents:remove` 清掉 `memberId`；renderer 新增 `member-session-dialog.tsx`（`MemberSessionButton`、`MemberSessionDialog`），接到成員卡與成員面板。
+
+和 plan 不同的地方：
+- core 不檢查 CLI 是否安裝。對話框只列出偵測到的 CLI；從 WebSocket 直接送一個沒裝的 CLI，Terminal 會顯示找不到指令後回到 shell。這樣測試不必依賴機器上有沒有 claude／codex。
+- session 用 `autoMode: false`：它在使用者自己的資料夾、沒有 worktree 隔離，agent 每一步照常請求權限。
+- 模型只接受 `[A-Za-z0-9._:-]`，因為啟動指令裡的模型沒有加引號。卡片的 `model` 也是同樣沒加引號、沒有驗證，這是既有問題，這次沒動。
+- Codex 沒有系統 prompt 參數，成員內容會成為第一則訊息，所以 Codex session 一開始就會回應它。這跟卡片的 Codex 啟動一樣。
+
+驗證：
+- `npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json`：無錯誤。
+- `npm test`：883 個全過（刪掉 5 個終端機頁版面測試，新增 3 個）。
+- `npm run build:web -- --webpack` 成功；`npm run test:e2e` 7 個全過，Agent 測試新增「開 session → 切到終端機頁 → 卡片連結 → 聚焦那個 Terminal」。
+- 實際 Web UI（暫存 store、port 47833、真的 claude）：開 session 後切到終端機頁，Terminal「阿明 · proj」半寬、640px 高；tmux 裡的指令有 `--append-system-prompt`、`--model haiku`、成員與 Library plugin，沒有 `VIBEFLOW_*` 環境變數，結尾回到 shell；重新整理後卡片連結還在；關掉 Terminal 後變回「開啟 session」；再開時選單預帶上次的專案、CLI、模型。
+
+沒驗：
+- **AC-14 的後半段。** agent 停在 Claude 的信任資料夾提示，不能代按，所以沒看到 agent 依成員指示回答；Codex 只有單元測試（`CODEX_HOME` 與 skill），沒有實際開。
+- 第一次在畫面上按「開始」時對話框關掉了卻沒開 session，之後用同樣的步驟重試三次都正常，沒能重現，原因不明。
+
+清理：暫存 store、示範 repo、我開的兩個 tmux session（其餘由 UI 關閉）、`app/`、`renderer/.next` 都已刪除。tmux 裡另有一個 11:12 建立、不是我開的 session，沒動。

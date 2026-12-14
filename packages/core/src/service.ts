@@ -17,7 +17,6 @@ import {
   listTerminals,
   forkTerminals,
   getTerminalLayouts,
-  setPageLayout,
   setWorkspaceLayout,
   setWorkspaceGrid,
   removeTask,
@@ -315,6 +314,8 @@ export class InvalidRequestError extends Error {
 }
 
 const STANDALONE_KEY = /^terminal_[0-9a-f-]{36}$/
+// Model ids go into the launch command unquoted.
+const SESSION_MODEL = /^[A-Za-z0-9._:-]+$/
 
 const MAX_MESSAGE_LENGTH = 20_000
 
@@ -1116,7 +1117,10 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
    */
   async function memberLaunchInfo(task: Task): Promise<MemberLaunch | undefined> {
     const seat = task.agentId ? listAgents().find((s) => s.id === task.agentId) : undefined
-    if (!seat) return undefined
+    return seat ? memberLaunchFor(seat, taskAgent(task), task.worktreePath) : undefined
+  }
+
+  async function memberLaunchFor(seat: AgentSeat, agent: AgentCliId, cwd: string | undefined): Promise<MemberLaunch> {
     const storeDir = crewStoreDir()
     const root = await libraryRoot()
     const picked = new Set(seat.librarySkills ?? [])
@@ -1132,9 +1136,9 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       experience: readExperience(storeDir, seat.id),
     }
     if (!skills.length) return member
-    if (taskAgent(task) === 'claude') return { ...member, pluginDir: buildMemberPlugin(storeDir, seat.id, skills) }
+    if (agent === 'claude') return { ...member, pluginDir: buildMemberPlugin(storeDir, seat.id, skills) }
     const codexHome = path.join(memberDir(storeDir, seat.id), 'codex-home')
-    buildCodexHome(root, task.worktreePath, undefined, undefined, { codexHome, skills })
+    buildCodexHome(root, cwd, undefined, undefined, { codexHome, skills })
     return { ...member, codexHome }
   }
 
@@ -1505,6 +1509,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   const crewStoreDir = () => path.dirname(getStorePath())
   /** Dispatches between their slot check and their card reaching In Progress. */
   const dispatching = new Map<string, number>()
+  const openingSessions = new Set<string>()
 
   function requireSeat(seatId: unknown): AgentSeat {
     const seat = listAgents().find((s) => s.id === str(seatId, 'agentId'))
@@ -2221,6 +2226,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         ...(projectPath ? { projectPath } : {}),
         ...(p.taskId ? { taskId: p.taskId } : {}),
         ...(saved?.forkSessionId ? { forkSessionId: saved.forkSessionId } : {}),
+        ...(saved?.memberId ? { memberId: saved.memberId } : {}),
       })
       standaloneTerminals.set(key, cwd)
       if (!p.taskId && projectPath) recordRecentProject(getStore(), cwd)
@@ -2262,23 +2268,14 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     'layout:set': (payload) => {
       const p = obj<{ scope: unknown; cells: unknown }>(payload, 'payload')
       const scope = str(p.scope, 'scope')
-      if (scope === 'page') {
-        const problem = layoutProblem(p.cells)
-        if (problem) invalid(problem)
-        const cells = p.cells as LayoutCell[]
-        const known = new Set(listTerminals().map((t) => t.sessionKey))
-        if (cells.some((c) => !known.has(c.sessionKey))) invalid('unknown terminal in layout')
-        setPageLayout(cells)
-      } else {
-        const task = requireTask(scope)
-        const problem = layoutProblem(p.cells, { maxTerminals: WORKSPACE_LIMIT, singleGroup: true })
-        if (problem) invalid(problem)
-        const cells = p.cells as LayoutCell[]
-        const known = new Set([task.id, ...forkTerminals(task.id).map((t) => t.sessionKey)])
-        if (cells.some((c) => !known.has(c.sessionKey))) invalid('unknown terminal in layout')
-        if (!cells.some((c) => c.sessionKey === task.id)) invalid('the card\'s own terminal must stay in its layout')
-        setWorkspaceLayout(task.id, cells)
-      }
+      const task = requireTask(scope)
+      const problem = layoutProblem(p.cells, { maxTerminals: WORKSPACE_LIMIT, singleGroup: true })
+      if (problem) invalid(problem)
+      const cells = p.cells as LayoutCell[]
+      const known = new Set([task.id, ...forkTerminals(task.id).map((t) => t.sessionKey)])
+      if (cells.some((c) => !known.has(c.sessionKey))) invalid('unknown terminal in layout')
+      if (!cells.some((c) => c.sessionKey === task.id)) invalid('the card\'s own terminal must stay in its layout')
+      setWorkspaceLayout(task.id, cells)
       const state = getState()
       bus.emit('state:changed', state)
       return state
@@ -2698,6 +2695,11 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     // just no longer anyone's. Its instruction, experience and skills go.
     'agents:remove': async (agentIdValue) => {
       const seat = requireSeat(agentIdValue)
+      for (const terminal of listTerminals()) {
+        if (terminal.memberId !== seat.id) continue
+        const { memberId: _gone, ...rest } = terminal
+        saveTerminal(rest)
+      }
       forgetSeat(seat.id)
       removeMemberFiles(crewStoreDir(), seat.id)
       bus.emit('state:changed', getState())
@@ -2848,6 +2850,52 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         const left = (dispatching.get(seat.id) ?? 1) - 1
         if (left > 0) dispatching.set(seat.id, left)
         else dispatching.delete(seat.id)
+      }
+    },
+
+    // A member's own session on the 終端機 page (agent-team D13–D16): no card,
+    // no worktree, no retro. One per member; asking again returns the open one.
+    'agents:openSession': async (payload) => {
+      const p = obj<{ agentId: unknown; projectPath: unknown; agentCli: unknown; model?: unknown }>(payload, 'payload')
+      const seat = requireSeat(p.agentId)
+      const cwd = str(p.projectPath, 'projectPath')
+      if (!path.isAbsolute(cwd) || !fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) {
+        invalid('projectPath must be an existing absolute directory')
+      }
+      const agent = str(p.agentCli, 'agentCli')
+      if (agent !== 'claude' && agent !== 'codex') invalid('agentCli must be claude or codex')
+      const model = p.model === undefined || p.model === '' ? undefined : str(p.model, 'model')
+      if (model !== undefined && !SESSION_MODEL.test(model)) invalid('invalid model')
+      const open = listTerminals().find((t) => t.memberId === seat.id)
+      if (open || openingSessions.has(seat.id)) throw coded('SESSION_OPEN', `${seat.name} 已經有一個 session`)
+      openingSessions.add(seat.id)
+      try {
+        const settings = getSettings()
+        const sessionKey = `terminal_${randomUUID()}`
+        const command = buildAgentCommand(
+          {
+            id: seat.id, title: seat.name, description: '', agentCli: agent, model, effort: undefined,
+            worktreePath: undefined, runId: undefined, projectPath: cwd, branch: '', baseBranch: undefined,
+            role: undefined, masterId: undefined, projects: undefined, nightPrep: undefined,
+          },
+          settings.systemPrompt ?? '',
+          {
+            includeTaskPrompt: false,
+            library: (await libraryLaunchInfo(cwd)) ?? undefined,
+            autoMode: false,
+            claudeFullscreen: settings.claudeFullscreen === true,
+            member: await memberLaunchFor(seat, agent, cwd),
+          }
+        ).replace(/\r$/, '') + '; exec "$SHELL" -l'
+        saveTerminal({ sessionKey, title: `${seat.name} · ${path.basename(cwd)}`, projectPath: cwd, memberId: seat.id })
+        standaloneTerminals.set(sessionKey, cwd)
+        recordRecentProject(getStore(), cwd)
+        saveSeat({ ...seat, sessionDefaults: { projectPath: cwd, agentCli: agent, ...(model ? { model } : {}) } })
+        await sessions.start(sessionKey, { cwd, command })
+        bus.emit('state:changed', getState())
+        return { sessionKey }
+      } finally {
+        openingSessions.delete(seat.id)
       }
     },
 

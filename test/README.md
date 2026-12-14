@@ -35,7 +35,7 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 | `codex-usage.test.mjs` | `packages/core/src/codex-usage.ts` | Codex rate limit buckets, window duration, cache and RPC lifecycle |
 | `terminal-files.test.mjs` | core `terminal-files.ts`, renderer `terminal-file-links.ts` | terminal path candidates, safe local resolution, bounded previews and error handling |
 | `agent-crew.test.mjs` | `packages/core/src/agent-crew.ts` | member names and limits, member states from cards and progress, which Backlog cards may be dispatched, dashboard counts, card and retro tokens, context share |
-| `agent-crew-service.test.mjs` | `service.ts` `agents:*` / `skins:*` handlers | members, dispatching a Backlog card and slot limits (incl. a double-click race), removal, the member prompt and skills at launch, retros with a fake agent runner (success, failure and retry, one at a time), editing / rollback / seen versions, export and import, skin cards, uploads, `setSettings` agentCrew guard |
+| `agent-crew-service.test.mjs` | `service.ts` `agents:*` / `skins:*` handlers | members, dispatching a Backlog card and slot limits (incl. a double-click race), removal, the member prompt and skills at launch, member sessions (one per member, no board CLI, defaults remembered, kept on removal), retros with a fake agent runner (success, failure and retry, one at a time), editing / rollback / seen versions, export and import, skin cards, uploads, `setSettings` agentCrew guard |
 | `agent-members.test.mjs` | `packages/core/src/agent-members.ts` | member folder, instruction, versions, skill name and file checks, member plugin rebuilds |
 | `agent-retro.test.mjs` | `packages/core/src/agent-retro.ts` | transcript turns (Claude and Codex), trimming, retro prompt, checking the answer, headless flags, reading `claude -p` / `codex exec --json` output |
 | `agent-bundle.test.mjs` | `packages/core/src/agent-bundle.ts` | member pack round trip, preview, replace, name and limit refusals, broken / foreign / newer packs |
@@ -87,7 +87,7 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 | `subagents.test.mjs` | `packages/core/src/subagents.ts` | resetting sub-agent hook events |
 | `task-order.test.mjs` | `renderer/lib/task-order.ts` | newest-first card ordering |
 | `board-moves.test.mjs` | `renderer/lib/board-moves.ts` | which column drops are allowed and what each means |
-| `terminal-layout.test.mjs` | `packages/core/src/terminal-layout.ts` | quadrant placement: workspace forks, page terminals taking a full-width row by default (single cell as fallback, migration keeps one cell each), moves and edge drops, reconcile |
+| `terminal-layout.test.mjs` | `packages/core/src/terminal-layout.ts` | quadrant placement in a card's workspace: forks, moves and edge drops, reconcile |
 | `terminal-text-drag.test.mjs` | `renderer/lib/terminal-text-drag.ts` | dragging a terminal selection: point → buffer cell, selection hit test, dropped text cleanup |
 | `tasks-create.test.mjs` | `packages/core/src/tasks.ts` | card creation defaults (Auto Mode) |
 | `master-cards.test.mjs` | `packages/core/src/tasks.ts`, `service.ts`, `launch.ts` | master cards: no project or git, own folder, master links, `startTask`, summaries, delete/reset safety, master prompt, `continueTask` on a master and on a master's card, master ↔ card messages, VibeFlow's notes to a master, slave launch background, a master's related projects, cards that wait (`after`) started after Done |

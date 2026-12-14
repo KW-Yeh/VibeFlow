@@ -63,7 +63,7 @@
 
 **入口：** 頂列「終端機」。
 
-- **04.1｜獨立終端機** ✅（空狀態）：「新增 Terminal」→ 選專案或資料夾。**預期：** 在那個目錄開一個不屬於任何卡片的 shell；畫面每四格成一組，新開的 Terminal 預設佔滿左右整排（一組兩個），可以拖曳位置、改成一格寬；重新整理後還在。沒有開任何 Terminal 時顯示「尚未開啟 Terminal」。規格：[terminal-grid](features/terminal-grid/spec.md)、[terminal-quadrants](features/terminal-quadrants/spec.md)。元件：`terminal-grid.tsx`、`standalone-terminal.tsx`、`terminal-host.tsx`。
+- **04.1｜獨立終端機** ✅（空狀態）：「新增 Terminal」→ 選專案或資料夾。**預期：** 在那個目錄開一個不屬於任何卡片的 shell；每個 Terminal 固定半寬、640px 高，依開啟順序兩個一排（頁面窄時一排一個），不能拖曳或改大小；關掉一個，後面的往前補；重新整理後還在。分岔和成員的 session 也排在這裡。沒有開任何 Terminal 時顯示「尚未開啟 Terminal」。規格：[terminal-grid](features/terminal-grid/spec.md)、[terminal-page-columns](features/terminal-page-columns/spec.md)。元件：`terminal-grid.tsx`、`standalone-terminal.tsx`、`terminal-host.tsx`。
 - **04.2｜拖曳文字到另一個 Terminal**：在一個 Terminal 選取文字 → 按住選取區拖到另一個 Terminal 放開（全螢幕 Claude 要先按住 Shift 才能選取）。**預期：** 文字以貼上（bracketed paste）的方式進入目標，不會自動按 Enter；拖回同一個 Terminal 沒有作用；只點一下選取區會取消選取。規格：[text-drag-and-pane-identity](features/text-drag-and-pane-identity/spec.md)。元件：`task-terminal.tsx`、`terminal-text-drag.ts`。
 
 ## 05｜下班派工與晨報
@@ -89,6 +89,7 @@
 - **06.7｜卡牌版面與樣板**：套用 `scene.layout: "card"` 的造型。**預期：** 每個成員是一張卡（內建集換卡樣式或造型的 `card.html`），按鈕在卡片下方，點卡片開成員面板；造型有 `scene.html` 時背景換成它；改樣板檔後頁面自動更新；樣板含腳本或外部網址時造型判定無效並提示。
 - **06.8｜方案用量**：儀表板「方案用量」區塊（造型 widget `plan-usage`）。**預期：** 有 `~/.claude/usage-snapshot.json` 時顯示 5 小時與每週的剩餘百分比、距重置時間、快照更新時間，每 60 秒重讀；沒有檔案時說明要由 Claude Code 的 status line 寫出它；格式錯誤時提示。Codex 透過 App Server 獨立查詢相同區間，失敗不影響 Claude Code。
 - **06.9｜匯入與匯出成員** ✅：頁首「匯出全部」、面板「匯出」下載 `.vibeflow-agents.json`；頁首「匯入成員」→ 選擇成員包。**預期：** 匯入前列出每個成員的指示、經驗、skill（含腳本會標出）與這台缺少的 Library skill，並提醒只匯入信任的來源；同名時可另外加入（預設「名稱 (2)」）或覆蓋。格式錯誤或版本太新時整份拒絕。CLI：`vibeflow agent list|export|import`。
+- **06.11｜成員 session**：成員卡或成員面板「開啟 session」→ 選專案資料夾、CLI、模型（預帶上次的選擇）→「開始」。**預期：** 切到終端機頁，新的 Terminal（標題「成員 · 資料夾」）在那個資料夾啟動 agent，帶著成員的指示、經驗與 skill，不建 branch、不覆盤；成員卡上的按鈕變成指向它的連結，點了跳到那個 Terminal；每個成員一次一個，關掉 Terminal 後可以再開。移除成員時 session 留著。⚠️ 會真的啟動 agent，只在臨時 store 上測試。
 - **06.10｜隊長移除通知**：舊資料裡有隊長或工作者時，第一次打開 Agent 頁會看到一則通知（隊長移除，它的 master 卡片留在看板上；工作者成為成員）。**預期：** 按 × 後不再出現。
 - 規格：[agent-crew](features/agent-crew/spec.md)、[agent-team](features/agent-team/spec.md)、[agent-skin-templates](features/agent-skin-templates/spec.md)、[plan-usage](features/plan-usage/spec.md)。元件：`agent-crew/*.tsx`、`lib/use-agent-skin.ts`。CLI：`vibeflow skin init|validate|apply|reset|list|schema`、`vibeflow agent list|export|import`。
 

@@ -128,14 +128,21 @@ test('resolveAutonomousSettings falls back on junk and keeps valid values', () =
   assert.equal(resolveAutonomousSettings({ autonomous: { reportAgent: 'codex' } }).reportModel, undefined)
 })
 
-test('a store without terminal layouts lays its terminals out four to a group in saved order', async () => {
-  const keys = ['t1', 't2', 't3', 't4', 't5'].map((k) => `terminal_${k}`)
+test('a store without terminal layouts gets an empty workspace layout and no page layout', async () => {
+  const keys = ['t1', 't2'].map((k) => `terminal_${k}`)
   const store = getStoreAtPath(await storeDirWith({ ...v4(), terminals: keys.map((sessionKey) => ({ sessionKey, title: sessionKey })) }))
-  const layouts = store.get('terminalLayouts')
-  assert.deepEqual(layouts.workspace, {})
-  assert.deepEqual(layouts.page.map((c) => [c.sessionKey, c.group, c.cell, c.span]), [
-    [keys[0], 0, 0, 'one'], [keys[1], 0, 1, 'one'], [keys[2], 0, 2, 'one'], [keys[3], 0, 3, 'one'], [keys[4], 1, 0, 'one'],
-  ])
+  assert.deepEqual(store.get('terminalLayouts'), { workspace: {} })
+  assert.deepEqual(store.get('terminals').map((t) => t.sessionKey), keys)
+})
+
+test('a stored 終端機 page layout is dropped and the card workspaces are kept', async () => {
+  const workspace = { b: [{ sessionKey: 'b', group: 0, cell: 0, span: 'all' }] }
+  const store = getStoreAtPath(await storeDirWith({
+    ...v4(),
+    terminals: [{ sessionKey: 'terminal_t1', title: 't1' }],
+    terminalLayouts: { page: [{ sessionKey: 'terminal_t1', group: 0, cell: 0, span: 'row' }], workspace },
+  }))
+  assert.deepEqual(store.get('terminalLayouts'), { workspace })
 })
 
 test('a store without a workspace grid gets an empty one, and board writes keep it matched to the running cards', async () => {

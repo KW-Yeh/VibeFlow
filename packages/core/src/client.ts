@@ -426,6 +426,9 @@ export function createBridge(t: BridgeTransport) {
     dispatch: (input: DispatchInput): Promise<{ state: VibeFlowState; task: Task }> =>
       t.invoke('agents:dispatch', input),
     dismissNotice: (): Promise<VibeFlowState> => t.invoke('agents:dismissNotice'),
+    /** A member's own session on the 終端機 page; `SESSION_OPEN` when it already has one. */
+    openSession: (input: { agentId: string; projectPath: string; agentCli: AgentCliId; model?: string }): Promise<{ sessionKey: string }> =>
+      t.invoke('agents:openSession', input),
     retro: (input: { agentId: string; taskId: string }): Promise<VibeFlowState> => t.invoke('agents:retro', input),
     profile: (agentId: string): Promise<MemberProfile> => t.invoke('agents:profile', agentId),
     version: (input: { agentId: string; n: number }): Promise<MemberVersion> => t.invoke('agents:version', input),

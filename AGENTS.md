@@ -98,6 +98,8 @@ sends, the launch environment). The invariants to keep when changing that code:
   `sandbox="allow-same-origin"`, never `allow-scripts`, with a no-network CSP, filled through
   `data-bind` with `textContent` — buttons stay outside the frame. `settings.agentCrew.skin`
   is written only by `skins:apply` / `vibeflow skin apply` after validation.
+  A member's session (`agents:openSession`) is a standalone terminal with `memberId`, not a card:
+  no worktree, no board CLI, no retro; one per member.
 - Library skills reach cards as a session-only plugin (`--plugin-dir`), except those the
   user's own `~/.claude/skills` already holds (`SKILL_CONTRACTS` in `library.ts`); Codex gets
   `CODEX_HOME=<library>/codex-home` and also reads `~/.agents/skills` by itself, which

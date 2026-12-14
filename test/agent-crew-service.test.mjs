@@ -313,6 +313,64 @@ test('AC-1 / AC-6 / AC-9: a member\'s card launches with its instruction, experi
   assert.doesNotMatch(sessions.starts.find((s) => s.key === other.id).command, /團隊成員/)
 })
 
+test('AC-14 / AC-15 / AC-17: a member session runs in the picked folder with the member, one at a time, and remembers the pick', async (t) => {
+  const { core, sessions } = setup(t)
+  getStore().set('terminals', [])
+  const projectPath = await repo(t)
+  const { agent } = await core.handlers['agents:create']({ name: '阿明', instructions: '只用 Tailwind token' })
+  commitVersion(storeDir, agent.id, {
+    experience: '測試用 makeRepo', skills: { 'ui-check': { 'SKILL.md': '---\nname: ui-check\ndescription: check ui\n---\nlook\n' } },
+    source: { kind: 'user' }, summary: 's',
+  })
+
+  const { sessionKey } = await core.handlers['agents:openSession']({ agentId: agent.id, projectPath, agentCli: 'claude', model: 'haiku' })
+  const start = sessions.starts.find((s) => s.key === sessionKey)
+  assert.equal(start.cwd, projectPath)
+  assert.match(start.command, /^claude /, 'no board environment: the session is not a card')
+  assert.match(start.command, /團隊成員「阿明」/)
+  assert.match(start.command, /測試用 makeRepo/)
+  assert.match(start.command, /--model haiku/)
+  assert.ok(start.command.includes(`--plugin-dir '${path.join(storeDir, 'agents', agent.id, 'plugin')}'`))
+  assert.doesNotMatch(start.command, /--session-id|--dangerously-skip-permissions| -- '/)
+  assert.ok(start.command.endsWith('; exec "$SHELL" -l'))
+  const saved = state(core).terminals.find((x) => x.sessionKey === sessionKey)
+  assert.deepEqual([saved.memberId, saved.projectPath, saved.title], [agent.id, projectPath, `阿明 · ${path.basename(projectPath)}`])
+  assert.deepEqual(state(core).agents[0].sessionDefaults, { projectPath, agentCli: 'claude', model: 'haiku' })
+
+  await assert.rejects(core.handlers['agents:openSession']({ agentId: agent.id, projectPath, agentCli: 'claude' }), { code: 'SESSION_OPEN' })
+  await assert.rejects(core.handlers['agents:openSession']({ agentId: agent.id, projectPath, agentCli: 'claude', model: 'x; rm -rf ~' }), { code: 'INVALID_REQUEST' })
+  await assert.rejects(core.handlers['agents:openSession']({ agentId: agent.id, projectPath: 'relative', agentCli: 'claude' }), { code: 'INVALID_REQUEST' })
+
+  // A page attaching to the session keeps it the member's.
+  await core.handlers['terminal:start']({ sessionKey, projectPath })
+  assert.equal(state(core).terminals.find((x) => x.sessionKey === sessionKey).memberId, agent.id)
+
+  await core.handlers['pty:kill'](sessionKey)
+  assert.equal(state(core).terminals.some((x) => x.memberId === agent.id), false)
+  const codex = await core.handlers['agents:openSession']({ agentId: agent.id, projectPath, agentCli: 'codex' })
+  const codexStart = sessions.starts.find((s) => s.key === codex.sessionKey).command
+  assert.ok(codexStart.includes(`CODEX_HOME='${path.join(storeDir, 'agents', agent.id, 'codex-home')}'`))
+  assert.doesNotMatch(codexStart, /--model/)
+  assert.deepEqual(state(core).agents[0].sessionDefaults, { projectPath, agentCli: 'codex' })
+})
+
+test('AC-16 / removing a member: its session stays open, no longer the member\'s, and nothing is looked back on', async (t) => {
+  const { runner, calls } = fakeRetroRunner([])
+  const { core } = setup(t, { agentRunner: runner })
+  getStore().set('terminals', [])
+  const projectPath = await repo(t)
+  const { agent } = await core.handlers['agents:create']({ name: 'W', instructions: 'x' })
+  const { sessionKey } = await core.handlers['agents:openSession']({ agentId: agent.id, projectPath, agentCli: 'claude' })
+  await core.handlers['pty:kill'](sessionKey)
+  const again = await core.handlers['agents:openSession']({ agentId: agent.id, projectPath, agentCli: 'claude' })
+  await core.handlers['agents:remove'](agent.id)
+  const kept = state(core).terminals.find((x) => x.sessionKey === again.sessionKey)
+  assert.ok(kept)
+  assert.equal(kept.memberId, undefined)
+  assert.equal(kept.title, `W · ${path.basename(projectPath)}`)
+  assert.equal(calls.length, 0)
+})
+
 /** A fake headless agent: answers retros in order and records what it was asked. */
 function fakeRetroRunner(answers) {
   const calls = []

@@ -198,7 +198,7 @@ export default function HomePage() {
   const gridTerminalsRef = useRef(gridTerminals)
   gridTerminalsRef.current = gridTerminals
   const [focusedGridTerminal, setFocusedGridTerminal] = useState<string | null>(null)
-  const [terminalLayouts, setTerminalLayouts] = useState<TerminalLayouts>({ page: [], workspace: {} })
+  const [terminalLayouts, setTerminalLayouts] = useState<TerminalLayouts>({ workspace: {} })
   const [multiCard, setMultiCard] = useState(false)
   const [seats, setSeats] = useState<AgentSeat[]>([])
   const [agentCrewNotice, setAgentCrewNotice] = useState<VibeFlowState['agentCrewNotice']>(undefined)
@@ -820,6 +820,9 @@ export default function HomePage() {
                       notice={agentCrewNotice}
                       onOpenWorkspace={openTask}
                       onOpenTaskSheet={handleOpenEditTask}
+                      terminals={gridTerminals}
+                      recentProjects={recentProjects}
+                      onShowTerminal={showGridTerminal}
                     />
                   </div>
                 )}

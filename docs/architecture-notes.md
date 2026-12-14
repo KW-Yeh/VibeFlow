@@ -11,8 +11,9 @@ conventions"). Each note pins the decisions behind one feature; its spec under
   (`renderer/lib/glass/surfaces.ts`) and blur elsewhere. Only mark a surface that sits directly
   on the backdrop — a glass inside glass sees its parent, not the image. Terminals stay opaque.
 - **Terminal layouts** (`terminal-layout.ts`, spec: `docs/features/terminal-quadrants/`):
-  `VibeFlowState.terminalLayouts` holds the 終端機 page (groups of four cells) and each card's
-  workspace (its own terminal, key = task id, plus at most three forks). The pure functions in
+  `VibeFlowState.terminalLayouts.workspace` holds each card's workspace (its own terminal, key =
+  task id, plus at most three forks). The 終端機 page has no layout: it shows `terminals` in opening
+  order, two to a row (spec: `docs/features/terminal-page-columns/`). The pure functions in
   `terminal-layout.ts` place, move and validate for core and renderer alike; read layouts through
   `getTerminalLayouts()`, which reconciles them with the terminals that exist.
 - **Multi-card workspace** (`workspace-grid.ts`, spec: `docs/features/multi-card-workspace/`):

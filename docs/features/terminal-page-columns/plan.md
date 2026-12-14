@@ -77,4 +77,13 @@
 
 ## 實作與驗證紀錄
 
-尚未實作。
+2026-12-14，branch `feat/agent-team`。
+
+實作照方案 1：`terminal-grid.tsx` 改成 `grid-cols-1 @2xl:grid-cols-2`，每個 Terminal `h-[640px]`；`TerminalLayouts.page`、`placeInPage`、`removeFromPage`、`reconcilePage`、`setPageLayout` 刪除；`migrateStore` 把舊的 `terminalLayouts.page` 移除；`layout:set` 只接受卡片 id。窄畫面的門檻用 Tailwind 的 `@2xl`（42rem，672px），不是 plan 寫的 640px。
+
+驗證：
+- core 與 renderer tsc 無錯誤；`npm test` 883 個全過（新增舊 `page` 資料被移除的遷移測試；service 測試改成驗開啟順序與 `page` scope 被拒絕）。
+- `npm run test:e2e` 7 個全過：三個 Terminal 都 640px 高、等寬，前兩個同一排、第三個在第二排左邊；沒有拖拉把手；1600px 與 480px 寬度下內容不截斷，480px 時一排一個；關掉第一個後其餘兩個同一排，session 沒有重啟。卡片工作區四象限的 e2e 照常通過。
+- 實際 Web UI：成員 session 加兩個一般 Terminal 排成兩欄；關掉第一個後其餘往前補，xterm 還在。
+
+沒驗：AC-6（跨 Terminal 拖曳選取文字）這次沒跑，相關程式沒改。

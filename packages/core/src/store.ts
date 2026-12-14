@@ -11,10 +11,7 @@ import type { TagColor } from './tag-colors'
 import type { ManualEffort } from './effort'
 import type { StatusKey } from './status-keys'
 import {
-  reconcilePage,
   reconcileWorkspace,
-  placeInPage,
-  removeFromPage,
   removeFromWorkspace,
   type LayoutCell,
   type TerminalLayouts,
@@ -239,7 +236,16 @@ export interface AgentSeat {
   version?: number
   /** The newest experience version the person has looked at. */
   seenVersion?: number
+  /** What the person picked the last time they opened the member's session (agent-team D16). */
+  sessionDefaults?: MemberSessionDefaults
   createdAt: number
+}
+
+export interface MemberSessionDefaults {
+  projectPath: string
+  agentCli: AgentCliId
+  /** Absent = the CLI's default model. */
+  model?: string
 }
 
 export interface MemberRetroState {
@@ -549,6 +555,8 @@ export interface StandaloneTerminalEntry {
   taskId?: string
   /** Set on a fork of the card's conversation: the Claude session id the fork was started with. */
   forkSessionId?: string
+  /** Set on a member's session (agent-team D13): the member it belongs to. */
+  memberId?: string
 }
 
 const DEFAULT_BOARD: BoardState = {
@@ -696,12 +704,9 @@ function migrateStore(store: JsonStore<VibeFlowState>): void {
     store.set('recentProjects', recentProjectsFromBoard(store.get('board')))
   }
   if (!store.has('terminals')) store.set('terminals', [])
-  if (!store.has('terminalLayouts')) {
-    store.set('terminalLayouts', {
-      page: reconcilePage(undefined, (store.get('terminals') ?? []).map((t) => t.sessionKey), 'one'),
-      workspace: {},
-    })
-  }
+  const layouts = store.get('terminalLayouts') as (TerminalLayouts & { page?: unknown }) | undefined
+  if (!layouts) store.set('terminalLayouts', { workspace: {} })
+  else if ('page' in layouts) store.set('terminalLayouts', { workspace: layouts.workspace ?? {} })
   if (!store.has('tags')) store.set('tags', [])
   retireInventory(store)
   retireCaptains(store)
@@ -753,10 +758,6 @@ export function saveTerminal(entry: StandaloneTerminalEntry): void {
   getStore().set('terminals', index === -1
     ? [...current, entry]
     : current.map((t, i) => (i === index ? entry : t)))
-  if (index === -1) {
-    const layouts = storedLayouts()
-    writeLayouts({ ...layouts, page: placeInPage(layouts.page, entry.sessionKey) })
-  }
 }
 
 export function removeTerminals(sessionKeys: Iterable<string>): void {
@@ -766,15 +767,13 @@ export function removeTerminals(sessionKeys: Iterable<string>): void {
     getStore().set('terminals', current.filter((t) => !removing.has(t.sessionKey)))
   }
   const layouts = storedLayouts()
-  let page = layouts.page
   const workspace: Record<string, LayoutCell[]> = {}
-  for (const key of removing) page = removeFromPage(page, key)
   for (const [taskId, cells] of Object.entries(layouts.workspace)) {
     let next = cells
     for (const key of removing) next = removeFromWorkspace(next, taskId, key)
     workspace[taskId] = next
   }
-  writeLayouts({ page, workspace })
+  writeLayouts({ workspace })
 }
 
 export function forkTerminals(taskId: string): StandaloneTerminalEntry[] {
@@ -783,7 +782,7 @@ export function forkTerminals(taskId: string): StandaloneTerminalEntry[] {
 
 function storedLayouts(): TerminalLayouts {
   const stored = getStore().get('terminalLayouts')
-  return { page: stored?.page ?? [], workspace: stored?.workspace ?? {} }
+  return { workspace: stored?.workspace ?? {} }
 }
 
 function writeLayouts(next: TerminalLayouts): void {
@@ -798,11 +797,7 @@ export function getTerminalLayouts(): TerminalLayouts {
   for (const [taskId, cells] of Object.entries(stored.workspace)) {
     workspace[taskId] = reconcileWorkspace(cells, taskId, forkTerminals(taskId).map((t) => t.sessionKey))
   }
-  return { page: reconcilePage(stored.page, listTerminals().map((t) => t.sessionKey)), workspace }
-}
-
-export function setPageLayout(cells: LayoutCell[]): void {
-  writeLayouts({ ...storedLayouts(), page: cells })
+  return { workspace }
 }
 
 /** Null forgets the card's workspace layout (the card is gone). */

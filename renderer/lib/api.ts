@@ -838,6 +838,10 @@ export async function dispatchToAgent(input: DispatchInput) {
   const b = bridge()
   return b ? b.agents.dispatch(input) : null
 }
+export async function openMemberSession(input: { agentId: string; projectPath: string; agentCli: AgentCliId; model?: string }): Promise<{ sessionKey: string } | null> {
+  const b = bridge()
+  return b ? b.agents.openSession(input) : null
+}
 export async function dismissAgentNotice(): Promise<VibeFlowState | null> {
   const b = bridge()
   return b ? b.agents.dismissNotice() : null
