@@ -11,6 +11,7 @@
  */
 import fs from 'fs'
 import path from 'path'
+import { readGuards, readProposals, type Guard, type Proposal } from './agent-guards'
 
 /** Experience is folded into every launch's system prompt, so it stays short. */
 export const EXPERIENCE_MAX = 4000
@@ -71,6 +72,11 @@ export interface MemberProfile {
   version: number
   skills: MemberSkill[]
   versions: MemberVersionMeta[]
+  guards: Guard[]
+  /** Proposals waiting for the person (D22). */
+  proposals: Proposal[]
+  /** False while a Codex card only reads the guards in its prompt (D27). */
+  codexEnforced: boolean
 }
 
 export function memberDir(storeDir: string, memberId: string): string {
@@ -302,6 +308,9 @@ export function readProfile(storeDir: string, memberId: string): MemberProfile {
       return { name, files, ...(by ? { by } : {}) }
     }),
     versions,
+    guards: readGuards(memberDir(storeDir, memberId)),
+    proposals: readProposals(memberDir(storeDir, memberId)).pending,
+    codexEnforced: false,
   }
 }
 

@@ -8,7 +8,8 @@ import fs from 'fs'
 import type { AgentCliId } from './agents'
 import type { TokenUsage } from './progress'
 import { RETRO_EXPERIENCE_MAX, SKILL_COUNT_MAX, contentProblem, entryKey, experienceEntries, textLength, type RetroChangeRecord, type SkillFiles } from './agent-members'
-import { PROPOSAL_MAX, guardPromptLines, parseProposal, proposalKey, type GuardSpec, type ProposalBody } from './agent-guards'
+import { guardPromptLines } from './launch'
+import { PROPOSAL_MAX, parseProposal, proposalKey, type GuardSpec, type ProposalBody } from './agent-guards'
 
 /** Kept from the end of the conversation, where the corrections usually are. */
 export const TRANSCRIPT_BUDGET = 60_000

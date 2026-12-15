@@ -526,6 +526,74 @@ test('AC-18 / AC-25: a tidy folds long experience into a skill, records each cha
   assert.deepEqual(profile.skills.map((x) => x.name), ['ci-docker'])
 })
 
+test('AC-20 / AC-22 / AC-23: a retro only proposes; an accepted guard reaches the next launch, a rejected one is not asked again', async (t) => {
+  const guard = { type: 'command', match: 'pr-watch', reason: 'PR 由系統監聽' }
+  const { runner, calls } = fakeRetroRunner([
+    {
+      changed: true,
+      summary: '記下不要開 pr-watch',
+      changes: [{ op: 'addEntry', text: '開工先讀 spec', reason: 'r' }],
+      proposals: [
+        { kind: 'guard', guard, quote: '不要開 pr-watch', instructionLine: '- 不要啟動 pr-watch' },
+        { kind: 'guard', guard: { type: 'skill', match: 'address-review', reason: '回覆由使用者確認' }, quote: 'x' },
+        { kind: 'promote', entry: '開工先讀 spec', text: '開工先讀 spec 與驗收條件', reason: '每張卡都適用' },
+      ],
+    },
+    { changed: false, summary: '', proposals: [{ kind: 'guard', guard: { type: 'skill', match: 'address-review', reason: 'r' }, quote: 'x' }] },
+  ])
+  const { core, sessions } = setup(t, { agentRunner: runner })
+  const projectPath = await repo(t)
+  const { agent } = await core.handlers['agents:create']({ name: '阿明', instructions: '只做後端\n- 不要啟動 pr-watch', maxConcurrent: 3 })
+  const first = await backlogCard(projectPath, { title: '補測試' })
+  await dispatched(core, { agentId: agent.id, taskId: first.id })
+  await finishCard(core, first, '不要開 pr-watch')
+  await until(() => find(core, first.id).retro?.at, 'the retro')
+
+  let profile = core.handlers['agents:profile'](agent.id)
+  assert.equal(profile.guards.length, 0, 'a retro never makes a guard itself')
+  assert.equal(profile.codexEnforced, false)
+  assert.equal(state(core).agents[0].pendingProposals, 3)
+  const [guardProposal, skillProposal, promote] = profile.proposals
+  assert.deepEqual(guardProposal.from, { taskId: first.id, title: '補測試' })
+
+  profile = core.handlers['agents:resolveProposal']({ agentId: agent.id, id: guardProposal.id, accept: true, dropInstructionLine: true })
+  assert.deepEqual(profile.guards.map((g) => [g.type, g.match, g.source.kind]), [['command', 'pr-watch', 'proposal']])
+  assert.equal(readInstructions(storeDir, agent.id), '只做後端', 'the instruction line the guard replaces is gone')
+  profile = core.handlers['agents:resolveProposal']({ agentId: agent.id, id: skillProposal.id, accept: false })
+  profile = core.handlers['agents:resolveProposal']({ agentId: agent.id, id: promote.id, accept: true })
+  assert.equal(readInstructions(storeDir, agent.id), '只做後端\n開工先讀 spec 與驗收條件')
+  assert.equal(profile.experience, '', 'the promoted entry leaves the experience')
+  assert.equal(profile.versions[profile.versions.length - 1].source.kind, 'user')
+  assert.equal(state(core).agents[0].pendingProposals, undefined)
+
+  const next = await backlogCard(projectPath, { title: '再一張' })
+  await dispatched(core, { agentId: agent.id, taskId: next.id })
+  const command = sessions.starts.find((s) => s.key === next.id).command
+  const pluginDir = path.join(storeDir, 'agents', agent.id, 'plugin')
+  assert.ok(command.includes(`--plugin-dir '${pluginDir.replace(/\\/g, '/')}'`), 'guards alone are enough for a member plugin')
+  assert.ok(fs.existsSync(path.join(pluginDir, 'hooks', 'hooks.json')))
+  assert.deepEqual(JSON.parse(fs.readFileSync(path.join(pluginDir, 'guards.json'), 'utf8')), [guard])
+  assert.match(command, /下列動作會被系統擋下/)
+  assert.match(command, /執行含「pr-watch」的指令：PR 由系統監聽/)
+
+  const codexCard = await backlogCard(projectPath, { title: 'Codex', agentCli: 'codex' })
+  await dispatched(core, { agentId: agent.id, taskId: codexCard.id })
+  assert.match(sessions.starts.find((s) => s.key === codexCard.id).command, /執行含「pr-watch」的指令/, 'AC-24: Codex reads the guards in its prompt')
+
+  await finishCard(core, next, 'ok')
+  await until(() => find(core, next.id).retro?.at, 'the second retro')
+  assert.match(calls[1].input, /使用者拒絕過的提議：\n- guard:skill:address-review/)
+  assert.equal(core.handlers['agents:profile'](agent.id).proposals.length, 0, 'a turned-down proposal is not asked again')
+
+  const saved = core.handlers['agents:saveGuard']({ agentId: agent.id, guard: { type: 'skill', match: 'pr-watch-skill', reason: '同上' } })
+  const id = saved.guards[1].id
+  core.handlers['agents:saveGuard']({ agentId: agent.id, guard: { id, type: 'skill', match: 'pr-watch-skill', reason: '改過' } })
+  assert.equal(core.handlers['agents:profile'](agent.id).guards[1].reason, '改過')
+  core.handlers['agents:deleteGuard']({ agentId: agent.id, id })
+  assert.equal(core.handlers['agents:profile'](agent.id).guards.length, 1)
+  assert.throws(() => core.handlers['agents:saveGuard']({ agentId: agent.id, guard: { type: 'command', match: 'ab', reason: 'r' } }), /至少 3/)
+})
+
 test('cards of no member, or of a removed one, are not looked back on', async (t) => {
   const { runner, calls } = fakeRetroRunner([])
   const { core } = setup(t, { agentRunner: runner })

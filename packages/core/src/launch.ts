@@ -9,6 +9,7 @@ import type { AgentCliId } from './agents'
 import type { BoardCliLaunchInfo } from './board-cli'
 import type { LibraryLaunchInfo } from './library'
 import type { Task } from './store'
+import type { GuardSpec } from './agent-guards'
 
 /**
  * Temporary-artifact directory suffix. User-facing files are copied to
@@ -594,19 +595,28 @@ export interface MemberLaunch {
   pluginDir?: string
   /** A CODEX_HOME with the library's skills and the member's. */
   codexHome?: string
+  /** What the host stops the agent from doing (agent-team D21). */
+  guards?: GuardSpec[]
+}
+
+/** One line per guard, as the member's agent and its retros read them. */
+export function guardPromptLines(guards: readonly GuardSpec[]): string[] {
+  return guards.map((g) => `- ${g.type === 'command' ? '執行含' : '使用 skill'}「${g.match}」${g.type === 'command' ? '的指令' : ''}：${g.reason}`)
 }
 
 /**
  * The member's part of the system prompt: the person's instruction outranks
  * the experience the member wrote for itself (agent-team D6).
  */
-export function memberSystemPrompt(member: Pick<MemberLaunch, 'name' | 'instructions' | 'experience'>): string {
+export function memberSystemPrompt(member: Pick<MemberLaunch, 'name' | 'instructions' | 'experience' | 'guards'>): string {
   const instructions = member.instructions.trim()
   const experience = member.experience.trim()
-  if (!instructions && !experience) return ''
+  const guards = member.guards ?? []
+  if (!instructions && !experience && !guards.length) return ''
   const lines = [`你是 VibeFlow 團隊成員「${member.name}」，這張卡片指派給你。`]
   if (instructions) lines.push('', '使用者給你的指示：', instructions)
   if (experience) lines.push('', '以下是你從過去卡片累積的經驗，與上面的指示衝突時以指示為準：', experience)
+  if (guards.length) lines.push('', '下列動作會被系統擋下，不要嘗試：', ...guardPromptLines(guards))
   return lines.join('\n')
 }
 

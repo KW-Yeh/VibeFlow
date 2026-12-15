@@ -13,6 +13,7 @@ import {
   markMemberSeen,
   removeAgent,
   retroMember,
+  tidyMember,
   rollbackMember,
   saveMemberSkill,
   setMemberExperience,
@@ -196,12 +197,15 @@ export function SeatDetail({
           </div>
         )}
         {seat.retro?.state === 'running' && (
-          <p role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" />正在覆盤「{retroTitle ?? seat.retro.taskId}」…</p>
+          <p role="status" className="flex items-center gap-1.5 text-xs text-muted-foreground"><Loader2 className="size-3.5 animate-spin" />{seat.retro.tidy ? '正在整理經驗…' : `正在覆盤「${retroTitle ?? seat.retro.taskId}」…`}</p>
         )}
         {seat.retro?.state === 'failed' && (
           <div role="alert" className="flex items-start gap-2 rounded-md bg-destructive/15 px-2.5 py-2 text-xs text-destructive">
-            <p className="min-w-0 flex-1">覆盤「{retroTitle ?? seat.retro.taskId}」失敗，經驗沒有變：{seat.retro.error}</p>
-            <Button variant="outline" size="sm" disabled={busy} onClick={() => void act(() => retroMember({ agentId: seat.id, taskId: seat.retro!.taskId }))}>
+            <p className="min-w-0 flex-1">{seat.retro.tidy ? '整理' : `覆盤「${retroTitle ?? seat.retro.taskId}」`}失敗，經驗沒有變：{seat.retro.error}</p>
+            <Button variant="outline" size="sm" disabled={busy} onClick={() => void act(() => {
+              const failed = seat.retro
+              return failed?.taskId ? retroMember({ agentId: seat.id, taskId: failed.taskId }) : tidyMember(seat.id)
+            })}>
               <RotateCcw />重試
             </Button>
           </div>

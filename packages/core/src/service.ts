@@ -181,13 +181,26 @@ import {
   readVersion,
   removeMemberFiles,
   RETRO_EXPERIENCE_MAX,
+  entryKey,
   textLength,
   writeInstructions,
   type SkillFiles,
 } from './agent-members'
 import { exportMembers, importMembers, parseBundle, previewBundle, type ImportPick } from './agent-bundle'
 import { applyRetro, condenseTurns, readRetroOutput, readTurns, retroArgs, retroPrompt, tidyPrompt } from './agent-retro'
-import { readGuards, readProposals, writeProposals, type ProposalBody } from './agent-guards'
+import {
+  guardPluginFiles,
+  guardSpecProblem,
+  normalizeGuardSpec,
+  proposalKey,
+  readGuards,
+  readProposals,
+  writeGuards,
+  writeProposals,
+  type Guard,
+  type GuardSpec,
+  type ProposalBody,
+} from './agent-guards'
 import {
   clearSkinSlot,
   forkSkin,
@@ -1347,13 +1360,18 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     const own = memberSkillDirs(storeDir, seat.id)
     const ownNames = new Set(own.map((s) => s.name))
     const skills = [...own, ...fromLibrary.filter((s) => !ownNames.has(s.name))]
+    const guards = readGuards(memberDir(storeDir, seat.id))
     const member: MemberLaunch = {
       name: seat.name,
       instructions: readInstructions(storeDir, seat.id),
       experience: readExperience(storeDir, seat.id),
+      ...(guards.length ? { guards } : {}),
+    }
+    if (agent === 'claude') {
+      if (!skills.length && !guards.length) return member
+      return { ...member, pluginDir: buildMemberPlugin(storeDir, seat.id, skills, guardPluginFiles(guards)) }
     }
     if (!skills.length) return member
-    if (agent === 'claude') return { ...member, pluginDir: buildMemberPlugin(storeDir, seat.id, skills) }
     const codexHome = path.join(memberDir(storeDir, seat.id), 'codex-home')
     buildCodexHome(root, cwd, undefined, undefined, { codexHome, skills })
     return { ...member, codexHome }
@@ -3056,6 +3074,93 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       if (seat.retro?.state === 'running') throw coded('RETRO_RUNNING', '這個成員正在覆盤，等它結束再整理')
       void enqueueRetro(seat.id, { kind: 'tidy' })
       return getState()
+    },
+
+    'agents:saveGuard': (payload) => {
+      const p = obj<{ agentId: unknown; guard: unknown }>(payload, 'payload')
+      const seat = requireSeat(p.agentId)
+      const g = obj<{ id?: unknown }>(p.guard, 'guard')
+      const problem = guardSpecProblem(g)
+      if (problem) invalid(problem)
+      const folder = memberDir(crewStoreDir(), seat.id)
+      const guards = readGuards(folder)
+      const spec = normalizeGuardSpec(g as unknown as GuardSpec)
+      if (g.id !== undefined) {
+        const id = str(g.id, 'guard.id')
+        if (!guards.some((x) => x.id === id)) throw coded('NOT_FOUND', '找不到這條守則')
+        writeGuards(folder, guards.map((x) => (x.id === id ? { ...x, ...spec } : x)))
+      } else {
+        writeGuards(folder, [...guards, { ...spec, id: randomUUID().slice(0, 8), source: { kind: 'user' }, at: Date.now() }])
+      }
+      bus.emit('state:changed', getState())
+      return readProfile(crewStoreDir(), seat.id)
+    },
+
+    'agents:deleteGuard': (payload) => {
+      const p = obj<{ agentId: unknown; id: unknown }>(payload, 'payload')
+      const seat = requireSeat(p.agentId)
+      const id = str(p.id, 'id')
+      const folder = memberDir(crewStoreDir(), seat.id)
+      const guards = readGuards(folder)
+      if (!guards.some((x) => x.id === id)) throw coded('NOT_FOUND', '找不到這條守則')
+      writeGuards(folder, guards.filter((x) => x.id !== id))
+      bus.emit('state:changed', getState())
+      return readProfile(crewStoreDir(), seat.id)
+    },
+
+    // A retro only proposes guards and instruction lines; the person decides (agent-team D22).
+    'agents:resolveProposal': (payload) => {
+      const p = obj<{ agentId: unknown; id: unknown; accept: unknown; guard?: unknown; text?: unknown; dropInstructionLine?: unknown }>(payload, 'payload')
+      const seat = requireSeat(p.agentId)
+      if (seat.retro?.state === 'running') throw coded('RETRO_RUNNING', '這個成員正在覆盤，等它結束再處理提議')
+      if (typeof p.accept !== 'boolean') invalid('accept must be a boolean')
+      const storeDir = crewStoreDir()
+      const folder = memberDir(storeDir, seat.id)
+      const file = readProposals(folder)
+      const proposal = file.pending.find((x) => x.id === str(p.id, 'id'))
+      if (!proposal) throw coded('NOT_FOUND', '找不到這個提議')
+      const rest = file.pending.filter((x) => x.id !== proposal.id)
+      if (!p.accept) {
+        writeProposals(folder, { pending: rest, rejected: [...file.rejected, { key: proposalKey(proposal), at: Date.now() }] })
+      } else if (proposal.kind === 'guard') {
+        const spec = p.guard === undefined ? proposal.guard : (p.guard as GuardSpec)
+        const problem = guardSpecProblem(spec)
+        if (problem) invalid(problem)
+        if (p.dropInstructionLine === true) {
+          if (!proposal.instructionLine) invalid('這個提議沒有指出指示裡的哪一句')
+          const lines = readInstructions(storeDir, seat.id).split('\n')
+          const at = lines.findIndex((line) => line.trim() === proposal.instructionLine)
+          if (at < 0) throw coded('NOT_FOUND', '指示裡找不到那一句，可能已經改過')
+          writeInstructions(storeDir, seat.id, [...lines.slice(0, at), ...lines.slice(at + 1)].join('\n'))
+        }
+        const guard: Guard = {
+          ...normalizeGuardSpec(spec),
+          id: randomUUID().slice(0, 8),
+          source: { kind: 'proposal', ...(proposal.from.taskId ? { taskId: proposal.from.taskId } : {}), ...(proposal.from.title ? { title: proposal.from.title } : {}) },
+          at: Date.now(),
+        }
+        writeGuards(folder, [...readGuards(folder), guard])
+        writeProposals(folder, { ...file, pending: rest })
+      } else {
+        const text = p.text === undefined ? proposal.text : str(p.text, 'text').trim()
+        if (!text) invalid('text must not be empty')
+        const experience = readExperience(storeDir, seat.id)
+        const lines = experience.split('\n')
+        const at = lines.findIndex((line) => entryKey(line) === entryKey(proposal.entry))
+        const instructions = readInstructions(storeDir, seat.id).replace(/\s+$/, '')
+        writeInstructions(storeDir, seat.id, instructions ? `${instructions}\n${text}` : text)
+        writeProposals(folder, { ...file, pending: rest })
+        if (at >= 0) {
+          commitMemberEdit(seat, {
+            experience: [...lines.slice(0, at), ...lines.slice(at + 1)].join('\n'),
+            skills: readSkills(storeDir, seat.id),
+            summary: '經驗升格成指示',
+          })
+        }
+      }
+      syncSeatFiles(seat.id)
+      bus.emit('state:changed', getState())
+      return readProfile(storeDir, seat.id)
     },
 
     'agents:profile': (agentIdValue) => {

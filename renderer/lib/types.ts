@@ -113,7 +113,8 @@ export type {
 } from '../../packages/core/src/agent-models'
 export type { TerminalFileResult, TerminalFileOpenResult } from '../../packages/core/src/terminal-files'
 export type { AgentSeat, AgentCrewSettings, MemberRetroState, TaskRetro, TaskRole } from '../../packages/core/src/store'
-export type { MemberProfile, MemberSkill, MemberVersion, MemberVersionMeta, MemberVersionSource, SkillFiles } from '../../packages/core/src/agent-members'
+export type { MemberProfile, MemberSkill, MemberVersion, MemberVersionMeta, MemberVersionSource, RetroChangeRecord, SkillFiles } from '../../packages/core/src/agent-members'
+export type { Guard, GuardSpec, GuardType, Proposal } from '../../packages/core/src/agent-guards'
 export type { ImportPick, MemberPreview } from '../../packages/core/src/agent-bundle'
 export type {
   SeatStatus,

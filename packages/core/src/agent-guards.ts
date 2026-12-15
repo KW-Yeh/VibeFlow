@@ -173,8 +173,3 @@ export function guardPluginFiles(guards: readonly GuardSpec[]): Record<string, s
     'guards.json': `${JSON.stringify(guards.map(normalizeGuardSpec), null, 2)}\n`,
   }
 }
-
-/** One line per guard, for the member's system prompt. */
-export function guardPromptLines(guards: readonly GuardSpec[]): string[] {
-  return guards.map((g) => `- ${g.type === 'command' ? '執行含' : '使用 skill'}「${g.match}」${g.type === 'command' ? '的指令' : ''}：${g.reason}`)
-}

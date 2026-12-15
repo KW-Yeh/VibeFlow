@@ -65,6 +65,7 @@ import type { JevKeyStatus } from './jev-credentials'
 import type { ScrollState, StartResult } from './session-backend'
 import type { AgentSeat } from './store'
 import type { MemberProfile, MemberVersion } from './agent-members'
+import type { GuardSpec } from './agent-guards'
 import type { ImportPick, MemberPreview } from './agent-bundle'
 import type { ActiveSkin, SkinListEntry, SkinState, SkinValidation } from './skins'
 import type { PlanUsageSnapshot } from './plan-usage'
@@ -454,6 +455,14 @@ export function createBridge(t: BridgeTransport) {
     saveSkill: (input: { agentId: string; name: string; content: string }): Promise<MemberProfile> => t.invoke('agents:saveSkill', input),
     deleteSkill: (input: { agentId: string; name: string }): Promise<MemberProfile> => t.invoke('agents:deleteSkill', input),
     markSeen: (agentId: string): Promise<VibeFlowState> => t.invoke('agents:markSeen', agentId),
+    /** Run a retro on the member's own content, without a card (agent-team D19). */
+    tidy: (agentId: string): Promise<VibeFlowState> => t.invoke('agents:tidy', agentId),
+    /** No `guard.id` = a new guard. */
+    saveGuard: (input: { agentId: string; guard: GuardSpec & { id?: string } }): Promise<MemberProfile> => t.invoke('agents:saveGuard', input),
+    deleteGuard: (input: { agentId: string; id: string }): Promise<MemberProfile> => t.invoke('agents:deleteGuard', input),
+    /** `guard` / `text` = what the person changed before accepting; `dropInstructionLine` removes the line the guard replaces. */
+    resolveProposal: (input: { agentId: string; id: string; accept: boolean; guard?: GuardSpec; text?: string; dropInstructionLine?: boolean }): Promise<MemberProfile> =>
+      t.invoke('agents:resolveProposal', input),
     exportMembers: (input: { agentIds: string[] } | { all: true }): Promise<{ text: string; names: string[] }> => t.invoke('agents:export', input),
     importPreview: (text: string): Promise<MemberPreview[]> => t.invoke('agents:importPreview', text),
     importMembers: (input: { text: string; picks: ImportPick[] }): Promise<{ state: VibeFlowState; imported: string[] }> => t.invoke('agents:import', input),

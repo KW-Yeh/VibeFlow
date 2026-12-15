@@ -58,6 +58,7 @@ import type {
   ImportPick,
   MemberPreview,
   MemberProfile,
+  GuardSpec,
   MemberVersion,
   SkinListEntry,
   ActiveSkin,
@@ -888,6 +889,22 @@ export async function deleteMemberSkill(input: { agentId: string; name: string }
 export async function markMemberSeen(agentId: string): Promise<VibeFlowState | null> {
   const b = bridge()
   return b ? b.agents.markSeen(agentId) : null
+}
+export async function tidyMember(agentId: string): Promise<VibeFlowState | null> {
+  const b = bridge()
+  return b ? b.agents.tidy(agentId) : null
+}
+export async function saveMemberGuard(input: { agentId: string; guard: GuardSpec & { id?: string } }): Promise<MemberProfile | null> {
+  const b = bridge()
+  return b ? b.agents.saveGuard(input) : null
+}
+export async function deleteMemberGuard(input: { agentId: string; id: string }): Promise<MemberProfile | null> {
+  const b = bridge()
+  return b ? b.agents.deleteGuard(input) : null
+}
+export async function resolveMemberProposal(input: { agentId: string; id: string; accept: boolean; guard?: GuardSpec; text?: string; dropInstructionLine?: boolean }): Promise<MemberProfile | null> {
+  const b = bridge()
+  return b ? b.agents.resolveProposal(input) : null
 }
 export async function exportMembers(input: { agentIds: string[] } | { all: true }): Promise<{ text: string; names: string[] } | null> {
   const b = bridge()

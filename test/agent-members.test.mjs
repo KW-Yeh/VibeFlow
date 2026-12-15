@@ -28,7 +28,7 @@ function storeDir(t) {
 
 test('a new member reads as empty, with no versions', (t) => {
   const dir = storeDir(t)
-  assert.deepEqual(readProfile(dir, 'agent_a'), { instructions: '', experience: '', version: 0, skills: [], versions: [] })
+  assert.deepEqual(readProfile(dir, 'agent_a'), { instructions: '', experience: '', version: 0, skills: [], versions: [], guards: [], proposals: [], codexEnforced: false })
 })
 
 test('member ids cannot reach outside the agents folder', () => {
