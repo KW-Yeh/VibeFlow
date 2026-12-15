@@ -147,6 +147,15 @@ test('the session ending reports its exit status; our own detach reports nothing
   assert.equal(ended, 1)
 })
 
+test('a replaced client\'s last words never reach the frontend', async (t) => {
+  const { backend, clients, events } = harness(t)
+  await backend.start('k1', { cwd: '/w', command: 'stage one' })
+  await backend.start('k1', { cwd: '/w', command: 'stage two' })
+  clients[0].emitData('[lost tty]\r\n')
+  clients[1].emitData('new')
+  assert.deepEqual(events.filter(([c]) => c === 'pty:data').map(([, p]) => p.data), ['new'])
+})
+
 test('kill is reported as intentional, and shutdown only detaches', async (t) => {
   const { backend, events, sessions } = harness(t)
   await backend.start('k2', { cwd: '/w', command: 'x' })

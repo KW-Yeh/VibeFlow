@@ -145,6 +145,15 @@ test('a shell start has no command', async (t) => {
   assert.equal(sessions.starts[1].command, undefined)
 })
 
+test('a launch tells every frontend to clear that terminal; a shell beside it does not', async (t) => {
+  const { core, bus, task } = await coreWithTask(t)
+  const resets = []
+  bus.on((channel, payload) => { if (channel === 'pty:reset') resets.push(payload.sessionKey) })
+  await core.handlers['pty:start']({ taskId: task.id, launch: {} })
+  await core.handlers['pty:start']({ taskId: task.id, sessionKey: `${task.id}:2` })
+  assert.deepEqual(resets, [task.id])
+})
+
 test('a shell is refused before the card has a worktree, never run in the project checkout', async (t) => {
   const { core, sessions, task } = await coreWithTask(t)
   await assert.rejects(core.handlers['pty:start']({ taskId: task.id }), /還沒有 worktree/)

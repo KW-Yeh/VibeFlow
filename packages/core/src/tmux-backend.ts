@@ -238,6 +238,8 @@ export class TmuxBackend implements SessionBackend {
         })
     this.clients.set(key, { proc, onExit })
     proc.onData((data) => {
+      // A client we closed still prints tmux's goodbye (`[lost tty]` on SIGHUP); it belongs to no screen.
+      if (this.detached.has(proc)) return
       if (!this.sink.isDestroyed()) this.sink.send('pty:data', { sessionKey: key, data })
     })
     proc.onExit(() => {

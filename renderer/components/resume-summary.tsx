@@ -11,6 +11,7 @@ import type { Task, TaskProgress } from '@/lib/types'
 const PILL_TONE: Record<CardState['kind'], string> = {
   working: 'bg-primary/15 text-primary',
   background: 'bg-primary/15 text-primary',
+  handoff: 'bg-primary/15 text-primary',
   stuck: 'bg-warning/15 text-warning',
   quota: 'bg-warning/15 text-warning',
   stopped: 'bg-muted text-foreground/80',
@@ -24,6 +25,7 @@ function stateDetail(state: CardState, progress: TaskProgress | null): string | 
       const when = ago(state.at)
       return `回合已結束${when ? `（${when}）` : ''}，它在背景啟動的工作還沒回報`
     }
+    case 'handoff':
     case 'stuck':
       return state.detail ?? null
     case 'quota':
