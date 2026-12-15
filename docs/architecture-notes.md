@@ -17,8 +17,7 @@ conventions"). Each note pins the decisions behind one feature; its spec under
   `terminal-layout.ts` place, move and validate for core and renderer alike; read layouts through
   `getTerminalLayouts()`, which reconciles them with the terminals that exist.
 - **Multi-card workspace** (`workspace-grid.ts`, spec: `docs/features/multi-card-workspace/`):
-  an experimental mode (`settings.experimental.multiCardWorkspace`, Settings › 實驗功能 or the
-  workspace's 單卡／多卡 switch) that shows every In Progress card, four to a group.
+  an experimental mode (`settings.experimental.multiCardWorkspace`, Settings › 實驗功能 only) that shows every In Progress card, four to a group.
   `VibeFlowState.workspaceGrid` (`order` of task ids, `groups` presets) is its own field, never
   `terminalLayouts`; `writeBoard` keeps it matched to In Progress (cards that leave drop out, new
   ones join the end). Both modes render the same `WorkspaceSurface` list under one parent and the

@@ -775,7 +775,6 @@ export default function HomePage() {
                   progress={progress}
                   selectedTaskId={selectedTaskId}
                   multiCard={multiCard}
-                  onMultiCardChange={changeMultiCard}
                   workspaceGrid={workspaceGrid}
                   onWorkspaceGridChange={saveWorkspaceGrid}
                   view={view}

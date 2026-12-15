@@ -1379,6 +1379,7 @@ test('Web UI: multi-card workspace groups running cards, moves one to a half and
     tasks.push((await core.handlers['vibeflow:createTask']({ title, projectPath, baseBranch: null })).task)
   }
   core.handlers['vibeflow:setBoard']({ backlog: [], in_progress: tasks, done: [] })
+  core.handlers['vibeflow:setSettings']({ experimental: { multiCardWorkspace: true } })
   const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'multi-card-e2e' })
   t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
@@ -1388,10 +1389,9 @@ test('Web UI: multi-card workspace groups running cards, moves one to a half and
   const pane = (title) => page.locator('[data-workspace-pane]', { has: page.locator('h1', { hasText: title }) })
 
   await page.getByRole('tab', { name: '任務詳情', exact: true }).filter({ visible: true }).click()
-  await page.getByRole('radio', { name: '多卡', exact: true }).click()
+  assert.equal(await page.getByRole('radiogroup', { name: '工作區模式' }).count(), 0)
   await page.locator('[data-workspace-group]').nth(1).waitFor()
   assert.deepEqual(await groups(), ['第 1 組4 張自動', '第 2 組2 張自動'])
-  assert.equal(state().settings.experimental.multiCardWorkspace, true)
 
   await pane('Card 3').getByRole('button', { name: '版面', exact: true }).click()
   await page.getByRole('menuitem', { name: '靠左', exact: true }).click()
@@ -1404,11 +1404,6 @@ test('Web UI: multi-card workspace groups running cards, moves one to a half and
   await page.reload()
   await page.locator('[data-workspace-group]').nth(1).waitFor()
   assert.deepEqual(await groups(), ['第 1 組3 張左一右二', '第 2 組3 張自動'])
-  assert.equal(await page.getByRole('radio', { name: '多卡', exact: true }).getAttribute('aria-checked'), 'true')
-
-  await page.getByRole('radio', { name: '單卡', exact: true }).click()
-  await page.locator('[data-workspace-group]').first().waitFor({ state: 'detached' })
-  assert.equal(state().settings.experimental.multiCardWorkspace, false)
 })
 
 test('Web UI: Agent page adds a member, dispatches a Backlog card to it, follows a skin and hides when switched off', { skip: !hasWeb && 'run npm run build:web first', timeout: 90_000 }, async (t) => {

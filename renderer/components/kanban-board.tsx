@@ -90,7 +90,6 @@ interface KanbanBoardProps {
   taskLinks: Record<string, GithubTaskLinks>
   /** The workspace shows every running card at once (an experimental switch). */
   multiCard: boolean
-  onMultiCardChange: (next: boolean) => void
   workspaceGrid: WorkspaceGrid
   onWorkspaceGridChange: (grid: WorkspaceGrid) => void
 }
@@ -234,7 +233,6 @@ export function KanbanBoard({
   taskLinks,
   boardToolbar,
   multiCard,
-  onMultiCardChange,
   workspaceGrid,
   onWorkspaceGridChange,
 }: KanbanBoardProps) {
@@ -604,23 +602,6 @@ export function KanbanBoard({
           <div className={cn('min-h-0 min-w-0 flex-1 flex-col', onWorkspace ? 'flex' : 'hidden')}>
             <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-5">
               <ViewTabs value={view} onChange={onViewChange} />
-              <div role="radiogroup" aria-label="工作區模式" className="flex items-center gap-0.5 rounded-md bg-muted p-0.5">
-                {([false, true] as const).map((value) => (
-                  <button
-                    key={String(value)}
-                    type="button"
-                    role="radio"
-                    aria-checked={multiCard === value}
-                    onClick={() => onMultiCardChange(value)}
-                    className={cn(
-                      'h-7 rounded-sm px-2.5 text-xs outline-none transition-colors motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
-                      multiCard === value ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:text-foreground'
-                    )}
-                  >
-                    {value ? '多卡' : '單卡'}
-                  </button>
-                ))}
-              </div>
               {multiShown && waitingOffScreen.length > 0 && (
                 <button
                   type="button"
