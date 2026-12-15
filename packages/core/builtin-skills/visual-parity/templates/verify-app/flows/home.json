@@ -1,5 +1,6 @@
 [
   {"action": "goto", "url": "{BASE}__ENTRY__"},
   {"action": "expect_visible", "selector": "body", "desc": "entry page renders"},
+  {"action": "layout", "desc": "no horizontal overflow, clipped, spilled or overlapping text"},
   {"action": "screenshot", "path": "{EVIDENCE}/home.png"}
 ]

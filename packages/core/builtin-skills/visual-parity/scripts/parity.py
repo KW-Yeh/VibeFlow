@@ -6,6 +6,7 @@ context window; every mode writes its full result to a report file and prints
 only a compressed summary to stdout.
 """
 import argparse
+import glob
 import json
 import os
 import re
@@ -35,9 +36,7 @@ PROPS = [
 # Box dimensions are compared with a tolerance; exact equality is noise.
 BOX_TOLERANCE_PX = 2
 
-COLLECT_JS = """
-(props) => {
-  const SKIP = new Set(['SCRIPT','STYLE','META','LINK','HEAD','NOSCRIPT','TITLE','BR']);
+CSS_PATH_JS = """
   const cssPath = (el) => {
     const parts = [];
     while (el && el.nodeType === 1 && parts.length < 8) {
@@ -54,6 +53,12 @@ COLLECT_JS = """
     }
     return parts.join(' > ');
   };
+"""
+
+COLLECT_JS = """
+(props) => {
+  const SKIP = new Set(['SCRIPT','STYLE','META','LINK','HEAD','NOSCRIPT','TITLE','BR']);
+/*CSS_PATH*/
   const ownText = (el) => (el.children.length === 0
     ? el.textContent
     : Array.from(el.childNodes).filter(n => n.nodeType === 3).map(n => n.textContent).join(' '));
@@ -127,7 +132,223 @@ COLLECT_JS = """
     clientWidth: document.documentElement.clientWidth,
   };
 }
-"""
+""".replace("/*CSS_PATH*/", CSS_PATH_JS)
+
+# Layout faults a reviewer would otherwise look for in a screenshot. Each list
+# names elements by selector so the report can be read without opening images.
+LAYOUT_JS = """
+([scope, ignore]) => {
+/*CSS_PATH*/
+  const root = scope ? document.querySelector(scope) : document.body;
+  if (!root) return null;
+  const vw = document.documentElement.clientWidth;
+  const MIN = 2;
+  const skipped = (el) => ignore.some(sel => el.closest(sel));
+  const ownTextNodes = (el) => Array.from(el.childNodes).filter(n => n.nodeType === 3 && n.textContent.trim());
+  const textOf = (el) => ownTextNodes(el).map(n => n.textContent).join(' ').replace(/\\s+/g, ' ').trim();
+  const box = (r) => [Math.round(r.left + scrollX), Math.round(r.top + scrollY), Math.round(r.width), Math.round(r.height)];
+  const entry = (el, r, detail) => ({path: cssPath(el), text: (textOf(el) || '').slice(0, 60), box: box(r), detail});
+  const meet = (a, b) => {
+    if (!a) return b;
+    if (!b) return a;
+    const left = Math.max(a.left, b.left), top = Math.max(a.top, b.top);
+    const right = Math.min(a.right, b.right), bottom = Math.min(a.bottom, b.bottom);
+    return {left, top, right: Math.max(left, right), bottom: Math.max(top, bottom),
+            width: Math.max(0, right - left), height: Math.max(0, bottom - top)};
+  };
+  const big = (r) => r && r.width >= MIN && r.height >= MIN && r.bottom + scrollY > 0 && r.right + scrollX > 0;
+  const NONE = {left: 0, top: 0, right: 0, bottom: 0, width: 0, height: 0};
+
+  // The area an element's painted content is confined to by its own and its
+  // ancestors' overflow, clip and clip-path: scrolled-away sidebar items and
+  // screen-reader-only text end up empty and are ignored.
+  const clipMemo = new Map();
+  const clipOf = (el) => {
+    if (!el || el === document.documentElement) return null;
+    if (clipMemo.has(el)) return clipMemo.get(el);
+    const cs = getComputedStyle(el);
+    let c = cs.position === 'fixed' ? null : clipOf(el.parentElement);
+    if ((cs.clip && cs.clip !== 'auto' && cs.position === 'absolute') || /inset\\((50|100)%/.test(cs.clipPath)) c = NONE;
+    else if (el !== document.body && (cs.overflowX !== 'visible' || cs.overflowY !== 'visible')) {
+      const r = el.getBoundingClientRect();
+      const left = r.left + el.clientLeft, top = r.top + el.clientTop;
+      c = meet(c, {left, top, right: left + el.clientWidth, bottom: top + el.clientHeight});
+    }
+    clipMemo.set(el, c);
+    return c;
+  };
+  const shown = (el) => el.checkVisibility
+    ? el.checkVisibility({contentVisibilityAuto: true, opacityProperty: true, visibilityProperty: true})
+    : true;
+  const clippedX = (el) => {
+    for (let a = el.parentElement; a; a = a.parentElement)
+      if (getComputedStyle(a).overflowX !== 'visible') return true;
+    return false;
+  };
+  const layered = (el) => !!el.closest('dialog[open],[aria-modal=true],[role=dialog]') ||
+    (() => { for (let a = el; a && a !== document.documentElement; a = a.parentElement) {
+      const p = getComputedStyle(a).position; if (p === 'fixed' || p === 'sticky') return true; } return false; })();
+
+  const offenders = [], truncated = [], ellipsis = [], spilled = [], texts = [];
+  for (const el of [root, ...root.querySelectorAll('*')]) {
+    if (el.closest('svg') && el.tagName.toLowerCase() !== 'svg') continue;
+    if (['SCRIPT', 'STYLE', 'NOSCRIPT', 'TEMPLATE'].includes(el.tagName) || skipped(el)) continue;
+    const r = el.getBoundingClientRect();
+    if (r.width < 1 || r.height < 1 || !shown(el)) continue;
+    const seen = meet(r, clipOf(el.parentElement));
+    if (!big(seen)) continue;
+    const cs = getComputedStyle(el);
+
+    if (r.right > vw + 1 && cs.position !== 'fixed' && !clippedX(el)) offenders.push([el, r]);
+
+    const nodes = ownTextNodes(el);
+    if (!nodes.length) continue;
+    const block = cs.display !== 'inline' && cs.display !== 'contents';
+    const clipX = cs.overflowX === 'hidden' || cs.overflowX === 'clip';
+    const clipY = cs.overflowY === 'hidden' || cs.overflowY === 'clip';
+    const overX = el.scrollWidth > el.clientWidth + 1, overY = el.scrollHeight > el.clientHeight + 1;
+    if (block && ((clipX && overX) || (clipY && overY))) {
+      const clamp = cs.webkitLineClamp && cs.webkitLineClamp !== 'none';
+      const dots = cs.textOverflow === 'ellipsis' && overX;
+      const detail = `content ${el.scrollWidth}x${el.scrollHeight} in ${el.clientWidth}x${el.clientHeight}`;
+      (dots || clamp ? ellipsis : truncated)
+        .push(entry(el, r, detail + (clamp ? ' (line-clamp)' : dots ? ' (ellipsis)' : '')));
+    }
+
+    // Glyph boxes exceed tight line-heights and hang left by design; count only a clear spill.
+    const tol = (parseFloat(cs.fontSize) || 16) * 0.25;
+    const clip = clipOf(el);
+    const range = document.createRange();
+    for (const n of nodes) {
+      range.selectNodeContents(n);
+      for (const t of range.getClientRects()) {
+        const v = meet(t, clip);
+        if (!big(v)) continue;
+        texts.push({el, r: v});
+        if (block && !clipX && !clipY && !spilled.some(s => s.el === el) &&
+            (v.right > r.right + tol || v.bottom > r.bottom + tol || v.top < r.top - tol))
+          spilled.push({el, e: entry(el, r, `text box ${box(v).slice(2).join('x')} at ${box(v).slice(0, 2).join(',')} leaves the element`)});
+      }
+    }
+  }
+
+  const leafOffenders = offenders.filter(([el]) => !offenders.some(([o]) => o !== el && el.contains(o)))
+    .map(([el, r]) => entry(el, r, `spans ${Math.round(r.left)}..${Math.round(r.right)}px, viewport ${vw}px`));
+
+  texts.sort((a, b) => a.r.top - b.r.top);
+  const overlaps = [], pairs = new Set();
+  for (let i = 0; i < texts.length && overlaps.length < 50; i++) {
+    const a = texts[i];
+    for (let j = i + 1; j < texts.length && texts[j].r.top < a.r.bottom; j++) {
+      const b = texts[j];
+      if (a.el === b.el || a.el.contains(b.el) || b.el.contains(a.el)) continue;
+      const o = meet(a.r, b.r);
+      if (o.width <= 0 || o.height <= 0) continue;
+      if (o.width * o.height < 0.2 * Math.min(a.r.width * a.r.height, b.r.width * b.r.height)) continue;
+      if (layered(a.el) !== layered(b.el)) continue;
+      const key = cssPath(a.el) + '|' + cssPath(b.el);
+      if (pairs.has(key)) continue;
+      pairs.add(key);
+      overlaps.push(entry(a.el, a.r, 'text overlaps ' + cssPath(b.el) + ' "' + textOf(b.el).slice(0, 30) +
+                                     '" by ' + Math.round(o.width) + 'x' + Math.round(o.height) + 'px'));
+    }
+  }
+
+  return {
+    viewport: vw,
+    scrollWidth: document.documentElement.scrollWidth,
+    overflow: leafOffenders.slice(0, 20), overflowCount: leafOffenders.length,
+    truncated: truncated.slice(0, 20), truncatedCount: truncated.length,
+    spilled: spilled.map(s => s.e).slice(0, 20), spilledCount: spilled.length,
+    overlap: overlaps.slice(0, 20), overlapCount: overlaps.length,
+    ellipsis: ellipsis.slice(0, 20), ellipsisCount: ellipsis.length,
+  };
+}
+""".replace("/*CSS_PATH*/", CSS_PATH_JS)
+
+# Claude downsizes any image over 1568px on its long edge or about 1.15 megapixels
+# (https://docs.claude.com/en/docs/build-with-claude/vision#evaluate-image-size), so
+# agent views are cut to that budget and reach the model pixel for pixel.
+AGENT_MAX_SIDE = 1568
+AGENT_MAX_PIXELS = 1_150_000
+AGENT_TILE_OVERLAP = 40
+
+
+def agent_fit(width, height):
+    """Scale factor (at most 1) that brings an image of this size inside the agent budget."""
+    return min(1.0, AGENT_MAX_SIDE / width, AGENT_MAX_SIDE / height,
+               (AGENT_MAX_PIXELS / (width * height)) ** 0.5)
+
+
+def agent_tile_height(width):
+    return max(1, min(AGENT_MAX_SIDE, AGENT_MAX_PIXELS // width))
+
+
+def clear_agent_views(stem):
+    for old in glob.glob(glob.escape(stem) + ".agent-*.png"):
+        os.remove(old)
+
+
+def agent_tiles(img, stem):
+    """Cut a PIL image into budget-sized, slightly overlapping tiles; [] when it already fits."""
+    from PIL import Image
+    clear_agent_views(stem)
+    w, h = img.size
+    if agent_fit(w, h) == 1:
+        return []
+    if w > AGENT_MAX_SIDE:
+        img = img.resize((AGENT_MAX_SIDE, max(1, round(h * AGENT_MAX_SIDE / w))), Image.LANCZOS)
+        w, h = img.size
+    tile_h = agent_tile_height(w)
+    paths, top = [], 0
+    while True:
+        bottom = min(top + tile_h, h)
+        paths.append(f"{stem}.agent-{len(paths) + 1}.png")
+        img.crop((0, top, w, bottom)).save(paths[-1])
+        if bottom >= h:
+            return paths
+        top = bottom - AGENT_TILE_OVERLAP
+
+
+def screenshot_views(path):
+    """Files an agent should read instead of a screenshot, or None when pillow is missing."""
+    try:
+        from PIL import Image
+    except ImportError:
+        return None
+    with Image.open(path) as img:
+        size = img.size
+        tiles = agent_tiles(img.convert("RGB"), os.path.splitext(path)[0])
+    return size, tiles or [path]
+
+
+# Checks that fail a flow `layout` step; ellipsis and line-clamp are deliberate and only reported.
+LAYOUT_CHECKS = ("overflow", "truncated", "spilled", "overlap")
+
+
+def layout_check(page, scope=None, ignore=()):
+    return page.evaluate(LAYOUT_JS, [scope, list(ignore)])
+
+
+def layout_summary(res, checks=LAYOUT_CHECKS):
+    parts = [f"{res[k + 'Count']} {k}" for k in checks]
+    return ", ".join(parts) + f" ({res['ellipsisCount']} ellipsis/line-clamp, not counted)"
+
+
+def layout_md(res, checks=LAYOUT_CHECKS):
+    if res is None:
+        return ["scope selector matched nothing"]
+    out = [layout_summary(res, checks) + "\n"]
+    for k in (*checks, "ellipsis"):
+        rows = res[k]
+        if not rows:
+            continue
+        out += [f"\n**{k}** ({res[k + 'Count']})\n", "| selector | text | box x,y,w,h | detail |", "|---|---|---|---|"]
+        out += [f"| `{r['path']}` | {r['text'].replace('|', chr(92) + '|')} | {','.join(map(str, r['box']))} "
+                f"| {r['detail'].replace('|', chr(92) + '|')} |" for r in rows]
+        if res[k + "Count"] > len(rows):
+            out.append(f"| ...{res[k + 'Count'] - len(rows)} more | | | |")
+    return out
 
 
 def provenance(urls, cwd=None):
@@ -264,7 +485,7 @@ def run_diff(args):
     sections, stdout_rows = [], []
     prop_counter = Counter()
     total_pairs = total_diffs = 0
-    overflow_notes = []
+    overflow_notes, layouts = [], []
 
     with sync_playwright() as p:
         browser = p.chromium.launch(headless=True)
@@ -274,11 +495,14 @@ def run_diff(args):
             page.set_viewport_size({"width": w, "height": args.height})
             ref = collect(page, args.ref, args.wait_selector, args.extra_wait)
             loc = collect(page, args.local, args.wait_selector, args.extra_wait)
+            lay = layout_check(page)
+            layouts.append((w, lay))
 
             if loc["docScrollWidth"] > loc["clientWidth"] + 1:
                 overflow_notes.append(
                     f"{w}px: local has horizontal overflow "
                     f"(scrollWidth {loc['docScrollWidth']} > clientWidth {loc['clientWidth']})"
+                    + (f"; widest: `{lay['overflow'][0]['path']}`" if lay and lay["overflow"] else "")
                 )
 
             pairs, missing, ambiguous, unkeyed = build_pairs(ref["elements"], loc["elements"], manual_map)
@@ -333,6 +557,11 @@ def run_diff(args):
         report.append("\n**layout warnings**")
         report += [f"- {n}" for n in overflow_notes]
     report += sections
+    report.append("\n## layout checks (local)\n")
+    report.append("Overflow past the viewport, clipped or spilled text and overlapping text, found from the DOM "
+                  "so nobody has to spot them in a screenshot. Warnings only: they do not change the exit code.\n")
+    for w, lay in layouts:
+        report += [f"\n### {w}px\n", *layout_md(lay)]
     with open(args.out, "w", encoding="utf-8") as f:
         f.write("\n".join(report))
 
@@ -343,6 +572,9 @@ def run_diff(args):
               f"{na} skipped-ambiguous, {nu} skipped-textless")
     for n in overflow_notes:
         print(f"  WARN {n}")
+    for w, lay in layouts:
+        if lay and any(lay[k + "Count"] for k in LAYOUT_CHECKS):
+            print(f"  WARN {w}px layout: {layout_summary(lay)}")
     if prop_counter:
         print("\ntop differing properties (fix these systemically, not element by element):")
         for prop, c in prop_counter.most_common(15):
@@ -570,6 +802,24 @@ def write_montage(cv2, np, regions, ref, aligned, dE, thr, path):
               if t.shape[1] < width else t for t in tiles]
     cv2.imwrite(path, np.vstack(padded))
 
+    stem = os.path.splitext(path)[0]
+    clear_agent_views(stem)
+    budget = agent_tile_height(width)
+    if sum(t.shape[0] for t in padded) <= budget:
+        return []
+    pages, cur = [], []
+    for label, row in zip(padded[::2], padded[1::2]):
+        if cur and sum(t.shape[0] for t in cur) + label.shape[0] + row.shape[0] > budget:
+            pages.append(cur)
+            cur = []
+        cur += [label, row]
+    pages.append(cur)
+    out = []
+    for n, page in enumerate(pages, 1):
+        out.append(f"{stem}.agent-{n}.png")
+        cv2.imwrite(out[-1], np.vstack(page))
+    return out
+
 
 def run_pixel(args):
     cv2, np = import_cv()
@@ -663,10 +913,10 @@ def run_pixel(args):
             drift.append((r, off))
             seen.append(off)
 
-    montage = None
+    montage, montage_pages = None, []
     if regions:
         montage = stem + "-montage.png"
-        write_montage(cv2, np, regions[:args.top], ref, aligned, dE, thr, montage)
+        montage_pages = write_montage(cv2, np, regions[:args.top], ref, aligned, dE, thr, montage)
 
     def name(e):
         return f"`{e['path']}`" if e else "?"
@@ -682,6 +932,7 @@ def run_pixel(args):
            f"- width: {args.width}px, ΔE threshold {thr}, min area {args.min_area}px",
            f"- masks: {', '.join(args.mask) or 'none'}",
            f"- screenshots: {stem}-ref.png, {stem}-local.png" + (f"; montage: {montage}" if montage else ""),
+           *([f"- montage for agents: {', '.join(montage_pages)}"] if montage_pages else []),
            f"\n{summary}"]
     rep += [f"\n**note** {n}" for n in notes]
     if drift:
@@ -713,7 +964,8 @@ def run_pixel(args):
 
     print(f"report: {args.out}")
     if montage:
-        print(f"montage: {montage}  (open only for regions the table below cannot explain)")
+        print(f"montage: {montage}  (open only for regions the table below cannot explain)"
+              + (f"; agents read {', '.join(montage_pages)} instead" if montage_pages else ""))
     print(f"  {summary}")
     for n in notes:
         print(f"  WARN {n}")
@@ -976,7 +1228,7 @@ def run_axe(page, step):
 FLOW_ACTIONS = (
     "goto", "click", "fill", "press", "hover", "wait", "wait_animations", "emulate",
     "expect_text", "expect_visible", "expect_focused", "expect_style", "save_box", "expect_box",
-    "axe", "screenshot",
+    "axe", "layout", "screenshot",
 )
 
 STRIP_CSS_JS = """() => {
@@ -998,7 +1250,7 @@ MUTATIONS = {
 }
 
 
-def exec_step(page, step, i, desc, *, cursor, pos, saved_boxes, axe_sections, timeout=15000):
+def exec_step(page, step, i, desc, *, cursor, pos, saved_boxes, axe_sections, shots=None, timeout=15000):
     act = step.get("action")
     if act == "goto":
         page.goto(step["url"], wait_until="domcontentloaded", timeout=60000)
@@ -1052,8 +1304,21 @@ def exec_step(page, step, i, desc, *, cursor, pos, saved_boxes, axe_sections, ti
         section, blocking = run_axe(page, step)
         axe_sections.append(f"\n## axe — step {i}: {desc}\n\n" + section)
         assert not blocking, blocking
+    elif act == "layout":
+        checks = tuple(step.get("checks", LAYOUT_CHECKS))
+        unknown = set(checks) - set(LAYOUT_CHECKS)
+        if unknown:
+            raise ValueError(f"unknown layout checks {sorted(unknown)}; known: {', '.join(LAYOUT_CHECKS)}")
+        res = layout_check(page, step.get("selector"), step.get("ignore", ()))
+        axe_sections.append(f"\n## layout — step {i}: {desc}\n\n" + "\n".join(layout_md(res, checks)))
+        if res is None:
+            raise AssertionError(f"no element for {step['selector']}")
+        found = {k: res[k + "Count"] for k in checks if res[k + "Count"]}
+        assert not found, ", ".join(f"{n} {k} (first: {res[k][0]['path']})" for k, n in found.items())
     elif act == "screenshot":
         page.screenshot(path=step["path"], full_page=step.get("full_page", True))
+        if shots is not None:
+            shots.append((i, step["path"], screenshot_views(step["path"])))
     else:
         raise ValueError(f"unknown action {act!r}; known: {', '.join(FLOW_ACTIONS)}")
 
@@ -1097,7 +1362,7 @@ def mutation_check(browser, steps, results):
 def run_flow(args):
     steps = json.load(open(args.steps, encoding="utf-8"))
     console_errors, failed_requests, results = [], [], []
-    saved_boxes, axe_sections, mutations = {}, [], []
+    saved_boxes, axe_sections, mutations, shots = {}, [], [], []
 
     video_path, tmpdir = None, None
 
@@ -1123,7 +1388,7 @@ def run_flow(args):
             desc = describe(step)
             try:
                 exec_step(page, step, i, desc, cursor=args.cursor, pos=pos,
-                          saved_boxes=saved_boxes, axe_sections=axe_sections)
+                          saved_boxes=saved_boxes, axe_sections=axe_sections, shots=shots)
                 results.append((i, desc, "PASS", ""))
             except Exception as e:
                 results.append((i, desc, "FAIL", str(e)[:300]))
@@ -1149,6 +1414,17 @@ def run_flow(args):
     lines += ["| # | step | result | detail |", "|---|---|---|---|"]
     lines += [f"| {i} | {d} | {r} | {m} |" for i, d, r, m in results]
     lines += axe_sections
+    if shots:
+        lines += ["\n## screenshots\n",
+                  "Human evidence keeps full resolution. Agents read only the files in the last column, "
+                  f"cut to at most {AGENT_MAX_SIDE}px and {AGENT_MAX_PIXELS / 1e6:.2f} MP so nothing is downscaled.\n",
+                  "| # | file | size | for agents |", "|---|---|---|---|"]
+        for i, path, views in shots:
+            if views is None:
+                lines.append(f"| {i} | {path} | ? | pillow not installed: no agent view |")
+            else:
+                (w, h), files = views
+                lines.append(f"| {i} | {path} | {w}x{h} | {', '.join(files)} |")
     if mutations:
         lines += ["\n## mutation check\n",
                   "Each passing assertion was rerun on a deliberately broken page. INVALID means it still "
@@ -1169,6 +1445,13 @@ def run_flow(args):
     if video_path:
         print(f"video: {video_path}")
     print(f"  {len(results) - len(failed)}/{len(results)} steps passed")
+    for i, path, views in shots:
+        if views is None:
+            print(f"  screenshot step {i}: {path} (pillow not installed: no agent view)")
+        else:
+            (w, h), files = views
+            print(f"  screenshot step {i}: {path} {w}x{h} -> for agents: "
+                  + (files[0] if files == [path] else f"{len(files)} tiles {files[0]} ... {files[-1]}"))
     for i, d, r, m in failed:
         print(f"  FAIL step {i}: {d} — {m}")
     if mutations:
@@ -1317,13 +1600,32 @@ def run_snapshot(args):
     sheet.paste(overlay, (ref.width * 2, 0))
     sheet.save(args.diff_image)
 
+    stem = os.path.splitext(args.diff_image)[0]
+    clear_agent_views(stem)
+    crops, pad, gap = [], round(16 * k), 8
+    for n, reg in enumerate(regions[:args.crops], 1):
+        x0, y0, x1, y1 = reg["box"]
+        box = (max(0, int(x0) - pad), max(0, int(y0) - pad),
+               min(ref.width, int(x1) + pad), min(h, int(y1) + pad))
+        parts = [ref.crop(box), local.crop(box), overlay.crop(box)]
+        cw, ch = parts[0].size
+        tile = Image.new("RGB", (cw * 3 + gap * 2, ch), (255, 255, 255))
+        for j, part in enumerate(parts):
+            tile.paste(part, (j * (cw + gap), 0))
+        f = agent_fit(*tile.size)
+        if f < 1:
+            tile = tile.resize((max(1, round(tile.width * f)), max(1, round(tile.height * f))), Image.LANCZOS)
+        crops.append(f"{stem}.agent-r{n}.png")
+        tile.save(crops[-1])
+
     height_gap = loc_css_h - ref_css_h
     prov = provenance([args.url])
     lines = ["# visual-parity snapshot\n", *provenance_md(prov),
              f"- design: {args.ref_image} ({ref.width}x{ref.height}px, {k:.2f}px per CSS px)",
              f"- local:  {args.url}" + (f" `{args.selector}`" if args.selector else " (full page)"),
              f"- viewport: {args.width}px, mode: {'strict' if args.strict else 'anti-alias tolerant'}",
-             f"- diff image (design | local | mismatch): {args.diff_image}\n",
+             f"- diff image (design | local | mismatch): {args.diff_image} — for humans",
+             f"- for agents (one crop per region, design | local | mismatch): {', '.join(crops) or 'none'}\n",
              f"**mismatch {mismatch:.2f}%** of the compared area (limit {args.max_mismatch}%)\n",
              f"height: design {ref_css_h:.0f}px, local {loc_css_h:.0f}px (CSS) — "
              f"{'compared the top ' + str(round(h / k)) + 'px only' if abs(height_gap) > 1 else 'same'}\n"]
@@ -1346,7 +1648,8 @@ def run_snapshot(args):
     for n, reg in enumerate(regions[:5], 1):
         x0, y0, x1, y1 = reg["css"]
         el = reg["element"] or {}
-        print(f"  region {n}: {x0},{y0} {x1 - x0}x{y1 - y0} ({reg['density']:.0%}) -> {el.get('path', '?')}")
+        print(f"  region {n}: {x0},{y0} {x1 - x0}x{y1 - y0} ({reg['density']:.0%}) -> {el.get('path', '?')}"
+              + (f"  [{crops[n - 1]}]" if n <= len(crops) else ""))
     return 1 if failed else 0
 
 
@@ -1379,6 +1682,8 @@ def selftest():
     selftest_mutate(d)
     selftest_snapshot(d)
     selftest_pixel(d)
+    selftest_layout(d)
+    selftest_agent_views(d)
     print("\nselftest OK")
 
 
@@ -1564,6 +1869,83 @@ def selftest_mutate(d):
     assert rc == 1, "an invalid assertion must fail the run"
 
 
+def selftest_layout(d):
+    bad = _write(d, "layout-bad.html", """<html><body style="margin:0;font:16px/1.4 sans-serif">
+      <div id=wide style="width:1200px;height:10px"></div>
+      <p id=cut style="width:80px;height:20px;overflow:hidden;white-space:nowrap">A long label that is cut</p>
+      <p id=dots style="width:80px;overflow:hidden;white-space:nowrap;text-overflow:ellipsis">Deliberate ellipsis here</p>
+      <div id=spill style="height:20px;width:120px">Several lines of copy that cannot fit into twenty pixels</div>
+      <div style="position:relative;height:40px;margin-top:40px">
+        <span id=under style="position:absolute;left:0;top:0">Headline text</span>
+        <span id=over style="position:absolute;left:10px;top:4px">Badge text</span></div>
+      <header style="position:fixed;top:0;left:0">Sticky nav</header></body></html>""")
+    good = _write(d, "layout-good.html", """<html><body style="margin:0;font:48px/1 sans-serif">
+      <h1 style="margin:0">Tight heading</h1><p style="font-size:16px">Plain copy</p></body></html>""")
+    with sync_playwright() as p:
+        browser = p.chromium.launch(headless=True)
+        page = browser.new_page(viewport={"width": 800, "height": 600})
+        page.goto(bad)
+        res = layout_check(page)
+        page.goto(good)
+        clean = layout_check(page)
+        browser.close()
+    first = {k: [r["path"] for r in res[k]] for k in (*LAYOUT_CHECKS, "ellipsis")}
+    assert any("#wide" in x for x in first["overflow"]), first
+    assert any("#cut" in x for x in first["truncated"]), first
+    assert not any("#dots" in x for x in first["truncated"]) and any("#dots" in x for x in first["ellipsis"]), first
+    assert any("#spill" in x for x in first["spilled"]), first
+    assert any("#under" in x or "#over" in x for x in first["overlap"]), first
+    assert not any("header" in x for x in first["overlap"]), "fixed layers must not count as overlap: " + str(first)
+    assert not any(clean[k + "Count"] for k in LAYOUT_CHECKS), "a clean page must report nothing: " + layout_summary(clean)
+
+    steps = [{"action": "goto", "url": bad},
+             {"action": "layout", "selector": "#spill", "checks": ["truncated"], "desc": "scoped, passes"},
+             {"action": "layout", "ignore": ["#wide", "#cut", "#spill", "#under", "#over"], "desc": "ignored, passes"},
+             {"action": "layout", "desc": "must fail"}]
+    sp = os.path.join(d, "layout.json")
+    json.dump(steps, open(sp, "w", encoding="utf-8"))
+    out = os.path.join(d, "layout.md")
+    run_flow(argparse.Namespace(steps=sp, out=out, headless=True, keep_going=True, video=None,
+                                video_size="1280x720", video_tail=0, cursor=False))
+    rows = [l.split(" | ") for l in open(out, encoding="utf-8").read().splitlines() if re.match(r"^\| \d+ \|", l)]
+    for r in rows:
+        want = "FAIL" if "must fail" in r[1] else "PASS"
+        assert r[2] == want, f"layout step {r[0]} ({r[1]}) was {r[2]}, expected {want}: {r[3]}"
+
+
+def selftest_agent_views(d):
+    from PIL import Image
+    tall = os.path.join(d, "tall.png")
+    Image.new("RGB", (2880, 9000), (200, 200, 200)).save(tall)
+    tiles = agent_tiles(Image.open(tall), os.path.join(d, "tall"))
+    assert len(tiles) > 1, "a 2880x9000 image must be tiled"
+    sizes = [Image.open(t).size for t in tiles]
+    assert all(agent_fit(*sz) == 1 for sz in sizes), sizes
+    assert sum(sz[1] for sz in sizes) - AGENT_TILE_OVERLAP * (len(sizes) - 1) == round(9000 * AGENT_MAX_SIDE / 2880), sizes
+    assert agent_tiles(Image.open(tall).resize((800, 600)), os.path.join(d, "tall")) == [], "a small image needs no tiles"
+    assert not glob.glob(os.path.join(d, "tall.agent-*.png")), "stale tiles must be removed"
+
+    url = _write(d, "long.html", '<html><body style="margin:0"><div style="height:5000px;'
+                 'background:linear-gradient(#fff,#000)">long</div></body></html>')
+    shot = os.path.join(d, "long.png")
+    steps = [{"action": "goto", "url": url}, {"action": "screenshot", "path": shot}]
+    sp = os.path.join(d, "long.json")
+    json.dump(steps, open(sp, "w", encoding="utf-8"))
+    out = os.path.join(d, "long.md")
+    run_flow(argparse.Namespace(steps=sp, out=out, headless=True, keep_going=False, video=None,
+                                video_size="1280x720", video_tail=0, cursor=False))
+    body = open(out, encoding="utf-8").read()
+    assert "## screenshots" in body and "long.agent-1.png" in body, "a long screenshot should list agent tiles:\n" + body
+
+    cv2, np = import_cv()
+    ref = np.full((7000, 1200, 3), 255, np.uint8)
+    regions = [{"box": (10, i * 1100, 300, 1000), "kind": "shift"} for i in range(6)]
+    pages = write_montage(cv2, np, regions, ref, ref.copy(), np.zeros((7000, 1200)), 3,
+                          os.path.join(d, "tall-montage.png"))
+    assert len(pages) > 1, "a montage over the budget should be paged"
+    assert all(agent_fit(*cv2.imread(pg).shape[1::-1]) == 1 for pg in pages), pages
+
+
 def selftest_snapshot(d):
     page = """<html><body style="margin:0;background:#fff;font:16px sans-serif">
       <div id=block style="position:absolute;left:{x}px;top:20px;width:100px;height:60px;background:#1565c0"></div>
@@ -1583,7 +1965,8 @@ def selftest_snapshot(d):
         rc = run_snapshot(argparse.Namespace(
             ref_image=ref, url=url, selector=None, width=400, height=200, scale=2, threshold=0.1,
             max_mismatch=1.0, max_height_diff=8, cell=16, strict=False, freeze=True,
-            wait_selector=None, extra_wait=0, out=out, diff_image=os.path.join(d, "snap.png")))
+            wait_selector=None, extra_wait=0, out=out, diff_image=os.path.join(d, "snap.png"),
+            crops=5))
         return rc, open(out, encoding="utf-8").read()
 
     rc, body = snap(a)
@@ -1591,6 +1974,12 @@ def selftest_snapshot(d):
     assert_provenance(body, "snapshot")
     rc, body = snap(b)
     assert rc == 1 and "div#block" in body, "a moved block should fail and be traced to its element:\n" + body
+    crops = sorted(glob.glob(os.path.join(d, "snap.agent-r*.png")))
+    assert crops and all(f"[{c}]" in body or c in body for c in crops), "regions should get agent crops: " + body
+    from PIL import Image
+    for c in crops:
+        with Image.open(c) as im:
+            assert agent_fit(*im.size) == 1, f"{c} is {im.size}, over the agent budget"
 
 
 def main():
@@ -1687,6 +2076,8 @@ def build_parser():
     s.add_argument("--extra-wait", type=float, default=0)
     s.add_argument("--out", default="parity-snapshot.md")
     s.add_argument("--diff-image", default="parity-snapshot.png")
+    s.add_argument("--crops", type=int, default=5,
+                   help="write a small agent-sized crop for each of the first N regions (default 5)")
 
     sub.add_parser("selftest", help="verify the matcher/differ still work")
     return ap

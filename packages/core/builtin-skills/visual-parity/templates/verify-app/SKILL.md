@@ -30,6 +30,8 @@ Each feature has a flow in `flows/<feature-id>.json`, written in visual-parity f
 
 Evidence goes to `${VERIFY_OUT:-/tmp/verify-__APP__}/evidence/<feature-id>/`. The report starts with the commit and working-tree state; use that commit as the PR's `Verified at`.
 
+Screenshots are evidence for people. Do not Read them in the main session: check layout with the flow's `layout` step, and when a picture must be looked at, hand the files the report lists under `for agents` to a subagent and keep only its written verdict (see "看圖：交給 subagent" in the visual-parity SKILL.md).
+
 For a path the map does not cover yet, write a new flow from the same syntax (see the visual-parity SKILL.md for every action), run it, then add the feature to the map.
 
 ## Keep the map true

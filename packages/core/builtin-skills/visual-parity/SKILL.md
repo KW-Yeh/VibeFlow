@@ -17,7 +17,9 @@ description: 比對兩個已渲染網頁的樣式落差（新舊版對照 / 改�
 2. **不要把報告全文讀進 context。** stdout 的摘要已含「最常出現的落差屬性」；需要細節時用 `grep` 撈特定屬性或 selector，不要 `Read` 整份。
 3. **不要逐項修。** 先看 stdout 的 top differing properties——落差通常是少數幾條系統性規則（一條 `margin-bottom`、一組 token）造成的，不是幾十個獨立問題。
 4. **改完重跑一次全量比對**，而不是只驗剛改的那一項。
-5. **不要直接看截圖。** 要知道「畫面上哪裡不一樣」就跑 `pixel`，讀它的表；只有表裡標成 `pixel-only` 又看不懂的區域，才開那一張 montage。不要 Read 整頁截圖：長頁送進來會被縮小，1–2px 的落差根本看不到。
+5. **主 session 不讀任何圖片。** 要知道「畫面上哪裡不一樣」先讀表：`pixel` 的區域表、`snapshot` 的區域表、`diff`／`responsive`／flow `layout` 的版面檢查。表講不清楚、非看圖不可時，照下面「看圖：交給 subagent」把圖交給 subagent，只收它的文字結論。
+   - 原因：圖片會一直留在對話裡。圖一多就會碰到請求大小上限，較早的圖被丟掉，對話前段一變動，prompt cache 就從那裡起全部失效、重新寫入。
+   - 給人看的檔案（diff 圖、整頁截圖、`-ref.png`／`-local.png`）保留原尺寸，**agent 一律不讀**；要讀就讀報告與 stdout 標成 `for agents` 的檔案，這些已裁成模型不會再縮小的尺寸（長邊 ≤ 1568px、≤ 1.15 MP）。
 6. **先選輸出目錄。** 在 VibeFlow 中，驗收證據預設寫入 `VIBEFLOW_ARTIFACTS_DIR` 的子目錄，暫存工作檔寫入 `VIBEFLOW_SCRATCH_DIR`；不要留在 agent scratchpad，也不要 commit 截圖或影片。
 
 ## 前置
@@ -30,6 +32,24 @@ description: 比對兩個已渲染網頁的樣式落差（新舊版對照 / 改�
 - 頁面需要登入或一次性 token 時，`--ref` / `--local` 直接給帶 token 的完整 URL，或先用 `flow` 的步驟登入。
   打到登入頁或拒絕頁時比對結果毫無意義——`matched` 異常地少就先檢查這個。
 - 新舊對照要同時起兩份 server（不同 port），各自當 `--ref` 與 `--local`。
+
+## 看圖：交給 subagent
+
+需要看圖時（版面檢查抓不到的「非預期空白」、`pixel-only` 區域、判斷落差是假資料還是做錯），用 Agent 工具開一個 subagent，圖只進它的 context：
+
+```text
+讀以下圖檔並回報文字結論，不要回傳圖片、不要描述與問題無關的內容。
+檔案：<報告或 stdout 裡 for agents 列出的檔案，逐一列出絕對路徑>
+背景：<頁面、寬度、這張圖在驗哪個 AC；snapshot／pixel 區域就附上該區域那一列表格>
+每張圖回報：
+1. 元素重疊、內容溢出容器、非預期空白、文字截斷、水平溢出：各寫「無」或位置＋描述。
+2. <這次要判斷的具體問題，例如「區域 2 是設計稿假文案，還是實作少了副標題？」>
+最後一行給結論：通過／失敗／內容不同／無法判斷，附一句理由。
+```
+
+- 一個 subagent 處理一批圖，不要每張開一個。
+- subagent 的回覆就是證據：寫進驗收回報時，標明「subagent 讀圖」與它讀了哪些檔案。
+- 沒有 subagent 可用時，主 session 才自己讀，而且只讀 `for agents` 的檔案，一次最多 5 張，讀完把結論寫成文字，之後不要再讀同一張。
 
 ## 輸出目錄 — 每次驗收先執行
 
@@ -91,6 +111,17 @@ stdout 會回報五個數字：
 Exit code 1 表示有屬性落差或有 `missing-locally`，0 表示完全一致。
 此模式比對 DOM／computed styles，不產生像素 diff 圖；像素級比對用下面的 `pixel`，跟設計稿比對用 `snapshot`。
 
+報告最後的 `layout checks (local)` 段落，會在每個寬度對 local 頁面做四項版面檢查，結果以 selector 列出（不用看圖）。這四項只是警告，不影響 exit code：
+
+| 檢查 | 抓什麼 |
+|---|---|
+| `overflow` | 超出 viewport 左右邊界、而且沒有被祖先 `overflow` 裁掉的元素，也就是造成水平捲軸的元素 |
+| `truncated` | 文字被 `overflow: hidden／clip` 截掉，而且沒有用 `text-overflow: ellipsis` 或 `line-clamp` |
+| `spilled` | 文字超出自己的容器（`overflow: visible`，例如固定高度的框裝不下） |
+| `overlap` | 兩段不同元素的文字互相重疊。fixed／sticky 層、dialog 跟一般內容疊在一起不算 |
+
+`ellipsis` 與 `line-clamp` 被認定是刻意的截斷，只列出、不算問題。stdout 只在有問題時印一行 `WARN <寬度> layout: ...`。
+
 ### --map：手動指定對照
 
 DOM 結構差太多時（舊 iframe vs 新 SSR），用 JSON 補：
@@ -125,7 +156,7 @@ TMPDIR="$PARITY_SCRATCH" python "<skill-dir>/scripts/parity.py" pixel \
 - `layout drift` 列出每個新位移量第一次出現在哪個元素；整片往下移時，原因就在那附近。
 - `added locally` 是本地新增、舊頁沒有的內容。
 
-輸出：報告寫進 `--out`；`<out>-ref.png`、`<out>-local.png` 是兩邊的截圖，`<out>-montage.png` 是前 `--top` 個區域的「舊｜新｜差異」拼圖。stdout 只印摘要與前 10 個區域。
+輸出：報告寫進 `--out`；`<out>-ref.png`、`<out>-local.png` 是兩邊的整頁截圖（給人看，agent 不讀），`<out>-montage.png` 是前 `--top` 個區域的「舊｜新｜差異」拼圖。拼圖超過模型尺寸時，會另外切成 `<out>-montage.agent-N.png`，報告與 stdout 會寫明 agent 該讀哪幾張。stdout 只印摘要與前 10 個區域。
 Exit code 1 表示有看得到的落差。
 
 參數：`--mask <selector>`（可重複，把時鐘、廣告、頭像這類每次會變的元素遮掉）、`--threshold`（色差門檻，CIE76 ΔE，預設 3，約為人眼剛好分辨得出的差異）、`--min-area`（變動像素少於這個數的區域忽略，預設 6）、`--width`、`--max-height`（截圖高度上限，預設 10000）。
@@ -142,7 +173,7 @@ TMPDIR="$PARITY_SCRATCH" python "<skill-dir>/scripts/parity.py" responsive \
   --out "$PARITY_OUT/parity-responsive.md"
 ```
 
-等同在 375 / 768 / 1440 各跑一次 diff，另外檢查 local 是否出現水平溢出（`scrollWidth > clientWidth`），這是 RWD 破版最常見的徵兆。
+等同在 375 / 768 / 1440 各跑一次 diff，另外檢查 local 是否出現水平溢出（`scrollWidth > clientWidth`），這是 RWD 破版最常見的徵兆。出現溢出時，警告會附上最寬的那個元素；三種寬度的版面檢查（見 `diff`）都會寫進報告。
 
 ## flow — 互動驗收 + console/network 錯誤
 
@@ -187,7 +218,8 @@ TMPDIR="$PARITY_SCRATCH" python "<skill-dir>/scripts/parity.py" flow \
 | `expect_style` | computed style 斷言，見下方 |
 | `save_box` `expect_box` | 記下元素位置大小，之後斷言沒有位移，或直接給 `x`／`y`／`width`／`height` |
 | `axe` | 無障礙檢查，見下方 |
-| `screenshot` | 存檔 |
+| `layout` | 對當下畫面做版面檢查，有問題就失敗，見下方 |
+| `screenshot` | 存檔。超過模型尺寸的截圖會另外切成 `<檔名>.agent-N.png`，報告的 `screenshots` 段落列出 agent 該讀哪些 |
 
 ### expect_style：狀態與動畫的定量斷言
 
@@ -222,6 +254,17 @@ TMPDIR="$PARITY_SCRATCH" python "<skill-dir>/scripts/parity.py" flow \
 - axe-core 4.14.0 已 vendor 在 `scripts/vendor/`，不需要網路。
 預設第一個失敗就停（`--keep-going` 可跑完全部）。console error/warning 與失敗的 request 一律蒐集，這類問題不會反映在樣式比對裡。
 `--headed` 可開有頭瀏覽器讓人工旁觀。
+
+### layout：不看圖的版面檢查
+
+```json
+{"action": "layout", "selector": "main", "ignore": [".marquee"], "checks": ["overflow", "truncated", "spilled", "overlap"]}
+```
+
+- 檢查項目與 `diff` 的版面檢查相同（`overflow`、`truncated`、`spilled`、`overlap`），`checks` 省略時四項全查。有任何一項找到問題，這一步就失敗；找到的元素寫進報告。
+- `selector` 限定範圍（省略則查整個 body），`ignore` 列出刻意設計成溢出或重疊的元素，例如跑馬燈或疊字標題。
+- 跟 `axe` 一樣，每個要驗的狀態各跑一次，例如 dialog 打開後、切到 375 寬之後。
+- 五項檢查中只有「非預期空白」它查不到，這項還是要靠看圖（交給 subagent）。
 
 ### --video：錄整段互動
 
@@ -276,7 +319,8 @@ TMPDIR="$PARITY_SCRATCH" python "<skill-dir>/scripts/parity.py" snapshot \
 - **預設容忍反鋸齒**：先輕微模糊、再去掉孤立的像素，字體與曲線的 rasterize 差異不會被算進去，位置、尺寸、顏色、缺漏的變化會留下來。要逐像素比對就加 `--strict`。
 - 預設凍結動畫、transition 與游標閃爍，並等 webfont 載入完成（`--no-freeze` 關掉凍結）。webfont 沒載入、退回系統字型，會直接顯示成大片落差。
 - stdout 回報落差比例，以及前 5 個落差區域的 CSS 座標與該位置的本機元素；完整清單在報告裡。超過 `--max-mismatch`（預設 1%）就 exit 1。
-- diff 圖是三格並排：設計稿｜本機｜落差（紅色是落差像素，藍框是編號區域）。**這張圖要人看**：agent 先讀報告的區域表，只在需要判斷「這是設計稿用了假資料，還是真的做錯」時才打開圖。
+- diff 圖是三格並排：設計稿｜本機｜落差（紅色是落差像素，藍框是編號區域）。**這張圖給人看，agent 不讀**：1440 寬、2 倍解析度時寬度是 8640px，送進模型只會被大幅縮小。
+- 給 agent 的是前 `--crops` 個區域（預設 5）各一張裁切圖 `<diff-image>.agent-rN.png`，同樣是三格並排、已縮到模型尺寸內；stdout 每個區域後面附上對應的檔名。先讀區域表，只有在需要判斷「這是設計稿用了假資料，還是真的做錯」時，才把那幾張交給 subagent 看。
 
 設計稿常用假文案或假圖，這類區域一定會有落差。判斷方式：落差區域對到的元素如果是 CMS 內容，記為「內容不同」而不是「做錯」，並在回報裡分開列。
 
@@ -285,7 +329,9 @@ TMPDIR="$PARITY_SCRATCH" python "<skill-dir>/scripts/parity.py" snapshot \
 被驗收流程（例如 `work-mode`）當成驗收證據時，除了跑得動，還要符合這些：
 
 - **檔名** `<編號>-<驗收目標英文 slug>[-<寬度>].<png|mp4>`，一律小寫 kebab-case（中文與空白在 CLI／git／PR 連結會出事）。檔名要說「這在驗什麼」不是「這是什麼畫面」：`a3-faq-empty-state-no-results-375.png` ✅；`faq-page-375.png`、`after.png` ❌。
-- **截圖逐張讀過才算檢查**，存檔不算。每張查五件事：元素重疊、內容溢出容器、非預期空白、文字截斷、水平溢出。
+- **截圖要檢查過才算數**，存檔不算。五件事：元素重疊、內容溢出容器、非預期空白、文字截斷、水平溢出。
+  - 前四件與水平溢出用 flow 的 `layout`（或 `diff`／`responsive` 的版面檢查）驗，結果是可以重跑的文字證據。
+  - 「非預期空白」與整體觀感交給 subagent 讀 `for agents` 的檔案（見「看圖：交給 subagent」），主 session 不讀圖。
 - **動畫與轉場不靠肉眼判**，要有定量斷言，用 flow 的 `wait_animations` ＋ `expect_style`／`expect_box`／`emulate` 寫：動畫結束後的最終 computed style 與可見性、`transition-duration`／`animation-name` 確實掛上、`prefers-reduced-motion: reduce` 下確實關閉、轉場前後 bounding box 無非預期位移。
   > 判斷測試：這條斷言重跑一百次結果一樣嗎？不一樣 → 它驗的是手感，不能拿來決定通過或失敗。
 - **錄影**一段只涵蓋一條互動路徑、15 秒內，用 `flow --video`（見上節）。**不要用 `screencapture` 錄互動**——Playwright 派發的是合成事件，macOS 真實指標不會動，錄到的游標停在原地；`screencapture -v` 只在需要判斷掉幀時才用。agent 讀不了影片，唯一觀眾是人。
@@ -341,7 +387,7 @@ python "<skill-dir>/scripts/scaffold_verify.py" --repo <app repo> \
   - ⚠️ 內容不同：落差來自資料而不是實作（設計稿假文案、假圖，stage 與 local 的 CMS 資料不同）。必須寫出落差落在哪個元素、為什麼判斷是資料。
   - ⏭️ 未驗：寫原因，並同時列進「沒驗到的」。
   > 判斷測試：把這筆落差的資料換成一樣的，落差會消失嗎？會 → ⚠️ 內容不同；不會 → ❌ 失敗。判斷不了 → ❌，並在備註寫出疑點。
-- **證據要能重跑**：寫出子指令、步驟編號或檔名。「看起來沒問題」「截圖確認過」不算證據，除非附上那張截圖，並寫出檢查了哪五件事（見上節）。
+- **證據要能重跑**：寫出子指令、步驟編號或檔名。「看起來沒問題」「截圖確認過」不算證據。看圖得到的結論要寫明是 subagent 讀的、讀了哪些檔案、五件事各自的結果（見上節）。
 - **覆蓋率缺口不可省略**：`skipped-ambiguous` 或 `skipped-textless` 不是 0 時要列出來。數字是 0 也寫一行「無」，讓讀者知道有看過。
 - **console 錯誤與失敗的 request** 有出現就列在對應 AC 的備註；不屬於任何 AC 的，另列在「沒驗到的」之後，標明「與本次改動無關」或「待確認」。
 - AC 從 spec、issue 或 PLAN.md 抄過來，**編號沿用來源**。沒有正式 AC 時，用「頁面區塊＋狀態」自己編，並在結論註明是自編的。

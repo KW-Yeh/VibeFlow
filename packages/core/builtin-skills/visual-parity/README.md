@@ -17,7 +17,7 @@
 pip install playwright pillow && playwright install chromium
 ```
 
-`pillow` 只有 `snapshot` 會用到；`pixel` 另外需要 `pip install opencv-python-headless numpy`，沒裝時只有 `pixel` 會停下並提示。axe-core 已放在 `scripts/vendor/`，不用另外裝。
+`pillow` 用在 `snapshot`，以及把 flow 的長截圖切成 agent 讀得完整的小圖（沒裝時 flow 照跑，只是不切）；`pixel` 另外需要 `pip install opencv-python-headless numpy`，沒裝時只有 `pixel` 會停下並提示。axe-core 已放在 `scripts/vendor/`，不用另外裝。
 
 Windows 上 `python` 若指向 Microsoft Store 的空殼，改用 `py`（例如 `py -m pip install playwright pillow`、`py scripts\parity.py selftest`）。
 
@@ -137,7 +137,8 @@ python "<skill-dir>/scripts/parity.py" flow \
 | `expect_style` | computed style 斷言（含 pseudo、transition、動畫結束值） |
 | `save_box` `expect_box` | 記下位置大小，之後斷言沒有位移 |
 | `axe` | 無障礙檢查 |
-| `screenshot` | 存檔 |
+| `layout` | 不看圖的版面檢查：水平溢出、文字截斷、文字溢出容器、文字重疊 |
+| `screenshot` | 存檔；超過模型尺寸時另外切成 `<檔名>.agent-N.png` 給 agent 讀 |
 
 每個 action 的參數見 [SKILL.md](SKILL.md)。
 
@@ -197,14 +198,17 @@ python "<skill-dir>/scripts/scaffold_verify.py" --repo <app repo> \
 
 ## 給 agent 的使用規範
 
-SKILL.md 裡有四條鐵則，直接影響這個 skill 划不划算，摘要在這裡讓人也知道：
+SKILL.md 裡有五條鐵則，直接影響這個 skill 划不划算，摘要在這裡讓人也知道：
 
 1. **不要 Read `scripts/parity.py`。** 它是黑箱，`--help` 就夠。
 2. **不要把報告全文讀進 context。** stdout 摘要已含「最常出現的落差屬性」，要細節用 `grep` 撈特定屬性或 selector。
 3. **不要逐項修。** 落差通常是少數幾條系統性規則（一條 `margin-bottom`、一組 token）造成的，不是幾十個獨立問題。
 4. **改完重跑一次全量比對**，而不是只驗剛改的那一項。
+5. **主 session 不讀圖。** 先讀報告裡的表與版面檢查；非看圖不可時交給 subagent，只收文字結論。給 agent 讀的圖（標成 `for agents`）已裁到長邊 ≤ 1568px、≤ 1.15 MP，模型不會再縮小；原尺寸的 diff 圖與整頁截圖只給人看。
 
 第 2 條是這個 skill 存在的主因：改一項就截圖一次，會把每張截圖與每份 computed style 永久留在 context 裡，同一份工作在 600k context 下做，成本是 100k 時的六倍。
+
+第 5 條則是避免圖片累積：圖一多就會碰到請求大小上限，較早的圖被丟掉，對話前段一變動，prompt cache 就從那裡起全部失效、重新寫入。
 
 ---
 
