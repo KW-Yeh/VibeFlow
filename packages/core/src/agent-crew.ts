@@ -11,7 +11,7 @@ import type { Activity, TaskProgress, TokenUsage } from './progress'
 export const MAX_SEATS = 12
 export const SEAT_NAME_MAX = 24
 export const SEAT_LIMIT_MIN = 1
-export const SEAT_LIMIT_MAX = 4
+export const SEAT_LIMIT_MAX = 8
 
 export type SeatStatusKind = 'idle' | 'working' | 'waiting' | 'stopped' | 'error'
 export type SeatWaitingFor = 'input' | 'permission' | 'quota'

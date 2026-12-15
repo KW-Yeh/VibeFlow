@@ -18,9 +18,9 @@ const board = (b = {}) => ({ backlog: [], in_progress: [], done: [], ...b })
 const worker = (extra = {}) => ({ id: 'agent_w', name: 'W', createdAt: 1, ...extra })
 const act = (state, extra = {}) => ({ activity: { state, ...extra } })
 
-test('member limits default to 1 and stay within 1–4', () => {
+test('member limits default to 1 and stay within 1–8', () => {
   assert.equal(seatLimit(worker()), 1)
-  assert.equal(seatLimit(worker({ maxConcurrent: 4 })), 4)
+  assert.equal(seatLimit(worker({ maxConcurrent: 8 })), 8)
   assert.equal(seatLimit(worker({ maxConcurrent: 9 })), 1)
   assert.equal(seatLimitProblem(2), null)
   assert.ok(seatLimitProblem(0))

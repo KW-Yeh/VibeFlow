@@ -6,6 +6,7 @@ import { DialogShell } from '@/components/ui/dialog-shell'
 import { fieldClass } from '@/components/ui/field'
 import { SECTION_LABEL } from '@/components/ui/section-label'
 import { Select } from '@/components/ui/select'
+import { SEAT_LIMIT_MAX, SEAT_LIMIT_MIN } from '@/lib/agent-crew'
 import { createAgent, getMemberProfile, listLibrary, updateAgent, uploadSkinAsset } from '@/lib/api'
 import type { AgentSeat, LibraryEntry, ResolvedSkin } from '@/lib/types'
 import { cn } from '@/lib/utils'
@@ -141,7 +142,7 @@ export function SeatDialog({
           aria-label="同時任務上限"
           value={String(maxConcurrent)}
           onChange={(v) => setMaxConcurrent(Number(v))}
-          options={[1, 2, 3, 4].map((n) => ({ value: String(n), label: String(n) }))}
+          options={Array.from({ length: SEAT_LIMIT_MAX - SEAT_LIMIT_MIN + 1 }, (_, i) => String(SEAT_LIMIT_MIN + i)).map((n) => ({ value: n, label: n }))}
           className="w-24"
         />
       </div>

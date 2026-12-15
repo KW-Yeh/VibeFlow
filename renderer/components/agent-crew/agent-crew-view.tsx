@@ -246,6 +246,7 @@ export function AgentCrewView({
                 seats={seats}
                 statuses={statuses}
                 progress={progress}
+                settings={pipelineSettings}
                 openId={openPipelineId}
                 onOpen={onOpenPipeline}
                 onDispatch={() => setPipelineDispatchOpen(true)}

@@ -1,7 +1,7 @@
-import { Settings2, Workflow } from 'lucide-react'
+import { ChevronRight, Settings2, Workflow } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
-import { pipelineCards, pipelineRow, pipelineWaiting, sortPipelineCards, GATE_COPY } from '@/lib/pipeline'
+import { DEFAULT_MAX_ROUNDS, PIPELINE_STAGES, STAGE_LABELS, pipelineCards, pipelineRow, pipelineWaiting, sortPipelineCards, GATE_COPY, type PipelineSettings } from '@/lib/pipeline'
 import type { AgentSeat, BoardState, SeatStatus, Task, TaskProgress } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
@@ -15,6 +15,7 @@ export function PipelineSection({
   seats,
   statuses,
   progress,
+  settings,
   openId,
   onOpen,
   onDispatch,
@@ -24,6 +25,7 @@ export function PipelineSection({
   seats: AgentSeat[]
   statuses: Map<string, SeatStatus>
   progress: Record<string, TaskProgress | null | undefined>
+  settings: PipelineSettings | undefined
   openId: string | null
   onOpen: (taskId: string) => void
   onDispatch: () => void
@@ -42,6 +44,7 @@ export function PipelineSection({
         <Button variant="ghost" size="sm" onClick={onSettings}><Settings2 />流程設定</Button>
         <Button size="sm" onClick={onDispatch} disabled={seats.length === 0} title={seats.length === 0 ? '先新增成員' : undefined}>流程派工</Button>
       </div>
+      {seats.length > 0 && <DefaultPipeline settings={settings} seats={seats} statuses={statuses} />}
       {cards.length === 0 ? (
         <p className="px-4 py-5 text-sm text-muted-foreground">
           把一張待辦卡片交給流程，規劃、實作、驗收、開 PR、PR 回饋會由不同成員依序接手，需要你決定時停在這裡。master 卡會先拆分，子卡再各自走流程。
@@ -68,6 +71,54 @@ export function PipelineSection({
         </div>
       )}
     </section>
+  )
+}
+
+/** The saved 流程設定 at a glance (agent-pipeline D15), so the flow is visible before any dispatch. */
+function DefaultPipeline({
+  settings,
+  seats,
+  statuses,
+}: {
+  settings: PipelineSettings | undefined
+  seats: AgentSeat[]
+  statuses: Map<string, SeatStatus>
+}) {
+  const stages = settings?.stages ?? {}
+  const unsetCount = PIPELINE_STAGES.filter((stage) => stage !== 'feedback' && !seats.some((s) => s.id === stages[stage]?.memberId)).length
+  return (
+    <div role="group" aria-label="預設流程" className="border-b border-border/60 px-4 py-3">
+      <p className="mb-2 text-[11px] text-muted-foreground">
+        預設流程 · 驗收沒過最多重來 {settings?.maxRounds ?? DEFAULT_MAX_ROUNDS} 輪{unsetCount > 0 ? ` · ${unsetCount} 個階段還沒指定成員，派工時要補上` : ''}
+      </p>
+      <ol aria-label="預設流程的階段" className="flex items-stretch gap-1 overflow-x-auto">
+        {PIPELINE_STAGES.map((stage, i) => {
+          const c = stages[stage] ?? {}
+          const seat = c.memberId ? seats.find((s) => s.id === c.memberId) : undefined
+          const status = seat ? statuses.get(seat.id) : undefined
+          const unset = !seat && stage !== 'feedback'
+          const who = seat ? seat.name : c.memberId ? '已移除的成員' : stage === 'feedback' ? '同驗收成員' : '未指定'
+          const runWith = [c.agentCli === 'codex' ? 'Codex' : c.agentCli === 'claude' ? 'Claude' : null, c.model, c.effort].filter(Boolean).join(' · ')
+          return (
+            <li key={stage} className="flex min-w-[150px] flex-1 items-center gap-1">
+              {i > 0 && <ChevronRight aria-hidden className="size-3.5 shrink-0 text-muted-foreground/60" />}
+              <span className={cn('flex min-w-0 flex-1 items-center gap-2 rounded-md border px-2 py-1.5', unset ? 'border-dashed border-warning/50' : 'border-border/60')}>
+                {seat && <MemberMark name={seat.name} tone={status && status.running > 0 ? 'working' : undefined} />}
+                <span className="min-w-0">
+                  <span className="block truncate text-[11px] text-muted-foreground">{STAGE_LABELS[stage]}</span>
+                  <span className={cn('block truncate text-[13px]', unset ? 'text-warning' : seat ? 'text-foreground' : 'text-muted-foreground')}>{who}</span>
+                  {(status || runWith) && (
+                    <span className="block truncate text-[11px] text-muted-foreground">
+                      {[status ? `${status.running}/${status.limit} 執行中` : null, runWith || null].filter(Boolean).join(' · ')}
+                    </span>
+                  )}
+                </span>
+              </span>
+            </li>
+          )
+        })}
+      </ol>
+    </div>
   )
 }
 

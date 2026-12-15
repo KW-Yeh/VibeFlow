@@ -100,7 +100,7 @@ test('AC-2: members need a unique name and stop at 12; the instruction goes to t
   assert.equal(state(core).agents.length, 1)
   assert.equal(readInstructions(storeDir, agent.id), '你負責前端')
   await assert.rejects(core.handlers['agents:create']({ name: 'dolly' }), { code: 'INVALID_NAME' })
-  await assert.rejects(core.handlers['agents:create']({ name: 'x', maxConcurrent: 5 }), { code: 'INVALID_REQUEST' })
+  await assert.rejects(core.handlers['agents:create']({ name: 'x', maxConcurrent: 9 }), { code: 'INVALID_REQUEST' })
   await assert.rejects(core.handlers['agents:create']({ name: 'x', librarySkills: ['../up'] }), { code: 'INVALID_REQUEST' })
   for (let i = 0; i < 11; i++) await core.handlers['agents:create']({ name: `s${i}` })
   await assert.rejects(core.handlers['agents:create']({ name: 'thirteen' }), { code: 'SEATS_FULL' })
