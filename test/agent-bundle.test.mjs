@@ -4,7 +4,8 @@ import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
 import { seatNameProblem } from '../packages/core/src/agent-crew.ts'
-import { commitVersion, readProfile, writeInstructions } from '../packages/core/src/agent-members.ts'
+import { commitVersion, memberDir, readProfile, writeInstructions } from '../packages/core/src/agent-members.ts'
+import { writeGuards } from '../packages/core/src/agent-guards.ts'
 import { exportMembers, freeName, importMembers, parseBundle, previewBundle } from '../packages/core/src/agent-bundle.ts'
 
 const skill = (name, extra = {}) => ({ 'SKILL.md': `---\nname: ${name}\ndescription: d\n---\nbody\n`, ...extra })
@@ -72,7 +73,10 @@ test('a broken, foreign or newer pack is refused as a whole', () => {
   assert.equal(parseBundle(JSON.stringify(good)).members[0].name, 'a')
   assert.throws(() => parseBundle('nope'), /JSON/)
   assert.throws(() => parseBundle(JSON.stringify({ ...good, kind: 'other' })), /成員包/)
-  assert.throws(() => parseBundle(JSON.stringify({ ...good, schemaVersion: 2 })), { code: 'BUNDLE_TOO_NEW' })
+  assert.throws(() => parseBundle(JSON.stringify({ ...good, schemaVersion: 3 })), { code: 'BUNDLE_TOO_NEW' })
+  assert.deepEqual(parseBundle(JSON.stringify(good)).members[0].guards, [], 'a version-1 pack has no guards')
+  const badGuard = { ...good.members[0], guards: [{ type: 'command', match: 'ab', reason: 'r' }] }
+  assert.throws(() => parseBundle(JSON.stringify({ ...good, schemaVersion: 2, members: [badGuard] })), /第 1 條守則/)
   assert.throws(() => parseBundle(JSON.stringify({ ...good, members: [] })), /沒有成員/)
   const escape = { ...good.members[0], skills: { s: skill('s', { '../../evil.sh': 'x' }) } }
   assert.throws(() => parseBundle(JSON.stringify({ ...good, members: [escape] })), /路徑/)
@@ -85,4 +89,18 @@ test('a broken, foreign or newer pack is refused as a whole', () => {
 test('free names count up past every taken one', () => {
   assert.equal(freeName('a', []), 'a')
   assert.equal(freeName('A', ['a', 'a (2)']), 'A (3)')
+})
+
+test('AC-26: guards travel with the member and get fresh ids', (t) => {
+  const from = storeDir(t)
+  const to = storeDir(t)
+  const seat = memberWithHistory(from)
+  writeGuards(memberDir(from, seat.id), [{ id: 'g1', type: 'command', match: 'pr-watch', reason: 'PR 由系統監聽', source: { kind: 'proposal', taskId: 't' }, at: 1 }])
+  const bundle = parseBundle(exportMembers(from, [seat]))
+  assert.equal(bundle.schemaVersion, 2)
+  assert.deepEqual(previewBundle(bundle, [], []).map((p) => p.guards), [[{ type: 'command', match: 'pr-watch', reason: 'PR 由系統監聽' }]])
+  const { imported } = importMembers(to, [], bundle, [{ index: 0, name: '阿明' }], seatNameProblem)
+  const guards = readProfile(to, imported[0].id).guards
+  assert.deepEqual(guards.map((g) => [g.type, g.match, g.reason, g.source.kind]), [['command', 'pr-watch', 'PR 由系統監聽', 'user']])
+  assert.notEqual(guards[0].id, 'g1')
 })

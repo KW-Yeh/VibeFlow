@@ -10,6 +10,7 @@ import { MAX_SEATS, seatLimitProblem } from './agent-crew'
 import {
   commitVersion,
   contentProblem,
+  memberDir,
   readProfile,
   readVersion,
   removeMemberFiles,
@@ -19,9 +20,11 @@ import {
   type MemberVersion,
   type SkillFiles,
 } from './agent-members'
+import { guardSpecProblem, normalizeGuardSpec, writeGuards, type Guard, type GuardSpec } from './agent-guards'
 
 export const BUNDLE_KIND = 'vibeflow-agents'
-export const BUNDLE_VERSION = 1
+/** 2: members carry their guards (agent-team D21); a version-1 pack has none. */
+export const BUNDLE_VERSION = 2
 export const BUNDLE_MAX_BYTES = 5 * 1024 * 1024
 
 export interface BundleMember {
@@ -32,6 +35,7 @@ export interface BundleMember {
   versions: MemberVersion[]
   librarySkills: string[]
   maxConcurrent?: number
+  guards: GuardSpec[]
 }
 
 export interface Bundle {
@@ -52,6 +56,7 @@ export interface MemberPreview {
   experience: string
   skills: Array<{ name: string; files: number; hasScripts: boolean }>
   librarySkills: string[]
+  guards: GuardSpec[]
   /** Library skills the pack names that this machine does not have. */
   missingLibrarySkills: string[]
   versions: number
@@ -79,6 +84,7 @@ export function exportMembers(storeDir: string, seats: readonly AgentSeat[], at 
       versions: profile.versions.map((v) => readVersion(storeDir, seat.id, v.n)).filter((v): v is MemberVersion => v !== null),
       librarySkills: seat.librarySkills ?? [],
       ...(seat.maxConcurrent ? { maxConcurrent: seat.maxConcurrent } : {}),
+      guards: profile.guards.map(normalizeGuardSpec),
     }
   })
   const bundle: Bundle = { kind: BUNDLE_KIND, schemaVersion: BUNDLE_VERSION, exportedAt: at, members }
@@ -127,6 +133,12 @@ export function parseBundle(text: string): Bundle {
     const librarySkills = member.librarySkills ?? []
     if (!isStringArray(librarySkills)) fail('INVALID_BUNDLE', `${where} 的 Library skill 格式錯誤`)
     if (!Array.isArray(member.versions)) fail('INVALID_BUNDLE', `${where} 的版本格式錯誤`)
+    const guards = member.guards ?? []
+    if (!Array.isArray(guards)) fail('INVALID_BUNDLE', `${where} 的守則格式錯誤`)
+    guards.forEach((g, j) => {
+      const guardProblem = guardSpecProblem(g)
+      if (guardProblem) fail('INVALID_BUNDLE', `${where}「${member.name}」的第 ${j + 1} 條守則：${guardProblem}`)
+    })
     const limit = member.maxConcurrent
     return {
       name: member.name.trim(),
@@ -136,6 +148,7 @@ export function parseBundle(text: string): Bundle {
       versions: member.versions.map((v) => checkVersion(v, `${where}「${member.name}」`)),
       librarySkills,
       ...(limit !== undefined && seatLimitProblem(limit) === null ? { maxConcurrent: limit as number } : {}),
+      guards: (guards as GuardSpec[]).map(normalizeGuardSpec),
     }
   })
   return { kind: BUNDLE_KIND, schemaVersion: raw.schemaVersion as number, exportedAt: typeof raw.exportedAt === 'number' ? raw.exportedAt : 0, members }
@@ -163,6 +176,7 @@ export function previewBundle(bundle: Bundle, seats: readonly AgentSeat[], libra
       experience: m.experience,
       skills: Object.entries(m.skills).map(([name, files]) => ({ name, files: Object.keys(files).length, hasScripts: skillHasScripts(files) })),
       librarySkills: m.librarySkills,
+      guards: m.guards,
       missingLibrarySkills: m.librarySkills.filter((n) => !library.has(n)),
       versions: m.versions.length,
     }
@@ -200,8 +214,12 @@ export function importMembers(
     else delete seat.librarySkills
     delete seat.retro
     delete seat.seenVersion
+    delete seat.pendingProposals
     removeMemberFiles(storeDir, seat.id)
     writeInstructions(storeDir, seat.id, member.instructions)
+    if (member.guards.length) {
+      writeGuards(memberDir(storeDir, seat.id), member.guards.map((g): Guard => ({ ...g, id: randomUUID().slice(0, 8), source: { kind: 'user' }, at })))
+    }
     restoreVersions(storeDir, seat.id, member.versions)
     const { n } = commitVersion(storeDir, seat.id, { experience: member.experience, skills: member.skills, source: { kind: 'import' }, summary: '從成員包匯入', at })
     seat.version = n

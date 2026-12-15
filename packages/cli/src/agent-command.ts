@@ -4,6 +4,7 @@ import readline from 'node:readline/promises'
 import { parseArgs } from 'node:util'
 import { getStoreAtPath, type AgentSeat } from '../../core/src/store'
 import { seatNameProblem } from '../../core/src/agent-crew'
+import { guardPromptLines } from '../../core/src/launch'
 import { exportMembers, freeName, importMembers, parseBundle, previewBundle, type MemberPreview } from '../../core/src/agent-bundle'
 import { LIBRARY_DIR, listLibrary } from '../../core/src/library'
 import { resolveStorePath } from './task-command'
@@ -81,6 +82,7 @@ function previewLines(previews: MemberPreview[]): string[] {
     lines.push('', `== ${p.name}${p.suggestedName !== p.name ? `（這裡已有同名成員，會以「${p.suggestedName}」加入）` : ''}，${p.versions} 個版本 ==`)
     lines.push('-- 指示 --', p.instructions.trim() || '（無）', '-- 經驗 --', p.experience.trim() || '（無）')
     if (p.skills.length) lines.push('-- skill --', ...p.skills.map((s) => `  ${s.name}（${s.files} 個檔案${s.hasScripts ? '，含腳本' : ''}）`))
+    if (p.guards.length) lines.push('-- 守則 --', ...guardPromptLines(p.guards).map((l) => `  ${l}`))
     if (p.missingLibrarySkills.length) lines.push(`這台的 Library 沒有：${p.missingLibrarySkills.join('、')}（啟動時略過）`)
   }
   return lines
