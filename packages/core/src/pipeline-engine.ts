@@ -789,7 +789,10 @@ export function createPipelineEngine(deps: PipelineDeps) {
       }
       deps.updateTask(task.id, { pipeline })
       deps.changed()
-      await guarded(task.id, () => launch(task.id, stages[0], undefined))
+      // The first stage launches in the background: the person who started the flow is not held for it.
+      void guarded(task.id, () => launch(task.id, stages[0], undefined)).catch((err: Error) => {
+        openGate(task.id, 'launch_failed', err.message.slice(0, 500))
+      })
     },
 
     /** 下班派工 sends a card that was 排進今晚: its first stage starts. */
