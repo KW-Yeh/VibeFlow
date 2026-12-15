@@ -536,60 +536,6 @@ function statusLine(p: TaskPipeline, master?: MasterProgress): { status: string;
   return { status: `${label}進行中`, tone: 'working' }
 }
 
-/**
- * wrapping: the stage reported done and ended its turn; the host checks it before moving on.
- * waiting_slot: the next stage's member has no free slot.
- * starting: the next stage's session is starting and its agent has not done anything yet.
- */
-export type PipelineHandoffStep = 'wrapping' | 'waiting_slot' | 'starting'
-
-export interface PipelineHandoff {
-  step: PipelineHandoffStep
-  /** The stage handing over; absent when the first session has not run yet. */
-  from?: string
-  /** The stage taking over; absent while wrapping, since the host has not decided yet. */
-  to?: string
-  memberId?: string
-  /** Epoch ms this step began. */
-  since: number
-}
-
-export const HANDOFF_STEP_LABELS: Record<PipelineHandoffStep, string> = {
-  wrapping: '整理交接',
-  waiting_slot: '等成員空位',
-  starting: '啟動新 agent',
-}
-
-function runLabel(run: Pick<PipelineRun, 'stage' | 'step'>): string {
-  return STAGE_LABELS[run.stage] + (run.step ? `・${STEP_LABELS[run.step]}` : '')
-}
-
-/**
- * The gap between two pipeline sessions of a card in progress, derived from
- * its pipeline and the agent's latest activity; null outside a hand-off.
- */
-export function pipelineHandoff(
-  task: Pick<Task, 'pipeline'>,
-  activity: { state: string; waitingFor?: string; background?: number; at?: number } | null | undefined
-): PipelineHandoff | null {
-  const p = task.pipeline
-  if (!p || p.history.length === 0) return null
-  const current = { stage: p.stage, step: p.step }
-  const last = p.history[p.history.length - 1]
-  const memberId = stageMemberId(p, p.stage, p.step)
-  if (p.phase === 'waiting_slot') {
-    return { step: 'waiting_slot', from: runLabel(last), to: runLabel(current), memberId, since: last.endedAt ?? p.stageStartedAt }
-  }
-  if (p.phase !== 'running') return null
-  const freshActivity = activity && activity.state !== 'unknown' && (activity.at ?? 0) > p.stageStartedAt
-  if (p.reported) {
-    const turnEnded = freshActivity && activity.state === 'waiting' && activity.waitingFor === 'input' && !activity.background
-    return turnEnded ? { step: 'wrapping', from: runLabel(current), since: activity.at ?? p.reported.at } : null
-  }
-  if (p.history.length < 2 || last.endedAt || freshActivity) return null
-  return { step: 'starting', from: runLabel(p.history[p.history.length - 2]), to: runLabel(current), memberId, since: p.stageStartedAt }
-}
-
 export function pipelineRow(task: Task, board?: BoardState): PipelineRowModel | null {
   const p = task.pipeline
   if (!p) return null

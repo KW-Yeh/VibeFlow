@@ -152,7 +152,6 @@ export class PtyBackend implements SessionBackend {
     this.sessions.set(key, session)
 
     proc.onData((data) => {
-      if (intentionalKills.has(proc)) return
       this.appendScrollback(key, data)
       if (!this.sink.isDestroyed()) this.sink.send('pty:data', { sessionKey: key, data })
     })

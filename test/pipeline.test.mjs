@@ -11,7 +11,6 @@ import {
   normalizeStages,
   parseFeedback,
   pipelineConfigProblem,
-  pipelineHandoff,
   pipelineRow,
   sameVerifier,
   sortPipelineCards,
@@ -141,34 +140,4 @@ test('a master may start a pipeline; its own cards and cards without a branch ma
   assert.match(pipelineStartProblem(board, 'c'), /master/)
   assert.match(pipelineStartProblem(board, 'n'), /branch/)
   assert.match(pipelineStartProblem(board, 'x'), /待辦/)
-})
-
-test('hand-off: a stage that reported and ended its turn is wrapping up', () => {
-  const plan = { id: 'r1', stage: 'plan', round: 1, startedAt: 10 }
-  const p = base({ stageStartedAt: 10, history: [plan], reported: { at: 50 } })
-  assert.equal(pipelineHandoff({ pipeline: p }, { state: 'working', at: 60 }), null)
-  assert.deepEqual(pipelineHandoff({ pipeline: p }, { state: 'waiting', waitingFor: 'input', at: 70 }), { step: 'wrapping', from: '規劃', since: 70 })
-  assert.equal(pipelineHandoff({ pipeline: p }, { state: 'waiting', waitingFor: 'input', background: 1, at: 70 }), null)
-  assert.equal(pipelineHandoff({ pipeline: base({ history: [plan] }) }, { state: 'waiting', waitingFor: 'input', at: 70 }), null)
-})
-
-test('hand-off: waiting for a slot or a new session counts until the new agent acts', () => {
-  const plan = { id: 'r1', stage: 'plan', round: 1, startedAt: 10, endedAt: 80 }
-  const waiting = base({ stage: 'implement', phase: 'waiting_slot', stageStartedAt: 10, history: [plan], config: { implement: { memberId: 'm2' } } })
-  assert.deepEqual(pipelineHandoff({ pipeline: waiting }, null), { step: 'waiting_slot', from: '規劃', to: '實作', memberId: 'm2', since: 80 })
-
-  const impl = { id: 'r2', stage: 'implement', round: 1, startedAt: 100 }
-  const starting = base({ stage: 'implement', stageStartedAt: 100, history: [plan, impl], config: { implement: { memberId: 'm2' } } })
-  const expected = { step: 'starting', from: '規劃', to: '實作', memberId: 'm2', since: 100 }
-  assert.deepEqual(pipelineHandoff({ pipeline: starting }, { state: 'waiting', waitingFor: 'input', at: 90 }), expected)
-  assert.deepEqual(pipelineHandoff({ pipeline: starting }, { state: 'unknown', at: 120 }), expected)
-  assert.equal(pipelineHandoff({ pipeline: starting }, { state: 'working', at: 120 }), null)
-})
-
-test('hand-off: a first session, a gate or a card outside a pipeline is no hand-off', () => {
-  const first = base({ stageStartedAt: 10, history: [{ id: 'r1', stage: 'plan', round: 1, startedAt: 10 }] })
-  assert.equal(pipelineHandoff({ pipeline: first }, null), null)
-  assert.equal(pipelineHandoff({ pipeline: base({ phase: 'waiting_slot' }) }, null), null)
-  assert.equal(pipelineHandoff({ pipeline: base({ phase: 'gate', history: [{ id: 'r1', stage: 'plan', round: 1, startedAt: 1, endedAt: 2 }] }) }, null), null)
-  assert.equal(pipelineHandoff({}, null), null)
 })

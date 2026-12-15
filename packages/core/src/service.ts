@@ -1652,7 +1652,6 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       }
     }
     if (p.launch) ensureTaskArtifactDirs(task)
-    if (command) bus.emit('pty:reset', { sessionKey: key })
     const result = await sessions.start(key, {
       cwd,
       command,

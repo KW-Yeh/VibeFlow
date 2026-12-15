@@ -146,8 +146,6 @@ interface TaskTerminalProps {
   actionsMenu?: { menuItems?: (close: () => void) => ReactNode }
   /** Shown between the toolbar and the terminal. */
   belowToolbar?: ReactNode
-  /** Drawn over the terminal, which stays mounted beneath it. */
-  overlay?: ReactNode
   /** The container already draws the frame (a multi-card pane), so the terminal draws none. */
   frameless?: boolean
 }
@@ -177,7 +175,6 @@ export function TaskTerminal({
   toolbarEnd,
   actionsMenu,
   belowToolbar,
-  overlay,
   frameless = false,
 }: TaskTerminalProps) {
   const [menuOpen, setMenuOpen] = useState(false)
@@ -380,7 +377,6 @@ export function TaskTerminal({
     readyRef.current = false
     let offData: (() => void) | undefined
     let offExit: (() => void) | undefined
-    let offReset: (() => void) | undefined
     let resizeObs: ResizeObserver | undefined
     let offTextDrag: (() => void) | undefined
     let resizeTimer: ReturnType<typeof setTimeout> | undefined
@@ -529,12 +525,6 @@ export function TaskTerminal({
         term.write(data)
         onOutputRef.current?.()
       })
-      offReset = api.term.onReset(({ sessionKey: id }) => {
-        if (id !== sessionKey) return
-        term.reset()
-        term.clear()
-        runningCommandRef.current = true
-      })
       offExit = api.term.onExit(({ sessionKey: id, exitCode, intentional }) => {
         if (id !== sessionKey) return
         // A kill we initiated (phase switch, fresh terminal, or teardown) —
@@ -655,7 +645,6 @@ export function TaskTerminal({
       readyRef.current = false
       offData?.()
       offExit?.()
-      offReset?.()
       offTextDrag?.()
       resizeObs?.disconnect()
       clearTimeout(resizeTimer)
@@ -927,7 +916,6 @@ export function TaskTerminal({
             回到最新
           </Button>
         )}
-        {overlay}
       </div>
       {previewPath !== null && <TerminalFilePreview key={previewPath} sessionKey={sessionKey} path={previewPath} onClose={() => setPreviewPath(null)} />}
     </div>

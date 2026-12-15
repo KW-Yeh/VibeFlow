@@ -635,10 +635,6 @@ export function createBridge(t: BridgeTransport) {
     ): (() => void) => {
       return t.on('pty:data', (payload) => callback(payload as never))
     },
-    /** A new program is starting in this session (a launch, a pipeline hand-off): what was on screen is over. */
-    onReset: (callback: (payload: { sessionKey: string }) => void): (() => void) => {
-      return t.on('pty:reset', (payload) => callback(payload as never))
-    },
     /** Exit event pushed when a PTY session ends. Carries `sessionKey`. */
     onExit: (
       callback: (payload: {
