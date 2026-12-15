@@ -76,18 +76,28 @@ function harness(t, extra = {}) {
 const flush = () => new Promise((r) => setTimeout(r, 10))
 
 test('a start creates the session on the vibeflow socket, logs it, and attaches', async (t) => {
-  const { backend, calls, clients, events } = harness(t)
+  const { backend, calls, clients, events, stateDir } = harness(t)
   await backend.start('abc12345', { cwd: '/w', command: 'claude --resume x', cols: 120, rows: 40 })
   const create = calls.find((c) => c[4] === 'new-session')
   assert.deepEqual(create.slice(0, 2), ['-L', TMUX_SOCKET])
   assert.equal(create[create.indexOf('-s') + 1], 'vf-abc12345')
   assert.equal(create[create.indexOf('-c') + 1], '/w')
   assert.equal(create[create.indexOf('-x') + 1], '120')
-  assert.match(create.at(-1), /-lic 'claude --resume x'; code=\$\?; printf %s "\$code" > /)
+  assert.match(create.at(-1), /-lic '\. .*vf-abc12345\.cmd.*'; code=\$\?; printf %s "\$code" > /)
+  assert.equal(fs.readFileSync(path.join(stateDir, 'logs', 'vf-abc12345.cmd'), 'utf8'), 'claude --resume x\n')
   assert.ok(calls.some((c) => c[4] === 'pipe-pane' && c.at(-1).includes('vf-abc12345.log')))
   assert.ok(clients[0].args.includes('attach-session'))
   clients[0].emitData('hi')
   assert.deepEqual(events, [['pty:data', { sessionKey: 'abc12345', data: 'hi' }]])
+})
+
+test('a launch command far past tmux\'s message limit reaches tmux as a short pane command', async (t) => {
+  const { backend, calls, stateDir } = harness(t)
+  const command = `claude ${'規'.repeat(20000)}`
+  await backend.start('abc12345', { cwd: '/w', command })
+  const create = calls.find((c) => c[4] === 'new-session')
+  assert.ok(Buffer.byteLength(create.at(-1)) < 1024)
+  assert.equal(fs.readFileSync(path.join(stateDir, 'logs', 'vf-abc12345.cmd'), 'utf8'), `${command}\n`)
 })
 
 test('a start without a command re-attaches to a running session instead of restarting it', async (t) => {
@@ -198,6 +208,23 @@ test('against a real tmux: the session outlives the backend', { skip: !hasTmux()
   assert.ok((await second.list()).includes(key))
   await second.kill(key)
   assert.equal(await second.isAlive(key), false)
+})
+
+test('against a real tmux: a launch command over 16 KB still starts and runs', { skip: !hasTmux() && 'tmux not installed' }, async (t) => {
+  const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-tmux-long-'))
+  const sink = { send() {}, isDestroyed: () => false }
+  const key = `long${process.pid}`
+  const backend = new TmuxBackend(sink, { stateDir })
+  t.after(async () => {
+    await new TmuxBackend(sink, { stateDir }).kill(key)
+    fs.rmSync(stateDir, { recursive: true, force: true })
+  })
+  const out = path.join(stateDir, 'out.txt')
+  const text = '規'.repeat(8000)
+  await backend.start(key, { cwd: os.tmpdir(), command: `printf %s '${text}' > '${out}'; sleep 30` })
+  for (let i = 0; i < 100 && !(fs.existsSync(out) && fs.statSync(out).size > 0); i++) await new Promise((r) => setTimeout(r, 50))
+  assert.equal(fs.readFileSync(out, 'utf8'), text)
+  backend.shutdown()
 })
 
 test('scroll state reads copy-mode from the session pane, and scrolling to bottom cancels it', async (t) => {

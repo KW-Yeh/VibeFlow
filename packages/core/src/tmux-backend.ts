@@ -157,6 +157,10 @@ export class TmuxBackend implements SessionBackend {
     return path.join(this.logDir, `${this.sessionName(key)}.status`)
   }
 
+  private commandPath(key: string): string {
+    return path.join(this.logDir, `${this.sessionName(key)}.cmd`)
+  }
+
   private ensureFiles(): void {
     fs.mkdirSync(this.logDir, { recursive: true })
     fs.writeFileSync(this.confPath, TMUX_CONF)
@@ -168,7 +172,14 @@ export class TmuxBackend implements SessionBackend {
    */
   paneCommand(key: string, command?: string): string {
     const shell = defaultShell()
-    const inner = command ? `${q(shell)} -lic ${q(command)}` : `${q(shell)} -l`
+    let inner = `${q(shell)} -l`
+    if (command) {
+      // tmux refuses a command over its message size ("command too long", ~16 KB), and a card's
+      // prompt and system prompt ride inline in its launch command, so the shell sources it from a file.
+      const file = this.commandPath(key)
+      fs.writeFileSync(file, command.endsWith('\n') ? command : `${command}\n`, { mode: 0o600 })
+      inner = `${q(shell)} -lic ${q(`. ${q(file)}`)}`
+    }
     const status = q(this.statusPath(key))
     return `${inner}; code=$?; printf %s "$code" > ${status}; exit "$code"`
   }
