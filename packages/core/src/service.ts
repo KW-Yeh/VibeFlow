@@ -3094,19 +3094,13 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       if (running + pending >= limit) throw coded('SEAT_FULL', `已達同時任務上限 ${running} / ${limit}`)
       const problem = dispatchProblem(getState().board, task.id)
       if (problem) throw coded('NOT_DISPATCHABLE', problem)
-      const release = reserveSlot(seat.id)
-      try {
-        updateTask(task.id, { agentId: seat.id })
-        bus.emit('state:changed', getState())
-        try {
-          await startTask(task.id)
-        } catch (err) {
-          throw coded('LAUNCH_FAILED', `卡片 ${task.id} 啟動失敗：${(err as Error).message}`)
-        }
-        return { state: getState(), task: findTask(task.id) ?? task }
-      } finally {
-        release()
-      }
+      updateTask(task.id, { agentId: seat.id })
+      // Answers once the card is In Progress: the launch (worktree, Jev routing, agent) can take minutes
+      // and must not hold the page that asked.
+      void startTask(task.id).catch((err) => {
+        if (columnOf(task.id) === 'in_progress') returnUnstarted(task.id, `啟動失敗：${(err as Error).message}`)
+      })
+      return { state: getState(), task: findTask(task.id) ?? task }
     },
 
     // --- stage pipeline (agent-pipeline) ---

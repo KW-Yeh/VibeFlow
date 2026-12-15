@@ -13,6 +13,7 @@ import { commitVersion, listVersions, readInstructions } from '../packages/core/
 import { buildAgentCommand, executorSessionId } from '../packages/core/src/launch.ts'
 import { claudeProjectDir } from '../packages/core/src/progress-tracker.ts'
 import { makeRepo } from './support/repo.mjs'
+import { dispatched, settle } from './support/launch.mjs'
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 
@@ -117,7 +118,7 @@ test('AC-1 / AC-3: dispatching hands that Backlog card to the member and starts 
   const projectPath = await repo(t)
   const { agent } = await core.handlers['agents:create']({ name: 'W', maxConcurrent: 2 })
   const one = await backlogCard(projectPath, { title: 'One', model: 'sonnet' })
-  const first = await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: one.id })
+  const first = await dispatched(core, { agentId: agent.id, taskId: one.id })
   assert.equal(first.task.id, one.id, 'no new card')
   assert.equal(state(core).board.backlog.length, 0)
   assert.equal(columnOf(core, one.id), 'in_progress')
@@ -127,12 +128,12 @@ test('AC-1 / AC-3: dispatching hands that Backlog card to the member and starts 
   assert.ok(sessions.alive.has(one.id))
   const two = await backlogCard(projectPath, { title: 'Two' })
   const three = await backlogCard(projectPath, { title: 'Three' })
-  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: two.id })
+  await dispatched(core, { agentId: agent.id, taskId: two.id })
   await assert.rejects(core.handlers['agents:dispatch']({ agentId: agent.id, taskId: three.id }), { code: 'SEAT_FULL' })
   assert.equal(columnOf(core, three.id), 'backlog')
   assert.equal(find(core, three.id).agentId, undefined)
   moveTo(core, two.id, 'done')
-  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: three.id })
+  await dispatched(core, { agentId: agent.id, taskId: three.id })
   assert.equal(columnOf(core, three.id), 'in_progress')
 })
 
@@ -146,8 +147,25 @@ test('AC-2 / AC-3: a card that left Backlog, or is not a member\'s to take, is r
   const { task: master } = await createTaskFromInput({ role: 'master', title: 'M' })
   await assert.rejects(core.handlers['agents:dispatch']({ agentId: agent.id, taskId: master.id }), { code: 'NOT_DISPATCHABLE' })
   const ok = await backlogCard(projectPath)
-  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: ok.id })
+  await dispatched(core, { agentId: agent.id, taskId: ok.id })
   assert.equal(columnOf(core, ok.id), 'in_progress')
+})
+
+test('dispatching answers while the card is still launching', async (t) => {
+  const { core, sessions } = setup(t)
+  const projectPath = await repo(t)
+  const { agent } = await core.handlers['agents:create']({ name: 'W' })
+  const card = await backlogCard(projectPath, { title: 'Slow' })
+  let letStart
+  const held = new Promise((resolve) => { letStart = resolve })
+  const start = sessions.start.bind(sessions)
+  sessions.start = async (key, opts) => { await held; return start(key, opts) }
+  const { task } = await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: card.id })
+  assert.equal(task.agentId, agent.id)
+  assert.equal(columnOf(core, card.id), 'in_progress')
+  assert.equal(sessions.alive.has(card.id), false, 'the agent has not started yet')
+  letStart()
+  await settle(() => sessions.alive.has(card.id), 'the agent to start')
 })
 
 test('two quick dispatches never both take the last slot', async (t) => {
@@ -162,20 +180,21 @@ test('two quick dispatches never both take the last slot', async (t) => {
   ])
   assert.equal(results.filter((r) => r.status === 'fulfilled').length, 1)
   assert.equal(results.find((r) => r.status === 'rejected').reason.code, 'SEAT_FULL')
+  await settle(async () => (await core.handlers['agents:runningIds']()).length === 1, 'the dispatched card to launch')
 })
 
-test('a dispatch that cannot start goes back to Backlog, keeps its member and frees its slot', async (t) => {
+test('a dispatch that cannot start answers at once, then goes back to Backlog, keeps its member and frees its slot', async (t) => {
   const { core } = setup(t)
   const projectPath = await repo(t)
   const { agent } = await core.handlers['agents:create']({ name: 'W' })
   const bad = await backlogCard(projectPath, { title: 'Bad', baseBranch: 'no-such-branch' })
-  await assert.rejects(core.handlers['agents:dispatch']({ agentId: agent.id, taskId: bad.id }), { code: 'LAUNCH_FAILED' })
+  await dispatched(core, { agentId: agent.id, taskId: bad.id })
   const card = find(core, bad.id)
   assert.equal(columnOf(core, bad.id), 'backlog')
   assert.equal(card.agentId, agent.id)
   assert.ok(card.launchError)
   const good = await backlogCard(projectPath, { title: 'Good' })
-  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: good.id })
+  await dispatched(core, { agentId: agent.id, taskId: good.id })
   assert.equal(columnOf(core, good.id), 'in_progress')
 })
 
@@ -184,7 +203,7 @@ test('AC-13: removing a busy member leaves its card running and drops its folder
   const projectPath = await repo(t)
   const { agent } = await core.handlers['agents:create']({ name: 'W', instructions: 'x' })
   const card = await backlogCard(projectPath, { title: 'Keep me' })
-  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: card.id })
+  await dispatched(core, { agentId: agent.id, taskId: card.id })
   await core.handlers['agents:remove'](agent.id)
   assert.equal(state(core).agents.length, 0)
   assert.equal(columnOf(core, card.id), 'in_progress')
@@ -287,7 +306,7 @@ test('AC-1 / AC-6 / AC-9: a member\'s card launches with its instruction, experi
   })
 
   const claudeCard = await backlogCard(projectPath, { title: 'C', agentCli: 'claude' })
-  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: claudeCard.id })
+  await dispatched(core, { agentId: agent.id, taskId: claudeCard.id })
   const claude = sessions.starts.find((s) => s.key === claudeCard.id).command
   assert.match(claude, /團隊成員「前端阿明」/)
   assert.ok(claude.indexOf('只用 Tailwind token') < claude.indexOf('測試用 makeRepo'), 'the instruction comes before the experience')
@@ -296,7 +315,7 @@ test('AC-1 / AC-6 / AC-9: a member\'s card launches with its instruction, experi
   assert.ok(fs.existsSync(path.join(pluginDir, 'skills', 'ui-check', 'SKILL.md')))
 
   const codexCard = await backlogCard(projectPath, { title: 'X', agentCli: 'codex' })
-  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: codexCard.id })
+  await dispatched(core, { agentId: agent.id, taskId: codexCard.id })
   const codex = sessions.starts.find((s) => s.key === codexCard.id).command
   const codexHome = path.join(storeDir, 'agents', agent.id, 'codex-home')
   assert.ok(codex.includes(`CODEX_HOME='${codexHome.replace(/\\/g, '/')}'`))
@@ -305,7 +324,7 @@ test('AC-1 / AC-6 / AC-9: a member\'s card launches with its instruction, experi
 
   core.handlers['agents:update']({ agentId: agent.id, instructions: '改用 CSS modules' })
   const plain = await backlogCard(projectPath, { title: 'P' })
-  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: plain.id })
+  await dispatched(core, { agentId: agent.id, taskId: plain.id })
   assert.match(sessions.starts.find((s) => s.key === plain.id).command, /改用 CSS modules/)
 
   const other = await backlogCard(projectPath, { title: 'Nobody' })
@@ -414,7 +433,7 @@ test('AC-4 / AC-5: a member\'s card reaching Done is looked back on, and the nex
   const projectPath = await repo(t)
   const { agent } = await core.handlers['agents:create']({ name: '阿明', instructions: '只做後端' })
   const first = await backlogCard(projectPath, { title: '補測試', model: 'haiku' })
-  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: first.id })
+  await dispatched(core, { agentId: agent.id, taskId: first.id })
   await finishCard(core, first, '測試一律用 makeRepo，不要自己 mkdtemp')
 
   await until(() => find(core, first.id).retro?.at, 'the retro')
@@ -433,7 +452,7 @@ test('AC-4 / AC-5: a member\'s card reaching Done is looked back on, and the nex
   assert.deepEqual(versions.map((v) => [v.n, v.source.kind, v.source.taskId, v.summary]), [[1, 'retro', first.id, '測試改用 makeRepo']])
 
   const next = await backlogCard(projectPath, { title: '再補一個' })
-  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: next.id })
+  await dispatched(core, { agentId: agent.id, taskId: next.id })
   assert.match(sessions.starts.find((s) => s.key === next.id).command, /測試一律用 makeRepo/)
   await assert.rejects(Promise.resolve().then(() => core.handlers['agents:retro']({ agentId: agent.id, taskId: first.id })), { code: 'ALREADY_REVIEWED' })
 })
@@ -449,7 +468,7 @@ test('AC-8: a failed retro keeps the experience and can be retried; two Done car
   const projectPath = await repo(t)
   const { agent } = await core.handlers['agents:create']({ name: 'W', maxConcurrent: 3 })
   const a = await backlogCard(projectPath, { title: 'A' })
-  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: a.id })
+  await dispatched(core, { agentId: agent.id, taskId: a.id })
   await finishCard(core, a, 'a')
   await until(() => state(core).agents[0].retro?.state === 'failed', 'the failure')
   assert.match(state(core).agents[0].retro.error, /usage limit/)
@@ -462,8 +481,8 @@ test('AC-8: a failed retro keeps the experience and can be retried; two Done car
 
   const b = await backlogCard(projectPath, { title: 'B' })
   const c = await backlogCard(projectPath, { title: 'C' })
-  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: b.id })
-  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: c.id })
+  await dispatched(core, { agentId: agent.id, taskId: b.id })
+  await dispatched(core, { agentId: agent.id, taskId: c.id })
   await Promise.all([finishCard(core, b, 'b'), finishCard(core, c, 'c')])
   await until(() => find(core, b.id).retro?.at && find(core, c.id).retro?.at, 'both retros')
   assert.ok(calls.every((call) => call.concurrent === 1), 'never two retros of one member at once')
@@ -480,7 +499,7 @@ test('cards of no member, or of a removed one, are not looked back on', async (t
   await finishCard(core, plain, 'x')
   const { agent } = await core.handlers['agents:create']({ name: 'Gone' })
   const card = await backlogCard(projectPath, { title: 'orphan' })
-  await core.handlers['agents:dispatch']({ agentId: agent.id, taskId: card.id })
+  await dispatched(core, { agentId: agent.id, taskId: card.id })
   await core.handlers['agents:remove'](agent.id)
   await finishCard(core, card, 'y')
   await new Promise((r) => setTimeout(r, 100))

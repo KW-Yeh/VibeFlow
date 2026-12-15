@@ -349,7 +349,7 @@ export function AgentCrewView({
             status={statuses.get(dispatchSeat.id) ?? seatStatus(dispatchSeat, board, progress, runningIds)}
             seats={seats}
             board={board}
-            onDispatched={(task) => setNotice({ tone: 'info', text: `已把「${task.title}」派給「${dispatchSeat.name}」，卡片已開始執行。` })}
+            onDispatched={(task) => setNotice({ tone: 'info', text: `已把「${task.title}」派給「${dispatchSeat.name}」，卡片啟動中；啟動失敗會退回待辦並附上原因。` })}
             onClose={() => setDispatchSeat(null)}
           />
         )}

@@ -113,6 +113,14 @@ function waitForLock(storeDir, timeoutMs = 30_000) {
   })
 }
 
+async function eventually(check, what, timeoutMs = 30_000) {
+  const deadline = Date.now() + timeoutMs
+  while (!check()) {
+    if (Date.now() > deadline) assert.fail(`timed out waiting: ${what}`)
+    await new Promise((r) => setTimeout(r, 100))
+  }
+}
+
 async function waitForTerminal(page, needle, timeout = 30_000) {
   await page.waitForFunction(
     (n) => Array.from(document.querySelectorAll('.xterm-rows')).some((r) => r.textContent.includes(n)),
@@ -1508,7 +1516,8 @@ test('Web UI: Agent page adds a member, dispatches a Backlog card to it, follows
   assert.ok(card, 'the dispatch put the card in In Progress')
   assert.equal(card.agentId, state().agents.find((a) => a.name === '小美').id)
   assert.equal(card.model, 'haiku', 'the card keeps its own model')
-  assert.ok(card.worktreePath, 'the card has its worktree')
+  // 派工 answers once the card is In Progress; its worktree comes with the launch behind it.
+  await eventually(() => state().board.in_progress.find((task) => task.id === card.id)?.worktreePath, 'the card has its worktree')
   await seat.getByText('1 / 1', { exact: true }).waitFor()
   await seat.getByText('已達同時任務上限 1 / 1', { exact: false }).waitFor()
   assert.equal(await seat.getByRole('button', { name: '派工', exact: true }).isDisabled(), true, 'a full seat takes no more work')
@@ -1657,6 +1666,7 @@ test('Web UI: a pipeline dispatch stops at 確認規劃, the plan reads in the p
   await section.getByText('規劃進行中').waitFor()
 
   // The planner writes spec and plan, reports, and ends its turn: the card waits on the person.
+  await eventually(() => card().worktreePath && card().pipeline.history.at(-1)?.launchedAt, 'the plan stage has launched')
   const task = card()
   const artifacts = agentArtifactsPath(task.workspacePath, task.worktreePath)
   fs.mkdirSync(artifacts, { recursive: true })

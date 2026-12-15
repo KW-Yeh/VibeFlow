@@ -14,6 +14,7 @@ import { agentArtifactsPath } from '../packages/core/src/artifacts.ts'
 import { claudeProjectDir } from '../packages/core/src/progress-tracker.ts'
 import { pipelineRow } from '../packages/core/src/pipeline.ts'
 import { git, makeRepo, writeFile } from './support/repo.mjs'
+import { dispatched, flowStarted } from './support/launch.mjs'
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 
@@ -160,7 +161,7 @@ function config(ids) {
 
 async function startPipeline(core, projectPath, ids, extra = {}) {
   const { task } = await createTaskFromInput({ projectPath, title: 'Add greeting', description: 'Say hello' })
-  await core.handlers['pipeline:start']({ taskId: task.id, stages: all, config: config(ids), confirmPlan: true, maxRounds: 2, ...extra })
+  await flowStarted(core, { taskId: task.id, stages: all, config: config(ids), confirmPlan: true, maxRounds: 2, ...extra })
   return task.id
 }
 
@@ -257,7 +258,7 @@ test('AC-6 / AC-12: a failed verify goes back to implement with its report; roun
   const projectPath = await repo(t)
   const ids = await crew(core, ['P', 'V', 'I'])
   const { task } = await createTaskFromInput({ projectPath, title: 'Fix bug' })
-  await core.handlers['pipeline:start']({ taskId: task.id, stages: ['implement', 'verify'], config: config(ids), confirmPlan: true, maxRounds: 1 })
+  await flowStarted(core, { taskId: task.id, stages: ['implement', 'verify'], config: config(ids), confirmPlan: true, maxRounds: 1 })
   const id = task.id
   // AC-14: no plan, no tests: it starts at implement with nothing locked.
   assert.equal(pipe(core, id).stage, 'implement')
@@ -300,7 +301,7 @@ test('AC-10: a turn that ends without a report stops the pipeline; reminding goe
   const projectPath = await repo(t)
   const ids = await crew(core, ['P', 'V', 'I'])
   const { task } = await createTaskFromInput({ projectPath, title: 'Quiet', model: 'sonnet' })
-  await core.handlers['pipeline:start']({ taskId: task.id, stages: ['implement'], config: { implement: { memberId: ids.I, model: 'opus' } }, confirmPlan: false })
+  await flowStarted(core, { taskId: task.id, stages: ['implement'], config: { implement: { memberId: ids.I, model: 'opus' } }, confirmPlan: false })
   const id = task.id
   assert.equal(find(core, id).model, 'opus', 'the stage\'s model')
   endTurn(core, id)
@@ -325,9 +326,9 @@ test('AC-11 / AC-13: a full member parks the card in 待辦 until a slot frees; 
   const projectPath = await repo(t)
   const ids = await crew(core, ['P', 'V', 'I'])
   const busy = (await createTaskFromInput({ projectPath, title: 'Busy' })).task
-  await core.handlers['agents:dispatch']({ agentId: ids.I, taskId: busy.id })
+  await dispatched(core, { agentId: ids.I, taskId: busy.id })
   const { task } = await createTaskFromInput({ projectPath, title: 'Waits' })
-  await core.handlers['pipeline:start']({ taskId: task.id, stages: ['implement'], config: config(ids), confirmPlan: false })
+  await flowStarted(core, { taskId: task.id, stages: ['implement'], config: config(ids), confirmPlan: false })
   assert.equal(pipe(core, task.id).phase, 'waiting_slot')
   assert.equal(columnOf(core, task.id), 'backlog', 'it stays in 待辦 until its member is free')
   await assert.rejects(core.handlers['agents:dispatch']({ agentId: ids.V, taskId: task.id }), { code: 'NOT_DISPATCHABLE' })
@@ -351,7 +352,7 @@ test('AC-8 / AC-18: review comments are sorted, fixed, verified, and only the ti
   const projectPath = await repo(t)
   const ids = await crew(core, ['P', 'V', 'I'])
   const { task } = await createTaskFromInput({ projectPath, title: 'Feedback' })
-  await core.handlers['pipeline:start']({ taskId: task.id, stages: ['implement', 'pr', 'feedback'], config: config(ids), confirmPlan: false })
+  await flowStarted(core, { taskId: task.id, stages: ['implement', 'pr', 'feedback'], config: config(ids), confirmPlan: false })
   const id = task.id
   await commit(find(core, id), 'src/a.js', 'a\n')
   await core.handlers['pipeline:report']({ taskId: id })
@@ -406,7 +407,7 @@ test('AC-13: a host restart picks the pipeline up where it was', async (t) => {
   const projectPath = await repo(t)
   const ids = await crew(first.core, ['P', 'V', 'I'])
   const { task } = await createTaskFromInput({ projectPath, title: 'Restart' })
-  await first.core.handlers['pipeline:start']({ taskId: task.id, stages: ['implement', 'pr', 'feedback'], config: config(ids), confirmPlan: false })
+  await flowStarted(first.core, { taskId: task.id, stages: ['implement', 'pr', 'feedback'], config: config(ids), confirmPlan: false })
   await commit(find(first.core, task.id), 'src/x.js', 'x\n')
   await first.core.handlers['pipeline:report']({ taskId: task.id })
   endTurn(first.core, task.id)
@@ -493,7 +494,7 @@ test('AC-20 / AC-21 / AC-22 / AC-26: a master splits, the host creates its cards
   const ids = await crew(core, ['P', 'V', 'I'])
   const { task: master } = await createTaskFromInput({ role: 'master', title: 'Ship greeting', description: 'API and web', projects: [api, web] })
   const child = { config: { plan: { memberId: ids.P }, implement: { memberId: ids.I }, verify: { memberId: ids.V }, pr: { memberId: ids.I }, feedback: { memberId: ids.V } }, confirmPlan: true }
-  await core.handlers['pipeline:start']({ taskId: master.id, config: { split: { memberId: ids.P }, integrate: { memberId: ids.V } }, child, confirmPlan: true })
+  await flowStarted(core, { taskId: master.id, config: { split: { memberId: ids.P }, integrate: { memberId: ids.V } }, child, confirmPlan: true })
   assert.equal(pipe(core, master.id).kind, 'master')
   assert.equal(pipe(core, master.id).stage, 'split')
   assert.match(lastStart(sessions, master.id).command, /你負責「拆分」/)
@@ -572,7 +573,7 @@ test('AC-23 / AC-24 / AC-25: 排進今晚 waits for 下班派工; at night the p
   const ids = await crew(core, ['P', 'I'])
   const { task } = await createTaskFromInput({ projectPath, title: 'Night card' })
   const id = task.id
-  await core.handlers['pipeline:start']({ taskId: id, stages: ['plan', 'implement', 'pr', 'feedback'], config: { plan: { memberId: ids.P }, implement: { memberId: ids.I }, pr: { memberId: ids.I }, feedback: { memberId: ids.P } }, confirmPlan: true, tonight: true })
+  await flowStarted(core, { taskId: id, stages: ['plan', 'implement', 'pr', 'feedback'], config: { plan: { memberId: ids.P }, implement: { memberId: ids.I }, pr: { memberId: ids.I }, feedback: { memberId: ids.P } }, confirmPlan: true, tonight: true })
   assert.equal(pipe(core, id).phase, 'scheduled')
   assert.equal(find(core, id).tags?.includes('status:ready'), true)
   assert.equal(sessions.starts.length, 0)
@@ -606,7 +607,7 @@ test('AC-19: a card standing in the old acceptance-test stage waits at flow_upda
   const projectPath = await repo(t)
   const ids = await crew(core, ['I'])
   const { task } = await createTaskFromInput({ projectPath, title: 'Old card' })
-  await core.handlers['pipeline:start']({ taskId: task.id, stages: ['implement'], config: { implement: { memberId: ids.I } } })
+  await flowStarted(core, { taskId: task.id, stages: ['implement'], config: { implement: { memberId: ids.I } } })
   await until(() => ready(core, task.id, 'implement'), 'running')
   const sha = pipe(core, task.id).stageStartSha
   await commit(find(core, task.id), 'test/old.test.js', 't\n')
