@@ -92,6 +92,7 @@ function useNow(intervalMs: number): number {
 const SUB_TONE: Record<CardState['kind'], string> = {
   working: 'text-primary',
   background: 'text-primary',
+  handoff: 'text-primary',
   stuck: 'text-warning',
   quota: 'text-warning',
   stopped: 'text-muted-foreground',

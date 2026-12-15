@@ -45,7 +45,7 @@ List the current table with:
 grep -oE "^    '[a-z-]+:[A-Za-z]+'" packages/core/src/service.ts
 ```
 
-63 handlers, 10 pushed events. **Where** says which side of the boundary
+63 handlers, 11 pushed events. **Where** says which side of the boundary
 the channel lands on:
 
 - **core**: becomes a `VibeFlowApi` method, the same for every frontend.
@@ -134,6 +134,7 @@ are.
 | `task:readArtifact` | core | `readArtifact(id, name)` | | |
 | `task:openArtifactsDir` | platform | `openArtifactsDir(id)` → `openPath` | | Core resolves the directory, and the host opens it. That works for the Web UI too, because core runs on the user's machine |
 | event `subagents:update` | core | `on('subagents:changed')` | | |
+| event `pty:reset` | core | `term.onReset(cb)` | | `{ sessionKey }` just before a launch command starts in that session (a start, a new session, a pipeline hand-off). The terminal clears its screen and expects the new agent; a shell tab never gets it. |
 | event `terminal:forked` | core | `onTerminalForked(cb)` | | `{ taskId, sessionKey, inWorkspace }` after `terminal:fork`; the Web UI focuses the fork when it shows that card's workspace. |
 
 ## Chat

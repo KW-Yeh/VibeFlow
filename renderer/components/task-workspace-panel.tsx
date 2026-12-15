@@ -51,6 +51,8 @@ import { DialogShell } from '@/components/ui/dialog-shell'
 import { IconButton } from '@/components/ui/icon-button'
 import { TagChips, TagPicker } from '@/components/task-tags'
 import { ResumeSummary } from '@/components/resume-summary'
+import { HandoffOverlay } from '@/components/handoff-overlay'
+import { pipelineHandoff } from '@/lib/pipeline'
 import { MENU_ITEM } from '@/components/board-columns'
 import { SECTION_LABEL } from '@/components/ui/section-label'
 import { ZoomableImage } from '@/components/zoomable-image'
@@ -1626,9 +1628,13 @@ export function TaskWorkspacePanel({
   const grip = pane
     ? paneGrip
     : split ? <DragGrip handle={dragHandleFor(task.id, setDragKey)} label="移動主線終端機" /> : null
+  const handoff = pipelineHandoff(task, progress?.activity)
+  const coverKey = handoff && handoff.step !== 'wrapping' ? `${handoff.step}:${handoff.since}` : null
+  const [uncoveredKey, setUncoveredKey] = useState<string | null>(null)
   const mainTerminal = (
     <TaskTerminal
       taskId={task.id}
+      overlay={handoff && coverKey && coverKey !== uncoveredKey ? <HandoffOverlay handoff={handoff} onDismiss={() => setUncoveredKey(coverKey)} /> : null}
       belowToolbar={
         <>
           {pane && master && (
