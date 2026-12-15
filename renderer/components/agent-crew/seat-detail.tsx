@@ -1,4 +1,4 @@
-import { ChevronDown, ChevronRight, Download, Loader2, Pencil, Plus, RotateCcw, Trash2 } from 'lucide-react'
+import { ChevronDown, ChevronRight, Download, Loader2, Pencil, Plus, RotateCcw, Sparkles, Trash2, TriangleAlert } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
@@ -33,12 +33,16 @@ import { cn } from '@/lib/utils'
 
 import { errorMessage, formatTokens, SeatAvatar, StatusPill, tokensTotal } from './crew-parts'
 import { downloadMembers } from './member-transfer'
+import { GuardSection, ProposalSection, VersionChanges } from './member-rules'
 
 const EXPERIENCE_MAX = 4000
+const RETRO_EXPERIENCE_MAX = 1500
+const SKILL_COUNT_MAX = 10
 const NEW_SKILL = (name: string) => `---\nname: ${name}\ndescription: 什麼時候用這個 skill\n---\n\n`
 
 function versionLabel(v: MemberVersionMeta): string {
   if (v.source.kind === 'retro') return `覆盤「${v.source.title}」${v.summary ? `：${v.summary}` : ''}`
+  if (v.source.kind === 'tidy') return `整理${v.summary ? `：${v.summary}` : ''}`
   if (v.summary) return v.summary
   return v.source.kind === 'rollback' ? `回到 v${v.source.from}` : v.source.kind === 'import' ? '匯入' : '你編輯'
 }
@@ -160,6 +164,8 @@ export function SeatDetail({
         </div>
       </div>
 
+      {profile && <ProposalSection agentId={seat.id} profile={profile} busy={busy} locked={retroRunning} act={act} onProfile={keepProfile} />}
+
       <section className="space-y-1.5">
         <h3 className={SECTION_LABEL}>指示（只有你能改）</h3>
         <p className="whitespace-pre-wrap rounded-md bg-muted/40 px-2.5 py-2 text-sm">
@@ -171,11 +177,29 @@ export function SeatDetail({
         <div className="flex items-center gap-2">
           <h3 className={SECTION_LABEL}>經驗 · 覆盤自動更新</h3>
           {experienceDraft === null && profile && (
-            <Button variant="ghost" size="sm" className="ml-auto" disabled={retroRunning} title={retroRunning ? '覆盤結束後才能編輯' : undefined} onClick={() => setExperienceDraft(profile.experience)}>
+            <Button
+              variant="outline"
+              size="sm"
+              className={cn('ml-auto', seat.tidyDue && 'border-warning/50 text-warning')}
+              disabled={busy || retroRunning}
+              title={retroRunning ? '覆盤結束後才能整理' : '把主題知識移進 skill、刪掉重複的條目，結果會存成新版本'}
+              onClick={() => void act(() => tidyMember(seat.id))}
+            >
+              <Sparkles />整理
+            </Button>
+          )}
+          {experienceDraft === null && profile && (
+            <Button variant="ghost" size="sm" disabled={retroRunning} title={retroRunning ? '覆盤結束後才能編輯' : undefined} onClick={() => setExperienceDraft(profile.experience)}>
               <Pencil />編輯
             </Button>
           )}
         </div>
+        {seat.tidyDue && profile && experienceDraft === null && !retroRunning && (
+          <p className="flex items-start gap-2 rounded-md bg-warning/10 px-2.5 py-2 text-xs text-warning">
+            <TriangleAlert className="mt-0.5 size-3.5 shrink-0" />
+            <span>經驗 {[...profile.experience.trim()].length.toLocaleString()} 字，超過覆盤上限 {RETRO_EXPERIENCE_MAX.toLocaleString()} 字。按「整理」把只跟某個主題有關的條目移進 skill，下次覆盤也會先整理。</span>
+          </p>
+        )}
         {experienceDraft === null ? (
           <p className="whitespace-pre-wrap rounded-md bg-muted/40 px-2.5 py-2 text-sm">
             {profile ? profile.experience.trim() || <span className="text-muted-foreground">還沒有經驗。卡片完成後，覆盤會把學到的寫在這裡。</span> : '…'}
@@ -212,47 +236,11 @@ export function SeatDetail({
         )}
       </section>
 
-      {profile && profile.versions.length > 0 && (
-        <section className="space-y-1.5">
-          <h3 className={SECTION_LABEL}>版本</h3>
-          <ul className="space-y-1">
-            {[...profile.versions].reverse().map((v) => {
-              const open = openVersion?.n === v.n
-              return (
-                <li key={v.n} className="rounded-md bg-muted/40 text-sm">
-                  <div className="flex items-center gap-1 px-1.5 py-1">
-                    <button
-                      type="button"
-                      aria-expanded={open}
-                      onClick={() => (open ? setOpenVersion(null) : void act(() => getMemberVersion({ agentId: seat.id, n: v.n }), (full) => setOpenVersion(full)))}
-                      className="flex min-w-0 flex-1 items-center gap-1 rounded-sm px-1 py-0.5 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                    >
-                      {open ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
-                      <span className="shrink-0 tabular-nums">v{v.n}</span>
-                      <span className="min-w-0 truncate text-muted-foreground">{versionLabel(v)}</span>
-                    </button>
-                    {v.n === profile.version ? (
-                      <span className="px-2 text-xs text-muted-foreground">目前</span>
-                    ) : (
-                      <Button variant="ghost" size="sm" disabled={busy || retroRunning} onClick={() => void act(() => rollbackMember({ agentId: seat.id, n: v.n }), keepProfile)}>回到這版</Button>
-                    )}
-                  </div>
-                  {open && openVersion && (
-                    <div className="space-y-1 border-t border-border px-3 py-2 text-xs">
-                      <p className="whitespace-pre-wrap">{openVersion.experience.trim() || '（沒有經驗）'}</p>
-                      <p className="text-muted-foreground">skill：{Object.keys(openVersion.skills).join('、') || '無'}{openVersion.changedSkills.length ? `（這版改了 ${openVersion.changedSkills.join('、')}）` : ''}</p>
-                    </div>
-                  )}
-                </li>
-              )
-            })}
-          </ul>
-        </section>
-      )}
+      {profile && <GuardSection agentId={seat.id} profile={profile} busy={busy} act={act} onProfile={keepProfile} />}
 
       <section className="space-y-1.5">
         <div className="flex items-center gap-2">
-          <h3 className={SECTION_LABEL}>成員 skill</h3>
+          <h3 className={SECTION_LABEL}>成員 skill{profile ? ` · ${profile.skills.length} / ${SKILL_COUNT_MAX}` : ''}</h3>
           {!skillDraft && (
             <Button variant="ghost" size="sm" className="ml-auto" disabled={retroRunning} onClick={() => setSkillDraft({ name: '', content: '', isNew: true })}>
               <Plus />新增
@@ -263,7 +251,7 @@ export function SeatDetail({
         <ul className="space-y-1">
           {profile?.skills.map((s) => (
             <li key={s.name} className="flex items-center gap-2 rounded-md bg-muted/40 px-2.5 py-1.5 text-sm">
-              <span className="min-w-0 flex-1 truncate">{s.name} <span className="text-xs text-muted-foreground">· {s.by === 'retro' ? '覆盤寫的' : s.by === 'import' ? '匯入' : '你寫的'}{Object.keys(s.files).length > 1 ? ` · ${Object.keys(s.files).length} 個檔案` : ''}</span></span>
+              <span className="min-w-0 flex-1 truncate">{s.name} <span className="text-xs text-muted-foreground">· {s.by === 'retro' ? '覆盤寫的' : s.by === 'tidy' ? '整理寫的' : s.by === 'import' ? '匯入' : '你寫的'}{Object.keys(s.files).length > 1 ? ` · ${Object.keys(s.files).length} 個檔案` : ''}</span></span>
               <Button variant="ghost" size="sm" disabled={retroRunning} onClick={() => setSkillDraft({ name: s.name, content: s.files['SKILL.md'] ?? '', isNew: false })}>編輯</Button>
               <Button variant="ghost" size="sm" aria-label={`刪除 skill ${s.name}`} disabled={busy || retroRunning} onClick={() => void act(() => deleteMemberSkill({ agentId: seat.id, name: s.name }), keepProfile)}>
                 <Trash2 />
@@ -302,6 +290,39 @@ export function SeatDetail({
           </div>
         )}
       </section>
+
+      {profile && profile.versions.length > 0 && (
+        <section className="space-y-1.5">
+          <h3 className={SECTION_LABEL}>版本</h3>
+          <ul className="space-y-1">
+            {[...profile.versions].reverse().map((v) => {
+              const open = openVersion?.n === v.n
+              return (
+                <li key={v.n} className="rounded-md bg-muted/40 text-sm">
+                  <div className="flex items-center gap-1 px-1.5 py-1">
+                    <button
+                      type="button"
+                      aria-expanded={open}
+                      onClick={() => (open ? setOpenVersion(null) : void act(() => getMemberVersion({ agentId: seat.id, n: v.n }), (full) => setOpenVersion(full)))}
+                      className="flex min-w-0 flex-1 items-center gap-1 rounded-sm px-1 py-0.5 text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                    >
+                      {open ? <ChevronDown className="size-3.5 shrink-0" /> : <ChevronRight className="size-3.5 shrink-0" />}
+                      <span className="shrink-0 tabular-nums">v{v.n}</span>
+                      <span className="min-w-0 truncate text-muted-foreground">{versionLabel(v)}</span>
+                    </button>
+                    {v.n === profile.version ? (
+                      <span className="px-2 text-xs text-muted-foreground">目前</span>
+                    ) : (
+                      <Button variant="ghost" size="sm" disabled={busy || retroRunning} onClick={() => void act(() => rollbackMember({ agentId: seat.id, n: v.n }), keepProfile)}>回到這版</Button>
+                    )}
+                  </div>
+                  {open && openVersion && <VersionChanges version={openVersion} />}
+                </li>
+              )
+            })}
+          </ul>
+        </section>
+      )}
 
       {(seat.librarySkills?.length ?? 0) > 0 && (
         <section className="space-y-1.5">

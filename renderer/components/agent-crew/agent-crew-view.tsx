@@ -513,6 +513,7 @@ function SeatCard({
           row={row}
           onSelect={onSelect}
         />
+        <MemberAttention seat={seat} onSelect={onSelect} />
         <div className="flex flex-wrap gap-2">{actions}</div>
         {fullNote}
       </article>
@@ -537,6 +538,7 @@ function SeatCard({
           <MemberLine seat={seat} />
         </span>
       </button>
+      <MemberAttention seat={seat} onSelect={onSelect} />
       <div className="flex items-center gap-2">
         <StatusPill skin={skin} status={status} />
         <span className="ml-auto text-xs tabular-nums text-muted-foreground">{status.running} / {status.limit}</span>
@@ -577,5 +579,21 @@ function MemberLine({ seat }: { seat: AgentSeat }) {
       {seat.retro?.state === 'running' && <span className="flex items-center gap-1"><Loader2 className="size-3 animate-spin" />覆盤中</span>}
       {seat.retro?.state === 'failed' && <span className="text-[var(--crew-error)]">覆盤失敗</span>}
     </span>
+  )
+}
+
+/** What waits on the person in a member's files: proposals to answer, experience to tidy (agent-team D22, D24). */
+function MemberAttention({ seat, onSelect }: { seat: AgentSeat; onSelect: () => void }) {
+  if (!seat.pendingProposals && !seat.tidyDue) return null
+  return (
+    <button
+      type="button"
+      onClick={onSelect}
+      aria-label={`${seat.name}：${[seat.pendingProposals ? `${seat.pendingProposals} 個提議待確認` : '', seat.tidyDue ? '經驗待整理' : ''].filter(Boolean).join('，')}`}
+      className="flex flex-wrap gap-1.5 self-start rounded-md text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+    >
+      {seat.pendingProposals ? <span className="rounded-full bg-warning px-2 text-xs font-medium leading-5 text-background">{seat.pendingProposals} 個提議待確認</span> : null}
+      {seat.tidyDue && <span className="rounded-full border border-warning/50 px-2 text-xs leading-5 text-warning">經驗待整理</span>}
+    </button>
   )
 }

@@ -313,6 +313,8 @@ CLI 新增 `packages/cli/src/agent-command.ts`，提供 `vibeflow agent export|i
 - 本機 codex-cli 0.174.0：`codex features list` 顯示 `hooks` 為 stable、`plugin_hooks` 已移除。執行檔裡有 `PreToolUse` 事件與「Command blocked by PreToolUse hook」訊息，表示 Codex 支援用 PreToolUse 擋下指令。
 - hook 要先被信任才會執行。信任紀錄寫在 `config.toml` 的 `[hooks.state."<來源>"] trusted_hash`，或在啟動時加 `--dangerously-bypass-hook-trust`。
 - 實際跑一次的結果：在暫存 `CODEX_HOME` 放 `hooks.json` 後執行 `codex exec`，Codex 回「workspace is out of credits」，模型沒有執行任何指令，所以 hook 會不會觸發、需不需要信任，都還沒得到結果。暫存目錄已刪除。
+- 第二次實測（2026-12-15，額度恢復後）：暫存 `CODEX_HOME` 放 `hooks.json`（PreToolUse，比對到測試字串就 exit 2），沒有信任紀錄，`codex exec` 執行被禁止的 `echo` 指令照常成功，hook 一次都沒被呼叫；加 `-c features.codex_hooks=true` 結果相同。未信任的 hook 會被直接略過，不會報錯。
+- 信任紀錄無法由 VibeFlow 產生：依 openai/codex 原始碼（`codex-rs/hooks/src/engine/discovery.rs` 的 `hook_hash`），`trusted_hash` 是 Codex 把「事件名稱、matcher、handler」序列化成它內部的 TOML 後算出的版本雜湊，key 是 `<hooks.json 路徑>:<事件>:<群組序號>:<handler 序號>`。CLI 沒有寫入信任紀錄的子指令，只有 TUI 與 app-server 在使用者核准時寫入。自己重算這個雜湊等於複製 Codex 的內部格式，Codex 一改版就會默默失效，所以不做。結論：維持 P1，Codex 只提示（`codexEnforced: false`）。
 - 另外注意：在你的 shell 裡，`codex` 是一個函式，會先執行 `codex remote-control start`。實測時開出的 daemon 已用 `codex remote-control stop` 關掉。之後的實測一律用 `command codex`。
 
 ### 方案與取捨
@@ -463,3 +465,14 @@ CLI 新增 `packages/cli/src/agent-command.ts`，提供 `vibeflow agent export|i
 ### 待確認事項
 
 - 無（P1 已決定：不用 `--dangerously-bypass-hook-trust`，擋不住時 Codex 維持「只提示」）
+
+### 實作與驗證紀錄（複盤分層，2026-12-15）
+
+- Phase 10–14 依計畫完成（commit ae9a2e2、fc92acc、a0ad293）。偏離計畫之處：整理沒有卡片，使用成員最新一張卡的 CLI 與模型（`latestMemberCard`），沒有卡時用 claude 的預設模型；設定裡沒有「新卡片預設模型」可用。
+- Codex（Phase 13）：實測結果記在上方〈Codex hook 實測〉。未信任的 hook 不會執行，VibeFlow 無法用公開介面寫入信任紀錄，維持 P1「Codex 只提示」。
+- 畫面（Phase 15）：先用 Design 畫出成員面板、成員卡、修改後核准守則三張稿並取得確認。新增 `renderer/components/agent-crew/member-rules.tsx`，內含提議、守則與版本變更三段；`seat-detail.tsx` 依設計稿調整順序（提議、指示、經驗、守則、skill、版本），成員卡顯示「{n} 個提議待確認」和「經驗待整理」，匯入預覽列出守則。偏離設計稿之處：「修改後核准」在提議卡片內展開表單，沒有另開對話框，因為面板本身就是對話框，不疊第二層。
+- 實作期間發現的 bug：host 啟動時同步 `pendingProposals`／`tidyDue` 的程式寫在 `crewStoreDir` 定義之前，丟出的 ReferenceError 被 `catch` 吞掉，所以成員卡從不顯示標籤。已把同步移到定義之後，並新增測試「D24: a host that starts on member files written elsewhere…」；拿掉修正時這個測試會失敗。
+- 真實資料整理（Phase 16）：在暫存 store 用「實作」成員的複本（v30，經驗 3,093 字、17 條、沒有 skill）按「整理」。結果是 v31：經驗剩 155 字 3 條跨主題做法，另外合併出 4 個 skill（vibeflow-card-delivery、pr-feedback-triage、github-actions-docker-ecr、sentry-frontend-events，各 1,000–2,700 字，依主題分段），每項變更都附理由，沒有新的提議，逐字比對一次就通過。抽查原經驗的關鍵詞，除了「A5」這種單張卡的驗收編號之外，都還留在 skill 裡。原資料沒有動。
+- Web UI 實際操作：成員卡標籤、提議的「修改後核准」並勾選刪除指示行（守則改為「pr-watch start」、指示少了那一行、proposals 清空）、升格提議的「拒絕」（key 記在 `rejected`）、「整理」、v31 版本展開後的變更清單，以及整理後「經驗待整理」消失，都依預期運作。
+- 檢查：`npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json` 乾淨；`npm test` 942 個全過；`npm run build:web` 成功；`npm run test:e2e` 10 個全過。
+- 沒做的：計畫裡 AC-20 的 e2e 案例沒有新增，AC-20／AC-21 是用真的 Claude 搭配單元測試驗證的。另外沒有對其他兩位成員（規劃與決策、驗收）跑整理。

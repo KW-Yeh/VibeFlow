@@ -181,6 +181,16 @@ export function MemberImportDialog({
                           ))}
                         </p>
                       )}
+                      {p.guards.length > 0 && (
+                        <div className="space-y-0.5 text-xs">
+                          <span className="text-muted-foreground">守則（{p.guards.length}）：</span>
+                          <ul className="list-disc space-y-0.5 pl-4">
+                            {p.guards.map((g, k) => (
+                              <li key={k}>{g.type === 'command' ? `指令含「${g.match}」` : `skill ${g.match}`}<span className="text-muted-foreground">：{g.reason}</span></li>
+                            ))}
+                          </ul>
+                        </div>
+                      )}
                       {p.missingLibrarySkills.length > 0 && (
                         <p className="text-xs text-muted-foreground">這台的 Library 沒有：{p.missingLibrarySkills.join('、')}（啟動時略過）</p>
                       )}

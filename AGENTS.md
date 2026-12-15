@@ -90,6 +90,10 @@ sends, the launch environment). The invariants to keep when changing that code:
   `memberSystemPrompt` and its skills (a second `--plugin-dir`, or its own `CODEX_HOME`). A retro
   (`agent-retro.ts`) runs headless after a member's card is cleaned up in Done, one at a time per
   member; the agent only answers JSON, which the host checks before `commitVersion` writes it.
+  A retro or tidy answers a change list (`applyRetro`: any bad item writes nothing) and never
+  touches the instruction or a guard: those change only by the person, a guard proposal included
+  (`agents:resolveProposal`). Guards (`agent-guards.ts`) reach Claude as a PreToolUse hook in the
+  member plugin and Codex only as prompt lines; they are not a security boundary.
   A skin card has `role: 'skin'`, runs by a temporary agent and, like a master, has no repo — git
   code asks `isRepolessTask`, master-only behaviour still asks `isMasterTask`.
   A skin reaches the app's own document only as data (`<img src="data:">`, text nodes, validated

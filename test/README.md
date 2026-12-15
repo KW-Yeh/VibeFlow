@@ -40,6 +40,7 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 | `pipeline-engine.test.mjs` | `pipeline-engine.ts` through `createCore` `pipeline:*` handlers | full run through every stage with hand-offs and the PR ending it, failed verify loops and round gate, per-stage retros, no-report gate, parking for a slot and leaving the pipeline, PR feedback triage/fix/replies, host restart, refusals, launch-failed gate kept, no retro without a transcript |
 | `agent-members.test.mjs` | `packages/core/src/agent-members.ts` | member folder, instruction, versions, skill name and file checks, member plugin rebuilds |
 | `agent-retro.test.mjs` | `packages/core/src/agent-retro.ts` | transcript turns (Claude and Codex), trimming, retro prompt, checking the answer, headless flags, reading `claude -p` / `codex exec --json` output |
+| `agent-guards.test.mjs` | `packages/core/src/agent-guards.ts` | guard checks, proposals file, which tool calls a guard stops, the PreToolUse hook script run as a child process |
 | `agent-bundle.test.mjs` | `packages/core/src/agent-bundle.ts` | member pack round trip, preview, replace, name and limit refusals, broken / foreign / newer packs |
 | `agent-command.test.mjs` | `packages/cli/src/agent-command.ts` | `vibeflow agent export / import / list` against temp stores, asking before import |
 | `skins.test.mjs` | `packages/core/src/skins.ts` | skin validation (fields, URLs, paths, symlinks, image sniffing, sizes, contrast), resolving, fallback, fork / rename / upload / clear, card layout and templates |

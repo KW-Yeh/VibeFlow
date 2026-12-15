@@ -1252,12 +1252,6 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   })
   scheduleRelease()
   try {
-    // Experience written under the old 4,000-character limit waits for a tidy (agent-team D24).
-    for (const seat of listAgents()) syncSeatFiles(seat.id)
-  } catch {
-    // No store yet: no member.
-  }
-  try {
     pipelines.resume()
   } catch {
     // No store yet: no pipeline is running.
@@ -1933,6 +1927,13 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     if (tidyDue) next.tidyDue = true
     else delete next.tidyDue
     if (next.pendingProposals !== seat.pendingProposals || next.tidyDue !== seat.tidyDue) saveSeat(next)
+  }
+
+  try {
+    // Experience written under the old 4,000-character limit waits for a tidy (agent-team D24).
+    for (const seat of listAgents()) syncSeatFiles(seat.id)
+  } catch {
+    // No store yet: no member.
   }
 
   /**

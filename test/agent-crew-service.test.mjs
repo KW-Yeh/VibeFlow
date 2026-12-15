@@ -654,3 +654,22 @@ test('AC-10 via handlers: export, preview with a warning-worthy skill, and impor
   assert.equal(profile.instructions, '只做前端')
   assert.deepEqual(profile.skills.map((s) => s.name), ['tool'])
 })
+
+test('D24: a host that starts on member files written elsewhere shows their proposals and a due tidy', async (t) => {
+  const { core } = setup(t)
+  const { agent } = await core.handlers['agents:create']({ name: '阿華' })
+  const folder = path.join(storeDir, 'agents', agent.id)
+  fs.mkdirSync(folder, { recursive: true })
+  fs.writeFileSync(path.join(folder, 'experience.md'), Array.from({ length: 40 }, (_, i) => `- 條目 ${i} ${'y'.repeat(50)}`).join('\n'))
+  fs.writeFileSync(path.join(folder, 'proposals.json'), JSON.stringify({
+    pending: [{ id: 'p1', at: 1, from: { tidy: true }, kind: 'promote', entry: '- 條目 0', text: '條目 0', reason: '常用' }],
+    rejected: [],
+  }))
+  const seats = getStore().get('agents')
+  const restarted = createCore({ sessions: fakeSessions(), bus: new EventBus(), version: '9.9.9', homeDir: home, prStatus: async () => null })
+  t.after(() => restarted.shutdown())
+  assert.deepEqual(seats.map((s) => [s.tidyDue, s.pendingProposals]), [[undefined, undefined]])
+  const seat = state(restarted).agents[0]
+  assert.equal(seat.tidyDue, true)
+  assert.equal(seat.pendingProposals, 1)
+})
