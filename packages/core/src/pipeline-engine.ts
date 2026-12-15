@@ -348,8 +348,10 @@ export function createPipelineEngine(deps: PipelineDeps) {
       deps.changed()
       const brief = briefFor(deps.findTask(taskId) ?? task, next ?? fresh, stage, step, extras, pending)
       try {
-        if (column === 'backlog') await deps.startFromBacklog(taskId, brief)
-        else await deps.continueWith(taskId, brief)
+        const launching = column === 'backlog' ? deps.startFromBacklog(taskId, brief) : deps.continueWith(taskId, brief)
+        // From here the card is In Progress under this member and counts against the slot by itself.
+        release()
+        await launching
       } catch (err) {
         patchRun(taskId, run.id, (r) => ({ ...r, endedAt: deps.now(), result: 'stopped' }))
         patch(taskId, (q) => ({ ...q, queued: extras }))

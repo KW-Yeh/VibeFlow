@@ -321,6 +321,19 @@ test('AC-10: a turn that ends without a report stops the pipeline; reminding goe
 
 const changed = (core) => core.bus.emit('state:changed', state(core))
 
+test('a flow stage still launching takes one slot of its member, not two', async (t) => {
+  const { core } = setup(t)
+  const projectPath = await repo(t)
+  const { agent } = await core.handlers['agents:create']({ name: 'I', instructions: '我是I', maxConcurrent: 2 })
+  const { task: flow } = await createTaskFromInput({ projectPath, title: 'Flow' })
+  await core.handlers['pipeline:start']({ taskId: flow.id, stages: ['implement'], config: { implement: { memberId: agent.id } }, confirmPlan: false })
+  assert.equal(columnOf(core, flow.id), 'in_progress')
+  const { task: other } = await createTaskFromInput({ projectPath, title: 'Other' })
+  await dispatched(core, { agentId: agent.id, taskId: other.id })
+  assert.equal(columnOf(core, other.id), 'in_progress')
+  await until(() => ready(core, flow.id, 'implement'), 'the flow stage to launch')
+})
+
 test('AC-11 / AC-13: a full member parks the card in 待辦 until a slot frees; dragging it back to 待辦 leaves the pipeline', async (t) => {
   const { core } = setup(t)
   const projectPath = await repo(t)
