@@ -428,7 +428,7 @@ async function finishCard(core, task, said) {
 }
 
 test('AC-4 / AC-5: a member\'s card reaching Done is looked back on, and the next card carries what was learned', async (t) => {
-  const { runner, calls } = fakeRetroRunner([{ changed: true, summary: '測試改用 makeRepo', experience: '- 測試一律用 makeRepo', skills: [] }])
+  const { runner, calls } = fakeRetroRunner([{ changed: true, summary: '測試改用 makeRepo', changes: [{ op: 'addEntry', text: '測試一律用 makeRepo', reason: '使用者導正' }] }])
   const { core, sessions } = setup(t, { agentRunner: runner })
   const projectPath = await repo(t)
   const { agent } = await core.handlers['agents:create']({ name: '阿明', instructions: '只做後端' })
@@ -460,9 +460,9 @@ test('AC-4 / AC-5: a member\'s card reaching Done is looked back on, and the nex
 test('AC-8: a failed retro keeps the experience and can be retried; two Done cards are looked back on one after the other', async (t) => {
   const { runner, calls } = fakeRetroRunner([
     new Error('usage limit'),
-    { changed: true, summary: 'A', experience: '- A', skills: [] },
-    { changed: true, summary: 'B', experience: '- A\n- B', skills: [] },
-    { changed: true, summary: 'C', experience: '- A\n- B\n- C', skills: [] },
+    { changed: true, summary: 'A', changes: [{ op: 'addEntry', text: 'A', reason: 'r' }] },
+    { changed: true, summary: 'B', changes: [{ op: 'addEntry', text: 'B', reason: 'r' }] },
+    { changed: true, summary: 'C', changes: [{ op: 'addEntry', text: 'C', reason: 'r' }] },
   ])
   const { core } = setup(t, { agentRunner: runner })
   const projectPath = await repo(t)
@@ -488,6 +488,42 @@ test('AC-8: a failed retro keeps the experience and can be retried; two Done car
   assert.ok(calls.every((call) => call.concurrent === 1), 'never two retros of one member at once')
   assert.match(calls[3].input, /- A\n- B/, 'the second builds on the first')
   assert.deepEqual(listVersions(storeDir, agent.id).map((v) => v.summary), ['A', 'B', 'C'])
+})
+
+test('AC-18 / AC-25: a tidy folds long experience into a skill, records each change, and leaves proposals for the person', async (t) => {
+  const long = Array.from({ length: 30 }, (_, i) => `- Docker 條目 ${i} ${'x'.repeat(50)}`)
+  const skillText = '---\nname: ci-docker\ndescription: Docker build 與 ECR\n---\n做法\n'
+  const { runner, calls } = fakeRetroRunner([{
+    changed: true,
+    summary: '把 Docker 的條目收成 skill',
+    changes: [{ op: 'mergeIntoSkill', name: 'ci-docker', content: skillText, entries: long.slice(0, 25), reason: '都是 Docker build' }],
+    proposals: [{ kind: 'guard', guard: { type: 'command', match: 'pr-watch', reason: '系統會監聽 PR' }, quote: '不要開 pr-watch' }],
+  }])
+  const { core, sessions } = setup(t, { agentRunner: runner })
+  const projectPath = await repo(t)
+  const { agent } = await core.handlers['agents:create']({ name: '阿明' })
+  core.handlers['agents:setExperience']({ agentId: agent.id, experience: long.join('\n') })
+  assert.equal(state(core).agents[0].tidyDue, true, 'over 1,500 characters waits for a tidy, and still saves (D24)')
+  const card = await backlogCard(projectPath, { title: '補測試', model: 'haiku' })
+  await dispatched(core, { agentId: agent.id, taskId: card.id })
+  assert.match(sessions.starts.find((s) => s.key === card.id).command, /Docker 條目 29/, 'the whole experience still launches')
+
+  core.handlers['agents:tidy'](agent.id)
+  await assert.rejects(Promise.resolve().then(() => core.handlers['agents:tidy'](agent.id)), { code: 'RETRO_RUNNING' })
+  await until(() => !state(core).agents[0].retro, 'the tidy')
+  assert.equal(calls.length, 1)
+  assert.ok(calls[0].args.includes('haiku'), 'the member\'s newest card\'s model')
+  assert.ok(!calls[0].input.includes('卡片：'))
+  const seat = state(core).agents[0]
+  assert.equal(seat.tidyDue, undefined)
+  assert.equal(seat.pendingProposals, 1)
+  const versions = listVersions(storeDir, agent.id)
+  const last = versions[versions.length - 1]
+  assert.equal(last.source.kind, 'tidy')
+  assert.deepEqual(last.changes.map((c) => [c.op, c.name, c.reason]), [['mergeIntoSkill', 'ci-docker', '都是 Docker build']])
+  const profile = core.handlers['agents:profile'](agent.id)
+  assert.equal(profile.experience.split('\n').length, 5)
+  assert.deepEqual(profile.skills.map((x) => x.name), ['ci-docker'])
 })
 
 test('cards of no member, or of a removed one, are not looked back on', async (t) => {

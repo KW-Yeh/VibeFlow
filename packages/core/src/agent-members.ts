@@ -14,6 +14,9 @@ import path from 'path'
 
 /** Experience is folded into every launch's system prompt, so it stays short. */
 export const EXPERIENCE_MAX = 4000
+/** What a retro or tidy may leave behind (D20); EXPERIENCE_MAX still bounds what a person saves. */
+export const RETRO_EXPERIENCE_MAX = 1500
+export const SKILL_COUNT_MAX = 10
 /** Past this an instruction still saves, the page just warns. */
 export const INSTRUCTIONS_WARN = 4000
 export const SKILL_FILE_MAX = 256 * 1024
@@ -23,6 +26,7 @@ export type MemberVersionSource =
   | { kind: 'user' }
   | { kind: 'rollback'; from: number }
   | { kind: 'import' }
+  | { kind: 'tidy' }
 
 /** A skill as files: relative path → text. `SKILL.md` is always there. */
 export type SkillFiles = Record<string, string>
@@ -36,7 +40,20 @@ export interface MemberVersion {
   skills: Record<string, SkillFiles>
   /** Skills this version added, changed or removed. */
   changedSkills: string[]
+  /** A retro's or tidy's changes, each with its reason; absent before D18. */
+  changes?: RetroChangeRecord[]
+  /** Proposals the retro made that did not fit in the pending list. */
+  droppedProposals?: number
 }
+
+/** One change a retro made, as the growth log shows it (a skill's content is in the version itself). */
+export type RetroChangeRecord =
+  | { op: 'addEntry'; text: string; reason: string }
+  | { op: 'editEntry'; from: string; text: string; reason: string }
+  | { op: 'removeEntry'; from: string; reason: string }
+  | { op: 'saveSkill'; name: string; reason: string }
+  | { op: 'removeSkill'; name: string; reason: string }
+  | { op: 'mergeIntoSkill'; name: string; entries: string[]; skills: string[]; reason: string }
 
 export type MemberVersionMeta = Omit<MemberVersion, 'experience' | 'skills'>
 
@@ -215,6 +232,18 @@ export interface CommitInput {
   source: MemberVersionSource
   summary: string
   at?: number
+  changes?: RetroChangeRecord[]
+  droppedProposals?: number
+}
+
+/** Experience entries: one per non-empty line. */
+export function experienceEntries(experience: string): string[] {
+  return experience.split('\n').map((line) => line.trim()).filter(Boolean)
+}
+
+/** An entry without its list marker, for comparing what a retro quotes with what is there. */
+export function entryKey(entry: string): string {
+  return entry.trim().replace(/^[-*]\s+/, '').trim()
 }
 
 /** Why an experience/skills pair cannot be written, or null. */
@@ -243,6 +272,8 @@ export function commitVersion(storeDir: string, memberId: string, input: CommitI
     experience: input.experience,
     skills: input.skills,
     changedSkills: changedSkillNames(before, input.skills),
+    ...(input.changes ? { changes: input.changes } : {}),
+    ...(input.droppedProposals ? { droppedProposals: input.droppedProposals } : {}),
   }
   writeText(path.join(versionsDir(storeDir, memberId), `${version.n}.json`), `${JSON.stringify(version, null, 2)}\n`)
   writeText(path.join(memberDir(storeDir, memberId), 'experience.md'), input.experience)
@@ -296,9 +327,12 @@ export function memberSkillDirs(storeDir: string, memberId: string): DeliveredSk
  * library's shared one. Rebuilt only when its skills changed, so two of the
  * member's cards starting together do not pull it from under each other.
  */
-export function buildMemberPlugin(storeDir: string, memberId: string, skills: DeliveredSkill[]): string {
+export function buildMemberPlugin(storeDir: string, memberId: string, skills: DeliveredSkill[], extraFiles: Record<string, string> = {}): string {
   const dir = path.join(memberDir(storeDir, memberId), 'plugin')
-  const signature = JSON.stringify(skills.map((s) => [s.name, listFilesUnder(s.dir).sort().map((rel) => [rel, readText(path.join(s.dir, rel))])]))
+  const signature = JSON.stringify([
+    skills.map((s) => [s.name, listFilesUnder(s.dir).sort().map((rel) => [rel, readText(path.join(s.dir, rel))])]),
+    Object.entries(extraFiles).sort(([a], [b]) => a.localeCompare(b)),
+  ])
   if (readText(path.join(dir, '.signature')) === signature) return dir
   const tmp = `${dir}.${process.pid}.${Date.now()}.tmp`
   fs.rmSync(tmp, { recursive: true, force: true })
@@ -310,6 +344,11 @@ export function buildMemberPlugin(storeDir: string, memberId: string, skills: De
     description: 'Skills of the VibeFlow team member this card belongs to.',
   }, null, 2)}\n`)
   for (const skill of skills) fs.cpSync(skill.dir, path.join(tmp, 'skills', skill.name), { recursive: true, dereference: true })
+  for (const [rel, text] of Object.entries(extraFiles)) {
+    const file = path.join(tmp, ...rel.split('/'))
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, text)
+  }
   fs.writeFileSync(path.join(tmp, '.signature'), signature)
   fs.rmSync(dir, { recursive: true, force: true })
   fs.renameSync(tmp, dir)

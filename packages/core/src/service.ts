@@ -28,6 +28,7 @@ import {
   setSettings,
   updateTask,
   type AgentSeat,
+  type MemberRetroState,
   type AppSettings,
   type BoardState,
   type ColumnId,
@@ -179,11 +180,14 @@ import {
   readSkills,
   readVersion,
   removeMemberFiles,
+  RETRO_EXPERIENCE_MAX,
+  textLength,
   writeInstructions,
   type SkillFiles,
 } from './agent-members'
 import { exportMembers, importMembers, parseBundle, previewBundle, type ImportPick } from './agent-bundle'
-import { condenseTurns, parseRetro, readRetroOutput, readTurns, retroArgs, retroPrompt } from './agent-retro'
+import { applyRetro, condenseTurns, readRetroOutput, readTurns, retroArgs, retroPrompt, tidyPrompt } from './agent-retro'
+import { readGuards, readProposals, writeProposals, type ProposalBody } from './agent-guards'
 import {
   clearSkinSlot,
   forkSkin,
@@ -1235,6 +1239,12 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   })
   scheduleRelease()
   try {
+    // Experience written under the old 4,000-character limit waits for a tidy (agent-team D24).
+    for (const seat of listAgents()) syncSeatFiles(seat.id)
+  } catch {
+    // No store yet: no member.
+  }
+  try {
     pipelines.resume()
   } catch {
     // No store yet: no pipeline is running.
@@ -1838,6 +1848,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     }
     const latest = listAgents().find((s) => s.id === seat.id)
     if (latest) saveSeat({ ...latest, version: n, seenVersion: n })
+    syncSeatFiles(seat.id)
     bus.emit('state:changed', getState())
     return readProfile(crewStoreDir(), seat.id)
   }
@@ -1858,11 +1869,17 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     return `${outcome.commits.length} 個 commit，${outcome.files.length} 個檔案，+${outcome.additions} −${outcome.deletions}${commits.length ? `：${commits.join('；')}` : ''}`
   }
 
+  type RetroTarget = { kind: 'card'; taskId: string; runEntryId?: string } | { kind: 'tidy' }
+
   /** One retro at a time per member, so two never write over each other's experience. */
   const retroQueues = new Map<string, Promise<void>>()
   function queueRetro(memberId: string, taskId: string, runEntryId?: string): Promise<void> {
     if (runEntryId) setRunRetro(taskId, runEntryId, { state: 'running' })
-    const run = (retroQueues.get(memberId) ?? Promise.resolve()).then(() => runRetro(memberId, taskId, runEntryId))
+    return enqueueRetro(memberId, { kind: 'card', taskId, runEntryId })
+  }
+
+  function enqueueRetro(memberId: string, target: RetroTarget): Promise<void> {
+    const run = (retroQueues.get(memberId) ?? Promise.resolve()).then(() => runRetro(memberId, target))
     retroQueues.set(memberId, run)
     void run.finally(() => {
       if (retroQueues.get(memberId) === run) retroQueues.delete(memberId)
@@ -1877,55 +1894,111 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     updateTask(taskId, { pipeline: { ...task.pipeline, history: task.pipeline.history.map((r) => (r.id === runEntryId ? { ...r, retro } : r)) } })
   }
 
-  /** `runEntryId` = one stage of a pipeline card: only that session's transcripts, plus what later stages said about it. */
-  async function runRetro(memberId: string, taskId: string, runEntryId?: string): Promise<void> {
+  /** A tidy has no card of its own: it runs on the CLI and model of the member's newest card (D11). */
+  function latestMemberCard(memberId: string): Task | undefined {
+    const board = getState().board
+    return COLUMNS.flatMap((col) => board[col])
+      .filter((t) => t.agentId === memberId && t.role !== 'skin')
+      .sort((x, y) => (y.launchedAt ?? y.createdAt ?? 0) - (x.launchedAt ?? x.createdAt ?? 0))[0]
+  }
+
+  /** The seat fields read off a member's files, so the page needs no profile to show them. */
+  function syncSeatFiles(memberId: string): void {
     const seat = listAgents().find((s) => s.id === memberId)
-    const task = findTask(taskId)
-    if (!seat || !task) return
-    const stageRun = runEntryId ? task.pipeline?.history.find((r) => r.id === runEntryId) : undefined
-    if (runEntryId && !stageRun) return
-    setSeatRetro(memberId, { state: 'running', taskId })
+    if (!seat) return
+    const storeDir = crewStoreDir()
+    const pending = readProposals(memberDir(storeDir, memberId)).pending.length
+    const tidyDue = textLength(readExperience(storeDir, memberId).trim()) > RETRO_EXPERIENCE_MAX
+    const next: AgentSeat = { ...seat }
+    if (pending) next.pendingProposals = pending
+    else delete next.pendingProposals
+    if (tidyDue) next.tidyDue = true
+    else delete next.tidyDue
+    if (next.pendingProposals !== seat.pendingProposals || next.tidyDue !== seat.tidyDue) saveSeat(next)
+  }
+
+  /**
+   * A card's retro, a pipeline stage's (only that session's transcripts, plus
+   * what later stages said about it), or a tidy of the member's own content.
+   */
+  async function runRetro(memberId: string, target: RetroTarget): Promise<void> {
+    const seat = listAgents().find((s) => s.id === memberId)
+    if (!seat) return
+    const task = target.kind === 'card' ? findTask(target.taskId) : undefined
+    if (target.kind === 'card' && !task) return
+    const stageRun = target.kind === 'card' && target.runEntryId ? task?.pipeline?.history.find((r) => r.id === target.runEntryId) : undefined
+    if (target.kind === 'card' && target.runEntryId && !stageRun) return
+    const running: MemberRetroState = task ? { state: 'running', taskId: task.id } : { state: 'running', tidy: true }
+    setSeatRetro(memberId, running)
     bus.emit('state:changed', getState())
     try {
       const storeDir = crewStoreDir()
-      fs.mkdirSync(memberDir(storeDir, memberId), { recursive: true })
+      const folder = memberDir(storeDir, memberId)
+      fs.mkdirSync(folder, { recursive: true })
+      const proposalFile = readProposals(folder)
+      const pending = proposalFile.pending.map(({ id: _i, at: _a, from: _f, ...body }) => body as ProposalBody)
+      const rejected = proposalFile.rejected.map((r) => r.key)
       const current = { experience: readExperience(storeDir, memberId), skills: readSkills(storeDir, memberId) }
       const baseVersion = currentVersion(storeDir, memberId)
-      const prompt = retroPrompt({
+      const member = {
         memberName: seat.name,
         instructions: readInstructions(storeDir, memberId),
         ...current,
-        card: { title: task.title, description: task.description, outcome: outcomeLine(task.outcome) },
-        transcript: condenseTurns(readTurns((stageRun ? stageRun.transcripts : task.retro?.transcripts) ?? [])),
-        ...(stageRun ? { stage: STAGE_LABELS[stageRun.stage], signals: stageRun.signals } : {}),
-      })
-      const agent = taskAgent(task)
-      const stdout = await agentRunner(agent, retroArgs(agent, launchModel(task, settledRoute(task))), prompt, {
-        cwd: memberDir(storeDir, memberId),
+        guards: readGuards(folder),
+        pending,
+        rejected,
+      }
+      const prompt = task
+        ? retroPrompt({
+          ...member,
+          card: { title: task.title, description: task.description, outcome: outcomeLine(task.outcome) },
+          transcript: condenseTurns(readTurns((stageRun ? stageRun.transcripts : task.retro?.transcripts) ?? [])),
+          ...(stageRun ? { stage: STAGE_LABELS[stageRun.stage], signals: stageRun.signals } : {}),
+        })
+        : tidyPrompt(member)
+      const runAs = task ?? latestMemberCard(memberId)
+      const agent: AgentCliId = runAs ? taskAgent(runAs) : 'claude'
+      const model = runAs ? launchModel(runAs, settledRoute(runAs)) : undefined
+      const stdout = await agentRunner(agent, retroArgs(agent, model), prompt, {
+        cwd: folder,
         timeout: 5 * 60_000,
         maxBuffer: 2 * 1024 * 1024,
       })
       const { answer, usage } = readRetroOutput(agent, stdout)
-      if (usage) setSeatRetro(memberId, { state: 'running', taskId }, usage)
-      const result = parseRetro(answer, current)
+      if (usage) setSeatRetro(memberId, running, usage)
+      const result = applyRetro(answer, { ...current, pending, rejected })
       if (currentVersion(storeDir, memberId) !== baseVersion) throw new Error('覆盤期間經驗被改過，這次結果沒有寫入：請重新覆盤')
       const version = result.changed
         ? commitVersion(storeDir, memberId, {
           experience: result.experience,
           skills: result.skills,
-          source: { kind: 'retro', taskId, title: task.title },
+          source: task ? { kind: 'retro', taskId: task.id, title: task.title } : { kind: 'tidy' },
           summary: result.summary,
+          changes: result.changes,
+          droppedProposals: result.droppedProposals,
         }).n
         : undefined
-      const latest = findTask(taskId)
-      if (stageRun) setRunRetro(taskId, stageRun.id, { state: 'done', ...(version ? { version } : {}) })
-      else if (latest) updateTask(taskId, { retro: { ...latest.retro, at: Date.now(), ...(version ? { version } : {}) } })
-      const member = version ? listAgents().find((s) => s.id === memberId) : undefined
-      if (member) saveSeat({ ...member, version })
+      if (result.proposals.length) {
+        const at = Date.now()
+        const from = task ? { taskId: task.id, title: task.title } : { tidy: true as const }
+        writeProposals(folder, {
+          ...proposalFile,
+          pending: [...proposalFile.pending, ...result.proposals.map((p) => ({ ...p, id: randomUUID().slice(0, 8), at, from }))],
+        })
+      }
+      if (task) {
+        const latest = findTask(task.id)
+        if (stageRun) setRunRetro(task.id, stageRun.id, { state: 'done', ...(version ? { version } : {}) })
+        else if (latest) updateTask(task.id, { retro: { ...latest.retro, at: Date.now(), ...(version ? { version } : {}) } })
+      }
+      const latestSeat = version ? listAgents().find((s) => s.id === memberId) : undefined
+      if (latestSeat) saveSeat({ ...latestSeat, version })
       setSeatRetro(memberId, undefined)
+      syncSeatFiles(memberId)
     } catch (err) {
-      setSeatRetro(memberId, { state: 'failed', taskId, error: (err as Error).message.slice(0, 300) })
-      if (stageRun) setRunRetro(taskId, stageRun.id, { state: 'failed', error: (err as Error).message.slice(0, 300) })
+      const error = (err as Error).message.slice(0, 300)
+      setSeatRetro(memberId, { ...running, state: 'failed', error })
+      if (stageRun && task) setRunRetro(task.id, stageRun.id, { state: 'failed', error })
     }
     bus.emit('state:changed', getState())
   }
@@ -2978,6 +3051,13 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return getState()
     },
 
+    'agents:tidy': (agentIdValue) => {
+      const seat = requireSeat(agentIdValue)
+      if (seat.retro?.state === 'running') throw coded('RETRO_RUNNING', '這個成員正在覆盤，等它結束再整理')
+      void enqueueRetro(seat.id, { kind: 'tidy' })
+      return getState()
+    },
+
     'agents:profile': (agentIdValue) => {
       const seat = requireSeat(agentIdValue)
       return readProfile(crewStoreDir(), seat.id)
@@ -3071,6 +3151,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       })
       const { seats, imported } = importMembers(crewStoreDir(), listAgents(), bundle, picks, seatNameProblem)
       setAgents(seats)
+      for (const seat of imported) syncSeatFiles(seat.id)
       bus.emit('state:changed', getState())
       return { state: getState(), imported: imported.map((s) => s.id) }
     },

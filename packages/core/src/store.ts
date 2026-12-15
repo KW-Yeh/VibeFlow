@@ -239,6 +239,10 @@ export interface AgentSeat {
   version?: number
   /** The newest experience version the person has looked at. */
   seenVersion?: number
+  /** Retro proposals waiting for the person (agent-team D22); absent = none. */
+  pendingProposals?: number
+  /** Its experience is past what a retro may leave (agent-team D24). */
+  tidyDue?: boolean
   /** What the person picked the last time they opened the member's session (agent-team D16). */
   sessionDefaults?: MemberSessionDefaults
   createdAt: number
@@ -253,7 +257,9 @@ export interface MemberSessionDefaults {
 
 export interface MemberRetroState {
   state: 'running' | 'failed'
-  taskId: string
+  /** The card being looked back on; absent for a tidy (agent-team D19). */
+  taskId?: string
+  tidy?: true
   error?: string
 }
 

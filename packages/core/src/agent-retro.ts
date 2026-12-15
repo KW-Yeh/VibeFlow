@@ -7,7 +7,8 @@
 import fs from 'fs'
 import type { AgentCliId } from './agents'
 import type { TokenUsage } from './progress'
-import { EXPERIENCE_MAX, contentProblem, type SkillFiles } from './agent-members'
+import { RETRO_EXPERIENCE_MAX, SKILL_COUNT_MAX, contentProblem, entryKey, experienceEntries, textLength, type RetroChangeRecord, type SkillFiles } from './agent-members'
+import { PROPOSAL_MAX, guardPromptLines, parseProposal, proposalKey, type GuardSpec, type ProposalBody } from './agent-guards'
 
 /** Kept from the end of the conversation, where the corrections usually are. */
 export const TRANSCRIPT_BUDGET = 60_000
@@ -99,6 +100,10 @@ export interface RetroInput {
   instructions: string
   experience: string
   skills: Record<string, SkillFiles>
+  guards?: GuardSpec[]
+  /** Proposals the person has not answered yet, and the keys of those they turned down. */
+  pending?: ProposalBody[]
+  rejected?: string[]
   card: { title: string; description?: string; outcome?: string }
   transcript: string
   /** Stage pipeline: the stage this member ran; the transcript covers only that session. */
@@ -107,31 +112,74 @@ export interface RetroInput {
   signals?: string[]
 }
 
-export function retroPrompt(input: RetroInput): string {
-  const skills = Object.entries(input.skills)
+export type TidyInput = Omit<RetroInput, 'card' | 'transcript' | 'stage' | 'signals'>
+
+const ANSWER_SHAPE = [
+  '只回一段 JSON，不要有其他文字或 code fence：',
+  '{"changed": true, "summary": "一句話說這次改了什麼", "changes": [...], "proposals": [...]}',
+  'changes 每項是下列其中一種，每項都要有 reason（一句話說為什麼）：',
+  '- {"op": "addEntry", "text": "新的一條經驗", "reason": "…"}',
+  '- {"op": "editEntry", "from": "原本那條的全文", "text": "改寫後", "reason": "…"}',
+  '- {"op": "removeEntry", "from": "原本那條的全文", "reason": "…"}',
+  '- {"op": "saveSkill", "name": "skill-name", "content": "SKILL.md 全文", "reason": "…"}（新增或改寫）',
+  '- {"op": "removeSkill", "name": "skill-name", "reason": "…"}',
+  '- {"op": "mergeIntoSkill", "name": "skill-name", "content": "SKILL.md 全文", "entries": ["要收進來的經驗全文"], "skills": ["要併進來的既有 skill"], "reason": "…"}（收進來的經驗與 skill 會一起移除）',
+  'proposals 是要使用者核准才生效的提議，沒有就給空陣列：',
+  '- {"kind": "guard", "guard": {"type": "command", "match": "指令裡會出現的文字", "reason": "為什麼禁止"}, "quote": "對話裡的依據原文", "instructionLine": "指示裡講同一件事的那一行（沒有就省略）"}（type 也可以是 "skill"，match 填 skill 名稱）',
+  '- {"kind": "promote", "entry": "經驗原文", "text": "建議加進指示的句子", "reason": "…"}',
+  'from、entries 要逐字照抄目前經驗裡的那一條，否則整份覆盤不會寫入。沒有要改的就回 {"changed": false, "summary": "…", "changes": [], "proposals": []}。',
+]
+
+function layeringRules(experienceOver: boolean): string[] {
   return [
-    `你是 VibeFlow 團隊成員「${input.memberName}」。你剛完成一張卡片，現在做覆盤：從這次工作裡找出下次做類似任務時值得記住的事，更新你自己的「經驗」，必要時新增或修改你自己的 skill。`,
-    '',
+    '你學到的東西分四層，放到對的那一層：',
+    '- 指示：使用者寫的，你不能改。重要且穩定的經驗可以用 promote 提議升格。',
+    `- 經驗：換到別的主題也成立的做法，一行一條，全文不得超過 ${RETRO_EXPERIENCE_MAX} 字。`,
+    `- skill：只跟某個技術、工具、repo 或某類任務有關的做法，寫成一個主題 skill，最多 ${SKILL_COUNT_MAX} 個。skill 只能是一個 SKILL.md，開頭要有含 name 與 description 的 frontmatter，name 只用小寫英文、數字和連字號；description 要寫清楚什麼情況該用它。`,
+    '- 守則：能用「指令裡出現某段文字」或「某個 skill 名稱」判斷的禁止事項，用 guard 提議，由系統擋下；不要寫成經驗。',
     '規則：',
-    '- 使用者在對話中的修正、偏好與抱怨是最重要的訊號，一定要記下來。',
-    '- 經驗是給未來的你看的具體做法，不是這張卡的摘要；寫成條列，刪掉過時或重複的條目。',
-    `- 經驗全文不得超過 ${EXPERIENCE_MAX} 字；接近上限時合併、精簡舊條目。`,
-    '- 「使用者給你的指示」只有使用者能改，你不能改它，經驗也不能和它衝突。',
-    '- skill 只在某個做法會重複用到、而且需要較長步驟時才新增；skill 只能是一個 SKILL.md，開頭要有含 name 與 description 的 frontmatter，name 只用小寫英文、數字和連字號。',
-    '- 沒有值得記住的事就回報 changed: false。',
-    '',
-    '只回一段 JSON，不要有其他文字或 code fence：',
-    '{"changed": true, "summary": "一句話說這次學到什麼", "experience": "完整的新版經驗", "skills": [{"name": "skill-name", "content": "SKILL.md 全文"}], "removeSkills": ["要刪掉的 skill 名稱"]}',
-    'skills 只列要新增或修改的；不改 skill 時給空陣列。',
-    '',
+    '- 使用者在對話中的修正、偏好與抱怨是最重要的訊號。',
+    '- 不要寫這張卡的摘要或個案細節；寫下次遇到類似情況該怎麼做。',
+    '- 同一個主題已經有兩條以上經驗，就用 mergeIntoSkill 收成一個 skill；已有相關 skill 時改寫那個 skill，不要另開新的。',
+    '- 跟指示或守則重複的經驗刪掉。',
+    '- 使用者拒絕過的提議不要再提；待確認中的提議也不要重複提。',
+    ...(experienceOver ? [`- 目前經驗已超過 ${RETRO_EXPERIENCE_MAX} 字：先把主題知識移進 skill、刪掉重複，再加新的東西。不要靠把句子縮短硬塞。`] : []),
+  ]
+}
+
+function memberState(input: TidyInput): string[] {
+  const skills = Object.entries(input.skills)
+  const guards = input.guards ?? []
+  return [
     '使用者給你的指示：',
     input.instructions.trim() || '（無）',
     '',
-    '你目前的經驗：',
+    `你目前的經驗（${textLength(input.experience.trim())} 字）：`,
     input.experience.trim() || '（還沒有）',
     '',
     '你目前的 skill：',
     skills.length ? skills.map(([name, files]) => `--- ${name}/SKILL.md ---\n${files['SKILL.md'] ?? ''}`).join('\n') : '（沒有）',
+    '',
+    '生效中的守則：',
+    guards.length ? guardPromptLines(guards).join('\n') : '（沒有）',
+    ...(input.pending?.length ? ['', '待使用者確認的提議：', ...input.pending.map((p) => `- ${JSON.stringify(p)}`)] : []),
+    ...(input.rejected?.length ? ['', '使用者拒絕過的提議：', ...input.rejected.map((k) => `- ${k}`)] : []),
+  ]
+}
+
+function squeeze(lines: string[]): string {
+  return lines.filter((line, i, all) => line !== '' || all[i - 1] !== '').join('\n')
+}
+
+export function retroPrompt(input: RetroInput): string {
+  return squeeze([
+    `你是 VibeFlow 團隊成員「${input.memberName}」。你剛完成一張卡片，現在做覆盤：從這次工作裡找出下次做類似任務時值得記住的事，整理你自己的經驗與 skill。`,
+    '',
+    ...layeringRules(textLength(input.experience.trim()) > RETRO_EXPERIENCE_MAX),
+    '',
+    ...ANSWER_SHAPE,
+    '',
+    ...memberState(input),
     '',
     input.stage ? `你在這張卡的階段流程裡負責「${input.stage}」；下面的對話只有你這一段，前後階段由其他成員負責，只從你這一段學習。` : '',
     `卡片：${input.card.title}`,
@@ -141,7 +189,20 @@ export function retroPrompt(input: RetroInput): string {
     '',
     '這張卡片的對話（工具輸出已略過）：',
     input.transcript || '（找不到對話紀錄）',
-  ].filter((line, i, all) => line !== '' || all[i - 1] !== '').join('\n')
+  ])
+}
+
+/** A retro without a card (D19): only the member's own content, to fold it into the right layers. */
+export function tidyPrompt(input: TidyInput): string {
+  return squeeze([
+    `你是 VibeFlow 團隊成員「${input.memberName}」。現在做整理：不看任何新卡片，只把你現有的經驗與 skill 放到對的那一層，合併重複、刪掉過時的。`,
+    '',
+    ...layeringRules(textLength(input.experience.trim()) > RETRO_EXPERIENCE_MAX),
+    '',
+    ...ANSWER_SHAPE,
+    '',
+    ...memberState(input),
+  ])
 }
 
 export interface RetroResult {
@@ -150,6 +211,18 @@ export interface RetroResult {
   experience: string
   /** The member's whole skill set after the retro. */
   skills: Record<string, SkillFiles>
+  changes: RetroChangeRecord[]
+  /** New proposals, already checked and without the ones asked before. */
+  proposals: ProposalBody[]
+  /** Proposals left out: malformed, or past the pending limit. */
+  droppedProposals: number
+}
+
+export interface RetroCurrent {
+  experience: string
+  skills: Record<string, SkillFiles>
+  pending?: ProposalBody[]
+  rejected?: string[]
 }
 
 function extractJson(text: string): unknown {
@@ -164,32 +237,145 @@ function extractJson(text: string): unknown {
   }
 }
 
+function needText(value: unknown, what: string): string {
+  if (typeof value !== 'string' || !value.trim()) throw new Error(`覆盤的變更缺少 ${what}`)
+  return value.trim()
+}
+
+function needList(value: unknown, what: string): string[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.some((v) => typeof v !== 'string')) throw new Error(`覆盤的變更 ${what} 格式錯誤`)
+  return (value as string[]).map((v) => v.trim())
+}
+
+function asEntry(text: string): string {
+  return /^[-*]\s/.test(text) ? text : `- ${text}`
+}
+
 /**
- * Check the agent's answer against the member's current skills and return
- * what to write. Throws with a reason the page can show.
+ * Apply a retro's changes to the member's current content and check the
+ * result. Throws with a reason the page can show; nothing is half-applied.
  */
-export function parseRetro(answer: string, current: { experience: string; skills: Record<string, SkillFiles> }): RetroResult {
+export function applyRetro(answer: string, current: RetroCurrent): RetroResult {
   const raw = extractJson(answer) as Record<string, unknown>
   if (!raw || typeof raw !== 'object') throw new Error('覆盤格式錯誤')
-  if (raw.changed === false) return { changed: false, summary: typeof raw.summary === 'string' ? raw.summary : '', experience: current.experience, skills: current.skills }
-  if (raw.changed !== true) throw new Error('覆盤缺少 changed')
-  if (typeof raw.summary !== 'string' || !raw.summary.trim()) throw new Error('覆盤缺少 summary')
-  if (typeof raw.experience !== 'string') throw new Error('覆盤缺少 experience')
+  if (raw.changed !== true && raw.changed !== false) throw new Error('覆盤缺少 changed')
+  const summary = typeof raw.summary === 'string' ? raw.summary.trim() : ''
+  let entries = experienceEntries(current.experience)
   const skills: Record<string, SkillFiles> = { ...current.skills }
-  const removals = raw.removeSkills === undefined ? [] : raw.removeSkills
-  if (!Array.isArray(removals) || removals.some((n) => typeof n !== 'string')) throw new Error('removeSkills 格式錯誤')
-  for (const name of removals as string[]) delete skills[name]
-  const updates = raw.skills === undefined ? [] : raw.skills
-  if (!Array.isArray(updates)) throw new Error('skills 格式錯誤')
-  for (const item of updates as Array<Record<string, unknown>>) {
-    if (!item || typeof item.name !== 'string' || typeof item.content !== 'string') throw new Error('skills 格式錯誤')
-    // A retro writes text only; a skill it rewrites keeps no scripts it cannot see.
-    skills[item.name] = { 'SKILL.md': item.content }
+  const changes: RetroChangeRecord[] = []
+  const list = raw.changed === true ? (raw.changes ?? []) : []
+  if (!Array.isArray(list)) throw new Error('changes 格式錯誤')
+  if (raw.changed === true && !summary) throw new Error('覆盤缺少 summary')
+
+  const takeEntry = (quoted: string): void => {
+    const i = entries.findIndex((e) => entryKey(e) === entryKey(quoted))
+    if (i < 0) throw new Error(`找不到要改的經驗：${clip(quoted, 40)}`)
+    entries = [...entries.slice(0, i), ...entries.slice(i + 1)]
   }
-  const experience = raw.experience.trim()
-  const problem = contentProblem(experience, skills)
-  if (problem) throw new Error(problem)
-  return { changed: true, summary: raw.summary.trim(), experience, skills }
+  const needSkill = (name: string): void => {
+    if (!(name in skills)) throw new Error(`找不到要改的 skill：${name}`)
+  }
+
+  for (const item of list as Array<Record<string, unknown>>) {
+    if (!item || typeof item !== 'object') throw new Error('changes 格式錯誤')
+    const reason = needText(item.reason, 'reason')
+    switch (item.op) {
+      case 'addEntry': {
+        const text = needText(item.text, 'text')
+        entries = [...entries, asEntry(text)]
+        changes.push({ op: 'addEntry', text, reason })
+        break
+      }
+      case 'editEntry': {
+        const from = needText(item.from, 'from')
+        const text = needText(item.text, 'text')
+        const i = entries.findIndex((e) => entryKey(e) === entryKey(from))
+        if (i < 0) throw new Error(`找不到要改的經驗：${clip(from, 40)}`)
+        entries = entries.map((e, j) => (j === i ? asEntry(text) : e))
+        changes.push({ op: 'editEntry', from, text, reason })
+        break
+      }
+      case 'removeEntry': {
+        const from = needText(item.from, 'from')
+        takeEntry(from)
+        changes.push({ op: 'removeEntry', from, reason })
+        break
+      }
+      case 'saveSkill': {
+        const name = needText(item.name, 'name')
+        skills[name] = { 'SKILL.md': needText(item.content, 'content') }
+        changes.push({ op: 'saveSkill', name, reason })
+        break
+      }
+      case 'removeSkill': {
+        const name = needText(item.name, 'name')
+        needSkill(name)
+        delete skills[name]
+        changes.push({ op: 'removeSkill', name, reason })
+        break
+      }
+      case 'mergeIntoSkill': {
+        const name = needText(item.name, 'name')
+        const content = needText(item.content, 'content')
+        const fromEntries = needList(item.entries, 'entries')
+        const fromSkills = needList(item.skills, 'skills')
+        if (!fromEntries.length && !fromSkills.length) throw new Error('mergeIntoSkill 沒有指出要合併什麼')
+        for (const e of fromEntries) takeEntry(e)
+        for (const n of fromSkills) {
+          needSkill(n)
+          delete skills[n]
+        }
+        skills[name] = { 'SKILL.md': content }
+        changes.push({ op: 'mergeIntoSkill', name, entries: fromEntries, skills: fromSkills, reason })
+        break
+      }
+      default:
+        throw new Error(`覆盤不能做這種變更：${String(item.op)}`)
+    }
+  }
+
+  const experience = entries.join('\n')
+  if (changes.length) {
+    if (textLength(experience) > RETRO_EXPERIENCE_MAX) throw new Error(`覆盤後經驗 ${textLength(experience)} 字，超過 ${RETRO_EXPERIENCE_MAX} 字`)
+    const before = Object.keys(current.skills).length
+    const after = Object.keys(skills).length
+    if (after > SKILL_COUNT_MAX && after > before) throw new Error(`覆盤後有 ${after} 個 skill，超過 ${SKILL_COUNT_MAX} 個`)
+    const problem = contentProblem(experience, skills)
+    if (problem) throw new Error(problem)
+  }
+
+  const asked = new Set([...(current.pending ?? []).map(proposalKey), ...(current.rejected ?? [])])
+  const room = Math.max(0, PROPOSAL_MAX - (current.pending?.length ?? 0))
+  const offered = raw.proposals === undefined ? [] : raw.proposals
+  if (!Array.isArray(offered)) throw new Error('proposals 格式錯誤')
+  const proposals: ProposalBody[] = []
+  let dropped = 0
+  for (const item of offered) {
+    const p = parseProposal(item)
+    if (!p) {
+      dropped++
+      continue
+    }
+    const key = proposalKey(p)
+    if (asked.has(key)) continue
+    asked.add(key)
+    if (proposals.length >= room) {
+      dropped++
+      continue
+    }
+    proposals.push(p)
+  }
+
+  return {
+    changed: changes.length > 0,
+    summary,
+    experience: changes.length ? experience : current.experience,
+    skills: changes.length ? skills : current.skills,
+    changes,
+    proposals,
+    droppedProposals: dropped,
+  }
 }
 
 /** CLI flags for a headless retro. Plain tokens only: the prompt goes in on stdin (agent-print.ts). */
