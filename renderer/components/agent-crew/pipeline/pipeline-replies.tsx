@@ -22,14 +22,12 @@ const CHOICES: { value: PersonChoice; label: string }[] = [
 ]
 
 /** 確認 PR 回覆 (AC-18): edit or untick each reply; items the triage left to the person need a choice first. */
-export function RepliesReview({ task, gateAt, onDone }: { task: Task; gateAt: number; onDone: () => void }) {
+export function RepliesReview({ task, gateAt, busy, onSend }: { task: Task; gateAt: number; busy: boolean; onSend: (send: () => Promise<void>) => Promise<void> }) {
   const p = task.pipeline!
   const [items, setItems] = useState<FeedbackItem[] | null>(null)
   const [loadError, setLoadError] = useState<string | null>(null)
   const [drafts, setDrafts] = useState<Record<number, Draft>>({})
   const [choices, setChoices] = useState<Record<number, PersonChoice>>({})
-  const [busy, setBusy] = useState(false)
-  const [error, setError] = useState<string | null>(null)
 
   useEffect(() => {
     let live = true
@@ -53,36 +51,14 @@ export function RepliesReview({ task, gateAt, onDone }: { task: Task; gateAt: nu
   const sending = items.filter((i) => replyable(i) && drafts[i.id]?.send && drafts[i.id].body.trim())
   const fixed = items.filter((i) => i.decision === 'fix' && i.commit)
 
-  const submit = async () => {
-    setBusy(true)
-    setError(null)
-    try {
-      await sendPipelineReplies({
-        taskId: task.id,
-        gateAt,
-        replies: items.filter(replyable).map((i) => ({ id: i.id, body: drafts[i.id]?.body ?? '', send: Boolean(drafts[i.id]?.send) })),
-        decisions: choices,
-      })
-      onDone()
-    } catch (e) {
-      setError(errorMessage(e))
-    } finally {
-      setBusy(false)
-    }
-  }
-
-  const skipAll = async () => {
-    setBusy(true)
-    setError(null)
-    try {
-      await sendPipelineReplies({ taskId: task.id, gateAt, replies: items.filter(replyable).map((i) => ({ id: i.id, body: drafts[i.id]?.body ?? '', send: false })), decisions: choices })
-      onDone()
-    } catch (e) {
-      setError(errorMessage(e))
-    } finally {
-      setBusy(false)
-    }
-  }
+  const send = (sendReplies: boolean) => onSend(() => sendPipelineReplies({
+    taskId: task.id,
+    gateAt,
+    replies: items.filter(replyable).map((i) => ({ id: i.id, body: drafts[i.id]?.body ?? '', send: sendReplies && Boolean(drafts[i.id]?.send) })),
+    decisions: choices,
+  }).then(() => undefined))
+  const submit = () => send(true)
+  const skipAll = () => send(false)
 
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -151,7 +127,6 @@ export function RepliesReview({ task, gateAt, onDone }: { task: Task; gateAt: nu
         })}
       </ul>
       <div className="flex shrink-0 flex-wrap items-center gap-2 border-t border-border/70 px-5 py-3">
-        {error && <p role="alert" className="basis-full text-sm text-destructive">{error}</p>}
         <Button onClick={() => void submit()} disabled={busy || undecided.length > 0}>
           {busy && <Loader2 className="animate-spin" />}
           {toFix.length ? `先修正 ${toFix.length} 則再回覆` : `送出 ${sending.length} 則回覆`}

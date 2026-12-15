@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, ExternalLink, Loader2, SquareTerminal } from 'lucide-react'
-import { useEffect, useMemo, useState } from 'react'
+import { useIsPresent } from 'motion/react'
+import { useEffect, useMemo, useRef, useState } from 'react'
 
 import { MarkdownContent } from '@/components/markdown-content'
 import { Button } from '@/components/ui/button'
@@ -30,6 +31,8 @@ type Action = Parameters<typeof decidePipeline>[0]['action']
 
 /** Notes written at a gate survive closing the panel until the gate is decided or the page reloads (spec 等你處理). */
 const drafts = new Map<string, string>()
+/** Cards whose decision is still on its way to the host; outlives the panel so a reopened card stays locked. */
+const deciding = new Set<string>()
 
 const HISTORY_TAB = '__history'
 
@@ -92,6 +95,7 @@ export function PipelinePanel({
   onNavigate,
   onOpenWorkspace,
   onClose,
+  onLateError,
 }: {
   task: Task
   board: BoardState
@@ -101,13 +105,20 @@ export function PipelinePanel({
   onNavigate: (taskId: string) => void
   onOpenWorkspace: (taskId: string) => void
   onClose: () => void
+  /** A decision failed after the person moved to another card or closed the panel. */
+  onLateError: (text: string) => void
 }) {
   const p = task.pipeline
   const [openedGateAt, setOpenedGateAt] = useState<number | null>(p?.gate?.at ?? null)
   const [docs, setDocs] = useState<string[]>([])
   const [tab, setTab] = useState<string | null>(null)
-  const [busy, setBusy] = useState(false)
+  const [pending, setPending] = useState(() => new Set(deciding))
   const [error, setError] = useState<string | null>(null)
+  const isPresent = useIsPresent()
+  const shownId = useRef<string | null>(null)
+  useEffect(() => { shownId.current = isPresent ? task.id : null }, [task.id, isPresent])
+  useEffect(() => () => { shownId.current = null }, [])
+  const busy = pending.has(task.id)
 
   useEffect(() => {
     setOpenedGateAt(task.pipeline?.gate?.at ?? null)
@@ -141,24 +152,46 @@ export function PipelinePanel({
   const stageName = STAGE_LABELS[p.stage] + (p.step ? `・${STEP_LABELS[p.step]}` : '')
   const draftKey = gate ? `${task.id}:${gate.at}` : ''
 
-  const decide = async (action: Action, extra: { note?: string; memberId?: string; templates?: Record<string, ChildTemplate> } = {}) => {
-    setBusy(true)
+  const nextWaiting = (from: string) => {
+    const at = waitingIds.indexOf(from)
+    const rest = waitingIds.filter((id) => id !== from && !deciding.has(id))
+    return rest.find((id) => waitingIds.indexOf(id) > at) ?? rest[0]
+  }
+
+  // A decision is sent and the panel moves on to the next waiting card at once, so several
+  // cards can be decided in a row; the card it left stays locked until the host answers.
+  const track = async (work: () => Promise<void>, moveOn: boolean) => {
+    const id = task.id
+    const title = task.title
+    deciding.add(id)
+    setPending(new Set(deciding))
     setError(null)
+    const next = moveOn ? nextWaiting(id) : undefined
+    if (next) onNavigate(next)
     try {
-      await decidePipeline({ taskId: task.id, gateAt: gate?.at ?? 0, action, ...extra })
-      if (draftKey) drafts.delete(draftKey)
-      if (action === 'stop') onClose()
-      else {
-        const next = waitingIds.filter((id) => id !== task.id)[waitIndex >= 0 ? Math.min(waitIndex, waitingIds.length - 2) : 0]
-        if (next) onNavigate(next)
-        else onClose()
-      }
+      await work()
+      if (shownId.current !== id) return
+      const after = moveOn ? nextWaiting(id) : undefined
+      if (after) onNavigate(after)
+      else onClose()
     } catch (e) {
-      setError(errorMessage(e))
+      const text = errorMessage(e)
+      if (shownId.current === id) setError(text)
+      else if (shownId.current !== null) setError(`「${title}」沒有送出：${text}`)
+      else onLateError(`「${title}」：${text}`)
     } finally {
-      setBusy(false)
+      deciding.delete(id)
+      if (shownId.current !== null) setPending(new Set(deciding))
     }
   }
+
+  const decide = (action: Action, extra: { note?: string; memberId?: string; templates?: Record<string, ChildTemplate> } = {}) => track(
+    async () => {
+      await decidePipeline({ taskId: task.id, gateAt: gate?.at ?? 0, action, ...extra })
+      if (draftKey) drafts.delete(draftKey)
+    },
+    action !== 'stop',
+  )
 
   const nav = waitingIds.length > 0 && (
     <span className="flex items-center gap-1 text-xs text-muted-foreground">
@@ -202,7 +235,6 @@ export function PipelinePanel({
       }
       showHeader
       motionVariant="drawer"
-      saving={busy}
       onClose={onClose}
       className="items-stretch justify-end p-0"
       contentClassName="h-full max-h-none w-[75vw] min-w-[min(100vw,640px)] max-w-[1040px] rounded-none border-y-0 border-r-0"
@@ -216,7 +248,7 @@ export function PipelinePanel({
           </div>
         )}
         {gate?.kind === 'confirm_replies' && !stale ? (
-          <RepliesReview task={task} gateAt={gate.at} onDone={() => decideDone(waitingIds, task.id, waitIndex, onNavigate, onClose)} />
+          <RepliesReview task={task} gateAt={gate.at} busy={busy} onSend={(send) => track(send, true)} />
         ) : (
           <>
             <div role="tablist" aria-label="內容" className="flex shrink-0 gap-1 overflow-x-auto border-b border-border/70 px-4 py-2">
@@ -274,13 +306,6 @@ export function PipelinePanel({
       </aside>
     </DialogShell>
   )
-}
-
-function decideDone(waitingIds: string[], taskId: string, waitIndex: number, onNavigate: (id: string) => void, onClose: () => void) {
-  const rest = waitingIds.filter((id) => id !== taskId)
-  const next = rest[waitIndex >= 0 ? Math.min(waitIndex, rest.length - 1) : 0]
-  if (next) onNavigate(next)
-  else onClose()
 }
 
 function GateDecision({

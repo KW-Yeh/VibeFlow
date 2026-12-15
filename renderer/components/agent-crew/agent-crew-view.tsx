@@ -405,6 +405,7 @@ export function AgentCrewView({
             onNavigate={onOpenPipeline}
             onOpenWorkspace={(id) => { onOpenPipeline(null); onOpenWorkspace(id) }}
             onClose={() => onOpenPipeline(null)}
+            onLateError={(text) => setNotice({ tone: 'error', text })}
           />
         )}
         {pipelineDispatchOpen && (

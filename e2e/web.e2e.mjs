@@ -1698,6 +1698,74 @@ test('Web UI: a pipeline dispatch stops at 確認規劃, the plan reads in the p
   assert.equal(card().agentId, state().agents.find((a) => a.name === '實作者').id)
 })
 
+test('Web UI: a pipeline decision is sent in the background, the panel moves on and can be closed while the host answers', { skip: !hasWeb && 'run npm run build:web first', timeout: 90_000 }, async (t) => {
+  const browser = await launchBrowser()
+  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
+  t.after(() => browser.close())
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-pipe-bg-e2e-'))
+  setPlatform(createNodePlatform({ userDataDir: tmp, sourceRoot: root }))
+  getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws') })
+  getStore().set('agents', [])
+  const bus = new EventBus()
+  const sessions = {
+    kind: 'pty', start: async () => ({ pid: 1, scrollback: null }), write() {}, resize() {},
+    kill: async () => {}, isAlive: async () => true, scrollback: () => null,
+    list: async () => [], shutdown() {},
+  }
+  const planner = 'agent_plan0001'
+  getStore().set('agents', [{ id: planner, name: '規劃者', createdAt: Date.now() }])
+  const now = Date.now()
+  const gated = (id, title) => ({
+    id, title, description: '', projectPath: tmp, projectName: 'p', createdAt: now, agentId: planner,
+    pipeline: {
+      stages: ['plan', 'implement'], config: { plan: { memberId: planner }, implement: { memberId: planner } }, confirmPlan: true, maxRounds: 3,
+      stage: 'plan', phase: 'gate', gate: { kind: 'confirm_plan', at: now }, round: 1, stageStartedAt: now - 1000, feedback: 0,
+      cardDefaults: {}, history: [{ id: `r-${id}`, stage: 'plan', round: 1, memberId: planner, startedAt: now - 1000 }], startedAt: now - 2000,
+    },
+  })
+  // A board write cannot invent cards, so the two waiting cards go into the store before the host starts.
+  getStore().set('board', { backlog: [], in_progress: [gated('aaaa1111', 'First card'), gated('bbbb2222', 'Second card')], done: [] })
+  const core = createCore({ sessions, bus, version: '9.9.9', homeDir: path.join(tmp, 'home'), agentRunner: async () => ({ stdout: '{}', stderr: '', code: 0 }) })
+  core.handlers['usage:planSnapshot'] = () => ({ status: 'missing', path: '~/.claude/usage-snapshot.json' })
+  core.handlers['usage:codexSnapshot'] = () => ({ status: 'unavailable' })
+  const state = () => core.handlers['vibeflow:getState']()
+  const asked = []
+  const answers = []
+  core.handlers['pipeline:decide'] = (payload) => {
+    asked.push(payload.taskId)
+    return new Promise((resolve, reject) => answers.push({ resolve: () => resolve(state()), reject }))
+  }
+  const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'pipe-bg-e2e' })
+  t.after(async () => { core.shutdown(); await server.close(); await removeDir(tmp) })
+
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  await page.goto(server.loginUrl())
+  await page.getByRole('tab', { name: /^Agent/ }).filter({ visible: true }).click()
+  const section = page.getByRole('region', { name: '流程' })
+  await section.getByRole('button', { name: '確認規劃' }).first().click()
+  const first = page.getByRole('dialog', { name: 'First card' })
+  await first.getByRole('button', { name: '確認並繼續' }).click()
+
+  // The host has not answered, yet the panel is already on the next waiting card and it can be decided too.
+  const second = page.getByRole('dialog', { name: 'Second card' })
+  await second.getByRole('heading', { name: 'Second card' }).waitFor()
+  assert.equal(await second.getByRole('button', { name: '確認並繼續' }).isEnabled(), true)
+  await second.getByRole('button', { name: '確認並繼續' }).click()
+  await eventually(() => asked.length === 2, 'both decisions reached the host')
+  assert.deepEqual(asked, ['aaaa1111', 'bbbb2222'])
+
+  // With every card sent, the panel still closes before the host answers.
+  await page.keyboard.press('Escape')
+  await second.waitFor({ state: 'detached' })
+  await section.waitFor()
+
+  // A decision that fails after the panel closed lands in the page's notice.
+  answers[0].resolve()
+  answers[1].reject(Object.assign(new Error('啟動失敗：boom'), { code: 'LAUNCH_FAILED' }))
+  await page.getByRole('alert').filter({ hasText: '「Second card」' }).waitFor()
+  assert.equal(await page.getByRole('dialog').count(), 0, 'a late answer does not reopen the panel')
+})
+
 test('Web UI: a master card on the pipeline stops at 確認拆分, its cards get the templates picked there', { skip: !hasWeb && 'run npm run build:web first', timeout: 90_000 }, async (t) => {
   const browser = await launchBrowser()
   if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
