@@ -22,7 +22,7 @@ import { connectToHost } from './remote'
 import { formatChecks, runDoctor } from './doctor'
 import { runUpdate } from './update-command'
 import { findBrew, promptTmuxInstall } from './tmux-setup'
-import { HOST_TOKEN_ENV, relaunchArgs, takeHandedOverToken } from './self-update'
+import { HOST_TOKEN_ENV, RELAUNCH_EXIT_CODE, SUPERVISED_ENV, relaunchArgs, superviseRelaunch, takeHandedOverToken, takeSupervised } from './self-update'
 
 const USAGE = `
 VibeFlow — intent-driven kanban for coding agents
@@ -120,6 +120,7 @@ type Values = ReturnType<typeof parse>['values']
 
 /** Read once, before any session can be spawned with it in its environment. */
 const handedOverToken = takeHandedOverToken()
+const supervised = takeSupervised()
 
 function hostOptions(values: Values, layout: Layout, userDataDir: string, withWeb = true): HostOptions {
   const backend = values.backend ?? 'auto'
@@ -180,23 +181,23 @@ async function relaunchHost(host: RunningHost, cliEntry: string, userDataDir: st
   const backend = host.core.sessions.kind
   console.log(`\n已安裝 VibeFlow ${version}，正在重新啟動 host…`)
   await host.stop()
-  const child = spawn(process.execPath, relaunchArgs(cliEntry, { userDataDir, port, backend }), {
-    stdio: 'inherit',
-    env: { ...process.env, [HOST_TOKEN_ENV]: token },
-  })
+  let child: ReturnType<typeof spawn> | undefined
   // Ctrl+C and a closed terminal reach the child through the process group;
   // a kill aimed at this pid alone is passed on.
-  const forward = () => { child.kill('SIGTERM') }
   process.on('SIGINT', () => {})
   process.on('SIGHUP', () => {})
-  process.on('SIGTERM', forward)
-  return new Promise((resolve) => {
+  process.on('SIGTERM', () => { child?.kill('SIGTERM') })
+  return superviseRelaunch(() => new Promise((resolve) => {
+    child = spawn(process.execPath, relaunchArgs(cliEntry, { userDataDir, port, backend }), {
+      stdio: 'inherit',
+      env: { ...process.env, [HOST_TOKEN_ENV]: token, [SUPERVISED_ENV]: '1' },
+    })
     child.once('error', (err) => {
       console.error(`無法啟動新版 host：${err.message}。請執行 vibeflow 重新啟動。`)
       resolve(1)
     })
     child.once('exit', (code, signal) => resolve(code ?? (signal ? 1 : 0)))
-  })
+  }))
 }
 
 /** Stop the host cleanly on Ctrl+C / kill, then exit. */
@@ -241,7 +242,13 @@ async function cmdWeb(values: Values, layout: Layout, userDataDir: string, pathn
     host.restartRequested,
   ])
   // restartRequested only resolves for an npm install, which always has a cliEntry.
-  return ended === null || !layout.cliEntry ? 0 : relaunchHost(host, layout.cliEntry, userDataDir, ended)
+  if (ended === null || !layout.cliEntry) return 0
+  if (supervised) {
+    console.log(`\n已安裝 VibeFlow ${ended}，正在重新啟動 host…`)
+    await host.stop()
+    return RELAUNCH_EXIT_CODE
+  }
+  return relaunchHost(host, layout.cliEntry, userDataDir, ended)
 }
 
 async function cmdTui(values: Values, layout: Layout, userDataDir: string): Promise<number> {

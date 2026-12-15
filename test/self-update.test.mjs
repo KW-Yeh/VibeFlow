@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
-  HOST_TOKEN_ENV, PROBE_RETRY_MS, relaunchArgs, takeHandedOverToken, watchInstalledVersion,
+  HOST_TOKEN_ENV, PROBE_RETRY_MS, RELAUNCH_EXIT_CODE, SUPERVISED_ENV, relaunchArgs, superviseRelaunch, takeHandedOverToken, takeSupervised, watchInstalledVersion,
 } from '../packages/cli/src/self-update.ts'
 
 function watcher(versions, probeAnswers) {
@@ -62,4 +62,21 @@ test('a handed-over token is taken out of the environment and must look like a h
   assert.deepEqual(env, { OTHER: '1' })
   assert.equal(takeHandedOverToken({ [HOST_TOKEN_ENV]: 'short' }), undefined)
   assert.equal(takeHandedOverToken({}), undefined)
+})
+
+test('a supervised host knows it, and its sessions do not inherit the flag', () => {
+  const env = { [SUPERVISED_ENV]: '1', OTHER: 'x' }
+  assert.equal(takeSupervised(env), true)
+  assert.deepEqual(env, { OTHER: 'x' })
+  assert.equal(takeSupervised({}), false)
+  assert.equal(takeSupervised({ [SUPERVISED_ENV]: 'yes' }), false)
+})
+
+test('the first host relaunches every replacement itself, so restarts never nest', async () => {
+  const exits = [RELAUNCH_EXIT_CODE, RELAUNCH_EXIT_CODE, 0]
+  let runs = 0
+  const code = await superviseRelaunch(async () => { runs += 1; return exits.shift() })
+  assert.equal(runs, 3)
+  assert.equal(code, 0)
+  assert.equal(await superviseRelaunch(async () => 1), 1)
 })

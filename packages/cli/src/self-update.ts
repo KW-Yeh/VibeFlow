@@ -10,6 +10,13 @@ export const INSTALL_POLL_INTERVAL_MS = 3000
 export const PROBE_RETRY_MS = 30_000
 /** Carries the running host's token to the host that replaces it, so open tabs stay signed in. */
 export const HOST_TOKEN_ENV = 'VIBEFLOW_HOST_TOKEN'
+/**
+ * Set by a host that relaunched its replacement and stays its parent. The replacement then
+ * hands its own next restart back (RELAUNCH_EXIT_CODE) instead of becoming a parent too:
+ * an older parent never sets it, and its child falls back to relaunching by itself.
+ */
+export const SUPERVISED_ENV = 'VIBEFLOW_SUPERVISED'
+export const RELAUNCH_EXIT_CODE = 75
 
 function readInstalledVersion(packageRoot: string): string | null {
   try {
@@ -86,4 +93,19 @@ export function takeHandedOverToken(env: NodeJS.ProcessEnv = process.env): strin
   const token = env[HOST_TOKEN_ENV]
   delete env[HOST_TOKEN_ENV]
   return token && /^[A-Za-z0-9_-]{43}$/.test(token) ? token : undefined
+}
+
+/** Whether the previous host waits to relaunch this one, removed from the environment so sessions never inherit it. */
+export function takeSupervised(env: NodeJS.ProcessEnv = process.env): boolean {
+  const supervised = env[SUPERVISED_ENV] === '1'
+  delete env[SUPERVISED_ENV]
+  return supervised
+}
+
+/** Run the replacement host again each time it asks to be relaunched; any other exit ends the loop. */
+export async function superviseRelaunch(runOnce: () => Promise<number>): Promise<number> {
+  for (;;) {
+    const code = await runOnce()
+    if (code !== RELAUNCH_EXIT_CODE) return code
+  }
 }
