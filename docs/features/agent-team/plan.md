@@ -476,3 +476,10 @@ CLI 新增 `packages/cli/src/agent-command.ts`，提供 `vibeflow agent export|i
 - Web UI 實際操作：成員卡標籤、提議的「修改後核准」並勾選刪除指示行（守則改為「pr-watch start」、指示少了那一行、proposals 清空）、升格提議的「拒絕」（key 記在 `rejected`）、「整理」、v31 版本展開後的變更清單，以及整理後「經驗待整理」消失，都依預期運作。
 - 檢查：`npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json` 乾淨；`npm test` 942 個全過；`npm run build:web` 成功；`npm run test:e2e` 10 個全過。
 - 沒做的：計畫裡 AC-20 的 e2e 案例沒有新增，AC-20／AC-21 是用真的 Claude 搭配單元測試驗證的。另外沒有對其他兩位成員（規劃與決策、驗收）跑整理。
+
+### 版本保留（D30，2026-12-15）
+
+- `agent-members.ts`：`VERSIONS_KEPT = 5`，`commitVersion` 寫完後呼叫 `pruneVersions`，刪掉最新 5 個以外的版本檔；編號不重排，所以 `seat.version`、`seenVersion` 與覆盤的 `baseVersion` 比較照常成立。匯入時 `restoreVersions` 先寫回成員包的所有版本，接著的 `commitVersion` 會一併刪到 5 個。
+- `service.ts`：host 啟動時對每位成員呼叫 `pruneVersions`，既有超過 5 版的成員在升級後第一次啟動就收斂，不必等下一次存版本。
+- `seat-detail.tsx`：版本區預設列最近 3 版，超過時顯示「顯示全部（n）」，展開後可收回。
+- 測試：`agent-members.test.mjs` 兩個 D30 案例（存版本時刪舊版、編號不重用；舊資料用 `pruneVersions` 收斂），`agent-crew-service.test.mjs` 一個 host 啟動案例；拿掉啟動時的呼叫，這個案例會失敗。

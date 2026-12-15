@@ -89,7 +89,8 @@ sends, the launch environment). The invariants to keep when changing that code:
   (`dispatchProblem` says which cards qualify); the member reaches the launch only as
   `memberSystemPrompt` and its skills (a second `--plugin-dir`, or its own `CODEX_HOME`). A retro
   (`agent-retro.ts`) runs headless after a member's card is cleaned up in Done, one at a time per
-  member; the agent only answers JSON, which the host checks before `commitVersion` writes it.
+  member; the agent only answers JSON, which the host checks before `commitVersion` writes it. A member keeps only its newest
+  `VERSIONS_KEPT` versions (`pruneVersions`, also at host start); version numbers are never reused.
   A retro or tidy answers a change list (`applyRetro`: any bad item writes nothing) and never
   touches the instruction or a guard: those change only by the person, a guard proposal included
   (`agents:resolveProposal`). Guards (`agent-guards.ts`) reach Claude as a PreToolUse hook in the

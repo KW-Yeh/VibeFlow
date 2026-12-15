@@ -5,14 +5,17 @@ import path from 'node:path'
 import fs from 'node:fs'
 import {
   EXPERIENCE_MAX,
+  VERSIONS_KEPT,
   commitVersion,
   contentProblem,
   memberDir,
+  pruneVersions,
   readExperience,
   readInstructions,
   readProfile,
   readVersion,
   removeMemberFiles,
+  restoreVersions,
   skillFilesProblem,
   skillHasScripts,
   writeInstructions,
@@ -89,4 +92,21 @@ test('removing a member drops its folder', (t) => {
   removeMemberFiles(dir, 'agent_a')
   assert.equal(readInstructions(dir, 'agent_a'), '')
   assert.equal(fs.existsSync(memberDir(dir, 'agent_a')), false)
+})
+
+test('D30: a member keeps only its newest versions and never reuses a number', (t) => {
+  const dir = storeDir(t)
+  for (let i = 1; i <= VERSIONS_KEPT + 2; i++) commitVersion(dir, 'agent_a', { experience: `- ${i}`, skills: {}, source: { kind: 'user' }, summary: `v${i}` })
+  const profile = readProfile(dir, 'agent_a')
+  assert.deepEqual(profile.versions.map((v) => v.n), [3, 4, 5, 6, 7])
+  assert.equal(profile.version, VERSIONS_KEPT + 2)
+  assert.equal(readVersion(dir, 'agent_a', 2), null)
+  assert.equal(commitVersion(dir, 'agent_a', { experience: '- 8', skills: {}, source: { kind: 'user' }, summary: 'v8' }).n, 8)
+})
+
+test('D30: versions written before the limit are cut down to the newest ones', (t) => {
+  const dir = storeDir(t)
+  restoreVersions(dir, 'agent_a', Array.from({ length: 9 }, (_, i) => ({ n: i + 1, at: i, source: { kind: 'user' }, summary: '', experience: '', skills: {}, changedSkills: [] })))
+  pruneVersions(dir, 'agent_a')
+  assert.deepEqual(readProfile(dir, 'agent_a').versions.map((v) => v.n), [5, 6, 7, 8, 9])
 })

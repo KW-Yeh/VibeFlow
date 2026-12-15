@@ -174,6 +174,7 @@ import {
   memberDir,
   memberSkillDirs,
   memberSkillNameProblem,
+  pruneVersions,
   readExperience,
   readInstructions,
   readProfile,
@@ -1931,7 +1932,10 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
 
   try {
     // Experience written under the old 4,000-character limit waits for a tidy (agent-team D24).
-    for (const seat of listAgents()) syncSeatFiles(seat.id)
+    for (const seat of listAgents()) {
+      syncSeatFiles(seat.id)
+      pruneVersions(crewStoreDir(), seat.id)
+    }
   } catch {
     // No store yet: no member.
   }

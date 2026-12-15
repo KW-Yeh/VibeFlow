@@ -38,6 +38,7 @@ import { GuardSection, ProposalSection, VersionChanges } from './member-rules'
 const EXPERIENCE_MAX = 4000
 const RETRO_EXPERIENCE_MAX = 1500
 const SKILL_COUNT_MAX = 10
+const VERSIONS_SHOWN = 3
 const NEW_SKILL = (name: string) => `---\nname: ${name}\ndescription: 什麼時候用這個 skill\n---\n\n`
 
 function versionLabel(v: MemberVersionMeta): string {
@@ -80,6 +81,7 @@ export function SeatDetail({
   const [error, setError] = useState<string | null>(null)
   const [experienceDraft, setExperienceDraft] = useState<string | null>(null)
   const [openVersion, setOpenVersion] = useState<MemberVersion | null>(null)
+  const [allVersions, setAllVersions] = useState(false)
   const [skillDraft, setSkillDraft] = useState<{ name: string; content: string; isNew: boolean } | null>(null)
   const running = assignedCards(seat, board)
   const history = board.done.filter((t) => t.agentId === seat.id).slice(0, 5)
@@ -295,7 +297,7 @@ export function SeatDetail({
         <section className="space-y-1.5">
           <h3 className={SECTION_LABEL}>版本</h3>
           <ul className="space-y-1">
-            {[...profile.versions].reverse().map((v) => {
+            {[...profile.versions].reverse().slice(0, allVersions ? undefined : VERSIONS_SHOWN).map((v) => {
               const open = openVersion?.n === v.n
               return (
                 <li key={v.n} className="rounded-md bg-muted/40 text-sm">
@@ -321,6 +323,11 @@ export function SeatDetail({
               )
             })}
           </ul>
+          {profile.versions.length > VERSIONS_SHOWN && (
+            <Button variant="ghost" size="sm" onClick={() => setAllVersions((v) => !v)}>
+              {allVersions ? `只顯示最近 ${VERSIONS_SHOWN} 版` : `顯示全部（${profile.versions.length}）`}
+            </Button>
+          )}
         </section>
       )}
 

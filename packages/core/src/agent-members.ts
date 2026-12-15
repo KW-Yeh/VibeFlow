@@ -17,6 +17,8 @@ import { readGuards, readProposals, type Guard, type Proposal } from './agent-gu
 export const EXPERIENCE_MAX = 4000
 /** What a retro or tidy may leave behind (D20); EXPERIENCE_MAX still bounds what a person saves. */
 export const RETRO_EXPERIENCE_MAX = 1500
+/** Versions a member keeps on disk; older ones are deleted (agent-team D30). */
+export const VERSIONS_KEPT = 5
 export const SKILL_COUNT_MAX = 10
 /** Past this an instruction still saves, the page just warns. */
 export const INSTRUCTIONS_WARN = 4000
@@ -284,7 +286,20 @@ export function commitVersion(storeDir: string, memberId: string, input: CommitI
   writeText(path.join(versionsDir(storeDir, memberId), `${version.n}.json`), `${JSON.stringify(version, null, 2)}\n`)
   writeText(path.join(memberDir(storeDir, memberId), 'experience.md'), input.experience)
   writeSkills(storeDir, memberId, input.skills)
+  pruneVersions(storeDir, memberId)
   return version
+}
+
+/** Delete all but the newest `VERSIONS_KEPT` versions; numbers are never reused. */
+export function pruneVersions(storeDir: string, memberId: string): void {
+  let files: string[]
+  try {
+    files = fs.readdirSync(versionsDir(storeDir, memberId)).filter((f) => /^\d+\.json$/.test(f))
+  } catch {
+    return
+  }
+  const numbers = files.map((f) => Number(f.slice(0, -5))).sort((a, b) => b - a)
+  for (const n of numbers.slice(VERSIONS_KEPT)) fs.rmSync(path.join(versionsDir(storeDir, memberId), `${n}.json`), { force: true })
 }
 
 /** Write a member's past versions as they were, numbered 1… in their order. */

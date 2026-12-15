@@ -655,6 +655,19 @@ test('AC-10 via handlers: export, preview with a warning-worthy skill, and impor
   assert.deepEqual(profile.skills.map((s) => s.name), ['tool'])
 })
 
+test('D30: a host that starts on a member with many versions keeps only the newest', async (t) => {
+  const { core } = setup(t)
+  const { agent } = await core.handlers['agents:create']({ name: '阿華' })
+  const versions = path.join(storeDir, 'agents', agent.id, 'versions')
+  fs.mkdirSync(versions, { recursive: true })
+  for (let n = 1; n <= 8; n++) {
+    fs.writeFileSync(path.join(versions, `${n}.json`), JSON.stringify({ n, at: n, source: { kind: 'user' }, summary: '', experience: '', skills: {}, changedSkills: [] }))
+  }
+  const restarted = createCore({ sessions: fakeSessions(), bus: new EventBus(), version: '9.9.9', homeDir: home, prStatus: async () => null })
+  t.after(() => restarted.shutdown())
+  assert.deepEqual(fs.readdirSync(versions).map((f) => Number(f.slice(0, -5))).sort((a, b) => a - b), [4, 5, 6, 7, 8])
+})
+
 test('D24: a host that starts on member files written elsewhere shows their proposals and a due tidy', async (t) => {
   const { core } = setup(t)
   const { agent } = await core.handlers['agents:create']({ name: '阿華' })
