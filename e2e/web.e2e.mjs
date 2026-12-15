@@ -1467,8 +1467,29 @@ test('Web UI: Agent page adds a member, dispatches a Backlog card to it, follows
   const seatDialog = page.getByRole('dialog', { name: '新增成員' })
   await seatDialog.getByRole('textbox', { name: '名稱' }).fill('阿明')
   await seatDialog.getByRole('textbox', { name: '指示' }).fill('只寫文件')
+  await page.evaluate(() => {
+    const w = /** @type {any} */ (window)
+    w.__nameTakenSeen = false
+    w.__nameTakenObserver = new MutationObserver(() => {
+      if (document.body.textContent?.includes('已經有叫這個名字的成員')) w.__nameTakenSeen = true
+    })
+    w.__nameTakenObserver.observe(document.body, { childList: true, subtree: true, characterData: true })
+  })
+  const createSeat = core.handlers['agents:create']
+  core.handlers['agents:create'] = async (payload) => {
+    const result = await createSeat(payload)
+    await new Promise((resolve) => setTimeout(resolve, 300))
+    return result
+  }
   await seatDialog.getByRole('button', { name: '新增', exact: true }).click()
   await page.getByRole('article', { name: '阿明' }).waitFor()
+  await seatDialog.waitFor({ state: 'detached' })
+  core.handlers['agents:create'] = createSeat
+  assert.equal(
+    await page.evaluate(() => { const w = /** @type {any} */ (window); w.__nameTakenObserver.disconnect(); return w.__nameTakenSeen }),
+    false,
+    'the new member never counts as a name clash with itself while it is being saved'
+  )
   assert.equal(state().agents.length, 1)
   assert.equal(core.handlers['agents:profile'](state().agents[0].id).instructions, '只寫文件')
   await page.getByRole('article', { name: '阿明' }).getByText('閒置').waitFor()

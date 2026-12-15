@@ -55,9 +55,11 @@ export function SeatDialog({
     return () => { live = false }
   }, [seat])
 
+  // The new member reaches `seats` (state:changed) before create returns, and the dialog stays mounted through its exit
+  // animation; saving stays true from submit to unmount so the check never flags the member against itself.
   const nameTaken = useMemo(
-    () => seats.some((s) => s.id !== seat?.id && s.name.trim().toLowerCase() === name.trim().toLowerCase()),
-    [seats, seat, name]
+    () => !saving && seats.some((s) => s.id !== seat?.id && s.name.trim().toLowerCase() === name.trim().toLowerCase()),
+    [seats, seat, name, saving]
   )
   const missing = librarySkills.filter((n) => library.length > 0 && !library.some((e) => e.name === n))
 
@@ -88,7 +90,6 @@ export function SeatDialog({
       onClose()
     } catch (e) {
       setError(errorMessage(e))
-    } finally {
       setSaving(false)
     }
   }

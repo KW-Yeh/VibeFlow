@@ -67,7 +67,7 @@ export function MemberImportDialog({
   }
 
   const added = picks.filter((p) => p.include && !p.replace).length
-  const tooMany = seats.length + added > maxSeats
+  const tooMany = !saving && seats.length + added > maxSeats
   const chosen = picks.filter((p) => p.include).length
 
   async function submit() {
@@ -87,7 +87,6 @@ export function MemberImportDialog({
       onClose()
     } catch (e) {
       setError(errorMessage(e))
-    } finally {
       setSaving(false)
     }
   }
@@ -139,7 +138,7 @@ export function MemberImportDialog({
           <ul className="space-y-3">
             {previews.map((p, i) => {
               const pick = picks[i]
-              const nameTaken = !pick.replace && seats.some((s) => s.name.trim().toLowerCase() === pick.name.trim().toLowerCase())
+              const nameTaken = !saving && !pick.replace && seats.some((s) => s.name.trim().toLowerCase() === pick.name.trim().toLowerCase())
               return (
                 <li key={p.index} className={cn('space-y-2 rounded-lg border border-border p-3', !pick.include && 'opacity-60')}>
                   <label className="flex items-center gap-2 text-sm font-medium">
