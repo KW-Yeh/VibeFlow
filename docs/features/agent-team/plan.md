@@ -2,9 +2,9 @@
 
 - 狀態：已確認
 - 對應 Spec：[spec.md](./spec.md)
-- Spec 確認依據：spec.md 2026-12-14 已確認（D1–D12）
-- 更新日期：2026-12-14
-- 確認紀錄：2026-12-14 使用者確認 Plan 並授權開始實作；commit、push 另依專案規則處理。2026-12-14 使用者確認追加的方案 9 與 Phase 8–9。
+- Spec 確認依據：spec.md 2026-12-14 已確認（D1–D12）；2026-12-15 已確認（複盤分層 D17–D29）
+- 更新日期：2026-12-15
+- 確認紀錄：2026-12-14 使用者確認 Plan 並授權開始實作；commit、push 另依專案規則處理。2026-12-14 使用者確認追加的方案 9 與 Phase 8–9。2026-12-15 使用者確認追加的複盤分層（方案 10–17、Phase 10–17），P1 採用建議（不用 `--dangerously-bypass-hook-trust`），授權開始實作。
 
 ## 現有程式碼調查
 
@@ -284,3 +284,182 @@ CLI 新增 `packages/cli/src/agent-command.ts`，提供 `vibeflow agent export|i
 - 第一次在畫面上按「開始」時對話框關掉了卻沒開 session，之後用同樣的步驟重試三次都正常，沒能重現，原因不明。
 
 清理：暫存 store、示範 repo、我開的兩個 tmux session（其餘由 UI 關閉）、`app/`、`renderer/.next` 都已刪除。tmux 裡另有一個 11:12 建立、不是我開的 session，沒動。
+
+## 追加：複盤分層（D17–D29，2026-12-15）
+
+對應 spec 的「複盤分層」一節與 AC-18 到 AC-26。這一段確認前不實作。
+
+### 現有程式碼調查
+
+| 檔案 | 現況與依據 |
+|---|---|
+| `packages/core/src/agent-retro.ts` | `retroPrompt` 要 agent 回傳經驗全文與 skill 全文；`parseRetro` 只檢查格式與 `contentProblem`，不比對新舊內容。覆盤寫進 skill 時只保留 `SKILL.md`。 |
+| `packages/core/src/agent-members.ts` | `EXPERIENCE_MAX = 4000`。`contentProblem` 由 `commitVersion` 呼叫，使用者編輯、回滾、匯入、覆盤都走同一個檢查。`MemberVersion` 存經驗與 skill 的完整快照，`source` 有 `retro`、`user`、`rollback`、`import` 四種。`buildMemberPlugin` 依 skill 內容的 signature 決定要不要重建，只放 `skills/`。 |
+| `packages/core/src/service.ts:1325-1350` | `memberLaunchFor` 是卡片與成員 session 共用的入口。沒有 skill 時直接回傳，不建 plugin 也不建 codex-home。Codex 的成員 `CODEX_HOME` 由 `buildCodexHome` 產生。 |
+| `packages/core/src/service.ts:1862-1935` | `queueRetro` 每個成員一條 promise 鏈；`runRetro` 讀現有內容、呼叫 `agentRunner`、`parseRetro`，確認期間版本沒變才 `commitVersion`；失敗寫進 `seat.retro`。階段流程用 `runEntryId` 走同一個函式。 |
+| `packages/core/src/service.ts:2962-3078` | `agents:retro`、`agents:profile`、`agents:setExperience`、`agents:rollback`、`agents:saveSkill`、`agents:deleteSkill`、匯出匯入的 handler。`commitMemberEdit` 在覆盤進行中拒絕使用者編輯（`RETRO_RUNNING`）。 |
+| `packages/core/src/launch.ts:603` | `memberSystemPrompt` 依序放指示與經驗。 |
+| `packages/core/src/launch.ts:233` | `buildClaudeSettings` 的 hook 只在有 worktree 時加上，成員 session 沒有 worktree，所以守則的攔截不能放這裡，要放成員 plugin。 |
+| `packages/core/src/library.ts:662-690` | `buildCodexHome` 把使用者的 `auth.json`、`config.toml` 以連結帶進 codex-home。 |
+| `packages/core/src/agent-bundle.ts` | `BUNDLE_VERSION` 檢查：比目前新的版本拒絕，較舊的照常解析。 |
+| `renderer/components/agent-crew/seat-detail.tsx` | 成員面板是一頁分段（指派卡片、指示、經驗、版本、skill），不是分頁。版本清單顯示 `summary`，點開看全文。 |
+| `renderer/components/agent-crew/agent-crew-view.tsx:570`、`card-face.tsx` | 成員卡顯示「經驗 v{n}」與覆盤中、覆盤失敗。 |
+| `renderer/components/agent-crew/member-transfer.tsx` | 匯入預覽列出指示、經驗、skill。 |
+| 測試 | `test/agent-retro.test.mjs`、`test/agent-members.test.mjs`、`test/agent-bundle.test.mjs`、`test/agent-crew-service.test.mjs`（假 `agentRunner`）、`e2e/web.e2e.mjs` 的 Agent 段。 |
+| 使用者的成員資料 | 3 位成員；一位有 26 個版本，第 11 版起經驗在 2,800 到 3,850 字之間，沒有任何成員 skill。這份資料是 D29 實跑整理的對象，只複製到暫存 store 使用，不改原檔。 |
+
+#### Codex hook 實測（D27）
+
+- 本機 codex-cli 0.174.0：`codex features list` 顯示 `hooks` 為 stable、`plugin_hooks` 已移除。執行檔裡有 `PreToolUse` 事件與「Command blocked by PreToolUse hook」訊息，表示 Codex 支援用 PreToolUse 擋下指令。
+- hook 要先被信任才會執行。信任紀錄寫在 `config.toml` 的 `[hooks.state."<來源>"] trusted_hash`，或在啟動時加 `--dangerously-bypass-hook-trust`。
+- 實際跑一次的結果：在暫存 `CODEX_HOME` 放 `hooks.json` 後執行 `codex exec`，Codex 回「workspace is out of credits」，模型沒有執行任何指令，所以 hook 會不會觸發、需不需要信任，都還沒得到結果。暫存目錄已刪除。
+- 另外注意：在你的 shell 裡，`codex` 是一個函式，會先執行 `codex remote-control start`。實測時開出的 daemon 已用 `codex remote-control stop` 關掉。之後的實測一律用 `command codex`。
+
+### 方案與取捨
+
+#### 10. 經驗條目與上限
+
+- 經驗仍存成 `experience.md`，每一行非空白文字算一條（`experienceEntries(text)`）。現有成員的經驗本來就是一行一條，不需要轉檔。
+- 新增常數 `RETRO_EXPERIENCE_MAX = 1500`、`SKILL_COUNT_MAX = 10`、`PROPOSAL_MAX = 10`。
+- `EXPERIENCE_MAX = 4000` 保留，當作儲存上限，套用在使用者編輯、回滾、匯入。1,500 字只檢查覆盤與整理的結果。這樣舊成員包、回滾到舊版、使用者手動貼一段較長的經驗都不會失敗（D24、AC-25、AC-26）。成員卡依 `experience.length > 1500` 顯示「經驗待整理」。
+- 取捨：另一個做法是全面改成 1,500 字，但匯入舊成員包和回滾都會失敗，違反 D24。
+
+#### 11. 覆盤回傳變更清單（D18）
+
+覆盤回傳的 JSON 改成：
+
+```json
+{
+  "changed": true,
+  "summary": "一句話",
+  "changes": [
+    { "op": "addEntry", "text": "…", "reason": "…" },
+    { "op": "editEntry", "from": "原本那條全文", "text": "…", "reason": "…" },
+    { "op": "removeEntry", "from": "原本那條全文", "reason": "…" },
+    { "op": "saveSkill", "name": "…", "content": "SKILL.md 全文", "reason": "…" },
+    { "op": "removeSkill", "name": "…", "reason": "…" },
+    { "op": "mergeIntoSkill", "name": "…", "content": "SKILL.md 全文", "entries": ["…"], "skills": ["…"], "reason": "…" }
+  ],
+  "proposals": [
+    { "kind": "guard", "guard": { "type": "command", "match": "pr-watch", "reason": "…" }, "quote": "對話原文", "instructionLine": "指示裡對應的那句（選填）" },
+    { "kind": "promote", "entry": "經驗原文", "text": "要加進指示的句子", "reason": "…" }
+  ]
+}
+```
+
+- 新的純函式 `applyRetro(answer, current)` 放在 `agent-retro.ts`，取代 `parseRetro`。它依序套用每項變更，不認得的 `op` 一律判為不合格；`from`、`entries` 要逐字對到現有條目（先去頭尾空白）；`skills` 要對到現有 skill；合併後移除來源條目與來源 skill。最後檢查經驗不超過 1,500 字、skill 不超過 10 個、`skill` 格式（沿用 `contentProblem` 的 skill 檢查）。回傳新經驗、新 skill、變更清單、整理過的提議、被丟掉的提議數。
+- 現有 skill 已超過 10 個時，只要這次沒有讓數量變多就合格（D24 遷移列）。
+- 提議的處理：去掉與待處理提議或已拒絕提議重複的（`guard` 以 `type + match` 比對，`promote` 以 `text` 比對）；待處理加上新的超過 10 個時，多的丟掉，數量記在版本的 `droppedProposals`。
+- `MemberVersion` 加選填欄位 `changes`（變更清單，含理由）與 `droppedProposals`；`MemberVersionSource` 加 `{ kind: 'tidy' }`。舊版本沒有 `changes`，面板照舊只顯示摘要（D24）。
+- `retroPrompt` 改寫判斷規則（spec「覆盤時的判斷規則」那列），並帶入生效中的守則、待處理與已拒絕的提議、經驗是否超過 1,500 字。經驗超過上限時，prompt 要求先移進 skill、刪重複，再加這張卡學到的東西。
+- 取捨：考慮過讓經驗每條帶 id，比對比較穩，但現有資料與成員包都是純文字，加 id 要轉檔，覆盤 agent 也得照抄 id。逐字比對失敗時整份不合格、可重試，代價可以接受。
+
+#### 12. 整理（D19）
+
+- `runRetro(memberId, taskId, runEntryId)` 改成 `runRetro(memberId, target)`，`target` 是 `{ kind: 'card', taskId, runEntryId? }` 或 `{ kind: 'tidy' }`。整理不讀卡片與對話紀錄，prompt 用 `tidyPrompt`，套用與檢查共用 `applyRetro`，版本來源為 `tidy`。
+- 整理沒有卡片，用新卡片的預設 CLI 與模型，和造型卡的臨時 agent 相同（D12）；實作時沿用 `agents:restyle` 取預設值的同一段程式。
+- 新 handler `agents:tidy(agentId)`，排進同一條 `retroQueues`。`seat.retro` 的 `taskId` 改為選填，整理時記 `{ state: 'running', tidy: true }`，失敗時面板顯示「整理失敗」並可重試。
+
+#### 13. 守則與提議的儲存（D21、D22）
+
+- `<member>/guards.json`：`[{ id, type: 'command' | 'skill', match, reason, source: { kind: 'user' } | { kind: 'proposal', taskId?, title? }, at }]`。
+- `<member>/proposals.json`：`{ pending: Proposal[], rejected: { kind, key, at }[] }`。
+- 讀寫函式放在新的 `packages/core/src/agent-guards.ts`，同檔還有守則比對（`guardBlocks(guards, toolEvent)`）和 hook 腳本的原始碼。檢查：`match` 去頭尾空白後至少 3 個字元、不超過 200 字、不含換行；`skill` 類的 `match` 照 skill 名稱規則。
+- `AgentSeat` 加 `pendingProposals?: number`，在寫入 `proposals.json` 時一起更新，給成員卡顯示用，不必讀檔。
+- 新 handler：`agents:saveGuard({ agentId, guard })`、`agents:deleteGuard({ agentId, id })`、`agents:resolveProposal({ agentId, id, accept, edit?, dropInstructionLine? })`。
+  - 核准守則提議：寫進 `guards.json`；`dropInstructionLine` 為 true 時從 `instructions.md` 刪掉逐字相符的那一行，找不到就回錯誤，不刪別的。
+  - 核准升格提議：把 `text`（或使用者改過的版本）接到指示最後面，從經驗刪掉 `entry`，用 `commitMemberEdit` 留一個 `user` 版本。
+  - 拒絕：從 `pending` 移到 `rejected`。
+  - 覆盤進行中時，三種操作都回 `RETRO_RUNNING`，跟現有的使用者編輯一樣。
+- `agents:profile` 回傳的內容加上 `guards`、`proposals`。
+- 覆盤的變更清單裡不會有守則或指示的操作，只能透過 `proposals`，所以 `applyRetro` 不必另外判斷「覆盤想改守則」；不認得的 `op` 本來就判為不合格（AC-19）。
+
+#### 14. 守則在 Claude 的攔截（D21）
+
+- `buildMemberPlugin` 改成 skill 與守則都可能有：有守則時多寫 `hooks/hooks.json` 與 `guard-hook.mjs`、`guards.json`。signature 也算進守則，守則一改下次啟動就重建。`memberLaunchFor` 在「沒有 skill 但有守則」時也要建 plugin。
+- `hooks.json` 只登記一個 `PreToolUse`，matcher 為 `Bash|Skill`，指令是 `node "${CLAUDE_PLUGIN_ROOT}/guard-hook.mjs"`。腳本從 stdin 讀 hook 事件：`Bash` 比對 `tool_input.command` 是否包含 `match`；`Skill` 比對 `tool_input.skill`，名稱去掉 `plugin:` 前綴後相等就擋。擋下時寫「被守則擋下：<理由>」到 stderr 並 `exit 2`；其他情況與任何錯誤都 `exit 0`，壞掉的守則檔不能擋住 agent 的所有動作。
+- 這個 hook 不依賴 worktree，所以成員 session 也會攔截。
+- `memberSystemPrompt` 在經驗後面加「下列動作會被系統擋下」與每條守則一行（理由加比對文字）。
+- 腳本原始碼以字串常數放在 `agent-guards.ts`，由 host 寫進 plugin，不另外放一個要打包的檔案，`build:npm` 不用改。
+- 已知的漏洞：agent 用 `Read` 讀 skill 檔再照做時不會經過 `Skill` 工具，擋不到；指令先組字串再用 `eval` 執行也比對不到。守則的定位是擋下「照習慣直接執行」的動作，不是安全邊界，寫進 AGENTS.md。
+
+#### 15. 守則在 Codex 的處理（D27）
+
+- 預設做法：Codex 的成員啟動 prompt 加上同樣的守則清單；`agents:profile` 回傳 `codexEnforced: false`，守則分頁在每條旁標「Codex 只提示」。這個做法不依賴實測。
+- 實測（Phase 12，等 Codex 額度恢復）：在暫存 `CODEX_HOME` 放 `hooks.json`，各跑一次「沒有信任紀錄」與「信任紀錄寫在暫存 `config.toml`」。如果有信任紀錄就能擋下，成員 codex-home 的 `config.toml` 要改成「複製使用者的設定再加上信任紀錄」，不能再用連結，否則會寫進使用者自己的 `~/.codex/config.toml`。
+- 不採用 `--dangerously-bypass-hook-trust`：它會讓所有已啟用但未信任的 hook 都執行，包括卡片所在 repo 自己帶的 hook，風險比守則失效更大。這點列在待確認。
+
+#### 16. 成員包 v2
+
+- `BUNDLE_VERSION` 從 1 改成 2，每個成員加 `guards`。解析 v1 時 `guards` 為空陣列。待處理的提議不匯出（spec 匯出列）。
+- 匯入時守則照 13 的規則檢查，不合格的整包拒絕，並指出是哪個成員的哪條。
+- `vibeflow agent import` 的終端機預覽也列出守則。
+
+#### 17. 畫面
+
+- 成員面板（`seat-detail.tsx`）新增兩段：「守則」（清單、新增、編輯、刪除、Codex 只提示標記）、「提議」（每筆可展開對話引文，核准前可改，守則提議有「從指示刪掉這句」勾選，預設不勾）。經驗段加「整理」按鈕，超過 1,500 字時顯示「經驗待整理」與建議樣式。版本清單每版展開後列出變更與理由，「完整差異」沿用既有的全文比較。
+- 成員卡：有提議時顯示「{n} 個提議待確認」，經驗超過上限時顯示「經驗待整理」。
+- 匯入預覽（`member-transfer.tsx`）列出守則。
+- 跟上次一樣，Phase 14 開始前先給你看成員面板的畫面草稿。
+
+### 預計修改
+
+| 檔案 | 修改內容 | 對應驗收條件 |
+|---|---|---|
+| `packages/core/src/agent-members.ts` | 新上限常數、`experienceEntries`、版本的 `changes`／`droppedProposals`、`tidy` 來源；`buildMemberPlugin` 帶守則 hook | AC-18、AC-19、AC-25 |
+| `packages/core/src/agent-retro.ts` | `applyRetro` 取代 `parseRetro`；`retroPrompt` 新規則與輸入；`tidyPrompt` | AC-18、AC-19、AC-23 |
+| `packages/core/src/agent-guards.ts`（新增） | 守則與提議的讀寫、檢查、比對、hook 腳本原始碼 | AC-20、AC-21、AC-22 |
+| `packages/core/src/launch.ts` | `memberSystemPrompt` 加守則清單；`MemberLaunch` 加 `guards` | AC-20、AC-24 |
+| `packages/core/src/store.ts` | `AgentSeat.pendingProposals`、`retro.taskId` 選填與 `tidy` | AC-20、AC-25 |
+| `packages/core/src/service.ts` | `runRetro` 的 target、`agents:tidy`、守則與提議的 handler、`memberLaunchFor` 有守則就建 plugin、profile 加欄位 | AC-18 到 AC-25 |
+| `packages/core/src/agent-bundle.ts` | v2、守則 | AC-26 |
+| `packages/core/src/client.ts`、`renderer/lib/api.ts`、`packages/core/IPC_API_MAP.md` | 新方法與型別 | 全部 |
+| `packages/cli/src/agent-command.ts` | 匯入預覽列守則 | AC-26 |
+| `renderer/components/agent-crew/seat-detail.tsx`、`agent-crew-view.tsx`、`card-face.tsx`、`member-transfer.tsx` | 17 的畫面 | AC-18、AC-20、AC-22 到 AC-26 |
+| `test/agent-retro.test.mjs`、`test/agent-members.test.mjs`、`test/agent-bundle.test.mjs`、`test/agent-crew-service.test.mjs`、`test/agent-guards.test.mjs`（新增） | 見驗證計畫 | AC-18 到 AC-26 |
+| `e2e/web.e2e.mjs` | 假 runner 回一份含守則提議的覆盤，核准後守則出現在面板 | AC-20 |
+| `AGENTS.md`、`docs/feature-map.md`、`test/README.md` | 覆盤只透過變更清單寫入、守則只由使用者或核准建立、守則在成員 plugin、守則不是安全邊界；06.x 路徑加整理、守則、提議；新測試檔 | 工程品質 |
+
+### 實作順序
+
+每個階段結束都跑 `npx tsc --noEmit -p tsconfig.json` 和受影響的測試檔，階段末跑 `npm test`。
+
+10. **變更清單與上限**：`agent-members.ts`、`agent-retro.ts` 的 `applyRetro` 與新 prompt、`runRetro` 改用它。驗證：`agent-retro` 逐項測每種 `op` 與每種不合格情況（AC-19），`agent-members` 測儲存上限與覆盤上限分開，`agent-crew-service` 用假 runner 跑一次覆盤寫入變更清單。
+11. **整理**：`runRetro` 的 target、`tidyPrompt`、`agents:tidy`。驗證：假 runner 跑整理、整理沒有更新、整理與覆盤排同一條佇列。
+12. **守則、提議與 Claude 攔截**：`agent-guards.ts`、handler、`buildMemberPlugin`、`memberSystemPrompt`。驗證：`agent-guards` 用子程序執行 hook 腳本，餵 Bash 與 Skill 事件，看 exit code 與 stderr；壞掉的 `guards.json` 一律放行；`agent-crew-service` 測核准、拒絕、`dropInstructionLine`、升格、`RETRO_RUNNING`、啟動指令帶到含 hook 的 plugin。實際驗證：暫存 store 派一張 Claude 卡給有守則的成員，請 agent 執行被禁止的指令與載入被禁止的 skill，確認兩者都被擋下（AC-20、AC-21）。
+13. **Codex**：先做預設做法（prompt 帶守則、`codexEnforced: false`），再等額度恢復後做 15 的實測，把結果記在本 Plan。
+14. **成員包 v2**：`agent-bundle.ts`、CLI 預覽。驗證：`agent-bundle` 測 v1 與 v2、不合格守則。
+15. **畫面**：先給草稿，確認後改元件。驗證：renderer tsc、`npm test`（含 ui-consistency）、`npm run build:web`、`npm run test:e2e`，再到 dev Web UI 走 06.x 的新路徑。
+16. **用真實資料整理（D29）**：把三位成員的資料夾複製到暫存 store，按「整理」，檢查經驗是否在 1,500 字內、同主題條目是否變成 skill、變更理由是否看得懂；結果與截圖記在本 Plan，然後刪掉暫存 store。原資料不動，要不要對真的成員跑整理由你決定。
+17. **文件**：AGENTS.md、feature-map、IPC_API_MAP、test/README，並在本 Plan 記錄實作結果。
+
+### 風險與依賴
+
+- **逐字比對失敗**：覆盤 agent 抄錯一條經驗就整份不合格。先看 Phase 16 的失敗率，太高再改成條目編號。
+- **1,500 字太緊**：如果整理後常常超過，代表主題知識沒有移進 skill，要先調 prompt，不是放寬上限。
+- **守則誤擋**：「包含這段文字」可能擋到無關指令（例如 `match` 太短）。處理方式：`match` 至少 3 個字元，擋下時理由會讓 agent 和使用者看得到是哪條。
+- **hook 依賴 `node`**：現有的 inbox hook 已經用 `node -e`，條件相同。
+- **契約變動**：`agents:profile` 回傳形狀、`AgentSeat.retro`、成員包版本、`MemberVersion` 都會變。renderer 與 CLI 是全部的使用端，Phase 10 用 grep 檢查 `packages/tui` 有沒有讀到這些欄位。
+- **會留存的資料**：新增 `guards.json`、`proposals.json`，版本檔多選填欄位，成員包 v2。舊資料都不需要轉檔：缺檔視為空，舊版本沒有 `changes`，v1 成員包照常匯入。舊版程式讀到新資料夾會忽略新檔案（spec D24 遷移列）。
+- **Codex 額度**：目前用盡，Phase 13 的實測要等它恢復。
+- **新增相依套件**：不需要。
+
+### 驗證計畫
+
+| 檢查 | 命令或操作 | 對應驗收條件 |
+|---|---|---|
+| core 型別 | `npx tsc --noEmit -p tsconfig.json` | 工程品質 |
+| renderer 型別 | `npx tsc --noEmit -p renderer/tsconfig.json` | 工程品質 |
+| 單元與 handler 測試 | `npm test`；迭代時 `node scripts/run-tests.mjs ./test/agent-retro.test.mjs` 等 | AC-19、AC-22、AC-23、AC-25、AC-26 |
+| hook 腳本 | `node scripts/run-tests.mjs ./test/agent-guards.test.mjs` | AC-20、AC-21 |
+| Web UI 建置 | `npm run build:web` | 工程品質 |
+| E2E | `npm run test:e2e` | AC-20 |
+| Claude 實際攔截 | 暫存 store 與暫存 repo，`workstationPath` 指到暫存目錄 | AC-20、AC-21 |
+| Codex | 暫存 `CODEX_HOME` 實測；額度未恢復時只驗啟動 prompt | AC-24 |
+| 真實資料整理 | Phase 16 | AC-18、AC-25 |
+| 畫面 | dev Web UI 走 06.x 新路徑並截圖 | AC-18、AC-20、AC-22、AC-23 |
+| 清理 | 刪除暫存 store、repo、worktree、`tmux -L vibeflow` 的 `vf-*` session、截圖、暫存 `CODEX_HOME` | 專案規則 |
+
+### 待確認事項
+
+- 無（P1 已決定：不用 `--dangerously-bypass-hook-trust`，擋不住時 Codex 維持「只提示」）
