@@ -639,7 +639,7 @@ export function SettingsDialog({
           <AutoModeSwitch label="Agent 協作頁（實驗）" value={agentPage} onChange={onAgentPageChange} />
         </div>
         <p className="text-sm text-muted-foreground">
-          頂端多一個「Agent」頁籤：以 Agent 為中心派工、看狀態與用量，並可換造型。關閉後頁籤消失，看板與工作區照舊，席位與造型資料保留。
+          頂端多一個「Agent」頁籤：以 Agent 為中心派工、看狀態與用量，並可換造型。預設關閉；關閉時不能派給成員、建立流程卡，也不會覆盤，看板與工作區照舊，成員與造型資料保留。還有進行中的流程卡或成員卡時不能關閉。
         </p>
       </section>
       </div>
