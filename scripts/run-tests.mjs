@@ -38,13 +38,25 @@ const child = spawn(
 
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal))
 
+function tree(dir, depth = 0, lines = []) {
+  if (depth > 3 || lines.length > 60) return lines
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name)
+    const mtime = fs.statSync(full, { throwIfNoEntry: false })?.mtime.toISOString() ?? '?'
+    lines.push(`${'  '.repeat(depth + 1)}${entry.name}${entry.isDirectory() ? '/' : ''}  ${mtime}`)
+    if (entry.isDirectory()) tree(full, depth + 1, lines)
+  }
+  return lines
+}
+
 child.on('exit', (code, signal) => {
   const leftovers = fs.readdirSync(tempRoot)
+  const contents = leftovers.map((name) => ({ name, lines: tree(path.join(tempRoot, name)) }))
   fs.rmSync(tempRoot, { recursive: true, force: true, maxRetries: 10 })
   let exitCode = signal ? 1 : (code ?? 1)
   if (leftovers.length) {
     console.error(`\n✖ The run left ${leftovers.length} item(s) in the temp folder. Remove them in the test that created them:`)
-    for (const name of leftovers) console.error(`  ${name}`)
+    for (const { name, lines } of contents) console.error([`  ${name}`, ...lines].join('\n'))
     exitCode ||= 1
   }
   process.exit(exitCode)
