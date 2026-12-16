@@ -55,3 +55,7 @@ export function useCardBusy(taskId: string): CardBusy | null {
 export function useSetCardBusy(): SetCardBusy {
   return useContext(SetBusyContext)
 }
+
+export function useCardBusyMap(): Readonly<Record<string, CardBusy>> {
+  return useContext(BusyContext)
+}

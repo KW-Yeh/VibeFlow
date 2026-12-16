@@ -69,6 +69,7 @@ One directory per feature, each with a `spec.md` (what and why) and a
 | [terminal-grid](features/terminal-grid/spec.md) ([plan](features/terminal-grid/plan.md)) | Independent project-folder terminals in a top-level grid, with one-click card actions |
 | [prompt-free-artifacts](features/prompt-free-artifacts/spec.md) ([plan](features/prompt-free-artifacts/plan.md)) | A launch sends only the custom system prompt and the card: no Library skills, prompt snippets or Artifact text; Artifact directories are created in core and files delivered explicitly through the task CLI |
 | [test-temp-cleanup](features/test-temp-cleanup/spec.md) ([plan](features/test-temp-cleanup/plan.md)) | Tests leave nothing in the system temp folder; `npm test` fails when a run does, and `getStore()` follows the platform data directory |
+| [time-cost-ux](features/time-cost-ux/spec.md) ([plan](features/time-cost-ux/plan.md)) | Show a deleting / finishing state on the card while the host deletes or cleans it up, and a toast when it fails |
 
 ## Adding a document
 
