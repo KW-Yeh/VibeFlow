@@ -117,4 +117,38 @@
 
 ## 實作與驗證紀錄
 
-尚未實作。
+### 完成內容
+
+- `agent-crew.ts`：`agentCrewEnabled`、`agentCrewBusyCards`、`agentCrewBusyMessage`、`AGENT_CREW_OFF` / `AGENT_CREW_BUSY`。`agentCrewBusyCards` 另外排除 `phase: 'ended'` 的流程卡：流程已結束、沒有關卡會等人，卡在 In Progress 等 PR 時不該讓人關不掉。
+- `store.ts`：`inheritAgentCrew`，在 `retireCaptains` 之後執行；沒有 `enabled` 時，有成員、有 `agentId` 的卡或有 `pipeline` 的卡寫 `true`，否則寫 `false`。
+- `service.ts`：`agents:dispatch`、`pipeline:start`、`agents:retro`、`agents:tidy` 先 `requireAgentCrewOn()`；`queueRetro` 與完成流程的 `learns` 在關閉時跳過；`dispatchCard` 對有 `pipeline` 或 `agentId` 的卡拒絕；`vibeflow:setSettings` 關閉守門。
+- renderer：`home.tsx`、`view-tabs.tsx`、`settings-dialog.tsx`；被拒絕時開關還原，訊息顯示在設定頁。
+- 文件：feature-map、cli-reference、IPC_API_MAP、docs/README、agent-crew spec 檔頭、AGENTS.md、test/README。
+- 契約檢查：`grep -rnE "agentCrew\??\.enabled" packages renderer` 只剩 `agent-crew.ts`（判斷函式）、`store.ts`（遷移判斷「是否已決定」）與 `service.ts` 的一則驗證訊息字串；`test/agent-crew-off.test.mjs` 的 AC-9 案例把這點固定下來。`packages/cli/src/skin-command.ts` 只寫 `skin`，`packages/tui` 不讀，未改動。
+
+### 與 Plan 的差異
+
+- 需要多改的既有測試：`test/agent-models.test.mjs` 的「開啟 store 時清掉舊 API key」用整份 `settings` 做 `deepEqual`，遷移現在會替每個 store 寫 `agentCrew: { enabled: false }`，所以期望值加上這個新預設；API key 被清掉的斷言沒動。該行的假 key 觸發 secret 掃描，依 repo 慣例加 `pragma: allowlist secret`。
+- e2e 的 Agent 頁測試原本在有成員卡進行中時關閉開關，現在會被拒絕，所以改成先驗證被拒絕與訊息，再把卡移到已完成後關閉；成員數改為比對關閉前後。
+
+### 驗證結果
+
+| 檢查 | 命令 | 結果 |
+| --- | --- | --- |
+| 型別（core） | `npx tsc --noEmit -p tsconfig.json` | 通過 |
+| 型別（renderer） | `rm -rf renderer/.next && npx tsc --noEmit -p renderer/tsconfig.json` | 通過 |
+| 單元與 handler 測試 | `npm test` | 963 個全過（含新 suite `agent-crew-off` 9 個、遷移 2 個） |
+| 建置 | `npm run build:web` | 成功（Turbopack，未用 `--webpack`） |
+| E2E | `npm run test:e2e` | 10 個全過（第一次有 1 個失敗，是我把成員數寫死成 1，已修正） |
+| 臨時 store 實測 | `npm start -- --store-path <tmp> --no-open --port 47831`，瀏覽器操作 | 頂列沒有 Agent 頁籤；設定 › 實驗功能開關為關、說明文字已更新；打開後 Agent 頁籤出現；沒有進行中的卡時再關掉，頁籤消失；store 檔寫入 `agentCrew.enabled: false` |
+
+臨時 store 實測沒有在畫面上重現 `AGENT_CREW_BUSY`：那需要派一張卡給成員，會真的啟動 agent。這個情境由 e2e（fake session）與 `agent-crew-off` suite 涵蓋。
+
+### 清理
+
+已用 `vibeflow shutdown` 關掉我啟動的 host，刪除臨時 store 與 workstation、`app/`、`renderer/.next`；測試建立的 temp 目錄由各測試的 `after` 刪除。`~/Desktop` 沒有本次殘留。`tmux -L vibeflow` 內的 `vf-*` session 是其他卡的，沒有動。
+
+### 未解決限制
+
+- 沒有驗證 `npm run build:npm` 與 `npm pack` 安裝（本次沒改打包，DoD 只在有 stage npm package 時要求）。
+- 待辦裡殘留 `agentId` 的卡在關閉狀態下夜班會被拒絕並標卡住（Plan 風險段已記錄）。
