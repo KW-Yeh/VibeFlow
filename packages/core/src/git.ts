@@ -816,6 +816,30 @@ export async function deleteBranch(
   }
 }
 
+/** When a local branch was created (ms), from its oldest reflog entry; null when there is no reflog. */
+export async function branchCreatedAt(projectPath: string, branch: string): Promise<number | null> {
+  try {
+    const out = await git(projectPath, ['reflog', 'show', '--date=unix', '--format=%gd', `refs/heads/${branch}`])
+    const match = out.split('\n').filter(Boolean).pop()?.match(/@\{(\d+)\}$/)
+    return match ? Number(match[1]) * 1000 : null
+  } catch {
+    return null
+  }
+}
+
+/**
+ * Delete a branch an agent made in a card's worktree after it was provisioned
+ * (best-effort). A branch that existed before `since` belongs to someone else
+ * and is kept, as is one whose creation time is unknown.
+ */
+export async function deleteBranchCreatedSince(projectPath: string, branch: string, since: number): Promise<boolean> {
+  const created = await branchCreatedAt(projectPath, branch)
+  // Reflog times are whole seconds: a branch made in the same second as `since` is kept, not guessed at.
+  if (created === null || created <= Math.floor(since / 1000) * 1000) return false
+  await deleteBranch(projectPath, branch)
+  return true
+}
+
 export interface SyncResult {
   baseBranch: string
   /** Whether the main working tree is now on `baseBranch`. */

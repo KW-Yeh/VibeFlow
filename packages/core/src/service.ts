@@ -60,6 +60,7 @@ import {
   collectWorkingEntries,
   commitAndPush,
   deleteBranch,
+  deleteBranchCreatedSince,
   fallbackBranchName,
   generateCommitMessage,
   getGitInfo,
@@ -1565,9 +1566,15 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
 
   async function removeTaskWorktree(task: Task): Promise<void> {
     if (!task.projectPath || !task.worktreePath || task.inPlace) return
+    const live = !task.noBranch && fs.existsSync(task.worktreePath) ? await checkedOutBranch(task.worktreePath) : null
     await removeWorktree(task.projectPath, task.worktreePath)
     deleteArtifacts(task.workspacePath ?? path.dirname(task.worktreePath), task.worktreePath)
-    if (!task.noBranch) await deleteBranch(task.projectPath, task.branch || fallbackBranchName(task.id))
+    if (task.noBranch) return
+    const own = task.branch || fallbackBranchName(task.id)
+    await deleteBranch(task.projectPath, own)
+    if (live && live !== own && live !== task.baseBranch && task.provisionedAt) {
+      await deleteBranchCreatedSince(task.projectPath, live, task.provisionedAt)
+    }
   }
 
   function columnOf(taskId: string): ColumnId | null {

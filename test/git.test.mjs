@@ -19,6 +19,7 @@ import {
   captureTaskOutcome,
   resetWorktreeToBase,
   checkedOutBranch,
+  deleteBranchCreatedSince,
 } from '../packages/core/src/git.ts'
 import { ARTIFACTS_FALLBACK_DIR } from '../packages/core/src/artifacts.ts'
 import { ATTACHMENTS_DIR } from '../packages/core/src/attachments.ts'
@@ -103,6 +104,22 @@ test('checkedOutBranch — follows a branch switched in place; detached or missi
     await git(projectPath, 'checkout', '--detach')
     assert.equal(await checkedOutBranch(projectPath), null)
     assert.equal(await checkedOutBranch(path.join(root, 'missing')), null)
+  } finally {
+    await cleanup()
+  }
+})
+
+test('deleteBranchCreatedSince — deletes a branch made after the card started, keeps an older one', async () => {
+  const { projectPath, cleanup } = await makeRepo({ withRemote: false })
+  try {
+    await git(projectPath, 'branch', 'older')
+    const since = Date.now() - 5000
+    await git(projectPath, 'branch', 'fix/follow-up')
+    assert.equal(await deleteBranchCreatedSince(projectPath, 'fix/follow-up', since), true)
+    assert.equal(await deleteBranchCreatedSince(projectPath, 'older', Date.now() + 5000), false)
+    assert.equal(await deleteBranchCreatedSince(projectPath, 'missing', since), false)
+    const branches = await git(projectPath, 'branch', '--format=%(refname:short)')
+    assert.deepEqual(branches.split('\n').filter(Boolean).sort(), ['main', 'older'])
   } finally {
     await cleanup()
   }
