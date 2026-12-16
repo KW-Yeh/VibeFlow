@@ -8,6 +8,7 @@ import { EventBus } from '../packages/core/src/events.ts'
 import { createNodePlatform, setPlatform } from '../packages/core/src/platform.ts'
 import { getStore } from '../packages/core/src/store.ts'
 import { exists, git, makeRepo, writeFile } from './support/repo.mjs'
+import { removeSync } from './support/tmp.mjs'
 
 function fakeSessions() {
   const alive = new Set()
@@ -36,12 +37,7 @@ const workstation = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-nobranch-ws-'))
 setPlatform(createNodePlatform({ userDataDir: storeDir }))
 getStore().set('settings', { autoMode: true, workstationPath: workstation })
 
-test.after(() =>
-  Promise.all([
-    fs.rm(storeDir, { recursive: true, force: true }),
-    fs.rm(workstation, { recursive: true, force: true }),
-  ])
-)
+test.after(() => removeSync(storeDir, workstation))
 
 function setup(t) {
   const sessions = fakeSessions()

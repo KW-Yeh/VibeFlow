@@ -425,7 +425,7 @@ const HOOK_SHELL = process.platform === 'win32' ? 'C:\\Program Files\\Git\\bin\\
 
 test('buildAgentCommand — Claude inbox hooks hand waiting messages to the agent, then empty the inbox', { skip: !fs.existsSync(HOOK_SHELL) && `no hook shell at ${HOOK_SHELL}` }, (t) => {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-inbox-hook-'))
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 }))
   const hooks = claudeSettings(buildAgentCommand({ ...TASK, worktreePath: root })).hooks
   const inbox = path.join(root, '.vibeflow-inbox')
   const run = (entry, event) => {

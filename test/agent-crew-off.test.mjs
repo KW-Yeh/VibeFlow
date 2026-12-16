@@ -19,6 +19,7 @@ import { setTaskStatus } from '../packages/core/src/status-tags.ts'
 import { taskStatus } from '../packages/core/src/status-keys.ts'
 import { makeRepo } from './support/repo.mjs'
 import { dispatched, settle } from './support/launch.mjs'
+import { removeSync } from './support/tmp.mjs'
 
 const card = (id, extra = {}) => ({ id, title: `card ${id}`, ...extra })
 const board = (cols = {}) => ({ backlog: [], in_progress: [], done: [], ...cols })
@@ -82,9 +83,7 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-crew-off-home-'))
 setPlatform(createNodePlatform({ userDataDir: storeDir, sourceRoot: repoRoot }))
 getStore().set('settings', { autoMode: true, workstationPath: workstation, agentCrew: { enabled: true } })
 
-test.after(() => {
-  for (const dir of [storeDir, workstation, home]) fs.rmSync(dir, { recursive: true, force: true })
-})
+test.after(() => removeSync(storeDir, workstation, home))
 
 function fakeSessions() {
   const alive = new Set()

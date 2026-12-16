@@ -16,6 +16,7 @@ import { reportRows, reportTable } from '../packages/core/src/report.ts'
 import { setTaskStatus } from '../packages/core/src/status-tags.ts'
 import { taskStatus } from '../packages/core/src/status-keys.ts'
 import { makeRepo } from './support/repo.mjs'
+import { makeTmpDirSync } from './support/tmp.mjs'
 
 const card = (id, extra = {}) => ({ id, title: id, branch: '', ...extra })
 const board = (b) => ({ backlog: [], in_progress: [], done: [], ...b })
@@ -72,12 +73,11 @@ test('the morning report puts what needs a person first and lists cards that nev
 
 // --- through the host ---
 
-const storeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-night-'))
-const workstation = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-night-ws-'))
-const home = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-night-home-'))
+const storeDir = makeTmpDirSync('vf-night-')
+const workstation = makeTmpDirSync('vf-night-ws-')
+const home = makeTmpDirSync('vf-night-home-')
 setPlatform(createNodePlatform({ userDataDir: storeDir }))
 getStore().set('settings', { autoMode: true, workstationPath: workstation })
-test.after(() => Promise.all([storeDir, workstation, home].map((d) => fs.rm(d, { recursive: true, force: true, maxRetries: 10 }).catch((err) => { console.error(`CLEANUP-FAILED ${d} ${err.code} ${err.message}`); throw err }))))
 
 const fakeSessions = () => ({
   kind: 'pty', starts: [], alive: new Set(),

@@ -5,6 +5,7 @@ import path from 'node:path'
 import fs from 'node:fs/promises'
 import { generateCommitMessage } from '../packages/core/src/git.ts'
 import { git, makeRepo, writeFile } from './support/repo.mjs'
+import { removeSync } from './support/tmp.mjs'
 
 const isWindows = process.platform === 'win32'
 const MESSAGE = '[What] Add model flag\n\n[Why] Keep the commit message run cheap\n\n[How]\n- Pass --model haiku'
@@ -53,9 +54,7 @@ before(async () => {
   delete process.env.NODE_OPTIONS
 })
 
-after(async () => {
-  await fs.rm(dir, { recursive: true, force: true, maxRetries: 10 })
-})
+after(() => removeSync(dir))
 
 /** Commit one change on a feature branch, generate a message with `agentCli`, and return what the fake saw. */
 async function generateWith(agentCli) {

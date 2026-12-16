@@ -13,6 +13,7 @@ import { executorSessionId } from '../packages/core/src/launch.ts'
 import { agentArtifactsPath } from '../packages/core/src/artifacts.ts'
 import { claudeProjectDir } from '../packages/core/src/progress-tracker.ts'
 import { exists, git, makeRepo, writeFile } from './support/repo.mjs'
+import { removeSync } from './support/tmp.mjs'
 
 /** A SessionBackend that records what core asked of it. */
 function fakeSessions() {
@@ -58,12 +59,7 @@ const workstation = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-service-ws-'))
 setPlatform(createNodePlatform({ userDataDir: storeDir }))
 getStore().set('settings', { autoMode: true, workstationPath: workstation })
 
-test.after(() =>
-  Promise.all([
-    fs.rm(storeDir, { recursive: true, force: true }),
-    fs.rm(workstation, { recursive: true, force: true }),
-  ])
-)
+test.after(() => removeSync(storeDir, workstation))
 
 async function coreWithTask(t, { coreOptions = {}, task: taskInput = {} } = {}) {
   const { projectPath, cleanup } = await makeRepo({ withRemote: false })
@@ -444,7 +440,8 @@ test('the card shows Jev routing before the agent starts', async (t) => {
   })
   const read = () => core.handlers['vibeflow:getState']().board.backlog.find((item) => item.id === task.id).jevRoute
   const started = core.handlers['pty:start']({ taskId: task.id, launch: {} })
-  for (let i = 0; i < 50 && read()?.status !== 'routing'; i++) await new Promise((r) => setTimeout(r, 10))
+  const deadline = Date.now() + 5000
+  while (read()?.status !== 'routing' && Date.now() < deadline) await new Promise((r) => setTimeout(r, 10))
   seen = read()
   assert.equal(seen.status, 'routing')
   assert.equal(sessions.starts.length, 0)

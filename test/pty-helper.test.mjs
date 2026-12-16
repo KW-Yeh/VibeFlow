@@ -19,14 +19,14 @@ function fakeNodePty(mode) {
 
 test('a prebuilt spawn-helper without the executable bit is made executable', { skip: !posix && 'POSIX file modes' }, (t) => {
   const { root, helper } = fakeNodePty(0o644)
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 }))
   assert.deepEqual(ensurePtySpawnHelper(root), [])
   assert.equal(fs.statSync(helper).mode & 0o777, 0o755)
 })
 
 test('an executable helper and a missing build dir are left alone', { skip: !posix && 'POSIX file modes' }, (t) => {
   const { root, helper } = fakeNodePty(0o750)
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 }))
   assert.deepEqual(ensurePtySpawnHelper(root), [])
   assert.equal(fs.statSync(helper).mode & 0o777, 0o750)
 })

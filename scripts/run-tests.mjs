@@ -56,7 +56,8 @@ child.on('exit', (code, signal) => {
     : ''
   const contents = leftovers.map((name) => {
     const st = fs.statSync(path.join(tempRoot, name))
-    return { name, lines: [`  created ${st.birthtime.toISOString()}, changed ${st.mtime.toISOString()}, now ${new Date().toISOString()}`, ...tree(path.join(tempRoot, name))] }
+    const lines = [`  created ${st.birthtime.toISOString()}, changed ${st.mtime.toISOString()}, now ${new Date().toISOString()}`]
+    return { name, lines: st.isDirectory() ? [...lines, ...tree(path.join(tempRoot, name))] : lines }
   })
   fs.rmSync(tempRoot, { recursive: true, force: true, maxRetries: 10 })
   let exitCode = signal ? 1 : (code ?? 1)

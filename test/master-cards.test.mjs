@@ -11,6 +11,7 @@ import { createTaskFromInput, updateTaskFromInput } from '../packages/core/src/t
 import { buildAgentCommand, masterSystemPrompt, slaveSystemPrompt } from '../packages/core/src/launch.ts'
 import { postMessage } from '../packages/core/src/inbox.ts'
 import { exists, makeRepo, writeFile } from './support/repo.mjs'
+import { removeSync } from './support/tmp.mjs'
 
 function fakeSessions() {
   const alive = new Set()
@@ -40,12 +41,7 @@ const workstation = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-master-ws-'))
 setPlatform(createNodePlatform({ userDataDir: storeDir }))
 getStore().set('settings', { autoMode: true, workstationPath: workstation })
 
-test.after(() =>
-  Promise.all([
-    fs.rm(storeDir, { recursive: true, force: true }),
-    fs.rm(workstation, { recursive: true, force: true }),
-  ])
-)
+test.after(() => removeSync(storeDir, workstation))
 
 function setup(t) {
   const sessions = fakeSessions()

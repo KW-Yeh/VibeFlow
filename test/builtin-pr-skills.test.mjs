@@ -22,7 +22,7 @@ const REVIEW_SCRIPT = path.join(SKILLS, 'address-review', 'scripts', 'review.mjs
 
 function tmp(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-pr-skills-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 }))
   return dir
 }
 

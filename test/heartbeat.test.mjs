@@ -14,6 +14,7 @@ import { claudeProjectDir } from '../packages/core/src/progress-tracker.ts'
 import { setTaskStatus } from '../packages/core/src/status-tags.ts'
 import { taskStatus } from '../packages/core/src/status-keys.ts'
 import { makeRepo } from './support/repo.mjs'
+import { makeTmpDirSync } from './support/tmp.mjs'
 
 /** Timers that only move when the test says so. */
 function fakeClock(start = 1_000_000) {
@@ -137,15 +138,11 @@ test('a resume that cannot go through yet (someone is typing) is tried again lat
 
 // --- through the host ---
 
-const storeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-heartbeat-'))
-const workstation = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-heartbeat-ws-'))
+const storeDir = makeTmpDirSync('vf-heartbeat-')
+const workstation = makeTmpDirSync('vf-heartbeat-ws-')
 setPlatform(createNodePlatform({ userDataDir: storeDir }))
 getStore().set('settings', { autoMode: true, workstationPath: workstation })
 process.env.VIBEFLOW_QUIET_MS = '0'
-test.after(() => Promise.all([
-  fs.rm(storeDir, { recursive: true, force: true }),
-  fs.rm(workstation, { recursive: true, force: true }),
-]))
 
 function fakeSessions() {
   const alive = new Set()

@@ -11,6 +11,11 @@ on:
       - 'v*'
   pull_request:
   workflow_dispatch:
+    inputs:
+      debug:
+        description: Open an SSH session (tmate) on a runner whose tests fail
+        type: boolean
+        default: false
 
 # A new push to a PR supersedes the run for its previous commit.
 concurrency:
@@ -28,7 +33,6 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     steps:
       - uses: actions/checkout@v5
 
@@ -60,7 +64,8 @@ jobs:
       # for the runner's 6 hours.
       - name: Unit, integration and security tests
         timeout-minutes: 10
-        run: npm test
+        shell: bash
+        run: npm test 2>&1 | tee test-output.log
 
       # Runners have no Turbopack-friendly IPC; build with webpack.
       - name: Build the Web UI
@@ -69,11 +74,31 @@ jobs:
       # Playwright drives the runner's preinstalled Chrome / Edge.
       - name: End-to-end (Web UI + fake agent)
         timeout-minutes: 10
-        run: npm run test:e2e
+        shell: bash
+        run: npm run test:e2e 2>&1 | tee e2e-output.log
 
       # No claude/codex on the runner.
       - name: vibeflow doctor
         run: npm run doctor -- --skip agents
+
+      - name: Upload test output
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: test-output-${{ matrix.os }}
+          path: |
+            test-output.log
+            e2e-output.log
+          if-no-files-found: ignore
+          retention-days: 7
+
+      # Only from a manual run with "debug" ticked; only the person who started it can connect.
+      - name: Debug over SSH
+        if: failure() && github.event_name == 'workflow_dispatch' && inputs.debug
+        uses: mxschmitt/action-tmate@v3
+        timeout-minutes: 30
+        with:
+          limit-access-to-actor: true
 
   npm-package:
     needs: test
@@ -83,7 +108,6 @@ jobs:
       matrix:
         os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     permissions:
       contents: read
       id-token: write # npm trusted publishing (OIDC) + provenance

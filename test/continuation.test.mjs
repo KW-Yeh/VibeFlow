@@ -17,7 +17,7 @@ const fixtureLines = () => fs.readFileSync(FIXTURE, 'utf8').split('\n').filter(B
 
 function tmpDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-continuation-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 }))
   return dir
 }
 

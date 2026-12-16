@@ -5,9 +5,20 @@ import fs from 'node:fs'
 
 const made = new Set()
 
-after(() => {
-  for (const dir of made) fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 })
-})
+after(() => removeSync(...made))
+
+export function removeSync(...dirs) {
+  const failed = []
+  for (const dir of dirs) {
+    try {
+      fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+    } catch (err) {
+      console.error(`CLEANUP-FAILED ${dir} ${err.code} ${err.message}`)
+      failed.push(err)
+    }
+  }
+  if (failed.length) throw failed[0]
+}
 
 /** A temp directory under `os.tmpdir()` that is removed when the test file ends. */
 export function makeTmpDirSync(prefix = 'vf-tmp-') {
@@ -19,3 +30,4 @@ export function makeTmpDirSync(prefix = 'vf-tmp-') {
 export async function makeTmpDir(prefix) {
   return makeTmpDirSync(prefix)
 }
+

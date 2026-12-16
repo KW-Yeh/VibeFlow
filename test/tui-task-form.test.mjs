@@ -73,7 +73,7 @@ test('a master card needs no project and sends no git fields', () => {
 
 test('the create payload matches the Web UI', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-form-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 }))
   const file = path.join(dir, 'shot.png')
   fs.writeFileSync(file, 'png')
   const s = { ...newFormState(true, []), title: ' Fix ', description: ' why \n', projectPath: '/p', gitInfo: repo(), baseBranch: 'dev', branch: ' feature/x ', attachments: [file], model: '' }

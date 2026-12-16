@@ -401,7 +401,7 @@ test('parseCodexCatalog skips entries without a usable slug', () => {
 
 test('stored provider API keys are removed when the store is opened', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-store-keys-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 }))
   const file = path.join(dir, 'vibeflow-state.json')
   fs.writeFileSync(file, JSON.stringify({
     version: 4,

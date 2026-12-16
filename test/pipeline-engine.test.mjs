@@ -15,6 +15,7 @@ import { claudeProjectDir } from '../packages/core/src/progress-tracker.ts'
 import { pipelineRow } from '../packages/core/src/pipeline.ts'
 import { git, makeRepo, writeFile } from './support/repo.mjs'
 import { dispatched, flowStarted } from './support/launch.mjs'
+import { removeSync } from './support/tmp.mjs'
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url))
 
@@ -63,11 +64,7 @@ const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-pipe-home-'))
 setPlatform(createNodePlatform({ userDataDir: storeDir, sourceRoot: repoRoot }))
 getStore().set('settings', { autoMode: true, workstationPath: workstation, agentCrew: { enabled: true } })
 
-test.after(() => {
-  fs.rmSync(storeDir, { recursive: true, force: true })
-  fs.rmSync(workstation, { recursive: true, force: true })
-  fs.rmSync(home, { recursive: true, force: true })
-})
+test.after(() => removeSync(storeDir, workstation, home))
 
 function setup(t, extra = {}) {
   getStore().set('agents', [])

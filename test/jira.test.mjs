@@ -11,7 +11,7 @@ import { hasSingleSitePrompt, parseAuthStatus } from '../packages/core/src/jira-
 // needs the full path; elsewhere the bare name goes through unchanged.
 test('resolvePtyFile — finds acli.exe on Windows, keeps the bare name elsewhere', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-pty-file-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 }))
   fs.writeFileSync(path.join(dir, 'acli.exe'), '')
   const env = { Path: dir }
   if (process.platform === 'win32') {
