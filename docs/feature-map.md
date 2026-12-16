@@ -83,7 +83,9 @@
 
 ## 06｜Agent（實驗）
 
-**入口：** 頂列「Agent」（標「實驗」；設定 › 實驗功能可關閉，關閉時頁籤消失、網址指到它會回到看板）。
+**入口：** 頂列「Agent」（標「實驗」；預設關閉，設定 › 實驗功能打開。沒設定過選擇、但已經有成員、成員卡或流程卡的舊資料，升級時視為已開啟）。
+
+**預期：** 關閉時頁籤不出現、網址指到它會回到看板；core 也跟著停：派給成員、建立流程卡、手動覆盤與整理都回 `AGENT_CREW_OFF`（「Agent 頁已關閉，請先到設定 › 實驗功能開啟」），成員的卡完成後不覆盤，下班派工遇到有成員或流程的卡會標成卡住並寫出原因。還有進行中的流程卡或成員卡時不能關閉：開關彈回開，設定頁顯示「還有 N 張卡在進行：…」（`AGENT_CREW_BUSY`），要先完成卡片或停止流程。成員、經驗與造型資料關閉時都保留。
 
 - **06.1｜新增成員** ✅（空狀態）：「新增成員」→ 名稱、指示、同時任務上限、Library skill、形象（可上傳圖片）。**預期：** 出現一張閒置的成員卡，名稱下方顯示「經驗 v0」；名稱重複（不分大小寫）或已滿 12 個時無法新增並說明原因。
 - **06.2｜派工** ✅：成員卡「派工」→ 從待辦挑一張卡片（可搜尋）→「派工並開始」。**預期：** 卡片移到進行中並啟動，沿用卡片自己的 CLI、模型與 effort；成員顯示「x / 上限」；滿額時派工按鈕停用並說明。master、造型卡、由 master 啟動的卡片、前置卡片未完成的卡片會列出但不能選，並寫出原因。
@@ -112,7 +114,7 @@
 | 模型與 Agent | Claude Code 全螢幕開關、Jev 自動選擇、各 CLI 的 model 清單與重新整理 | [claude-fullscreen](features/claude-fullscreen/spec.md)、[agent-model-catalog](features/agent-model-catalog/spec.md) |
 | 帳號連線 | GitHub CLI 與 Atlassian（Jira）登入 | [jira-inbox](features/jira-inbox/spec.md) |
 | Library | skill／prompt／script 的新增、編輯、匯入，以及還原內建版本 | [builtin-skills](features/builtin-skills/spec.md) |
-| 實驗功能 | 多卡工作區、Agent 協作頁的開關 | [multi-card-workspace](features/multi-card-workspace/spec.md)、[agent-crew](features/agent-crew/spec.md) |
+| 實驗功能 | 多卡工作區、Agent 協作頁的開關（Agent 協作頁預設關閉） | [multi-card-workspace](features/multi-card-workspace/spec.md)、[agent-crew](features/agent-crew/spec.md)、[agent-crew-off](features/agent-crew-off/spec.md) |
 
 - **07.1｜Claude Code 全螢幕**：設定 › 模型與 Agent → 打開「Claude Code 全螢幕」→ 儲存設定 → 啟動或 resume 一張 Claude 卡片。**預期：** 預設是關閉；開啟後下一次啟動的 Claude 使用全螢幕畫面（輸入框固定在底部，對話要用滑鼠滾輪捲動 Claude 自己的畫面，終端機右側的捲軸看不到對話）；關閉後的下一次啟動回到一般模式。執行中的卡片不受影響，Codex 也不受影響。
 

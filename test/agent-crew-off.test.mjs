@@ -56,6 +56,23 @@ test('agentCrewBusyMessage lists up to five titles and counts the rest', () => {
   assert.equal(agentCrewBusyMessage(titles(7)), '還有 7 張卡在進行：T1、T2、T3、T4、T5，等 2 張。先完成或停止流程再關閉')
 })
 
+test('AC-9: settings.agentCrew.enabled is read only by agentCrewEnabled and the one-time migration', () => {
+  const root = fileURLToPath(new URL('..', import.meta.url))
+  const allowed = new Set(['packages/core/src/agent-crew.ts', 'packages/core/src/store.ts'])
+  const readers = []
+  const walk = (dir) => {
+    for (const entry of fs.readdirSync(path.join(root, dir), { withFileTypes: true })) {
+      const rel = `${dir}/${entry.name}`
+      if (entry.isDirectory()) { if (!['node_modules', '.next'].includes(entry.name)) walk(rel); continue }
+      if (!/\.(ts|tsx)$/.test(entry.name) || allowed.has(rel)) continue
+      const lines = fs.readFileSync(path.join(root, rel), 'utf8').split('\n')
+      lines.forEach((line, i) => { if (/agentCrew\??\.enabled/.test(line) && !line.includes('must be a boolean')) readers.push(`${rel}:${i + 1}`) })
+    }
+  }
+  for (const dir of ['packages', 'renderer']) walk(dir)
+  assert.deepEqual(readers, [])
+})
+
 // --- handlers ---
 
 const repoRoot = fileURLToPath(new URL('..', import.meta.url))
