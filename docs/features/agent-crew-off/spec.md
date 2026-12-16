@@ -5,6 +5,7 @@
 - 需求來源：使用者描述（2026-12-16），對照 `docs/features/agent-crew/`、`docs/features/agent-pipeline/`、`docs/features/agent-team/`、`docs/features/taste-loop/` 與目前程式碼
 - 更新日期：2026-12-16
 - 確認紀錄：2026-12-16 使用者確認整份 Spec，D1 選 A（已有成員、成員卡或流程卡的舊 store 遷移為開啟）；D2 至 D4 依 Spec 所寫一併確認。
+  同日確認 Plan 時，使用者同意兩處修正：D1 的「沒有就維持沒設定」改為寫入 `enabled: false`；「進行中的成員卡」限定在 In Progress。
 
 ## 問題與目標
 
@@ -43,7 +44,7 @@
 
 ## 行為
 
-「進行中」指：有 `pipeline` 欄位且不在已完成的卡，或有 `agentId`（成員）且不在已完成的卡（不含造型卡）。
+「進行中」指：有 `pipeline` 欄位且不在已完成的卡，或在 In Progress 且有 `agentId`（成員）的卡（不含造型卡）。待辦裡殘留 `agentId` 的卡（啟動失敗退回）沒有在跑，不算。
 
 | 情境或觸發條件 | 預期行為 |
 | --- | --- |
@@ -88,7 +89,7 @@
 
 無。已決定的事項：
 
-- D1：舊 store 沒有 `enabled` 欄位時，`migrateStore` 檢查 store 裡有沒有成員（`agents`）、有 `agentId` 的卡或有 `pipeline` 的卡。有就寫入 `enabled: true`（視為已在使用），沒有就維持沒設定（即關閉）。以欄位判斷，不升 `STATE_VERSION`；寫入後不會再被遷移。
+- D1：舊 store 沒有 `enabled` 欄位時，`migrateStore` 檢查 store 裡有沒有成員（`agents`）、有 `agentId` 的卡或有 `pipeline` 的卡。有就寫入 `enabled: true`（視為已在使用），沒有就寫入 `enabled: false`。以欄位判斷，不升 `STATE_VERSION`；寫入後欄位已定義，同一個 store 不會再被遷移（避免關閉時用 CLI 匯入成員、重啟後頁面被悄悄打開）。
 - D2：關閉前有進行中的卡時，直接拒絕並列出卡片，不做「警告後強制關閉」。強制關閉會留下關卡看不到的流程卡。
 - D3：已經在跑的覆盤讓它跑完、不中斷，也不擋關閉（避免 seat 狀態殘留 `running` 時永遠關不掉）。
 - D4：「進行中」的卡包含在 In Progress 但已做完、等人看的成員卡，要移到已完成或停止流程才能關閉。
