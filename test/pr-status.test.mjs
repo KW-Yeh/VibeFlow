@@ -30,7 +30,7 @@ test('a PR lookup that runs out of time is stopped, not left running in the work
   let pid
   t.after(() => {
     if (pid && alive(pid)) process.kill(pid)
-    fs.rmSync(dir, { recursive: true, force: true })
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 })
   })
   const startedAt = Date.now()
   const lookup = getPrStatus(dir, 1500)
