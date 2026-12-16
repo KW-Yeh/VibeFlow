@@ -54,7 +54,10 @@ child.on('exit', (code, signal) => {
   const processes = leftovers.length && process.platform === 'win32' && process.env.CI
     ? spawnSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.Name) $($_.CommandLine)" }'], { encoding: 'utf8' }).stdout
     : ''
-  const contents = leftovers.map((name) => ({ name, lines: tree(path.join(tempRoot, name)) }))
+  const contents = leftovers.map((name) => {
+    const st = fs.statSync(path.join(tempRoot, name))
+    return { name, lines: [`  created ${st.birthtime.toISOString()}, changed ${st.mtime.toISOString()}, now ${new Date().toISOString()}`, ...tree(path.join(tempRoot, name))] }
+  })
   fs.rmSync(tempRoot, { recursive: true, force: true, maxRetries: 10 })
   let exitCode = signal ? 1 : (code ?? 1)
   if (leftovers.length) {
