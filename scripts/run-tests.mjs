@@ -6,7 +6,7 @@
 // The run gets a temp folder of its own: whatever a test leaves in it is a
 // leak, so it is listed, removed, and fails the run. Watching the system temp
 // folder instead would also count what other programs write there.
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
@@ -38,13 +38,32 @@ const child = spawn(
 
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal))
 
+function tree(dir, depth = 0, lines = []) {
+  if (depth > 3 || lines.length > 60) return lines
+  for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+    const full = path.join(dir, entry.name)
+    const mtime = fs.statSync(full, { throwIfNoEntry: false })?.mtime.toISOString() ?? '?'
+    lines.push(`${'  '.repeat(depth + 1)}${entry.name}${entry.isDirectory() ? '/' : ''}  ${mtime}`)
+    if (entry.isDirectory()) tree(full, depth + 1, lines)
+  }
+  return lines
+}
+
 child.on('exit', (code, signal) => {
   const leftovers = fs.readdirSync(tempRoot)
+  const processes = leftovers.length && process.platform === 'win32' && process.env.CI
+    ? spawnSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.Name) $($_.CommandLine)" }'], { encoding: 'utf8' }).stdout
+    : ''
+  const contents = leftovers.map((name) => {
+    const st = fs.statSync(path.join(tempRoot, name))
+    return { name, lines: [`  created ${st.birthtime.toISOString()}, changed ${st.mtime.toISOString()}, now ${new Date().toISOString()}`, ...tree(path.join(tempRoot, name))] }
+  })
   fs.rmSync(tempRoot, { recursive: true, force: true, maxRetries: 10 })
   let exitCode = signal ? 1 : (code ?? 1)
   if (leftovers.length) {
     console.error(`\n✖ The run left ${leftovers.length} item(s) in the temp folder. Remove them in the test that created them:`)
-    for (const name of leftovers) console.error(`  ${name}`)
+    for (const { name, lines } of contents) console.error([`  ${name}`, ...lines].join('\n'))
+    if (processes) console.error(`\nProcesses still running:\n${processes}`)
     exitCode ||= 1
   }
   process.exit(exitCode)
