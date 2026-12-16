@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { fileURLToPath } from 'node:url'
 import { createTasteService } from '../packages/core/src/taste-service.ts'
 import { REPROPOSE_WINDOW_MS } from '../packages/core/src/taste/ledger.ts'
 
@@ -301,7 +302,7 @@ test('retiring a promoted entry creates a backlog withdrawal card; retiring a ca
 })
 
 test('the taste service never reads member experience, guards or pipeline state', () => {
-  const src = path.resolve(path.dirname(new URL(import.meta.url).pathname), '../packages/core/src')
+  const src = fileURLToPath(new URL('../packages/core/src/', import.meta.url))
   for (const name of ['taste-service.ts', 'taste-verify.ts']) {
     const text = fs.readFileSync(path.join(src, name), 'utf8')
     const imports = Array.from(text.matchAll(/from\s+['"]([^'"]+)['"]/g), (m) => m[1])
