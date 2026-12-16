@@ -1,5 +1,5 @@
 import { useEffect, useState, type DragEvent } from 'react'
-import { ChevronDown, ChevronRight, Network, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import { ChevronDown, ChevronRight, Loader2, Network, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 
 import { SlaveList, TaskId, type SlaveEntry } from '@/components/board-columns'
 import { StatusMark } from '@/components/task-progress'
@@ -10,6 +10,7 @@ import { cardState, cardStateLine, cardStateMark, needsAttention, type CardState
 import { isStopUnread, useSeenStops } from '@/lib/seen-stops'
 import { waitingTaskIds } from '@/lib/attention'
 import { useAttention } from '@/lib/attention-context'
+import { CARD_BUSY_DETAIL, useCardBusyMap } from '@/lib/card-busy'
 import { taskStatus } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { readRailBacklogOpen, writeRailBacklogOpen } from '@/lib/view-persistence'
@@ -119,6 +120,8 @@ export function WorkspaceTaskRail({
   const backlogRows = orderBacklog(backlog, running)
   const seen = useSeenStops()
   const now = useNow(30_000)
+  const busyMap = useCardBusyMap()
+  const busySpinner = <Loader2 className="size-3.5 shrink-0 animate-spin text-muted-foreground" />
   const [backlogOpen, setBacklogOpen] = useState(true)
   useEffect(() => setBacklogOpen(readRailBacklogOpen()), [])
   const toggleBacklog = () => {
@@ -210,20 +213,23 @@ export function WorkspaceTaskRail({
       const state = stateOf(task)
       const selected = task.id === selectedTaskId
       const unread = unreadStop(task, state)
+      const busy = busyMap[task.id]
       return (
         <button
           key={task.id}
           type="button"
           aria-label={unread ? `${task.title}，未讀` : task.title}
           aria-current={selected ? 'page' : undefined}
-          title={`${task.title} · ${cardStateLine(state, now)}`}
+          aria-busy={busy ? true : undefined}
+          disabled={Boolean(busy)}
+          title={`${task.title} · ${busy ? CARD_BUSY_DETAIL[busy] : cardStateLine(state, now)}`}
           onClick={() => onSelect(task.id)}
           className={cn(
             'relative flex size-8 shrink-0 items-center justify-center rounded-md outline-none transition-colors motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
-            selected ? 'bg-primary/15' : 'hover:bg-accent'
+            busy ? 'cursor-wait opacity-60' : selected ? 'bg-primary/15' : 'hover:bg-accent'
           )}
         >
-          {task.role === 'master' ? (
+          {busy ? busySpinner : task.role === 'master' ? (
             <Network className="size-3.5 text-master" />
           ) : (
             <StatusMark {...cardStateMark(state)} className="size-2" />
@@ -282,13 +288,17 @@ export function WorkspaceTaskRail({
     const unread = unreadStop(task, state)
     const waiting = isMaster ? waitingOf(task.id) : []
     const runningSlaves = isMaster && running.some((t) => t.masterId === task.id)
+    const busy = busyMap[task.id]
     const button = (
       <button
         type="button"
         aria-current={selected ? 'page' : undefined}
+        aria-busy={busy ? true : undefined}
+        disabled={Boolean(busy)}
         onClick={() => onSelect(task.id)}
         className={cn(
           'flex w-full min-w-0 flex-col gap-1 rounded-md border px-2.5 py-2 text-left outline-none transition-colors motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+          busy && 'cursor-wait opacity-60',
           selected
             ? 'border-primary/60 bg-accent text-foreground'
             : stuck
@@ -298,7 +308,7 @@ export function WorkspaceTaskRail({
         )}
       >
         <span className="flex min-w-0 items-center gap-2 text-sm">
-          {isMaster ? (
+          {busy ? busySpinner : isMaster ? (
             <Network className="size-3.5 shrink-0 text-master" />
           ) : (
             <span className="flex w-3.5 shrink-0 justify-center">
@@ -315,8 +325,8 @@ export function WorkspaceTaskRail({
             <TaskId id={task.id} className="font-normal" />
           )}
         </span>
-        <span className={cn('min-w-0 truncate pl-[22px] text-xs', isMaster ? 'text-muted-foreground' : SUB_TONE[state.kind])}>
-          {isMaster ? masterLine(task.id) : cardStateLine(state, now)}
+        <span className={cn('min-w-0 truncate pl-[22px] text-xs', busy || isMaster ? 'text-muted-foreground' : SUB_TONE[state.kind])}>
+          {busy ? CARD_BUSY_DETAIL[busy] : isMaster ? masterLine(task.id) : cardStateLine(state, now)}
         </span>
         {details(task)}
       </button>
@@ -326,7 +336,7 @@ export function WorkspaceTaskRail({
     return (
       <div
         key={task.id}
-        draggable
+        draggable={!busy}
         title={task.title}
         onDragStart={(event) => {
           event.dataTransfer.effectAllowed = 'move'
@@ -372,12 +382,13 @@ export function WorkspaceTaskRail({
     const selected = task.id === selectedTaskId
     const isMaster = task.role === 'master'
     const ready = taskStatus(task) === 'ready'
+    const busy = busyMap[task.id]
     const lineBefore = aim?.before === task.id
     const lineAfter = aim !== null && aim.before === null && groupEndRow(aim.group) === task.id
     return (
       <div
         key={task.id}
-        draggable
+        draggable={!busy}
         title={task.title}
         onDragStart={(event) => {
           event.dataTransfer.effectAllowed = 'move'
@@ -398,14 +409,17 @@ export function WorkspaceTaskRail({
         <button
           type="button"
           aria-current={selected ? 'page' : undefined}
+          aria-busy={busy ? true : undefined}
+          disabled={Boolean(busy)}
           onClick={() => onSelect(task.id)}
           className={cn(
-            'flex w-full min-w-0 cursor-grab flex-col gap-1 rounded-md border px-2.5 py-2 text-left outline-none transition-colors motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+            'flex w-full min-w-0 flex-col gap-1 rounded-md border px-2.5 py-2 text-left outline-none transition-colors motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+            busy ? 'cursor-wait opacity-60' : 'cursor-grab',
             selected ? 'border-primary/60 bg-accent' : 'border-transparent hover:bg-accent/60'
           )}
         >
           <span className="flex min-w-0 items-center gap-2 text-sm">
-            {isMaster ? (
+            {busy ? busySpinner : isMaster ? (
               <Network className="size-3.5 shrink-0 text-master" />
             ) : (
               <span className="flex w-3.5 shrink-0 justify-center">
@@ -416,7 +430,9 @@ export function WorkspaceTaskRail({
             {ready && <span className="shrink-0 rounded-xs bg-success/15 px-1.5 py-px text-[11px] text-success">準備開工</span>}
             <TaskId id={task.id} className="font-normal" />
           </span>
-          {(task.launchError || isMaster) && (
+          {busy ? (
+            <span className="min-w-0 truncate pl-[22px] text-xs text-muted-foreground">{CARD_BUSY_DETAIL[busy]}</span>
+          ) : (task.launchError || isMaster) && (
             <span className={cn('min-w-0 truncate pl-[22px] text-xs', task.launchError ? 'text-warning' : 'text-muted-foreground')}>
               {task.launchError ? `開始失敗：${task.launchError}` : 'Master'}
             </span>

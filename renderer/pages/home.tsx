@@ -19,6 +19,7 @@ import { AttentionView } from '@/components/attention-view'
 import { MoreMenuContext, type MoreEntry } from '@/components/more-menu'
 import type { BoardView } from '@/components/ui/view-tabs'
 import { AttentionProvider, type AttentionValue } from '@/lib/attention-context'
+import { CardBusyProvider, useCardBusyState } from '@/lib/card-busy'
 import { pipelineCards, pipelineWaiting } from '@/lib/pipeline'
 import { AgentCrewView } from '@/components/agent-crew/agent-crew-view'
 import { agentCrewEnabled } from '@/lib/agent-crew'
@@ -164,6 +165,7 @@ export default function HomePage() {
     withNotificationDefaults()
   )
   const [toasts, setToasts] = useState<Toast[]>([])
+  const [cardBusy, setCardBusy] = useCardBusyState()
   const [availableUpdate, setAvailableUpdate] = useState<AvailableUpdate | null>(null)
   const [dismissedUpdate, setDismissedUpdate] = useState<string | null>(null)
   const [updateLaunchError, setUpdateLaunchError] = useState<string | null>(null)
@@ -681,16 +683,36 @@ export default function HomePage() {
     setStartRequest(editTask.id)
   }
 
+  const toastFailure = (taskId: string, what: string, err: unknown) => {
+    const title = findTask(board, taskId)?.title ?? taskId
+    const reason = err instanceof Error ? err.message : String(err)
+    setToasts((prev) => [...prev, { id: `${what}-${taskId}-${Date.now()}`, taskId, title, body: `${what}：${reason}` }].slice(-5))
+  }
+
   const handleTaskDone = async (taskId: string) => {
-    const state = await cleanupTask(taskId)
-    if (state) setBoard(state.board)
+    setCardBusy([taskId], 'finishing')
+    try {
+      const state = await cleanupTask(taskId)
+      if (state) setBoard(state.board)
+    } catch (err) {
+      toastFailure(taskId, '收尾失敗', err)
+    } finally {
+      setCardBusy([taskId], null)
+    }
   }
 
   const handleDeleteTask = async (taskId: string) => {
-    const state = await deleteTask(taskId)
-    if (state) {
-      setBoard(state.board)
-      setSelectedTaskId((current) => (current === taskId ? null : current))
+    setCardBusy([taskId], 'deleting')
+    try {
+      const state = await deleteTask(taskId)
+      if (state) {
+        setBoard(state.board)
+        setSelectedTaskId((current) => (current === taskId ? null : current))
+      }
+    } catch (err) {
+      toastFailure(taskId, '刪除失敗', err)
+    } finally {
+      setCardBusy([taskId], null)
     }
   }
 
@@ -774,6 +796,7 @@ export default function HomePage() {
         {loaded ? (
           <MoreMenuContext.Provider value={moreEntries}>
           <AttentionProvider board={board} progress={progress} view={view} selectedTaskId={selectedTaskId} openTerminal={openFromQueue} onOpenQueue={openQueueItem} valueRef={attentionRef}>
+          <CardBusyProvider busy={cardBusy} setBusy={setCardBusy}>
           <AppHeaderContext.Provider value={headerActions}>
             <div className="flex h-screen overflow-hidden">
               <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -1056,6 +1079,7 @@ export default function HomePage() {
               onDismiss={dismissToast}
             />
           </AppHeaderContext.Provider>
+          </CardBusyProvider>
           </AttentionProvider>
           </MoreMenuContext.Provider>
         ) : (

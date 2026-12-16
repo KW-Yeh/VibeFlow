@@ -39,6 +39,7 @@ import { cardMove } from '@/lib/board-moves'
 import { cardState } from '@/lib/card-state'
 import { waitingTaskIds } from '@/lib/attention'
 import { useAttention } from '@/lib/attention-context'
+import { useSetCardBusy } from '@/lib/card-busy'
 import { markStopSeen, pruneSeenStops } from '@/lib/seen-stops'
 import { pruneSeenPrComments } from '@/lib/seen-pr-comments'
 import { createEnterVariants } from '@/lib/motion'
@@ -258,6 +259,7 @@ export function KanbanBoard({
     setMounted((prev) => (prev.has(taskId) ? prev : new Set(prev).add(taskId)))
 
   const [confirmDone, setConfirmDone] = useState<Task | null>(null)
+  const setCardBusy = useSetCardBusy()
   const [completeSlaves, setCompleteSlaves] = useState(false)
   const [pullBack, setPullBack] = useState<PullBack | null>(null)
   const [pullingBack, setPullingBack] = useState(false)
@@ -406,6 +408,7 @@ export function KanbanBoard({
       return
     }
     const ids = new Set(finishing.map((t) => t.id))
+    setCardBusy([...ids], 'finishing')
     onBoardChange({
       backlog: board.backlog,
       in_progress: board.in_progress.filter((t) => !ids.has(t.id)),
