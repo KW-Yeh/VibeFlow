@@ -177,6 +177,25 @@ export interface Task {
   retro?: TaskRetro
   /** Set while the card goes through the stage pipeline (agent-pipeline); absent = an ordinary card. */
   pipeline?: TaskPipeline
+  /** The taste verify-and-fix loop on this card (taste-loop); absent = never verified. */
+  tasteVerify?: TaskTasteVerify
+  /** Background taste scoring after Done; 'off' = the person turned it off for this card. */
+  tasteScoring?: 'queued' | 'running' | 'done' | 'failed' | 'off'
+  /** Taste candidates collected from this card. */
+  tasteCandidates?: number
+}
+
+export type TasteVerifyStatus = 'checking' | 'reviewing' | 'fixing' | 'passed' | 'needs_you' | 'stalled' | 'failed'
+
+export interface TaskTasteVerify {
+  status: TasteVerifyStatus
+  round: number
+  maxRounds: number
+  findings: number
+  error?: string
+  /** Set when the person accepted the card as it is from needs_you / stalled / failed. */
+  acceptedAt?: number
+  updatedAt: number
 }
 
 export interface TaskDispatch {
