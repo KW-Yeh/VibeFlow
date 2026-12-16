@@ -496,6 +496,7 @@ function TaskCard({
         <IconButton
           aria-label={`在${terminalDirectory}目錄開啟 Terminal：${task.title}`}
           title={`在${terminalDirectory}目錄開啟額外 Terminal`}
+          disabled={Boolean(busy)}
           onClick={(event) => { event.stopPropagation(); onOpenTerminal() }}
           className="size-6 shrink-0 p-1"
         >
@@ -713,7 +714,7 @@ export function BoardColumns({
   const { items: attentionItems } = useAttention()
   const waitingIds = waitingTaskIds(attentionItems)
   const busyMap = useCardBusyMap()
-  const finishingCount = board.done.filter((t) => busyMap[t.id]).length
+  const finishingCount = board.done.filter((t) => busyMap[t.id] === 'finishing').length
   const [doneCollapsed, setDoneCollapsed] = useState(readDoneCollapsed)
   const changeDoneCollapsed = (collapsed: boolean) => {
     setDoneCollapsed(collapsed)
