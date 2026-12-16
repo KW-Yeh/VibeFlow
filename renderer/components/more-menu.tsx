@@ -1,7 +1,11 @@
 import { createContext, useContext, useEffect, useRef, useState } from 'react'
-import { ChevronDown, type LucideIcon } from 'lucide-react'
+import { createPortal } from 'react-dom'
+import { AnimatePresence } from 'motion/react'
+import { ChevronDown, Lightbulb, type LucideIcon } from 'lucide-react'
 
+import { TasteProposalsDialog, cardlessProposals } from '@/components/taste-proposals-dialog'
 import type { BoardView } from '@/components/ui/view-tabs'
+import { useAttention } from '@/lib/attention-context'
 import { cn } from '@/lib/utils'
 
 export interface MoreEntry {
@@ -22,7 +26,12 @@ export interface MoreEntry {
 export const MoreMenuContext = createContext<MoreEntry[]>([])
 
 export function MoreMenu({ value, onChange }: { value: BoardView; onChange: (next: BoardView) => void }) {
-  const entries = useContext(MoreMenuContext)
+  const shared = useContext(MoreMenuContext)
+  const proposals = cardlessProposals(useAttention().items).length
+  const [proposalsOpen, setProposalsOpen] = useState(false)
+  const entries: MoreEntry[] = proposals > 0
+    ? [...shared, { id: 'taste-proposals', label: '品味提案', icon: Lightbulb, badge: proposals, onSelect: () => setProposalsOpen(true) }]
+    : shared
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
   const current = entries.find((entry) => entry.page === value)
@@ -98,6 +107,12 @@ export function MoreMenu({ value, onChange }: { value: BoardView; onChange: (nex
             </button>
           ))}
         </div>
+      )}
+      {typeof document !== 'undefined' && createPortal(
+        <AnimatePresence>
+          {proposalsOpen && <TasteProposalsDialog onClose={() => setProposalsOpen(false)} />}
+        </AnimatePresence>,
+        document.body
       )}
     </div>
   )

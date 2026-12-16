@@ -115,7 +115,8 @@ function proposalSource(snapshot: AttentionSnapshot): AttentionItem[] {
     items.push({
       key: `${TASTE_KINDS.proposal}:${entry.id}`,
       kind: TASTE_KINDS.proposal,
-      taskId: null,
+      // Decided on the card it came from; with no running or done card it waits under 更多 › 品味提案.
+      taskId: sourceTask && !snapshot.board.backlog.includes(sourceTask) ? sourceTask.id : null,
       title: shown.title,
       evidence: shown.facts,
       details: shown.details,

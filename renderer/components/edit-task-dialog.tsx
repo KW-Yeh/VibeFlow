@@ -24,6 +24,7 @@ import {
   useAgentModels,
   useModelEfforts,
 } from '@/components/task-form-layout'
+import { DecisionBar } from '@/components/decision-bar'
 import { cn } from '@/lib/utils'
 import { COLUMN_LABELS } from '@/lib/column-labels'
 import type {
@@ -307,6 +308,7 @@ export function EditTaskDialog({
 
   const content = (
     <div className="flex min-h-0 flex-1 flex-col gap-3">
+      {column === 'in_progress' && <DecisionBar taskId={displayedTask.id} inSheet onLeave={handleClose} />}
       {confirmClose && (
         <div className="flex items-center justify-between gap-3 rounded-md border border-warning/40 bg-warning/10 px-3 py-2 text-sm">
           <span className="text-warning">有未儲存的變更，確定要離開？</span>

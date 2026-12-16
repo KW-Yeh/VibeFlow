@@ -2,6 +2,8 @@ import { useId, useState } from 'react'
 import { AnimatePresence, LayoutGroup } from 'motion/react'
 import { ChevronRight, FolderOpen, GitBranch, GitCompare, Layers, Network, Trash2 } from 'lucide-react'
 
+import { AttentionFailureLine } from '@/components/attention-failure-line'
+import { AttentionItemView } from '@/components/attention-item-view'
 import { branchLabel, type SlaveEntry } from '@/components/board-columns'
 import { MarkdownContent } from '@/components/markdown-content'
 import { TaskFormDialog, PropertyGroup, PropertyNote } from '@/components/task-form-layout'
@@ -12,7 +14,7 @@ import { HoldButton } from '@/components/ui/hold-button'
 import { TabIndicator } from '@/components/ui/tab-indicator'
 import { TasteScoringToggle } from '@/components/taste-scoring-toggle'
 import { useAttention } from '@/lib/attention-context'
-import { useTasteEntries } from '@/lib/taste-attention'
+import { TASTE_KINDS, useTasteEntries } from '@/lib/taste-attention'
 import { cn } from '@/lib/utils'
 import type { Task } from '@/lib/types'
 
@@ -174,7 +176,7 @@ function DoneTaskSheetBody({
           )}
         </div>
       </PropertyGroup>
-      <TasteRow task={task} onOpen={onClose} />
+      <TasteRow task={task} />
       {master && (
         <PropertyGroup label="隸屬於">
           <button
@@ -234,32 +236,32 @@ function DoneTaskSheetBody({
   )
 }
 
-function TasteRow({ task, onOpen }: { task: Task; onOpen: () => void }) {
+function TasteRow({ task }: { task: Task }) {
   const taste = useTasteEntries()
-  const { openQueue } = useAttention()
+  const { items, perform, settledKeys, failure } = useAttention()
   const mine = taste.filter(({ entry }) => (entry.status === 'candidate' || entry.status === 'proposed') && entry.evidence.some((e) => e.taskId === task.id))
-  const proposals = mine.filter(({ entry }) => entry.status === 'proposed')
-  if (mine.length === 0) return null
+  const proposals = items.filter((i) => i.kind === TASTE_KINDS.proposal && i.taskId === task.id)
+  if (mine.length === 0 && proposals.length === 0) return null
   const scoring = task.tasteScoring === 'queued' || task.tasteScoring === 'running'
   const text = proposals.length > 0
     ? `${mine.length} 個候選 · ${proposals.length} 個提案在等你`
     : `${mine.length} 個候選${scoring ? ' · 打分中' : ''}`
-  const first = proposals[0]
   return (
     <PropertyGroup label="品味">
-      <div className="px-1 text-sm text-muted-foreground">
-        {first ? (
-          <button
-            type="button"
-            onClick={() => { onOpen(); openQueue(`taste_proposal:${first.entry.id}`) }}
-            className="flex w-full items-center gap-1 rounded-sm text-left outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
-          >
-            <span className="min-w-0 flex-1">{text}</span>
-            <ChevronRight className="size-3.5 shrink-0" />
-          </button>
-        ) : (
-          <span>{text}</span>
-        )}
+      <div className="space-y-3 px-1 text-sm text-muted-foreground">
+        <span>{text}</span>
+        {proposals.map((item) => (
+          <div key={item.key} className="space-y-1 rounded-md border border-warning/40 bg-warning/10 p-2 text-foreground">
+            <AttentionItemView
+              item={item}
+              compact
+              showDetails
+              locked={settledKeys.has(item.key) && failure?.itemKey !== item.key}
+              onPerform={(action, value) => perform(item, action, value)}
+            />
+            <AttentionFailureLine itemKey={item.key} />
+          </div>
+        ))}
       </div>
     </PropertyGroup>
   )

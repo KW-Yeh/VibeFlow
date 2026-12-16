@@ -4,6 +4,9 @@
 - 對應 Spec：[spec.md](./spec.md)（2026-12-16 已確認）
 - 程式碼基準：`feat/taste-loop` @ `7c6dc6e`（已含 main 的 Agent 頁預設隱藏 #135）
 - 更新日期：2026-12-16
+- 修訂（2026-12-16）：「等你」頁已拿掉（見 spec〈修訂〉）。`attention-view.tsx`、`applyDeferred`、`view=queue` 移除；
+  決定列改成在卡片內輪換，也出現在進行中卡的卡片詳情（`edit-task-dialog.tsx`）；沒有卡的品味提案在
+  `more-menu.tsx` › `taste-proposals-dialog.tsx`；失敗訊息在 `attention-failure-line.tsx`。下面的 Task 是當時的紀錄。
 - 分支建議：從 `feat/taste-loop` 開 `feat/attention-queue`。品味循環的空狀態要呼叫 `taste.metrics()`，頁首也和 ⌄ 選單同一個檔案；
   若 #134 先 merge，改從 main 開。
 
