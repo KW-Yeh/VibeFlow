@@ -97,7 +97,7 @@ sends, the launch environment). The invariants to keep when changing that code:
   member plugin and Codex only as prompt lines; they are not a security boundary.
   The page is off unless `settings.agentCrew.enabled` is true, read only through `agentCrewEnabled`
   (`docs/features/agent-crew-off/`): while off, core refuses `agents:dispatch`, `pipeline:start`, `agents:retro`,
-  `agents:tidy` and a night-shift send of a member or pipeline card (`AGENT_CREW_OFF`), queues no retro, and the
+  `agents:tidy` and a night-shift send of a member or pipeline card (`AGENT_CREW_OFF`), queues no retro, keeps the pipeline engine still, and the
   switch cannot go off while a pipeline card or a member's In Progress card runs (`AGENT_CREW_BUSY`).
   A skin card has `role: 'skin'`, runs by a temporary agent and, like a master, has no repo — git
   code asks `isRepolessTask`, master-only behaviour still asks `isMasterTask`.

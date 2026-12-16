@@ -215,7 +215,7 @@ seat states are derived in `agent-crew.ts`, which the renderer bundles too.
 | event `skins:changed` | core | `skins.onChanged(cb)` | | A file under `<store>/skins` changed (300 ms debounce): fetch the active skin again |
 
 `vibeflow:setSettings` accepts `agentCrew: { enabled }` only; the skin is set through `skins:apply`.
-`settings.agentCrew.enabled` is read only through `agentCrewEnabled` (`agent-crew.ts`): absent = off, and `migrateStore` writes it once per store (on for a store that already has members, member cards or pipeline cards). While it is off, no new retro is queued (card Done, pipeline stage, `agents:retro`, `agents:tidy`).
+`settings.agentCrew.enabled` is read only through `agentCrewEnabled` (`agent-crew.ts`): absent = off, and `migrateStore` writes it once per store (on for a store that already has members, member cards or pipeline cards). While it is off, no new retro is queued (card Done, pipeline stage, `agents:retro`, `agents:tidy`), and the pipeline engine neither ticks nor resumes PR watchers (it catches up when `vibeflow:setSettings` switches the page on).
 
 ## Host-specific
 

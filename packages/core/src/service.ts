@@ -1252,7 +1252,16 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   // A switch left on keeps releasing; every board change may free a slot or ready a card.
   // Deferred: a tick may start a card, which needs the whole core built first.
   const scheduleRelease = () => queueMicrotask(() => void releaseTick())
-  const schedulePipelines = () => queueMicrotask(() => void pipelines.tick().catch(() => {}))
+  function agentCrewOn(): boolean {
+    try {
+      return agentCrewEnabled(getState())
+    } catch {
+      return false
+    }
+  }
+  const schedulePipelines = () => queueMicrotask(() => {
+    if (agentCrewOn()) void pipelines.tick().catch(() => {})
+  })
   const stopReleaseWatch = bus.on((channel) => {
     if (channel !== 'state:changed') return
     scheduleRelease()
@@ -1260,7 +1269,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   })
   scheduleRelease()
   try {
-    pipelines.resume()
+    if (agentCrewOn()) pipelines.resume()
   } catch {
     // No store yet: no pipeline is running.
   }
@@ -2143,7 +2152,12 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         if (fields !== undefined && (!Array.isArray(fields) || !fields.every((field) => typeof field === 'string' && /^customfield_\d+$/.test(field)))) invalid('jira.storyPointsFields must contain customfield IDs')
         jira.clear()
       }
+      const crewWasOn = agentCrewEnabled(getState())
       setSettings(value)
+      if (!crewWasOn && agentCrewEnabled(getState())) {
+        pipelines.resume()
+        bus.emit('state:changed', getState())
+      }
       return getState()
     },
 

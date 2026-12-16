@@ -635,3 +635,48 @@ test('AC-19: a card standing in the old acceptance-test stage waits at flow_upda
   await until(() => ready(core, task.id, 'implement'), 'implement')
   assert.deepEqual(pipe(core, task.id).locked, ['test/old.test.js'])
 })
+
+function setCrew(enabled) {
+  getStore().set('settings', { ...getStore().get('settings'), agentCrew: { enabled } })
+}
+
+test('agent-crew-off: while the page is off the engine moves no card, and switching it on lets a parked card start', async (t) => {
+  const { core } = setup(t)
+  t.after(() => setCrew(true))
+  const projectPath = await repo(t)
+  const ids = await crew(core, ['P', 'V', 'I'])
+  const busy = (await createTaskFromInput({ projectPath, title: 'Busy' })).task
+  await dispatched(core, { agentId: ids.I, taskId: busy.id })
+  const { task } = await createTaskFromInput({ projectPath, title: 'Waits' })
+  await flowStarted(core, { taskId: task.id, stages: ['implement'], config: config(ids), confirmPlan: false })
+  assert.equal(pipe(core, task.id).phase, 'waiting_slot')
+
+  setCrew(false)
+  const board = state(core).board
+  core.handlers['vibeflow:setBoard']({ ...board, in_progress: board.in_progress.filter((x) => x.id !== busy.id), done: [find(core, busy.id), ...board.done] })
+  changed(core)
+  await new Promise((r) => setTimeout(r, 300))
+  assert.equal(columnOf(core, task.id), 'backlog', 'a free slot does not start a parked card while the page is off')
+  assert.equal(pipe(core, task.id).phase, 'waiting_slot')
+
+  core.handlers['vibeflow:setSettings']({ agentCrew: { enabled: true } })
+  await until(() => ready(core, task.id, 'implement'), 'the parked card to start once the page is on')
+})
+
+test('agent-crew-off: a pipeline card closed in Done while the page is off is not looked back on', async (t) => {
+  const { core, retro } = setup(t)
+  t.after(() => setCrew(true))
+  const projectPath = await repo(t)
+  const ids = await crew(core, ['P', 'V', 'I'])
+  const { task } = await createTaskFromInput({ projectPath, title: 'Flow' })
+  await flowStarted(core, { taskId: task.id, stages: ['implement'], config: config(ids), confirmPlan: false })
+  await until(() => ready(core, task.id, 'implement'), 'the stage to launch')
+  setCrew(false)
+  endTurn(core, task.id, '做完了')
+  const board = state(core).board
+  core.handlers['vibeflow:setBoard']({ ...board, in_progress: board.in_progress.filter((x) => x.id !== task.id), done: [find(core, task.id), ...board.done] })
+  await core.handlers['vibeflow:cleanupTask'](task.id)
+  await new Promise((r) => setTimeout(r, 300))
+  assert.equal(retro.calls.length, 0)
+  assert.ok(pipe(core, task.id).history.every((run) => run.retro === undefined))
+})

@@ -199,6 +199,22 @@ test('AC-5: while off, the night shift sends out ordinary cards and marks a memb
   assert.equal(sessions.alive.has(member.id), false)
 })
 
+test('AC-5: while off, the night shift does not release a pipeline card scheduled for tonight', async (t) => {
+  const { core, sessions } = setup(t)
+  const projectPath = await repo(t)
+  const flow = await backlogCard(projectPath, { title: 'Flow card' })
+  const plain = await backlogCard(projectPath, { title: 'Plain card' })
+  const board = state(core).board
+  getStore().set('board', { ...board, backlog: board.backlog.map((x) => (x.id === flow.id ? { ...x, pipeline: { phase: 'scheduled', stages: ['implement'] } } : x)) })
+  for (const c of [flow, plain]) setTaskStatus(getStore(), { taskId: c.id, status: 'ready', source: 'user' })
+  setCrew(false)
+
+  core.handlers['vibeflow:setRelease']({ enabled: true })
+  await settle(() => sessions.alive.has(plain.id) && taskStatus(find(core, flow.id)) === 'stuck', 'the night shift to settle')
+  assert.match(find(core, flow.id).statusNote.reason, /Agent 頁已關閉/)
+  assert.equal(sessions.alive.has(flow.id), false)
+})
+
 test('AC-6: switching off is refused while a member runs a card or a pipeline card is not over, and the answer names the cards', async (t) => {
   const { core } = setup(t)
   const projectPath = await repo(t)

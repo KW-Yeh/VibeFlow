@@ -35,7 +35,8 @@
   2. `queueRetro`：關閉就直接 return，不寫 `running`、不排隊。自動覆盤和流程階段覆盤都經過這裡。
   3. 卡片完成的 `learns`：加上 `agentCrewEnabled(getState())`，關閉時不讀 transcripts、不寫 `retro`。
   4. `dispatchCard`：卡有 `pipeline` 或 `agentId` 而且關閉，丟 `AGENT_CREW_OFF`，放在寫 `dispatch` 欄位之前。
-  5. `vibeflow:setSettings`：收到 `agentCrew.enabled === false`、目前是開啟、而且有進行中的卡，丟 `AGENT_CREW_BUSY`。目前已經是關閉時重複寫 `false` 不檢查。
+  5. 流程引擎：`schedulePipelines`（每次 `state:changed` 的 tick）與主機啟動時的 `pipelines.resume()` 在關閉時跳過；`vibeflow:setSettings` 從關到開時呼叫 `pipelines.resume()` 並發出 `state:changed`，引擎隨即追上。（pre-PR review F1-1：舊版留下的 `enabled: false` 加流程卡的 store，守門不保證沒有流程卡。）
+  6. `vibeflow:setSettings`：收到 `agentCrew.enabled === false`、目前是開啟、而且有進行中的卡，丟 `AGENT_CREW_BUSY`。目前已經是關閉時重複寫 `false` 不檢查。
 - 遷移 `inheritAgentCrew(store)`（`store.ts`，在 `retireCaptains` 之後、`syncWorkspaceGrid` 之前）：`settings.agentCrew.enabled` 是 `undefined` 時，若有成員、有 `agentId` 的卡或有 `pipeline` 的卡，寫 `enabled: true`，否則寫 `enabled: false`。寫入後欄位已定義，同一個 store 不會再遷移。
 - renderer：`home.tsx` 與 `view-tabs.tsx` 改用 `agentCrewEnabled`；`AgentPageEnabledContext` 預設改 `false`；`changeAgentPage` 被拒絕時還原開關並把訊息交給 `setSettingsError`。
 
@@ -55,13 +56,13 @@
 | --- | --- | --- |
 | `packages/core/src/agent-crew.ts` | 新增 `agentCrewEnabled`、`agentCrewBusyCards`、`agentCrewBusyMessage`、錯誤碼常數 `AGENT_CREW_OFF` / `AGENT_CREW_BUSY` 與關閉訊息（types-only，不新增 runtime import） | AC-3、AC-6、AC-9 |
 | `packages/core/src/store.ts` | `AgentCrewSettings.enabled` 的註解改成「沒設定 = 關閉」；新增 `inheritAgentCrew` 並在 `migrateStore` 呼叫 | AC-1、AC-2、AC-10 |
-| `packages/core/src/service.ts` | `requireAgentCrewOn()`；`agents:dispatch`、`pipeline:start`、`agents:retro`、`agents:tidy`、`queueRetro`、完成流程的 `learns`、`dispatchCard`、`vibeflow:setSettings` 加守門 | AC-3、AC-4、AC-5、AC-6、AC-8 |
+| `packages/core/src/service.ts` | `requireAgentCrewOn()`、`agentCrewOn()`（引擎排程與恢復的守門）；`agents:dispatch`、`pipeline:start`、`agents:retro`、`agents:tidy`、`queueRetro`、完成流程的 `learns`、`dispatchCard`、`vibeflow:setSettings` 加守門 | AC-3、AC-4、AC-5、AC-6、AC-8 |
 | `renderer/pages/home.tsx` | `agentPage`、網址還原改用 `agentCrewEnabled`；`changeAgentPage` 被拒絕時還原並顯示訊息 | AC-1、AC-2、AC-7 |
 | `renderer/components/ui/view-tabs.tsx` | `AgentPageEnabledContext` 預設改 `false`；更新那行註解 | AC-1 |
 | `renderer/components/settings-dialog.tsx` | 「Agent 協作頁（實驗）」說明文字補一句：預設關閉，有進行中的流程卡或成員卡時不能關閉 | AC-7 |
 | `test/agent-crew-off.test.mjs`（新增） | 見驗證計畫的測試案例清單：判斷函式、守門、夜班、覆盤、關閉守門、資料不被動到 | AC-3 至 AC-9 |
 | `test/store-migration.test.mjs` | 新增 `inheritAgentCrew` 案例：有成員、有 `agentId` 卡、有 `pipeline` 卡、全空、已有 `enabled`、重複遷移 | AC-10 |
-| `test/agent-crew-service.test.mjs`、`test/pipeline-engine.test.mjs` | 前置條件的 `settings` 加 `agentCrew: { enabled: true }`（不改期望值） | 既有行為不退步 |
+| `test/agent-crew-service.test.mjs`、`test/pipeline-engine.test.mjs` | 前置條件的 `settings` 加 `agentCrew: { enabled: true }`（不改期望值）；`pipeline-engine` 另加兩個案例：關閉時引擎不推進待辦等空位的卡且打開後繼續、流程卡在 Done 收尾時不排覆盤 | AC-4、AC-13 |
 | `test/README.md` | 登錄新的 suite | AC-11 |
 | `e2e/web.e2e.mjs` | Agent 相關的四個測試前置條件加 `agentCrew: { enabled: true }`；第一個主流程測試加「預設沒有 Agent 頁籤」；關閉那段加「有進行中的卡時被拒絕並顯示訊息」 | AC-1、AC-2、AC-7 |
 | `docs/feature-map.md` | 06 章入口、實驗功能表（115 行）：預設關閉、關閉時 core 的行為、無法關閉的條件與訊息 | AC-11 |
@@ -89,7 +90,8 @@
 - 預設反轉影響已經在用 Agent 頁的人：靠 D1 的遷移保護；遷移測試涵蓋三種「在用」的訊號。
 - 遷移以 `getStore()` 建立時執行，CLI 直接開 store 的指令（`vibeflow task create`、`vibeflow agent import`）也會觸發，這是現有遷移的共同行為，結果一致。
 - 待辦裡殘留 `agentId` 的卡（啟動失敗後）：關閉後夜班會拒絕它並標卡住，原因寫明 `AGENT_CREW_OFF`。人手動啟動不受影響。這是少見情境，記在這裡不另外處理。
-- 關閉時已在跑的覆盤不中斷（D3）；`queueRetro` 只擋新的。
+- 關閉時已在跑或已排進佇列的覆盤不中斷（D3）；`queueRetro` 只擋新的。佇列中尚未開始的覆盤會照跑（review F1-3，不處理：取消它得清掉流程階段上寫好的「執行中」標記，風險大於收益）。
+- 待辦裡殘留 `agentId` 的卡，人手動按「開始」時仍會以成員身分啟動（review F1-2，不處理：它是人主動的動作；若關閉時改掉成員啟動內容，舊版留下的進行中成員卡續跑會少掉成員的 prompt）。
 - renderer 載入前 `agentCrew` 是空物件，預設會是關閉：已開啟的人第一次繪製前不會看到 Agent 頁籤，載入完成才出現。`loaded &&` 已經包住頁面本體；頁籤出現的時間點由 e2e 的 Agent 測試涵蓋。
 - 測試環境：e2e 需要瀏覽器與 `npm run build:web`；沙盒內若 Turbopack 受限，改用 `npm run build:web -- --webpack`，並在紀錄寫明。
 
@@ -152,3 +154,12 @@
 
 - 沒有驗證 `npm run build:npm` 與 `npm pack` 安裝（本次沒改打包，DoD 只在有 stage npm package 時要求）。
 - 待辦裡殘留 `agentId` 的卡在關閉狀態下夜班會被拒絕並標卡住（Plan 風險段已記錄）。
+
+### pre-PR review
+
+第 1 輪（reviewer 判定 NOT_READY：0 個 🔴、1 個 🟡、3 個 🟢）：
+
+- F1-1 🟡 流程引擎沒有守門：接受，已修（`service.ts` 的 `schedulePipelines`、`resume`、`vibeflow:setSettings` 從關到開），並補兩個 `pipeline-engine` 測試；拿掉守門確認測試會失敗。
+- F1-2 🟢 手動開始殘留 `agentId` 的待辦卡仍以成員啟動：不處理，理由見風險段。
+- F1-3 🟢 已排進佇列的覆盤照跑：不處理，理由見風險段，並寫進 spec D3。
+- F1-4 🟢 測試缺口：接受，已補夜班流程卡、流程卡 Done 收尾不覆盤、引擎關閉時不推進三個案例。
