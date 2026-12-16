@@ -31,6 +31,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { ViewTabs, type BoardView } from '@/components/ui/view-tabs'
 import { itemsFor, KIND_LABELS, pinWaiting, waitingTaskIds, type AttentionItem } from '@/lib/attention'
 import { useAttention } from '@/lib/attention-context'
+import { CARD_BUSY_DETAIL, CARD_BUSY_LABEL, useCardBusy } from '@/lib/card-busy'
 import { openExternal, setTaskStatus } from '@/lib/api'
 import { RedoDialog } from '@/components/autonomous'
 import { taskStatus } from '@/lib/status'
@@ -419,6 +420,7 @@ function TaskCard({
   const running = column === 'in_progress'
   const done = column === 'done'
   const isMaster = task.role === 'master'
+  const busy = useCardBusy(task.id)
   const terminalDirectory = isMaster ? '工作' : running || (done && task.worktreePath) ? '分支' : '專案'
 
   const status = taskStatus(task)
@@ -435,18 +437,22 @@ function TaskCard({
       role="button"
       tabIndex={0}
       aria-label={`開啟任務：${task.title}`}
-      onClick={onSelect}
+      aria-busy={busy ? true : undefined}
+      aria-disabled={busy ? true : undefined}
+      title={busy ? CARD_BUSY_DETAIL[busy] : undefined}
+      onClick={busy ? undefined : onSelect}
       onKeyDown={(event) => {
         // Only when the card itself has focus — Enter on the actions menu
         // inside it must not also open the task.
-        if (event.target !== event.currentTarget) return
+        if (busy || event.target !== event.currentTarget) return
         if (event.key !== 'Enter' && event.key !== ' ') return
         event.preventDefault()
         onSelect()
       }}
       data-glass=""
       className={cn(
-        'relative cursor-pointer rounded-md border bg-glass p-3 outline-none transition-colors motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+        'relative rounded-md border bg-glass p-3 outline-none transition-[border-color,opacity] motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+        busy ? 'cursor-wait opacity-60 [&_button]:pointer-events-none' : 'cursor-pointer',
         done && 'bg-glass/60',
         isMaster && 'bg-master/5',
         isMaster && !selected && 'border-master/50 hover:border-master/70',
@@ -458,8 +464,8 @@ function TaskCard({
       {/* Header: keep the terminal and menu actions in fixed positions. */}
       <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
         <span
-          draggable
-          title="拖拉以移動卡片"
+          draggable={!busy}
+          title={busy ? undefined : '拖拉以移動卡片'}
           onClick={(event) => event.stopPropagation()}
           onDragStart={(event) => {
             event.dataTransfer.effectAllowed = 'move'
@@ -468,7 +474,10 @@ function TaskCard({
             onDragStart()
           }}
           onDragEnd={onDragEnd}
-          className="-my-1 -ml-1 flex shrink-0 cursor-grab touch-none items-center rounded-xs py-1 text-muted-foreground/60 transition-colors motion-reduce:transition-none hover:bg-accent hover:text-foreground active:cursor-grabbing"
+          className={cn(
+            '-my-1 -ml-1 flex shrink-0 touch-none items-center rounded-xs py-1 text-muted-foreground/60 transition-colors motion-reduce:transition-none',
+            busy ? 'cursor-wait' : 'cursor-grab hover:bg-accent hover:text-foreground active:cursor-grabbing'
+          )}
         >
           <GripVertical className="size-3.5" />
         </span>
@@ -492,7 +501,12 @@ function TaskCard({
         >
           <Terminal className="size-3.5" />
         </IconButton>
-        {done ? (
+        {busy ? (
+          <span className="flex shrink-0 items-center gap-1 rounded-xs bg-muted px-1.5 py-0.5 font-medium text-muted-foreground">
+            <Loader2 className="size-2.5 animate-spin" />
+            {CARD_BUSY_LABEL[busy]}
+          </span>
+        ) : done ? (
           <span className="flex shrink-0 items-center gap-1 rounded-xs bg-primary/15 px-1.5 py-0.5 font-medium text-primary">
             <CircleCheckBig className="size-2.5" />
             complete
@@ -576,6 +590,13 @@ function TaskCard({
       {waiting && (
         <p className="mt-1.5 truncate text-xs font-medium text-warning" title={waiting.evidence[0]}>
           {KIND_LABELS[waiting.kind] ?? waiting.kind}{waiting.evidence[0] ? `：${waiting.evidence[0]}` : ''}
+        </p>
+      )}
+
+      {busy && (
+        <p className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
+          <Loader2 className="size-3 shrink-0 animate-spin" />
+          <span className="min-w-0 truncate">{CARD_BUSY_DETAIL[busy]}</span>
         </p>
       )}
 
