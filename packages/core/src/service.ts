@@ -51,7 +51,7 @@ import {
   startGitHubCliLogin,
   type GitHubCliAuthStatus,
 } from './github-auth'
-import { createGithubService, isGithubRef, parseGithubRepo, type GhRunner, type GithubRef } from './github'
+import { createGithubService, defaultGhRunner, isGithubRef, parseGithubRepo, type GhRunner, type GithubRef } from './github'
 import { createJiraService, DEFAULT_POINT_FIELDS, isJiraRef, type JiraRef } from './jira'
 import { cancelJiraLogin, getJiraAuthStatus, inputJiraLogin, logoutJira, startJiraLogin, type AcliRunner, type JiraAuthStatus } from './jira-auth'
 import {
@@ -142,6 +142,8 @@ import { createReporter, isReportId, readReport } from './report'
 import { claudeProjectDir, createProgressTracker, type ProgressTarget } from './progress-tracker'
 import { MAX_REPLY_CHARS, buildContinuationPrompt, readLastClaudeReply, type ContinuationFacts } from './continuation'
 import { createMailbox, frameMessage, isBlocked } from './mailbox'
+import { createTasteService } from './taste-service'
+import type { CatchMoment, TasteLayer } from './taste/types'
 import { inboxDir, inboxReady, pendingMessages, prepareInbox } from './inbox'
 import { createNotifier } from './notifier'
 import { readyDependents } from './dependencies'
@@ -576,6 +578,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       quotaFromActivity(taskId, value.activity)
       settleIdleDispatched(taskId, value.activity)
       pipelines.onActivity(taskId, value.activity)
+      taste.onActivity(taskId, value.activity)
     },
     onNotify: (taskId, list) => {
       const prefs = resolveNotificationSettings(getSettings())
@@ -1175,6 +1178,58 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     },
     checkSplit: (master, items) => checkSplit(master, items),
     createChild: (master, item, after) => createChild(master, item, after),
+  })
+
+  async function diffText(task: Task): Promise<string> {
+    const worktree = gitWorktree(task)
+    if (!worktree) return ''
+    const base = task.baseBranch ?? 'main'
+    const ref = await runGit(worktree, ['rev-parse', '--verify', `origin/${base}`]).then(() => `origin/${base}`, () => base)
+    const mergeBase = (await runGit(worktree, ['merge-base', ref, 'HEAD'])).trim()
+    return runGit(worktree, ['diff', mergeBase])
+  }
+
+  const taste = createTasteService({
+    userDataDir: () => path.dirname(getStorePath()),
+    findTask: (id) => findTask(id) ?? null,
+    isRunning: (id) => columnOf(id) === 'in_progress',
+    updateTask: (id, patch) => {
+      updateTask(id, patch)
+      bus.emit('state:changed', getState())
+    },
+    createTask: async (input) => {
+      const { task } = await createTaskFromInput(input)
+      bus.emit('state:changed', getState())
+      return task.id
+    },
+    runAgent: async (task, prompt, timeoutMs) => {
+      const agent: AgentCliId = task ? taskAgent(task) : 'claude'
+      const model = task ? launchModel(task, settledRoute(task)) : undefined
+      const stdout = await agentRunner(agent, retroArgs(agent, model), prompt, { cwd: os.tmpdir(), timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024 })
+      return readRetroOutput(agent, stdout).answer
+    },
+    gh: (args) => (ghRunner ?? defaultGhRunner)(args),
+    origin: async (projectPath) => (await getGitInfo(projectPath)).remoteUrl,
+    diff: diffText,
+    cwd: (task) => gitWorktree(task) ?? null,
+    readUserTurns: (files) => readTurns(files).filter((t) => t.role === 'user').map((t) => t.text),
+    deliver: async (taskId, text) => {
+      await attachAgent(taskId)
+      await mailbox.deliver(taskId, frameMessage(null, text))
+    },
+    saveArtifact: (task, name, content) => {
+      if (!task.worktreePath || !task.workspacePath) return
+      const dir = agentArtifactsPath(task.workspacePath, task.worktreePath)
+      fs.mkdirSync(dir, { recursive: true })
+      fs.writeFileSync(path.join(dir, name), content)
+    },
+    prState: async (task) => {
+      if (task.outcome?.pr?.state) return task.outcome.pr.state
+      const worktree = gitWorktree(task)
+      return worktree ? ((await prStatus(worktree))?.state ?? null) : null
+    },
+    emit: (channel, payload) => bus.emit(channel, payload),
+    now: () => Date.now(),
   })
 
   /** What a split must hold before the host creates its cards: real repos, and branches no one else uses (D14). */
@@ -2914,8 +2969,10 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       if (task.pipeline) await pipelines.closeOnDone(task.id)
       // Last read of the run's transcripts while the worktree they are keyed by still exists.
       const learns = Boolean(task.agentId && task.launchedAt && !task.retro?.at && !task.pipeline)
-      const transcripts = learns ? runTranscripts(task) : []
+      const transcripts = runTranscripts(task)
       const usage = usageThroughCurrentRun(task)
+      taste.verify.stop(task.id)
+      const scores = await taste.captureForScoring({ ...task, ...(outcome ? { outcome } : {}) }, transcripts).catch(() => false)
       progress.untrack(task.id)
       if (task.projectPath && task.worktreePath) {
         await removeTaskWorktree(task)
@@ -2930,6 +2987,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         ...(usage ? { usage } : {}),
         ...(learns ? { retro: { transcripts } } : {}),
       })
+      if (scores) void taste.queueScoring(task.id)
+      void taste.refresh().catch(() => undefined)
       if (learns && columnOf(task.id) === 'done' && listAgents().some((s) => s.id === task.agentId)) {
         queueRetro(task.agentId!, task.id)
       }
@@ -2941,6 +3000,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     // Delete: cleanup (PTY + worktree) AND drop the card from the board.
     'vibeflow:deleteTask': async (taskId) => {
       const task = requireTask(taskId)
+      taste.verify.stop(task.id)
       await teardownTask(task.id)
       await Promise.all(listTerminals()
         .filter((t) => t.taskId === task.id)
@@ -3298,6 +3358,80 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     // --- stage pipeline (agent-pipeline) ---
 
     // The defaults 流程派工 starts from: a member, CLI, model and effort per stage, and the round limit.
+    'taste:verify': async (taskId) => {
+      await taste.verify.start(requireTask(taskId).id)
+      return requireTask(taskId).tasteVerify ?? null
+    },
+
+    'taste:dismissVerify': (taskId) => {
+      taste.verify.accept(requireTask(taskId).id)
+      return requireTask(taskId).tasteVerify ?? null
+    },
+
+    'taste:mark': async (payload) => {
+      const p = obj<{ taskId: unknown; file: unknown; excerpt: unknown; note: unknown; polarity: unknown }>(payload, 'payload')
+      if (p.polarity !== 'good' && p.polarity !== 'bad') invalid('polarity must be good or bad')
+      return taste.mark(requireTask(p.taskId).id, {
+        file: str(p.file, 'file'),
+        excerpt: typeof p.excerpt === 'string' ? p.excerpt : '',
+        note: str(p.note, 'note'),
+        polarity: p.polarity as 'good' | 'bad',
+      })
+    },
+
+    'taste:add': async (payload) => {
+      const p = obj<{ statement: unknown; why: unknown; moment: unknown; taskId: unknown; projectPath: unknown }>(payload, 'payload')
+      if (p.taskId !== undefined && p.projectPath !== undefined) invalid('give taskId or projectPath, not both')
+      return taste.add({
+        statement: str(p.statement, 'statement'),
+        why: p.why === undefined ? '' : str(p.why, 'why'),
+        moment: str(p.moment, 'moment') as CatchMoment,
+        ...(p.taskId !== undefined ? { taskId: requireTask(p.taskId).id } : {}),
+        ...(p.projectPath !== undefined ? { projectPath: str(p.projectPath, 'projectPath') } : {}),
+      })
+    },
+
+    'taste:list': () => taste.list(),
+
+    'taste:pendingCount': () => taste.pendingCount(),
+
+    'taste:approve': async (payload) => {
+      const p = obj<{ entryId: unknown; layer: unknown; projectPath: unknown }>(payload, 'payload')
+      return taste.approve(str(p.entryId, 'entryId'), {
+        ...(p.layer !== undefined ? { layer: str(p.layer, 'layer') as TasteLayer } : {}),
+        ...(p.projectPath !== undefined ? { projectPath: str(p.projectPath, 'projectPath') } : {}),
+      })
+    },
+
+    'taste:reject': (payload) => {
+      const p = obj<{ entryId: unknown; reason: unknown }>(payload, 'payload')
+      return taste.reject(str(p.entryId, 'entryId'), str(p.reason, 'reason'))
+    },
+
+    'taste:enforce': (payload) => {
+      const p = obj<{ taskId: unknown; layer: unknown; where: unknown; command: unknown }>(payload, 'payload')
+      const command = p.command === undefined ? undefined : str(p.command, 'command')
+      return taste.enforce(requireTask(p.taskId).id, { layer: str(p.layer, 'layer') as TasteLayer, where: str(p.where, 'where'), ...(command ? { command } : {}) })
+    },
+
+    'taste:refresh': async () => {
+      await taste.refresh()
+      return taste.list()
+    },
+
+    'taste:createRetro': async (payload) => {
+      const p = obj<{ projectPath: unknown; errorText: unknown }>(payload, 'payload')
+      const taskId = await taste.createRetro(str(p.projectPath, 'projectPath'), str(p.errorText, 'errorText'))
+      return { taskId, state: getState() }
+    },
+
+    'taste:metrics': () => taste.metrics(),
+
+    'taste:retire': async (payload) => {
+      const p = obj<{ entryId: unknown; reason: unknown }>(payload, 'payload')
+      return taste.retire(str(p.entryId, 'entryId'), str(p.reason, 'reason'))
+    },
+
     'pipeline:saveSettings': (payload) => {
       const p = obj<{ stages?: unknown; maxRounds?: unknown }>(payload, 'payload')
       if (p.maxRounds !== undefined && clampRounds(p.maxRounds) !== p.maxRounds) invalid('maxRounds must be an integer from 1 to 5')

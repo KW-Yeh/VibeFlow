@@ -395,6 +395,8 @@ function fakeRetroRunner(answers) {
   const calls = []
   let active = 0
   const runner = async (bin, args, input) => {
+    // Taste scoring runs on the same Done cards (taste-loop D11) but is not a retro.
+    if (input.startsWith('你是 VibeFlow 的品味')) return JSON.stringify({ result: '```json\n{"items":[]}\n```' })
     active++
     calls.push({ bin, args, input, concurrent: active })
     await new Promise((r) => setTimeout(r, 30))

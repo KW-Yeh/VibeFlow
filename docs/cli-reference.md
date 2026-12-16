@@ -296,6 +296,20 @@ cards itself, each with its own pipeline. A card `排進今晚` starts with 下�
 plan and split confirmations count as given and an opened PR stops at `night_pr` instead of
 being watched.
 
+## CLI taste (taste-loop)
+
+`vibeflow task verify [--task <id>]` starts the taste verify-and-fix loop on an In Progress card
+(`taste:verify`; `--task` defaults to `VIBEFLOW_TASK_ID`). Pipeline, master and skin cards are refused.
+
+`vibeflow taste list|show|metrics|add|approve|reject|retire|enforce|retro` reads and changes the
+taste ledgers in `<store>/taste/`. Every subcommand needs the running host. `taste metrics` prints
+the one-line digest (`--json` for the full metrics). An upgrade card reports where it enforced the
+rule with `taste enforce --layer <layer> --where <…> [--command <cmd>]`.
+
+`approve`, `reject` and `retire` answer `TASTE_HUMAN_ONLY` without contacting the host when
+`VIBEFLOW_TASK_ID` is set. This only keeps an agent from calling them by mistake: anyone with a
+shell can unset the variable, so it is not a security boundary.
+
 ## CLI skin (Agent page)
 
 `vibeflow skin init <name>` writes a skeleton skin into `<store>/skins/<name>/` (`skin.json`,

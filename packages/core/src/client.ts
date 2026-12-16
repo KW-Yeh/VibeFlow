@@ -70,6 +70,10 @@ import type { ImportPick, MemberPreview } from './agent-bundle'
 import type { ActiveSkin, SkinListEntry, SkinState, SkinValidation } from './skins'
 import type { PlanUsageSnapshot } from './plan-usage'
 import type { CodexUsageSnapshot } from './codex-usage'
+import type { TaskTasteVerify } from './store'
+import type { TasteLedgerView } from './taste-service'
+import type { TasteMetrics } from './taste/metrics'
+import type { CatchMoment, TasteEntry, TasteLayer } from './taste/types'
 
 /** What a member is created or edited with; null clears an optional field. */
 export interface SeatInput {
@@ -482,6 +486,23 @@ export function createBridge(t: BridgeTransport) {
       t.invoke('pipeline:decide', input),
     replies: (input: { taskId: string; gateAt: number; replies: { id: number; body: string; send: boolean }[]; decisions: Record<number, PersonChoice> }): Promise<VibeFlowState> =>
       t.invoke('pipeline:replies', input),
+  },
+  taste: {
+    verify: (taskId: string): Promise<TaskTasteVerify | null> => t.invoke('taste:verify', taskId),
+    /** 接受現況: only while the verify waits for the person (needs_you / stalled / failed). */
+    dismissVerify: (taskId: string): Promise<TaskTasteVerify | null> => t.invoke('taste:dismissVerify', taskId),
+    mark: (input: { taskId: string; file: string; excerpt: string; note: string; polarity: 'good' | 'bad' }): Promise<TasteEntry> => t.invoke('taste:mark', input),
+    add: (input: { statement: string; why?: string; moment: CatchMoment; taskId?: string; projectPath?: string }): Promise<TasteEntry> => t.invoke('taste:add', input),
+    list: (): Promise<TasteLedgerView[]> => t.invoke('taste:list'),
+    pendingCount: (): Promise<number> => t.invoke('taste:pendingCount'),
+    approve: (input: { entryId: string; layer?: TasteLayer; projectPath?: string }): Promise<{ entry: TasteEntry; upgradeTaskId: string }> => t.invoke('taste:approve', input),
+    reject: (input: { entryId: string; reason: string }): Promise<TasteEntry> => t.invoke('taste:reject', input),
+    enforce: (input: { taskId: string; layer: TasteLayer; where: string; command?: string }): Promise<TasteEntry> => t.invoke('taste:enforce', input),
+    refresh: (): Promise<TasteLedgerView[]> => t.invoke('taste:refresh'),
+    createRetro: (input: { projectPath: string; errorText: string }): Promise<{ taskId: string; state: VibeFlowState }> => t.invoke('taste:createRetro', input),
+    retire: (input: { entryId: string; reason: string }): Promise<{ entry: TasteEntry; withdrawTaskId?: string }> => t.invoke('taste:retire', input),
+    metrics: (): Promise<{ metrics: TasteMetrics; line: string | null }> => t.invoke('taste:metrics'),
+    onChanged: (callback: () => void): (() => void) => t.on('taste:changed', () => callback()),
   },
   usage: {
     /** The Claude plan limits the user's status line last wrote (docs/features/plan-usage). */

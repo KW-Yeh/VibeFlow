@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { createCore } from '../packages/core/src/service.ts'
 import { EventBus } from '../packages/core/src/events.ts'
 import { createNodePlatform, setPlatform } from '../packages/core/src/platform.ts'
-import { findTask, getStore, listTerminals, setBoard } from '../packages/core/src/store.ts'
+import { findTask, getStore, listTerminals, setBoard, updateTask } from '../packages/core/src/store.ts'
 import { createTaskFromInput } from '../packages/core/src/tasks.ts'
 import { executorSessionId } from '../packages/core/src/launch.ts'
 import { agentArtifactsPath } from '../packages/core/src/artifacts.ts'
@@ -1316,4 +1316,80 @@ test('the multi-card workspace switch is a boolean setting that merges with the 
   assert.throws(() => core.handlers['vibeflow:setSettings']({ experimental: { multiCardWorkspace: 'yes' } }), { code: 'INVALID_REQUEST' })
   core.handlers['vibeflow:setSettings']({ experimental: { multiCardWorkspace: false } })
   assert.equal(getStore().get('settings').experimental.multiCardWorkspace, false)
+})
+
+const claudeAnswer = (answer) => JSON.stringify({ result: answer })
+const findingsAnswer = (findings) => claudeAnswer('```json\n' + JSON.stringify({ findings }) + '\n```')
+
+test('taste:verify rejects an unknown task id', async (t) => {
+  const { core } = await coreWithTask(t)
+  await assert.rejects(Promise.resolve().then(() => core.handlers['taste:verify']('nope')))
+})
+
+test('taste:verify rejects a pipeline card', async (t) => {
+  const { core, task } = await coreWithTask(t, { task: { status: 'in_progress' } })
+  updateTask(task.id, { pipeline: { phase: 'running' } })
+  await assert.rejects(core.handlers['taste:verify'](task.id), { code: 'TASTE_PIPELINE_CARD' })
+})
+
+test('taste:dismissVerify only accepts a verify that is waiting for you', async (t) => {
+  const { core, task } = await coreWithTask(t, { task: { status: 'in_progress' } })
+  assert.throws(() => core.handlers['taste:dismissVerify'](task.id), { code: 'TASTE_VERIFY_NOT_WAITING' })
+  updateTask(task.id, { tasteVerify: { status: 'needs_you', round: 2, maxRounds: 2, findings: 1, updatedAt: 1 } })
+  const v = core.handlers['taste:dismissVerify'](task.id)
+  assert.equal(v.status, 'passed')
+  assert.equal(typeof v.acceptedAt, 'number')
+})
+
+test('taste:mark validates its arguments', async (t) => {
+  const { core, task } = await coreWithTask(t)
+  await assert.rejects(Promise.resolve().then(() => core.handlers['taste:mark']({ taskId: task.id, file: 'a.ts', excerpt: '', note: 'n', polarity: 'meh' })))
+  await assert.rejects(Promise.resolve().then(() => core.handlers['taste:mark']({ taskId: task.id, file: 1, excerpt: '', note: 'n', polarity: 'bad' })))
+  await assert.rejects(Promise.resolve().then(() => core.handlers['taste:mark']({ taskId: 'nope', file: 'a.ts', excerpt: '', note: 'n', polarity: 'bad' })))
+  const entry = await core.handlers['taste:mark']({ taskId: task.id, file: 'a.ts', excerpt: 'x', note: 'Do not swallow errors', polarity: 'bad' })
+  assert.equal(entry.status, 'candidate')
+  assert.ok(core.handlers['taste:list']().some((v) => v.entries.some((e) => e.id === entry.id)))
+})
+
+test('progress waiting reaches the taste verify loop', async (t) => {
+  const answers = [findingsAnswer([{ entryId: null, file: 'a.ts', problem: 'swallows errors', fix: 'rethrow' }]), findingsAnswer([])]
+  const prompts = []
+  const agentRunner = async (_agent, _args, prompt) => {
+    prompts.push(prompt)
+    return answers.shift()
+  }
+  const { core, task, transcript, lines, sessions } = await coreWithProgress(t, { agentRunner })
+  await writeLines(transcript, lines)
+  await core.handlers['pty:start']({ taskId: task.id, launch: {} })
+  const first = await core.handlers['taste:verify'](task.id)
+  assert.equal(first.status, 'fixing')
+  assert.ok(sessions.writes.some((w) => w.key === task.id && w.data.includes('品味驗收第 1/2 輪')))
+  const later = new Date(Date.now() + 1000).toISOString()
+  await writeLines(transcript, lines.slice(-3).map((l) => l.replace(/"timestamp":"[^"]+"/, `"timestamp":"${later}"`)))
+  await core.handlers['progress:get'](task.id)
+  for (let i = 0; i < 50 && findTask(task.id).tasteVerify?.status !== 'passed'; i++) await new Promise((r) => setTimeout(r, 20))
+  assert.equal(findTask(task.id).tasteVerify.status, 'passed')
+  assert.equal(findTask(task.id).tasteVerify.round, 2)
+  assert.equal(prompts.length, 2)
+})
+
+test('cleanup captures taste material before the worktree is removed', async (t) => {
+  const prompts = []
+  const agentRunner = async (_agent, _args, prompt) => {
+    prompts.push(prompt)
+    return claudeAnswer('```json\n{"items":[]}\n```')
+  }
+  const { core, task } = await coreWithTask(t, { coreOptions: { agentRunner }, task: { status: 'in_progress' } })
+  await core.handlers['pty:start']({ taskId: task.id, launch: {} })
+  const worktree = findTask(task.id).worktreePath
+  await fs.writeFile(path.join(worktree, 'changed.ts'), 'export const x = JSON.parse(stdout)\n')
+  await git(worktree, 'add', 'changed.ts')
+  await core.handlers['taste:mark']({ taskId: task.id, file: 'changed.ts', excerpt: 'JSON.parse(stdout)', note: 'Parse gh output once', polarity: 'bad' })
+  await core.handlers['vibeflow:cleanupTask'](task.id)
+  assert.equal(await exists(worktree), false)
+  for (let i = 0; i < 50 && !prompts.length; i++) await new Promise((r) => setTimeout(r, 20))
+  assert.equal(prompts.length, 1)
+  assert.ok(prompts[0].includes('JSON.parse(stdout)'), 'the diff was read while the worktree existed')
+  for (let i = 0; i < 50 && findTask(task.id).tasteScoring !== 'done'; i++) await new Promise((r) => setTimeout(r, 20))
+  assert.equal(findTask(task.id).tasteScoring, 'done')
 })

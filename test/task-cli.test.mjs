@@ -228,3 +228,39 @@ test('task create --ready puts a card on tonight\'s list without provisioning it
   const { stdout } = await run(process.execPath, ['--experimental-strip-types', '--import', './test/support/register.mjs', 'scripts/vibeflow.mjs', 'dispatch', ...store], { cwd: root }).catch((err) => err)
   assert.equal(JSON.parse(stdout).error.code, 'HOST_NOT_RUNNING')
 })
+
+async function taste(args, env = {}) {
+  const { VIBEFLOW_TASK_ID, VIBEFLOW_STORE_DIR, ...inherited } = process.env
+  const { stdout } = await run(
+    process.execPath,
+    ['--experimental-strip-types', '--import', './test/support/register.mjs', 'scripts/vibeflow.mjs', 'taste', ...args],
+    { cwd: root, env: { ...inherited, ...env } }
+  ).catch((err) => err)
+  return JSON.parse(stdout)
+}
+
+test('taste approve refuses inside a task shell', async (t) => {
+  const { storeDir } = await makeStore('vf-taste-cli-')
+  t.after(() => fs.rm(storeDir, { recursive: true, force: true }))
+  for (const sub of ['approve', 'reject', 'retire']) {
+    const out = await taste([sub, '--id', 'abc', '--reason', 'r', '--store-path', storeDir], { VIBEFLOW_TASK_ID: 'card1' })
+    assert.equal(out.error.code, 'TASTE_HUMAN_ONLY', sub)
+  }
+  const outside = await taste(['approve', '--id', 'abc', '--store-path', storeDir])
+  assert.equal(outside.error.code, 'HOST_NOT_RUNNING')
+})
+
+test('unknown taste flags are rejected', async (t) => {
+  const { storeDir } = await makeStore('vf-taste-cli-')
+  t.after(() => fs.rm(storeDir, { recursive: true, force: true }))
+  assert.equal((await taste(['list', '--bogus', '--store-path', storeDir])).error.code, 'INVALID_ARGUMENT')
+  assert.equal((await taste(['frobnicate', '--store-path', storeDir])).error.code, 'UNKNOWN_COMMAND')
+  assert.equal((await taste(['add', '--moment', 'later', '--statement', 's', '--store-path', storeDir])).error.code, 'INVALID_ARGUMENT')
+  assert.equal((await taste(['approve', '--id', 'x', '--layer', 'prompt', '--store-path', storeDir])).error.code, 'INVALID_ARGUMENT')
+})
+
+test('task verify needs a running host', async (t) => {
+  const { storeDir } = await makeStore('vf-taste-cli-')
+  t.after(() => fs.rm(storeDir, { recursive: true, force: true }))
+  assert.equal((await task(['verify', '--task', 'abc', '--store-path', storeDir])).error.code, 'HOST_NOT_RUNNING')
+})

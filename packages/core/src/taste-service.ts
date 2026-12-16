@@ -306,7 +306,7 @@ export function createTasteService(deps: TasteServiceDeps): TasteService {
     onActivity: loop.onActivity,
 
     async captureForScoring(task, transcripts) {
-      if (task.tasteScoring === 'off' || !task.projectPath || task.pipeline) return false
+      if (task.tasteScoring === 'off' || !task.projectPath) return false
       const ref = await projectRef(task.projectPath)
       const candidateIds = read(ref).entries
         .filter((e) => e.status === 'candidate' && !e.mergedInto && e.evidence.some((ev) => ev.taskId === task.id))
