@@ -61,7 +61,7 @@ const workstation = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-pipe-ws-'))
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-pipe-home-'))
 // sourceRoot gives launches a board CLI, which a pipeline needs to report.
 setPlatform(createNodePlatform({ userDataDir: storeDir, sourceRoot: repoRoot }))
-getStore().set('settings', { autoMode: true, workstationPath: workstation })
+getStore().set('settings', { autoMode: true, workstationPath: workstation, agentCrew: { enabled: true } })
 
 test.after(() => {
   fs.rmSync(storeDir, { recursive: true, force: true })
