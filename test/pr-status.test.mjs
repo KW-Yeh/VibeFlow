@@ -5,9 +5,9 @@ import os from 'node:os'
 import path from 'node:path'
 
 // A `gh` that records its pid and then hangs, to see what becomes of a lookup that runs out of time.
-const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-pr-status-'))
-const pidFile = path.join(dir, 'gh.pid')
 const skip = process.platform === 'win32' && 'a shell script cannot stand in for gh.exe'
+const dir = skip ? '' : fs.mkdtempSync(path.join(os.tmpdir(), 'vf-pr-status-'))
+const pidFile = path.join(dir, 'gh.pid')
 if (!skip) {
   fs.writeFileSync(path.join(dir, 'gh'), '#!/bin/sh\necho $$ > "$VF_FAKE_GH_PID"\nexec sleep 30\n', { mode: 0o755 })
   process.env.PATH = `${dir}${path.delimiter}${process.env.PATH}`
@@ -30,7 +30,7 @@ test('a PR lookup that runs out of time is stopped, not left running in the work
   let pid
   t.after(() => {
     if (pid && alive(pid)) process.kill(pid)
-    fs.rmSync(dir, { recursive: true, force: true })
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 })
   })
   const startedAt = Date.now()
   const lookup = getPrStatus(dir, 1500)

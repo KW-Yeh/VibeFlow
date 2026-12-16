@@ -20,10 +20,10 @@
 
 | 頁面 | 右側按鈕 |
 |---|---|
-| 看板 | 下班派工 (N)、晨報、設定、新增任務 |
-| 任務詳情 | 設定、新增任務 |
-| 收件匣 | 設定、新增任務 |
-| 終端機 | 新增 Terminal、設定、新增任務 |
+| 看板 | 下班派工 (N)、晨報、設定、新增任務（旁邊的 ⌄ 選單：開回溯卡…） |
+| 任務詳情 | 設定、新增任務（⌄ 選單） |
+| 收件匣 | 設定、新增任務（⌄ 選單） |
+| 終端機 | 新增 Terminal、設定、新增任務（⌄ 選單） |
 
 元件：`renderer/components/ui/view-tabs.tsx`、`app-header-actions.tsx`、`pages/home.tsx`。
 
@@ -38,12 +38,14 @@
 
 - **01.1｜搜尋與篩選** ✅：在搜尋框輸入標題、描述、分支、id 或 PR，再用「專案篩選」「標籤篩選」做多選。**預期：** 三欄同時套用篩選；篩選條件在重新整理後保留。規格：[board-filters](features/board-filters/spec.md)。元件：`board-columns.tsx`。
 - **01.2｜新增任務** ✅：按頂列或待辦欄底部的「新增任務」→ 選「一般任務」或「Master」→ 填標題、描述（可以直接拖檔案進來當附件）→ 選專案資料夾（從最近使用的清單、資料夾選擇器，或輸入路徑後按 Enter）→「建立分支」開關、Agent、Model（不指定時由 Jev 選擇）、推理強度、Auto Mode → 按「建立任務」。**預期：** 卡片出現在待辦欄最上方，顯示分支名稱，並標註「（開始時建立）」；這時還不會建立 worktree。規格：[task-form-layout](features/task-form-layout/spec.md)、[no-branch-cards](features/no-branch-cards/spec.md)、[jev-routing](features/jev-routing/spec.md)、[master-cards](features/master-cards/spec.md)。元件：`new-task-dialog.tsx`、`task-form-layout.tsx`、`project-folder-picker.tsx`。
+- **01.2a｜品味評分開關**：新增任務、編輯待辦卡的「執行」區有「品味評分」開關（預設開）；進行中卡的任務頁籤與已完成卡的描述頁籤也有，按下立即生效。**預期：** 關閉後這張卡完成時不打分；已排隊但還沒開始的材料被丟掉，正在打的那次跑完。master／造型卡沒有這個開關。規格：[taste-loop](features/taste-loop/spec.md)。元件：`taste-scoring-toggle.tsx`、`task-form-layout.tsx`。
 - **01.3｜開啟待辦卡** ✅：點擊待辦卡 → 右側出現 sheet，可以修改標題、描述、專案、分支、Agent、Model、推理強度、Auto Mode →「儲存變更」或「開始執行」；按住垃圾桶可以刪除。**預期：** 只有待辦卡可以編輯；開始後卡片移到進行中，agent 開始執行。規格：[task-sheet](features/task-sheet/spec.md)。元件：`edit-task-dialog.tsx`。
 - **01.4｜卡片選單** ✅：點卡片上的「⋯」，選項有：編輯任務、排進今晚／取消排進今晚、標籤…、按住刪除（會清理 worktree）。在派工中的進行中卡片上，還會多出「改方向重派…」。**預期：** 排進今晚後卡片出現「準備開工」標籤；完成卡片不會有標籤。規格：[card-tags-reorder](features/card-tags-reorder/spec.md)、[night-shift](features/night-shift/spec.md)。元件：`board-columns.tsx`、`task-tags.tsx`。
 - **01.5｜拖曳與換欄**：抓住卡片的把手，在同一欄內拖曳排序，或拖到其他欄。拖到進行中會建立分支與 worktree，然後啟動 agent；拖到已完成會清理 PTY 與 worktree。**預期：** 欄內順序和任務詳情頁的清單一致；建立失敗的卡片退回待辦，並在卡片上顯示原因。允許哪些移動：`renderer/lib/board-moves.ts`。規格：[lazy-branch-provisioning](features/lazy-branch-provisioning/spec.md)。
 - **01.6｜在專案目錄開 Terminal** ✅（按鈕）：點卡片上的「>_」。**預期：** 在卡片的專案目錄開一個獨立的 Terminal（到終端機頁可以看到）。元件：`board-columns.tsx`、`terminal-grid.tsx`。
 - **01.7｜已完成卡**：點擊已完成卡 → sheet 有「描述／成果」兩個頁籤，還有位置、所屬 Master、用量，以及按 commit 分組的 Git diff。**預期：** 卡片唯讀；diff 先讀本機的 base，讀不到時改用 PR（`gh`），再讀不到就顯示原因。規格：[commit-diff](features/commit-diff/spec.md)。元件：`done-task-sheet.tsx`、`commit-diff.tsx`。
 - **01.8｜Master 卡**：Master 卡在看板上會列出它的 Slave 卡片；它的所有卡片都完成後，把 Master 拖到已完成，會依序清理每張卡片。規格：[master-cards](features/master-cards/spec.md)。
+- **01.9｜開回溯卡**：按「新增任務」旁的 ⌄ →「開回溯卡…」→ 選專案資料夾、填錯誤描述 →「建立回溯卡」。**預期：** 待辦欄最上方出現「回溯：<錯誤第一行>」，描述要 agent 找出原因並修正，再用 `vibeflow taste add --moment production` 記下能更早抓到它的品味。2026-12-16 在臨時 store 實測。規格：[taste-loop](features/taste-loop/spec.md)。元件：`app-header-actions.tsx`、`retro-card-dialog.tsx`。
 
 ## 02｜任務詳情（工作區）
 
@@ -77,7 +79,7 @@
 
 - **05.1｜排進今晚** ✅：卡片選單 →「排進今晚」。**預期：** 卡片加上「準備開工」標籤，頂列的 N 加一。
 - **05.2｜下班派工／停止派工**：按「下班派工」。**預期：** 在並行上限內依序派出卡片，按鈕顯示「執行中名額／並行上限」；按「停止派工」後不再派出新卡片，並產生晨報。沒有準備開工的卡片時，會提示怎麼排卡片。⚠️ 會真的啟動 agent，只在臨時 store 上測試。
-- **05.3｜晨報** ✅（空狀態）：按「晨報」。**預期：** 顯示報告列表和內容（需要你處理／等你驗收／已完成／沒有派出）；還沒有報告時說明停止派工後才會產生。
+- **05.3｜晨報** ✅（空狀態）：按「晨報」。**預期：** 顯示報告列表和內容（需要你處理／等你驗收／已完成／沒有派出）；品味帳本有紀錄時，事實部分最後多一段「品味」，是一行程式算出的品味摘要；還沒有報告時說明停止派工後才會產生。
 - **05.4｜改方向重派**：在派工中的進行中卡片選「改方向重派…」→ 填寫修正方向。**預期：** 卡片帶著這段修正開一個新 session 繼續工作。
 - 規格：[night-shift](features/night-shift/spec.md)、[autonomous-run](features/autonomous-run/spec.md)。元件：`autonomous.tsx`。
 
@@ -132,7 +134,7 @@
 
 ## 09｜CLI
 
-沒有畫面的入口。完整說明在 [AGENTS.md](../AGENTS.md) 的 Commands 各節和 `vibeflow --help`：`task create|update|start|list|show|send|fork|tag|move|status|artifact`、`tag …`、`dispatch`、`report …`、`skin …`、`status|stop|shutdown|open|doctor|update|tui`。驗證 CLI 時，確認看板（01）上看到的結果和 CLI 印出的一致。
+沒有畫面的入口。完整說明在 [AGENTS.md](../AGENTS.md) 的 Commands 各節和 `vibeflow --help`：`task create|update|start|list|show|send|fork|tag|move|status|artifact|verify`、`tag …`、`dispatch`、`report …`、`skin …`、`taste list|show|metrics|add|approve|reject|retire|enforce|scoring|retro`（品味循環：[cli-reference](cli-reference.md#cli-taste-taste-loop)）、`status|stop|shutdown|open|doctor|update|tui`。驗證 CLI 時，確認看板（01）上看到的結果和 CLI 印出的一致。
 
 ## 維護方式
 

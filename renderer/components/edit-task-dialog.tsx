@@ -10,6 +10,8 @@ import {
   isProjectMissing,
 } from '@/components/project-folder-picker'
 import { DEFAULT_TASK_EFFORT } from '@/components/task-effort-slider'
+import { canScoreTaste } from '@/components/taste-scoring-toggle'
+import { setTasteScoring } from '@/lib/api'
 import { Select } from '@/components/ui/select'
 import {
   NightPrepGroup,
@@ -102,6 +104,7 @@ export function EditTaskDialog({
   const models = useAgentModels(agentCli)
   const effortLevels = useModelEfforts(models, agentCli, model, effort, setEffort)
   const [autoMode, setAutoMode] = useState(true)
+  const [tasteScoring, setTasteScoringState] = useState(true)
   const [nightPrep, setNightPrep] = useState(false)
   const [projectPath, setProjectPath] = useState<string | null>(null)
   const [baseBranch, setBaseBranch] = useState('')
@@ -136,6 +139,7 @@ export function EditTaskDialog({
     setModel(task.model ?? '')
     setEffort(task.effort ?? DEFAULT_TASK_EFFORT)
     setAutoMode(task.autoMode ?? defaultAutoMode)
+    setTasteScoringState(!task.tasteScoringOff)
     setNightPrep(task.nightPrep === true)
     setProjectPath(task.projectPath ?? null)
     setBaseBranch(task.baseBranch ?? '')
@@ -283,6 +287,14 @@ export function EditTaskDialog({
       branch: branch.trim(),
       ...(masterId !== (displayedTask?.masterId ?? '') ? { masterId: masterId || null } : {}),
     }
+  }
+
+  const changeTasteScoring = (enabled: boolean) => {
+    if (!displayedTask) return
+    setTasteScoringState(enabled)
+    void setTasteScoring({ taskId: displayedTask.id, enabled }).then((r) => {
+      if (!r) setTasteScoringState(!enabled)
+    }, () => setTasteScoringState(!enabled))
   }
 
   const handleSubmit = () => {
@@ -475,6 +487,9 @@ export function EditTaskDialog({
                 effortLevels={effortLevels}
                 autoMode={autoMode}
                 onAutoModeChange={setAutoMode}
+                {...(displayedTask && canScoreTaste(displayedTask)
+                  ? { tasteScoring, onTasteScoringChange: changeTasteScoring, tasteScoringDisabled: false }
+                  : {})}
                 disabled={readOnly || saving}
               />
               {readOnly && (

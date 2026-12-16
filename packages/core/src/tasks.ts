@@ -70,6 +70,8 @@ export interface CreateTaskInput {
   effort?: AgentEffort
   /** Absent = inherit the board-wide default (settings.autoMode). */
   autoMode?: boolean
+  /** true = no AI taste scoring for this card; absent = on. */
+  tasteScoringOff?: boolean
   attachments?: AttachmentInput[]
   /** The GitHub Issue or PR this card is converted from. */
   github?: GithubRef
@@ -260,6 +262,7 @@ export async function createTaskFromInput(
     model: input.model || undefined,
     effort: input.effort ?? DEFAULT_TASK_EFFORT,
     autoMode: input.autoMode,
+    ...(input.tasteScoringOff ? { tasteScoringOff: true } : {}),
     ...(input.masterId ? { masterId: input.masterId } : {}),
     ...(input.agentId ? { agentId: input.agentId } : {}),
     ...(after.length ? { after } : {}),

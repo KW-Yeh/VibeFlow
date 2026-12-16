@@ -1,16 +1,70 @@
-import { createContext, useContext } from 'react'
-import { Settings } from 'lucide-react'
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { ChevronDown, Settings } from 'lucide-react'
 
 import { NewTaskButton } from '@/components/new-task-button'
 import { IconButton } from '@/components/ui/icon-button'
 import { cn } from '@/lib/utils'
 
 /** What the page header's app-wide buttons do; provided once by the home page. */
-export const AppHeaderContext = createContext<{ onOpenSettings?: () => void }>({})
+export const AppHeaderContext = createContext<{ onOpenSettings?: () => void; onOpenRetro?: () => void }>({})
 
-/** The right end of every view's tab row: settings, then the new-task button. */
+/** The new-task button's menu: the other kinds of card it can open. */
+function NewTaskMenu({ onOpenRetro }: { onOpenRetro: () => void }) {
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+
+  useEffect(() => {
+    if (!open) return
+    const onPointer = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointer)
+    return () => document.removeEventListener('pointerdown', onPointer)
+  }, [open])
+
+  return (
+    <div
+      ref={rootRef}
+      className="relative"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && open) {
+          event.stopPropagation()
+          setOpen(false)
+        }
+      }}
+    >
+      <IconButton
+        aria-label="更多新增方式"
+        aria-haspopup="menu"
+        aria-expanded={open}
+        title="更多新增方式"
+        className={cn('size-8', open && 'bg-accent text-foreground')}
+        onClick={() => setOpen((v) => !v)}
+      >
+        <ChevronDown className="size-4" />
+      </IconButton>
+      {open && (
+        <div role="menu" aria-label="更多新增方式" className="absolute right-0 top-full z-50 mt-1 w-44 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-xl">
+          <button
+            type="button"
+            role="menuitem"
+            onClick={() => {
+              setOpen(false)
+              onOpenRetro()
+            }}
+            className="flex h-8 w-full items-center rounded-md px-2 text-sm outline-none transition-colors hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 motion-reduce:transition-none"
+          >
+            開回溯卡…
+          </button>
+        </div>
+      )}
+    </div>
+  )
+}
+
+/** The right end of every view's tab row: settings, then the new-task button and its menu. */
 export function AppHeaderActions({ onNewTask, className }: { onNewTask: () => void; className?: string }) {
-  const { onOpenSettings } = useContext(AppHeaderContext)
+  const { onOpenSettings, onOpenRetro } = useContext(AppHeaderContext)
   return (
     <div className={cn('ml-auto flex shrink-0 items-center gap-1.5', className)}>
       {onOpenSettings && (
@@ -18,7 +72,10 @@ export function AppHeaderActions({ onNewTask, className }: { onNewTask: () => vo
           <Settings className="size-4" />
         </IconButton>
       )}
-      <NewTaskButton onClick={onNewTask} className="ml-0" />
+      <div className="flex items-center gap-0.5">
+        <NewTaskButton onClick={onNewTask} className="ml-0" />
+        {onOpenRetro && <NewTaskMenu onOpenRetro={onOpenRetro} />}
+      </div>
     </div>
   )
 }

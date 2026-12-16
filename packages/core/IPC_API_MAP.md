@@ -217,6 +217,26 @@ seat states are derived in `agent-crew.ts`, which the renderer bundles too.
 `vibeflow:setSettings` accepts `agentCrew: { enabled }` only; the skin is set through `skins:apply`.
 `settings.agentCrew.enabled` is read only through `agentCrewEnabled` (`agent-crew.ts`): absent = off, and `migrateStore` writes it once per store (on for a store that already has members, member cards or pipeline cards). While it is off, no new retro is queued (card Done, pipeline stage, `agents:retro`, `agents:tidy`), and the pipeline engine neither ticks nor resumes PR watchers (it catches up when `vibeflow:setSettings` switches the page on).
 
+## Taste loop (taste-loop)
+
+Ledgers live in `<userData>/taste/` (`personal.json`, `projects/<key>.json`, `pending/<taskId>.json`), never in the store. Handlers take entry ids or task ids; `taste:createRetro` and `taste:add` / `taste:approve` take a `projectPath` only where no card exists yet. Errors carry `code` (`TASTE_*`, `TASK_NOT_RUNNING`, `NOT_A_REPO_CARD`, `VERIFY_BUSY`, `NOT_AN_UPGRADE_CARD`).
+
+| Channel | Where | Replacement | Notes |
+|---|---|---|---|
+| `taste:verify` | core | `taste.verify(taskId)` | Starts the verify-and-fix loop on an In Progress card (checks, a headless reviewer, findings through the mailbox, up to 2 rounds; the next round starts when the agent's turn ends). Refuses pipeline (`TASTE_PIPELINE_CARD`), master/skin and non-running cards and a card already verifying (`VERIFY_BUSY`). State lives in `Task.tasteVerify` |
+| `taste:dismissVerify` | core | `taste.dismissVerify(taskId)` | 接受現況: `needs_you` / `stalled` / `failed` → `passed` with `acceptedAt`; otherwise `TASTE_VERIFY_NOT_WAITING` |
+| `taste:mark` | core | `taste.mark({ taskId, file, excerpt, note, polarity })` | A diff mark: a new candidate with a `diff` catch |
+| `taste:add` | core | `taste.add({ statement, why?, moment, taskId? \| projectPath? })` | Neither = a personal candidate |
+| `taste:list` / `taste:pendingCount` | core | `taste.list()` / `taste.pendingCount()` | Every ledger; proposals waiting for the person |
+| `taste:approve` | core | `taste.approve({ entryId, layer?, projectPath? })` | Creates a Backlog upgrade card; a personal entry needs `projectPath` (`TASTE_PROJECT_REQUIRED`) and gets a linked project entry |
+| `taste:reject` / `taste:retire` | core | `taste.reject` / `taste.retire({ entryId, reason })` | Rejecting a re-proposal keeps the doc-layer rule; retiring an enforced rule creates a Backlog withdrawal card |
+| `taste:enforce` | core | `taste.enforce({ taskId, layer, where, command? })` | From an upgrade card; promoted when its PR merges (`taste:refresh`, also run after every cleanup) |
+| `taste:refresh` | core | `taste.refresh()` | Upgrade PRs: MERGED → promoted, CLOSED → back to proposed |
+| `taste:createRetro` | core | `taste.createRetro({ projectPath, errorText })` | A Backlog card that traces an error found after release |
+| `taste:setScoring` | core | `taste.setScoring({ taskId, enabled })` | Per-card AI scoring switch (`Task.tasteScoringOff`), any column; off drops queued material, a running score finishes. Returns `{ tasteScoringOff }` |
+| `taste:metrics` | core | `taste.metrics()` | `{ metrics, line }`; `line` is the one-line digest, null while the ledgers are empty |
+| event `taste:changed` | core | `taste.onChanged(cb)` | A ledger was written |
+
 ## Host-specific
 
 | Channel | Where | Replacement | Notes |

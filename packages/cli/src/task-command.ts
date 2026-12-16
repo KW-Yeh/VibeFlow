@@ -15,7 +15,7 @@ import { TAG_COLORS } from '../../core/src/tag-colors'
 
 const AGENT_IDS: string[] = AGENT_CLIS.map((agent) => agent.id)
 const STATUSES = ['backlog', 'in_progress', 'done']
-const SUBCOMMANDS = ['create', 'update', 'tag', 'status', 'move', 'start', 'list', 'show', 'send', 'fork', 'artifact', 'stage']
+const SUBCOMMANDS = ['create', 'update', 'tag', 'status', 'move', 'start', 'list', 'show', 'send', 'fork', 'artifact', 'stage', 'verify']
 /** Write the store directly, so they work without a host — and default to the calling card's store. */
 const SHELL_COMMANDS = ['artifact', 'tag', 'status', 'move']
 const ROLES = ['slave', 'master']
@@ -38,6 +38,7 @@ Usage:
   vibeflow task fork [--task <id>] [options]
   vibeflow task artifact add --file <path> [options]
   vibeflow task stage done [--verdict pass|fail] [--task <id>] [options]
+  vibeflow task verify [--task <id>] [options]
 
 task create options:
   --role <role>          ${ROLES.join(' | ')}  (default: slave). A master has no project:
@@ -69,6 +70,8 @@ task create options:
   --agent <id>           Task agent: ${AGENT_IDS.join(' | ')}  (default: claude)
   --model <id>           Task model (default: the agent's own default)
   --effort <level>       ${AGENT_EFFORTS.join(' | ')}  (default: auto, same as the UI)
+  --no-taste-scoring     Do not score this card for taste after it is Done (on by default;
+                         change later with: vibeflow taste scoring)
   --auto-mode <on|off>   Let the agent act without asking for approval
                          (default: the board-wide setting, same as the UI)
   --attach <path>        Attach a file; repeat the flag for several files
@@ -142,6 +145,10 @@ task start / list / show / send (need the running VibeFlow host):
                          sender. Only a master and its own cards can message each
                          other. --from defaults to VIBEFLOW_TASK_ID; --force types
                          even into a permission dialog
+  verify [--task <id>]   Check an In Progress card against the project's taste:
+                         run the enforcement checks, have an agent review the diff
+                         and send it the findings, up to 2 rounds. Refused for
+                         pipeline, master and non-running cards
   fork [--task <id>]     Fork a running Claude card's conversation into a new
                          terminal (side chat) beside the card's own, in its
                          worktree. --task defaults to VIBEFLOW_TASK_ID
@@ -232,6 +239,7 @@ async function taskCommand(argv: string[]): Promise<Record<string, unknown> | nu
         'base-branch': { type: 'string' },
         branch:        { type: 'string' },
         'no-branch':   { type: 'boolean' },
+        'no-taste-scoring': { type: 'boolean' },
         mode:          { type: 'string' },
         agent:         { type: 'string' },
         model:         { type: 'string' },
@@ -435,6 +443,7 @@ async function taskCommand(argv: string[]): Promise<Record<string, unknown> | nu
     model: values.model,
     effort: values.effort as AgentEffort | undefined,
     autoMode: values['auto-mode'] ? values['auto-mode'] === 'on' : undefined,
+    tasteScoringOff: values['no-taste-scoring'] ? true : undefined,
     attachments,
     storePath,
   }, { translateTitle: claudeTitleTranslator })
@@ -465,7 +474,7 @@ async function taskCommand(argv: string[]): Promise<Record<string, unknown> | nu
   }
 }
 
-const HOST_COMMANDS = ['start', 'list', 'show', 'send', 'fork', 'stage']
+const HOST_COMMANDS = ['start', 'list', 'show', 'send', 'fork', 'stage', 'verify']
 
 /**
  * Starting a card runs its agent, and only the host owns sessions; summaries
@@ -477,7 +486,7 @@ async function hostCommand(
   values: { task?: string; master?: string; text?: string; from?: string; force?: boolean; 'new-session'?: boolean; verdict?: string },
   storePath: string
 ): Promise<Record<string, unknown>> {
-  if (sub === 'fork' || sub === 'stage') values = { ...values, task: values.task ?? process.env.VIBEFLOW_TASK_ID }
+  if (sub === 'fork' || sub === 'stage' || sub === 'verify') values = { ...values, task: values.task ?? process.env.VIBEFLOW_TASK_ID }
   if (sub !== 'list' && !values.task) fail('MISSING_ARGUMENT', 'Missing required arguments: --task')
   const from = values.from ?? process.env.VIBEFLOW_TASK_ID
   if (sub === 'send' && (!values.text || !from)) {
@@ -515,6 +524,14 @@ async function hostCommand(
         return await remote.api.pipeline.report({ taskId: values.task!, ...(values.verdict ? { verdict: values.verdict as 'pass' | 'fail' } : {}) })
       } catch (err) {
         // The agent acts on why it was refused (no pipeline, verdict missing, …).
+        const e = err as { code?: string; message?: string }
+        fail(e.code ?? 'HOST_ERROR', e.message ?? String(err))
+      }
+    }
+    if (sub === 'verify') {
+      try {
+        return { taskId: values.task!, verify: await remote.api.taste.verify(values.task!) }
+      } catch (err) {
         const e = err as { code?: string; message?: string }
         fail(e.code ?? 'HOST_ERROR', e.message ?? String(err))
       }

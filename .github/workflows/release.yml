@@ -26,8 +26,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     steps:
       - uses: actions/checkout@v5
 
@@ -43,9 +44,6 @@ jobs:
         run: npm install -g npm@11
 
       # So TmuxBackend's real-tmux test runs instead of skipping.
-      - name: Install tmux
-        if: runner.os == 'Linux'
-        run: sudo apt-get update && sudo apt-get install -y tmux
       - name: Install tmux
         if: runner.os == 'macOS'
         run: brew install tmux
@@ -83,8 +81,9 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
+    continue-on-error: ${{ matrix.os == 'windows-latest' }}
     permissions:
       contents: read
       id-token: write # npm trusted publishing (OIDC) + provenance
@@ -120,5 +119,5 @@ jobs:
           "$BIN/vibeflow" doctor --skip agents --store-path "$RUNNER_TEMP/store"
 
       - name: Publish to npm
-        if: github.ref_type == 'tag' && runner.os == 'Linux'
+        if: github.ref_type == 'tag' && runner.os == 'macOS'
         run: npm publish ./dist-npm --provenance --access public

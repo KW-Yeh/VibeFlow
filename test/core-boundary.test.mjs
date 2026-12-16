@@ -70,6 +70,23 @@ test('packages/core does not reach outside its own sources', () => {
 })
 
 /**
+ * The taste core (spec D3) stays portable: node builtins and its own folder only.
+ */
+test('taste/ imports only node builtins and taste/ itself', () => {
+  const tasteDir = path.join(coreSrc, 'taste')
+  const violations = coreFiles(tasteDir).flatMap((file) =>
+    specifiers(fs.readFileSync(file, 'utf8'))
+      .filter((spec) => {
+        if (spec.startsWith('node:')) return false
+        if (!spec.startsWith('.')) return true
+        return !path.resolve(path.dirname(file), spec).startsWith(tasteDir + path.sep)
+      })
+      .map((spec) => `${path.relative(coreSrc, file)} → ${spec}`)
+  )
+  assert.deepEqual(violations, [])
+})
+
+/**
  * Modules the renderer bundles at runtime. A value import here would drag
  * `fs` / `child_process` into the browser build, so they import types only.
  */

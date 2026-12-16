@@ -203,3 +203,26 @@ test('a closed night shift writes a report the host lists and reads, and the CLI
   const { stdout } = await run(process.execPath, ['--experimental-strip-types', '--import', './test/support/register.mjs', 'scripts/vibeflow.mjs', 'report', 'show', '--report', entry.id, '--store-path', storeDir], { cwd: root })
   assert.ok(stdout.includes('Report me'))
 })
+
+test('the morning report ends with a taste line when the ledger has entries', async (t) => {
+  const { dir, store } = await reporterStore(t)
+  store.set('batches', [batch()])
+  const line = '品味：程式碼 0 · 靜態 1 · 驗證 0 · 文件 2｜文件層近 8 週 3 → 2'
+  const reporter = createReporter({ store: () => store, storeDir: () => dir, usageOf: () => undefined, keep: () => 10, retryMs: () => 1000, narrate: async () => '敘述', clock: fakeClock(), tasteLine: () => line })
+  t.after(() => reporter.stop())
+  const entry = await reporter.create('b1')
+  const text = await fs.readFile(reportPath(dir, entry.id), 'utf8')
+  const facts = text.split('\n## 敘述\n')[0].trimEnd()
+  assert.ok(facts.endsWith(`## 品味\n\n${line}`), 'the taste line closes the facts the program wrote')
+})
+
+test('the morning report has no taste section for an empty ledger', async (t) => {
+  const { dir, store } = await reporterStore(t)
+  store.set('batches', [batch()])
+  for (const tasteLine of [() => null, () => { throw Object.assign(new Error('bad ledger'), { code: 'TASTE_LEDGER_CORRUPT' }) }, undefined]) {
+    const reporter = createReporter({ store: () => store, storeDir: () => dir, usageOf: () => undefined, keep: () => 10, retryMs: () => 1000, narrate: async () => '敘述', clock: fakeClock(), tasteLine })
+    const entry = await reporter.create('b1')
+    reporter.stop()
+    assert.ok(!(await fs.readFile(reportPath(dir, entry.id), 'utf8')).includes('## 品味'))
+  }
+})

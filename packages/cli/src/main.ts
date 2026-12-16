@@ -14,6 +14,7 @@ import { TmuxBackend, hasTmux } from '../../core/src/tmux-backend'
 import { ensurePtySpawnHelper } from '../../core/src/pty-helper'
 import { runTaskCommand, resolveStorePath, TASK_USAGE } from './task-command'
 import { runDispatchCommand, runReleaseCommand, runReportCommand } from './release-command'
+import { runTasteCommand } from './taste-command'
 import { runTagCommand } from './tag-command'
 import { runSkinCommand } from './skin-command'
 import { runAgentCommand } from './agent-command'
@@ -45,6 +46,7 @@ Usage:
   vibeflow dispatch        下班派工: send tonight's 準備開工 cards out (vibeflow dispatch --help)
   vibeflow release …       The release switch: on | off | status (vibeflow release --help)
   vibeflow report …        Morning reports: list | show --report <id> (vibeflow report --help)
+  vibeflow taste …         The taste loop: list | show | metrics | add | approve | reject | retire | enforce | retro
 
 Options:
   --profile dev|prod       Store profile (dev = the "(development)" store npm run dev uses)
@@ -412,6 +414,7 @@ export async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'dispatch') return runDispatchCommand(argv.slice(1))
   if (argv[0] === 'release') return runReleaseCommand(argv.slice(1))
   if (argv[0] === 'report') return runReportCommand(argv.slice(1))
+  if (argv[0] === 'taste') return runTasteCommand(argv.slice(1))
   let parsed
   try {
     parsed = parse(argv)

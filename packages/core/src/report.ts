@@ -154,7 +154,7 @@ const GROUP_HEADINGS: Record<ReturnType<typeof reportGroup>, string> = {
 }
 
 /** The facts-only part of a report, in markdown: what needs a person first, then what waits for review. */
-export function reportTable(batch: ReleaseBatch, rows: ReportRow[]): string {
+export function reportTable(batch: ReleaseBatch, rows: ReportRow[], tasteLine: string | null = null): string {
   const lines = [
     `# 晨報 ${time(batch.endedAt ?? batch.startedAt).slice(0, 10)}（批次 ${batch.id}）`,
     '',
@@ -192,6 +192,7 @@ export function reportTable(batch: ReleaseBatch, rows: ReportRow[]): string {
     }
     lines.push('')
   }
+  if (tasteLine) lines.push('## 品味', '', tasteLine)
   return lines.join('\n').trimEnd()
 }
 
@@ -227,6 +228,8 @@ export interface ReporterOptions {
   /** Writes the narrative; rejects when it cannot (a usage limit included). */
   narrate: (prompt: string) => Promise<string>
   usageOf: (task: Task) => TokenUsage | undefined
+  /** The taste digest line (taste-loop §5); null while the ledgers are empty. */
+  tasteLine?: () => string | null
   keep: () => number
   retryMs: () => number
   clock?: HeartbeatClock
@@ -304,7 +307,14 @@ export function createReporter(options: ReporterOptions): Reporter {
       if (!batch) return null
       const now = clock.now()
       const rows = reportRows(batch, normalizeBoard(store.get('board')), options.usageOf, now)
-      const table = reportTable(batch, rows)
+      let tasteLine: string | null = null
+      // A corrupt taste ledger must not cost the person the morning report.
+      try {
+        tasteLine = options.tasteLine?.() ?? null
+      } catch {
+        tasteLine = null
+      }
+      const table = reportTable(batch, rows, tasteLine)
       const id = `${new Date(now).toISOString().slice(0, 10)}-${randomUUID().slice(0, 6)}`
       fs.mkdirSync(reportsDir(options.storeDir()), { recursive: true })
       fs.writeFileSync(reportPath(options.storeDir(), id), composeReport(table, null))

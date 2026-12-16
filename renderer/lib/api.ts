@@ -337,6 +337,7 @@ export async function createTask(payload: {
   model?: string
   effort?: AgentEffort
   autoMode?: boolean
+  tasteScoringOff?: boolean
   attachments?: AttachmentInput[]
   github?: GithubRef
   jira?: JiraRef
@@ -984,4 +985,55 @@ export async function decidePipeline(input: Parameters<PipelineApi['decide']>[0]
 export async function sendPipelineReplies(input: Parameters<PipelineApi['replies']>[0]): Promise<VibeFlowState | null> {
   const b = bridge()
   return b ? b.pipeline.replies(input) : null
+}
+
+type TasteApi = NonNullable<ReturnType<typeof bridge>>['taste']
+
+export async function verifyTaste(taskId: string): Promise<Awaited<ReturnType<TasteApi['verify']>>> {
+  const b = bridge()
+  return b ? b.taste.verify(taskId) : null
+}
+export async function dismissTasteVerify(taskId: string): Promise<Awaited<ReturnType<TasteApi['dismissVerify']>>> {
+  const b = bridge()
+  return b ? b.taste.dismissVerify(taskId) : null
+}
+export async function markTaste(input: Parameters<TasteApi['mark']>[0]): Promise<Awaited<ReturnType<TasteApi['mark']>> | null> {
+  const b = bridge()
+  return b ? b.taste.mark(input) : null
+}
+export async function listTaste(): Promise<Awaited<ReturnType<TasteApi['list']>>> {
+  const b = bridge()
+  return b ? b.taste.list() : []
+}
+export async function tastePendingCount(): Promise<number> {
+  const b = bridge()
+  return b ? b.taste.pendingCount() : 0
+}
+export async function approveTaste(input: Parameters<TasteApi['approve']>[0]): Promise<Awaited<ReturnType<TasteApi['approve']>> | null> {
+  const b = bridge()
+  return b ? b.taste.approve(input) : null
+}
+export async function rejectTaste(input: Parameters<TasteApi['reject']>[0]): Promise<Awaited<ReturnType<TasteApi['reject']>> | null> {
+  const b = bridge()
+  return b ? b.taste.reject(input) : null
+}
+export async function retireTaste(input: Parameters<TasteApi['retire']>[0]): Promise<Awaited<ReturnType<TasteApi['retire']>> | null> {
+  const b = bridge()
+  return b ? b.taste.retire(input) : null
+}
+export async function setTasteScoring(input: Parameters<TasteApi['setScoring']>[0]): Promise<Awaited<ReturnType<TasteApi['setScoring']>> | null> {
+  const b = bridge()
+  return b ? b.taste.setScoring(input) : null
+}
+export async function createTasteRetro(input: Parameters<TasteApi['createRetro']>[0]): Promise<Awaited<ReturnType<TasteApi['createRetro']>> | null> {
+  const b = bridge()
+  return b ? b.taste.createRetro(input) : null
+}
+export async function tasteMetrics(): Promise<Awaited<ReturnType<TasteApi['metrics']>> | null> {
+  const b = bridge()
+  return b ? b.taste.metrics() : null
+}
+export function onTasteChanged(callback: () => void): () => void {
+  const b = bridge()
+  return b ? b.taste.onChanged(callback) : () => {}
 }
