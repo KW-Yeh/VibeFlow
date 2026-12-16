@@ -25,7 +25,8 @@ import { makeRepo, git } from '../test/support/repo.mjs'
 import { createCore } from '../packages/core/src/service.ts'
 import { EventBus } from '../packages/core/src/events.ts'
 import { createNodePlatform, setPlatform } from '../packages/core/src/platform.ts'
-import { getStore, getStorePath } from '../packages/core/src/store.ts'
+import { getStore, getStorePath, setBoard } from '../packages/core/src/store.ts'
+import { applyScore, readLedger, tastePaths, writeLedger } from '../packages/core/src/taste/ledger.ts'
 import { initSkin, skinDir } from '../packages/core/src/skins.ts'
 import { frameDocument } from '../packages/core/src/skin-template.ts'
 import { startWebServer } from '../packages/core/src/web-server.ts'
@@ -2018,4 +2019,91 @@ test('Web UI: 等你 lists what waits on the person, one at a time, with a decis
   bus.emit('state:changed', state())
   await page.getByRole('heading', { name: '沒有等你的事' }).waitFor()
   assert.equal(await queueTab().getByLabel(/件等你/).count(), 0)
+})
+
+test('Web UI: taste verify and a taste proposal wait in 等你 and the decision bar, a diff file is marked as taste', { skip: !hasWeb && 'run npm run build:web first', timeout: 120_000 }, async (t) => {
+  const browser = await launchBrowser()
+  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
+  t.after(() => browser.close())
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-taste-e2e-'))
+  const { projectPath, cleanup } = await makeRepo({ withRemote: false })
+  fs.writeFileSync(path.join(projectPath, 'handler.ts'), 'export const handler = () => { try { run() } catch {} }\n')
+  setPlatform(createNodePlatform({ userDataDir: tmp }))
+  getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws') })
+  const bus = new EventBus()
+  const sessions = {
+    kind: 'pty', start: async () => ({ pid: 1, scrollback: null }), write() {}, resize() {},
+    kill: async () => {}, isAlive: async () => false, scrollback: () => null,
+    list: async () => [], shutdown() {},
+  }
+  const core = createCore({ sessions, bus, version: '9.9.9' })
+  core.handlers['vibeflow:setBoard']({ backlog: [], in_progress: [], done: [] })
+  await core.handlers['vibeflow:createTask']({ title: 'Checked card', projectPath, baseBranch: 'main' })
+  const state = () => core.handlers['vibeflow:getState']()
+  const card = state().board.backlog[0]
+  const verify = (status, extra = {}) => ({ status, round: 2, maxRounds: 2, findings: 2, updatedAt: Date.now(), ...extra })
+  const setVerify = (tasteVerify) => {
+    setBoard({
+      backlog: [],
+      in_progress: [{ ...card, worktreePath: projectPath, branch: 'main', tasteVerify }],
+      done: [],
+    })
+    bus.emit('state:changed', state())
+  }
+  setVerify(verify('needs_you', { items: [
+    { entryId: null, file: 'handler.ts', problem: 'The catch block swallows the error' },
+    { entryId: null, problem: 'Magic number in retry loop' },
+  ] }))
+
+  const entry = await core.handlers['taste:add']({ statement: 'Never swallow errors', why: 'Hidden failures cost a night', moment: 'review', projectPath })
+  const listed = (await core.handlers['taste:list']()).find((l) => l.entries.some((e) => e.id === entry.id))
+  const file = tastePaths(tmp).project(listed.project.key)
+  writeLedger(file, applyScore(readLedger(file, listed.project), entry.id, { recurs: 2, notDerivable: 1, costly: 2 }, {
+    targetLayer: 'static', whyNotHigher: 'no lint rule can see intent', change: 'add a lint rule', badExample: 'catch {}',
+  }, Date.now()))
+
+  const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'taste-e2e' })
+  t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
+  const page = await openPage(browser, { viewport: { width: 1280, height: 900 } })
+  await page.goto(server.loginUrl())
+  const queueTab = () => page.getByRole('tab', { name: /^等你/ }).filter({ visible: true })
+  await queueTab().getByLabel('2 件等你').waitFor()
+
+  await queueTab().click()
+  const item = (kind) => page.locator(`section[aria-label^="${kind}："]`).filter({ visible: true })
+  await item('驗收需要你').getByRole('heading', { name: 'Checked card' }).waitFor()
+  await item('驗收需要你').getByText('The catch block swallows the error').waitFor()
+  await item('驗收需要你').getByText('還有 1 項').waitFor()
+  await item('驗收需要你').getByText('新候選').waitFor()
+
+  await item('驗收需要你').getByRole('button', { name: '看這段 diff' }).click()
+  const dialog = page.getByRole('dialog', { name: /handler\.ts/ })
+  await dialog.waitFor()
+
+  await dialog.getByRole('button', { name: '標記品味' }).click()
+  await dialog.getByRole('textbox', { name: '一句意見' }).fill('Do not swallow the error here')
+  await dialog.getByRole('button', { name: '送出' }).click()
+  await dialog.getByText('已加入候選').waitFor()
+  const marked = await core.handlers['taste:list']()
+  assert.ok(marked.flatMap((l) => l.entries).some((e) => e.evidence.some((ev) => ev.kind === 'diff_mark')), 'the mark became a candidate')
+  await page.keyboard.press('Escape')
+  await dialog.waitFor({ state: 'detached' })
+
+  const bar = page.getByRole('region', { name: '等你', exact: true })
+  await bar.getByText('The catch block swallows the error').waitFor()
+  await page.getByRole('tab', { name: '驗收紀錄' }).filter({ visible: true }).first().click()
+  await page.getByRole('button', { name: '再驗收一次' }).waitFor()
+  assert.equal(await page.getByRole('button', { name: '再驗收一次' }).locator('xpath=ancestor::section[@aria-label="等你"]').count(), 0, 'the log holds no decision button')
+  await bar.getByRole('button', { name: '接受現況' }).click()
+  await queueTab().getByLabel('1 件等你').waitFor()
+
+  await queueTab().click()
+  await item('品味提案').getByRole('heading', { name: 'Never swallow errors' }).waitFor()
+  await item('品味提案').getByText(/no lint rule can see intent/).waitFor()
+  await item('品味提案').getByRole('button', { name: '拒絕…' }).click()
+  assert.equal(await item('品味提案').getByRole('button', { name: '拒絕', exact: true }).isDisabled(), true, 'a reason is required')
+  await item('品味提案').getByRole('textbox', { name: '拒絕的理由（必填）' }).fill('Too broad')
+  await item('品味提案').getByRole('button', { name: '拒絕', exact: true }).click()
+  await page.getByRole('heading', { name: '沒有等你的事' }).waitFor()
+  assert.equal((await core.handlers['taste:list']()).flatMap((l) => l.entries).find((e) => e.id === entry.id).status, 'rejected')
 })

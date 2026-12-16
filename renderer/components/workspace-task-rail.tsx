@@ -96,6 +96,8 @@ const SUB_TONE: Record<CardState['kind'], string> = {
   background: 'text-primary',
   handoff: 'text-primary',
   stuck: 'text-warning',
+  verify_needs_you: 'text-warning',
+  verifying: 'text-primary',
   quota: 'text-warning',
   stopped: 'text-muted-foreground',
 }

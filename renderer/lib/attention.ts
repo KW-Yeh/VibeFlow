@@ -1,6 +1,7 @@
 import { ago, cardState, type CardState } from '@/lib/card-state'
 import { isCommentUnread, type SeenPr } from '@/lib/seen-pr-comments'
 import { isStopUnread } from '@/lib/seen-stops'
+import type { TasteEntry } from '@/lib/taste'
 import type { BoardState, PrPanel, Task, TaskProgress } from '@/lib/types'
 
 export const KIND_LABELS: Record<string, string> = {
@@ -23,6 +24,8 @@ export interface AttentionActions {
   openComments(taskId: string): void
   markStopSeen(taskId: string, at: number | undefined): void
   markPrSeen(taskId: string, pr: PrPanel): void
+  /** Opens the card's Git diff, on this file when given. */
+  openDiff(taskId: string, file?: string): void
 }
 
 export interface AttentionAction {
@@ -32,7 +35,11 @@ export interface AttentionAction {
   primary?: boolean
   /** Settling the item from the page: the queue moves on to the next one at once. */
   settles?: boolean
-  run(actions: AttentionActions): void | Promise<void>
+  /** Asks for something before it runs: a reason in words, or one pick out of a few. */
+  input?:
+    | { kind: 'text'; placeholder: string; submitLabel: string }
+    | { kind: 'choice'; options: { value: string; label: string }[] }
+  run(actions: AttentionActions, value?: string): void | Promise<void>
 }
 
 export interface AttentionItem {
@@ -58,7 +65,14 @@ export interface AttentionSnapshot {
   prs: Record<string, PrPanel | null | undefined>
   /** The card whose workspace is on screen: looking at it counts as seeing its stop. */
   viewingTaskId: string | null
+  /** Every taste entry of every ledger, with the project its ledger belongs to. */
+  taste?: TasteSnapshotEntry[]
   now: number
+}
+
+export interface TasteSnapshotEntry {
+  entry: TasteEntry
+  projectPath: string | null
 }
 
 export interface AttentionSource {

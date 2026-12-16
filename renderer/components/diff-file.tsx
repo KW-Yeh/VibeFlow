@@ -1,8 +1,10 @@
-import { lazy, memo, Suspense, useSyncExternalStore } from 'react'
+import { lazy, memo, Suspense, useState, useSyncExternalStore } from 'react'
 import type { DiffMethod } from 'react-diff-viewer-continued'
 import { ChevronRight, Loader2 } from 'lucide-react'
 
+import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog-shell'
+import { markTaste } from '@/lib/api'
 import { readDiffView, writeDiffView, type DiffViewPrefs } from '@/lib/view-persistence'
 import { cn } from '@/lib/utils'
 import type { DiffEntry, DiffFile } from '@/lib/types'
@@ -216,12 +218,17 @@ export function DiffFileModal({
   entry,
   file,
   onClose,
+  markTaskId,
 }: {
   entry: DiffEntry
   /** `undefined` while the body loads, `null` when it could not be read. */
   file: DiffFile | null | undefined
   onClose: () => void
+  /** The card this diff belongs to; with it the header offers 標記品味. */
+  markTaskId?: string
 }) {
+  const [marking, setMarking] = useState(false)
+  const [added, setAdded] = useState(false)
   return (
     <DialogShell
       title={entry.path}
@@ -235,8 +242,25 @@ export function DiffFileModal({
             </span>
           )}
           {file?.truncated && <span>· 已截斷</span>}
+          {markTaskId && !marking && (
+            <button
+              type="button"
+              onClick={() => { setMarking(true); setAdded(false) }}
+              className="rounded-sm border border-border px-2 py-0.5 text-xs text-foreground outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            >
+              標記品味
+            </button>
+          )}
         </span>
       }
+      footer={markTaskId && marking ? (
+        <TasteMarkForm
+          taskId={markTaskId}
+          path={entry.path}
+          onCancel={() => setMarking(false)}
+          onDone={() => { setMarking(false); setAdded(true) }}
+        />
+      ) : undefined}
       onClose={onClose}
       showHeader
       contentClassName="max-w-6xl"
@@ -253,11 +277,63 @@ export function DiffFileModal({
         </p>
       ) : (
         <div className="space-y-3">
+          {added && <p role="status" className="rounded-md bg-success/10 px-3 py-1.5 text-sm text-success">已加入候選</p>}
           <DiffViewToggles />
           <DiffFileViewer file={file} showHeader={false} />
         </div>
       )}
     </DialogShell>
+  )
+}
+
+function TasteMarkForm({ taskId, path, onCancel, onDone }: { taskId: string; path: string; onCancel: () => void; onDone: () => void }) {
+  const [selection] = useState(() => (typeof window === 'undefined' ? '' : window.getSelection()?.toString().trim() ?? ''))
+  const [note, setNote] = useState('')
+  const [polarity, setPolarity] = useState<'good' | 'bad'>('bad')
+  const [sending, setSending] = useState(false)
+  const [error, setError] = useState<string | null>(null)
+  const submit = async () => {
+    setSending(true)
+    setError(null)
+    try {
+      await markTaste({ taskId, file: path, excerpt: selection, note: note.trim(), polarity })
+      onDone()
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e))
+      setSending(false)
+    }
+  }
+  return (
+    <form
+      aria-label="標記品味"
+      className="flex w-full flex-col gap-2"
+      onSubmit={(e) => {
+        e.preventDefault()
+        if (note.trim()) void submit()
+      }}
+    >
+      <p className="truncate text-xs text-muted-foreground" title={selection || path}>引用：{selection || `整個檔案 ${path}`}</p>
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          autoFocus
+          value={note}
+          onChange={(e) => setNote(e.target.value)}
+          placeholder="一句意見"
+          aria-label="一句意見"
+          className="h-8 min-w-48 flex-1 rounded-md border border-input bg-transparent px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        />
+        <div role="group" aria-label="好壞" className="flex gap-1">
+          {(['bad', 'good'] as const).map((p) => (
+            <Button key={p} type="button" size="sm" variant={polarity === p ? 'default' : 'outline'} aria-pressed={polarity === p} onClick={() => setPolarity(p)}>
+              {p === 'bad' ? '壞品味' : '好品味'}
+            </Button>
+          ))}
+        </div>
+        <Button type="submit" size="sm" disabled={sending || !note.trim()}>送出</Button>
+        <Button type="button" size="sm" variant="ghost" onClick={onCancel}>取消</Button>
+      </div>
+      {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
+    </form>
   )
 }
 

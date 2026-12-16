@@ -15,7 +15,7 @@ export function DecisionBar({ taskId }: { taskId: string }) {
         compact
         hideActions={['open-terminal']}
         locked={settledKeys.has(first.key)}
-        onPerform={(action) => perform(first, action)}
+        onPerform={(action, value) => perform(first, action, value)}
         className="min-w-0 flex-1"
       />
       {rest > 0 && (

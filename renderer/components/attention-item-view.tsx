@@ -1,3 +1,5 @@
+import { useState } from 'react'
+
 import { Button } from '@/components/ui/button'
 import { SECTION_LABEL } from '@/components/ui/section-label'
 import { KIND_LABELS, type AttentionAction, type AttentionItem } from '@/lib/attention'
@@ -19,11 +21,19 @@ export function AttentionItemView({
   hideActions?: readonly string[]
   /** Held while a settling action is being sent. */
   locked?: boolean
-  onPerform: (action: AttentionAction) => void
+  onPerform: (action: AttentionAction, value?: string) => void
   onDefer?: () => void
   className?: string
 }) {
   const actions = item.actions.filter((a) => !hideActions.includes(a.id))
+  const [asking, setAsking] = useState<{ itemKey: string; actionId: string } | null>(null)
+  const [text, setText] = useState('')
+  const open = asking?.itemKey === item.key ? actions.find((a) => a.id === asking.actionId) : undefined
+  const submit = (action: AttentionAction, value: string) => {
+    setAsking(null)
+    setText('')
+    onPerform(action, value)
+  }
   const kind = KIND_LABELS[item.kind] ?? item.kind
   return (
     <section aria-label={`${kind}：${item.title}`} className={cn(compact ? 'space-y-1' : 'space-y-4', className)}>
@@ -46,6 +56,34 @@ export function AttentionItemView({
           </ul>
         </details>
       )}
+      {open?.input?.kind === 'text' && (
+        <form
+          className="flex flex-wrap items-center gap-2"
+          onSubmit={(e) => {
+            e.preventDefault()
+            if (text.trim()) submit(open, text.trim())
+          }}
+        >
+          <input
+            autoFocus
+            value={text}
+            onChange={(e) => setText(e.target.value)}
+            placeholder={open.input.placeholder}
+            aria-label={open.input.placeholder}
+            className="h-8 min-w-48 flex-1 rounded-md border border-input bg-transparent px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          />
+          <Button type="submit" size="sm" disabled={locked || !text.trim()}>{open.input.submitLabel}</Button>
+          <Button type="button" size="sm" variant="ghost" onClick={() => setAsking(null)}>取消</Button>
+        </form>
+      )}
+      {open?.input?.kind === 'choice' && (
+        <div className="flex flex-wrap items-center gap-2" role="group" aria-label={open.label}>
+          {open.input.options.map((o) => (
+            <Button key={o.value} size="sm" variant="outline" disabled={locked} onClick={() => submit(open, o.value)}>{o.label}</Button>
+          ))}
+          <Button type="button" size="sm" variant="ghost" onClick={() => setAsking(null)}>取消</Button>
+        </div>
+      )}
       {(actions.length > 0 || onDefer) && (
         <div className={cn('flex flex-wrap items-center gap-2', compact && 'pt-0.5')}>
           {actions.map((action) => (
@@ -54,7 +92,11 @@ export function AttentionItemView({
               size="sm"
               variant={action.primary ? 'default' : 'outline'}
               disabled={locked}
-              onClick={() => onPerform(action)}
+              onClick={() => {
+                if (!action.input) return onPerform(action)
+                setText('')
+                setAsking({ itemKey: item.key, actionId: action.id })
+              }}
             >
               {action.label}
             </Button>

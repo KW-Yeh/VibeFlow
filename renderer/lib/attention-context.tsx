@@ -9,6 +9,7 @@ import {
 } from '@/lib/attention'
 import { markPrCommentsSeen, useSeenPrComments } from '@/lib/seen-pr-comments'
 import { markStopSeen, useSeenStops } from '@/lib/seen-stops'
+import { useTasteEntries } from '@/lib/taste-attention'
 import { usePrComments } from '@/lib/use-pr-comments'
 import type { BoardState, TaskProgress } from '@/lib/types'
 
@@ -25,13 +26,15 @@ export interface AttentionValue {
   /** Pushes an item to the end of the queue until the page is reloaded. */
   defer(key: string): void
   /** Runs an action; one that settles the item reports a failure instead of throwing. */
-  perform(item: AttentionItem, action: AttentionAction): void
+  perform(item: AttentionItem, action: AttentionAction, value?: string): void
   /** Settled here, so the page can tell that from an item some other place took care of. */
   settledKeys: ReadonlySet<string>
   failure: AttentionFailure | null
   dismissFailure(): void
   /** Set by 看留言: the card whose PR panel should open, and a counter so asking twice works. */
   commentsRequest: { taskId: string; nonce: number } | null
+  /** Set by 看這段 diff: the card and the file whose diff should open. */
+  diffRequest: { taskId: string; file?: string; nonce: number } | null
   /** Opens 等你 on the given item. */
   openQueue(itemKey: string): void
 }
@@ -45,6 +48,7 @@ const EMPTY: AttentionValue = {
   failure: null,
   dismissFailure: () => undefined,
   commentsRequest: null,
+  diffRequest: null,
   openQueue: () => undefined,
 }
 
@@ -80,12 +84,14 @@ export function AttentionProvider({
   const [failure, setFailure] = useState<AttentionFailure | null>(null)
   const [settledKeys, setSettledKeys] = useState<ReadonlySet<string>>(new Set())
   const [commentsRequest, setCommentsRequest] = useState<AttentionValue['commentsRequest']>(null)
+  const [diffRequest, setDiffRequest] = useState<AttentionValue['diffRequest']>(null)
   const nonce = useRef(0)
+  const taste = useTasteEntries()
 
   const viewingTaskId = view === 'workspace' ? selectedTaskId : null
   const collected = useMemo(
-    () => collectAttention({ board, progress, seenStops, seenPrs, prs, viewingTaskId, now: Date.now() }),
-    [board, progress, seenStops, seenPrs, prs, viewingTaskId]
+    () => collectAttention({ board, progress, seenStops, seenPrs, prs, viewingTaskId, taste, now: Date.now() }),
+    [board, progress, seenStops, seenPrs, prs, viewingTaskId, taste]
   )
   const items = useMemo(() => applyDeferred(collected, deferred), [collected, deferred])
 
@@ -97,18 +103,22 @@ export function AttentionProvider({
         setCommentsRequest({ taskId, nonce: ++nonce.current })
       },
       markStopSeen,
+      openDiff: (taskId, file) => {
+        openTerminal(taskId)
+        setDiffRequest({ taskId, ...(file ? { file } : {}), nonce: ++nonce.current })
+      },
       markPrSeen: (taskId, pr) => markPrCommentsSeen(taskId, pr.number, pr.comments),
     }),
     [openTerminal]
   )
 
   const perform = useCallback(
-    (item: AttentionItem, action: AttentionAction) => {
+    (item: AttentionItem, action: AttentionAction, value?: string) => {
       const run = () => {
         setFailure(null)
         if (action.settles) setSettledKeys((current) => new Set(current).add(item.key))
         Promise.resolve()
-          .then(() => action.run(actions))
+          .then(() => action.run(actions, value))
           .catch((err: unknown) => {
             setSettledKeys((current) => {
               const next = new Set(current)
@@ -133,9 +143,10 @@ export function AttentionProvider({
       failure,
       dismissFailure: () => setFailure(null),
       commentsRequest,
+      diffRequest,
       openQueue: onOpenQueue,
     }),
-    [items, perform, settledKeys, failure, commentsRequest, onOpenQueue]
+    [items, perform, settledKeys, failure, commentsRequest, diffRequest, onOpenQueue]
   )
   if (valueRef) valueRef.current = value
   return <AttentionContext.Provider value={value}>{children}</AttentionContext.Provider>

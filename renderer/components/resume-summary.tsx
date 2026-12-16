@@ -14,6 +14,8 @@ const PILL_TONE: Record<CardState['kind'], string> = {
   background: 'bg-primary/15 text-primary',
   handoff: 'bg-primary/15 text-primary',
   stuck: 'bg-warning/15 text-warning',
+  verifying: 'bg-primary/15 text-primary',
+  verify_needs_you: 'bg-warning/15 text-warning',
   quota: 'bg-warning/15 text-warning',
   stopped: 'bg-muted text-foreground/80',
 }
@@ -28,7 +30,10 @@ function stateDetail(state: CardState, progress: TaskProgress | null): string | 
     }
     case 'handoff':
     case 'stuck':
+    case 'verify_needs_you':
       return state.detail ?? null
+    case 'verifying':
+      return null
     case 'quota':
       return `${state.detail ? `${state.detail}，` : ''}恢復後 VibeFlow 會自動接著做`
     case 'stopped': {
@@ -42,7 +47,8 @@ function stateDetail(state: CardState, progress: TaskProgress | null): string | 
 export function ResumeSummary({ task, progress }: { task: Task; progress: TaskProgress | null }) {
   const state = cardState(task, progress)
   const mark = cardStateMark(state)
-  const detail = stateDetail(state, progress)
+  const passed = task.tasteVerify?.status === 'passed' && state.kind !== 'verifying' && state.kind !== 'verify_needs_you'
+  const detail = [stateDetail(state, progress), passed ? '驗收通過' : null].filter(Boolean).join('・') || null
   const note = state.kind !== 'stuck' ? task.statusNote?.reason : undefined
   const pr = usePrPanel(task.id)
   const seen = useSeenPrComments()[task.id]
