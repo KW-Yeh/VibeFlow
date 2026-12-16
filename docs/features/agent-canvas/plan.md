@@ -4,7 +4,7 @@
 - 對應 Spec：[spec.md](./spec.md)
 - Spec 確認依據：spec.md 2026-12-16 版本；使用者 2026-12-16 確認整份 Spec（「確認 spec，開始寫 plan」）
 - 更新日期：2026-12-16
-- 確認紀錄：2026-12-16 使用者確認 Plan 與三個待確認事項（造型卡移除、依序做、不加新套件），並改為單一 PR、分 commit（「確認 plan，全部依序做，分 commit 就好最終只要有一個 PR」）
+- 確認紀錄：2026-12-16 實作中加入 D21／AC-21（白板任務收工時跑品味評分，使用者說「我認為需要有品味的部分」）。2026-12-16 使用者確認 Plan 與三個待確認事項（造型卡移除、依序做、不加新套件），並改為單一 PR、分 commit（「確認 plan，全部依序做，分 commit 就好最終只要有一個 PR」）
 - 設計稿：[VibeFlow 白板閉環設計稿](https://claude.ai/artifact/9GW4nDcFeGSMSyT8fh9pNb)（畫板 1 白板總覽，可互動；畫板 2 閉環樣板編輯）
 
 ## 現有程式碼調查
@@ -18,7 +18,7 @@
 | `packages/core/src/progress-tracker.ts` | `ProgressTarget` 只要 `taskId`、`agent`、`worktreePath`、`sessionId`，可以拿白板的 session key 當 `taskId` 追蹤 transcript、用量、活動與回合結束。 |
 | `packages/core/src/pipeline-engine.ts`、`pipeline.ts`、`pipeline-checks.ts`、`pipeline-brief.ts`、`pr-watcher.ts` | 現行階段流程：回報後等回合結束才檢查、換手開新 session、輪數、鎖定檔案（`lockedDrift`）、這段的 git 事實（`stageGitFacts`）、PR 監看（`createPrWatcher`）。依賴全部經過 `PipelineDeps` 注入，可以照同樣的結構寫白板引擎。`pipeline-checks.ts` 與 `pr-watcher.ts` 跟卡片無關，保留並重用；其他三個隨 Agent 頁移除。 |
 | `packages/core/src/git.ts` | `provisionWorktree`、`removeWorktree`、`deleteBranch`、`getPrStatus`、`collectDiffEntries` 都以路徑為參數，白板任務可以直接用。 |
-| `packages/core/src/taste-service.ts`、`taste/ledger.ts` | `addCandidate` 寫品味候選；復盤節點透過 `vibeflow taste add` 寫入（D17）。 |
+| `packages/core/src/taste-service.ts`、`taste/ledger.ts` | `addCandidate` 寫品味候選；復盤節點透過 `vibeflow taste add` 寫入（D17）。收工評分（`captureForScoring`／`queueScoring`）目前吃 `Task`，要改成吃「標題、專案、diff、對話檔」這組材料，讓白板任務收工時也能評分（D21）。 |
 | `packages/core/src/notifier.ts` | `NoteKind` 目前是 `launch_failed`、`all_done`；要加白板的等你與收工。 |
 | `renderer/lib/attention.ts`、`attention-context.tsx`、`components/decision-bar.tsx`（#142） | `AttentionItem` 以 `taskId` 字串為鍵，`registerAttentionSource` 可以加新來源。`DecisionBar` 依 `taskId` 過濾，可以直接給白板任務 id。`AttentionActions.openTerminal` 等動作要能導到白板側邊欄。 |
 | `packages/core/src/store.ts`（`STATE_VERSION = 6`、`migrateStore`、`agents`、`pipeline`、`settings.agentCrew`） | Agent 頁的資料都在主 store。白板改存獨立檔案，主 store 只做移除用的 migration。 |
@@ -89,6 +89,7 @@
 | `packages/core/src/canvas-brief.ts`、`canvas-checks.ts`（新增） | 節點第一則訊息；完成檢查與寫入權限檢查。 | AC-8、AC-9、AC-16 |
 | `packages/core/src/launch.ts` | 抽出 `buildLaunchCommand`；`buildAgentCommand` 改用它，卡片指令不變（以既有 `agent-command`、`launch` 測試確認）。加入 `--allowedTools`／`--disallowedTools`、研究用的 `permissions.deny`。 | AC-9 |
 | `packages/core/src/service.ts` | `canvas:*` handler：`state`、`research:create|confirm|continue|setType|toTasks|end`、`research:fromPr`、`task:place|unplace|stop|continue|rerun|goBack`、`template:save|restore|create|delete`、`settings:save`、`node:attach`。全部只收 id 與驗證過的欄位，路徑只出現在建立研究時的專案資料夾（同 AGENTS.md 規則）。`requireSessionKey` 接受白板的 key。事件 `canvas:changed`。 | 全部 |
+| `packages/core/src/taste-service.ts` | 收工評分改吃材料而不是 `Task`；看板卡片照舊傳入，白板收工時傳任務的 diff 與所有節點的對話檔。 | AC-21 |
 | `packages/core/src/notifier.ts` | 加 `canvas_waiting`、`canvas_done`，payload 帶白板任務 id。 | AC-20 |
 | `packages/cli/src/canvas-command.ts`（新增）、`main.ts` | `vibeflow canvas research done`、`vibeflow canvas node done [--verdict pass\|fail] [--report <檔案>]`。靠啟動時匯出的 `VIBEFLOW_CANVAS_KEY` 找到研究或節點。需要 host 在執行。 | AC-2、AC-7 |
 | `packages/core/src/client.ts`、`renderer/lib/api.ts`、`renderer/lib/types.ts` | 型別化的 `canvas` API 與 no-op 包裝。 | 全部 |
