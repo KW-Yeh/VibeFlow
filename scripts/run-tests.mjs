@@ -36,8 +36,6 @@ const child = spawn(
   }
 )
 
-// Ctrl+C reaches both processes; a plain `kill` only reaches this one. Either
-// way this process stays alive until the child has exited, so the folder is removed.
 for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => child.kill(signal))
 
 child.on('exit', (code, signal) => {
