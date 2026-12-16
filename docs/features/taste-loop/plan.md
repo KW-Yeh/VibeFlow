@@ -3,7 +3,7 @@
 > 依序執行各 Task，步驟用 checkbox（`- [ ]`）追蹤。每個 Task 結束時 commit。
 
 - 狀態：草稿，待使用者確認
-- 對應 Spec：[spec.md](./spec.md)（2026-12-16 版：維持獨立 D9–D12、注意力層級 D13、「等你」佇列 D14）
+- 對應 Spec：[spec.md](./spec.md)（2026-12-16 版：維持獨立 D9–D12、注意力層級 D13、「等你」佇列 D14、不做品味頁 D15）
 - 版面設計：[VibeFlow 品味循環版面](https://claude.ai/artifact/MeThmBrux7hkofQ1XX6p1q)
 - 程式碼基準：`origin/main` @ `8ad7224`（2026-12-16）
 - 更新日期：2026-12-16
@@ -11,6 +11,7 @@
   驗收分頁改成 inspector 的圖示分頁；diff 標記改在同一個視窗內展開；品味頁沿用 Agent 頁版面，提案一次一張。
   2026-12-16 改採方案 B（D14）：要你動手的事都進「等你」佇列（另一個功能 attention-queue），Task 7、8 依賴它；
   inspector 分頁降為「驗收紀錄」；品味頁只剩帳本與指標，收進「更多」，不再需要實驗功能開關。
+  2026-12-16 第一版不做品味頁（D15）：Task 1、3、5、6 加入自動重新提案與廢除；Task 8 改成品味摘要（等你清空時、晨報、CLI）與回溯卡入口。
 
 **Goal：** 在 VibeFlow 加上一套獨立的品味循環，流程是：
 
@@ -72,7 +73,7 @@
 - 品味不注入卡片的 launch prompt（D4）。驗收與打分都是 VibeFlow 自己的 headless run。
 - pipeline 卡片（`task.pipeline`）啟動驗收一律拒絕，錯誤碼 `TASTE_PIPELINE_CARD`（D10）。
   品味程式碼不讀寫成員的經驗、守則、skill，也不碰 pipeline 的狀態（D11、D12）。
-- `taste approve`／`taste reject` 在 `VIBEFLOW_TASK_ID` 存在時拒絕，錯誤碼 `TASTE_HUMAN_ONLY`。
+- `taste approve`／`taste reject`／`taste retire` 在 `VIBEFLOW_TASK_ID` 存在時拒絕，錯誤碼 `TASTE_HUMAN_ONLY`。
 - handler 只收 entry id 或 task id。唯一例外是 `taste:createRetro` 的 `projectPath`，因為那時還沒有卡片。
 - 錯誤一律寫成 `Object.assign(new Error(msg), { code })`。
 - 會留存的資料：store 只新增 optional 欄位（`Task.tasteVerify`、`Task.tasteScoring`、`Task.tasteCandidates`），
@@ -84,7 +85,7 @@
   - 品味狀態不新增徽章，一律經 `card-state` 進既有的狀態格。
   - 使用者看到的驗收狀態只有 進行中／`驗收通過`／`需要你` 三種。
   - 「在等你」一律用琥珀色（`warning`）。
-  - 要你動手的事只進「等你」佇列與卡片的決定列（D14）；品味頁與 inspector 不放主要按鈕。
+  - 要你動手的事只進「等你」佇列與卡片的決定列（D14）；inspector 不放主要按鈕；第一版不做品味頁（D15）。
 - 每個 Task 結束時 commit：英文的 conventional commit，加上 `Co-Authored-By` trailer，不 push。
 
 ## Review Focus
@@ -122,7 +123,7 @@ export interface TasteScore { recurs: 0 | 1 | 2; notDerivable: 0 | 1 | 2; costly
 export interface TasteEvidence { kind: EvidenceKind; taskId?: string; ref?: string; excerpt?: string; polarity?: 'good' | 'bad'; at: number }
 export interface TasteCatch { at: number; moment: CatchMoment; taskId?: string }
 export interface TasteProposal { targetLayer: TasteLayer; whyNotHigher: string; change: string; badExample: string; at: number }
-export interface TasteDecision { verdict: 'approved' | 'rejected'; reason?: string; proposedLayer: TasteLayer; layer?: TasteLayer; at: number }
+export interface TasteDecision { verdict: 'approved' | 'rejected' | 'retired'; reason?: string; proposedLayer?: TasteLayer; layer?: TasteLayer; at: number }
 export interface TasteEnforcement { layer: TasteLayer; where: string; command?: string }
 export interface TasteEntry {
   id: string; statement: string; why: string; scope: TasteScope
@@ -131,6 +132,8 @@ export interface TasteEntry {
   evidence: TasteEvidence[]; catches: TasteCatch[]; decisions: TasteDecision[]
   enforcement?: TasteEnforcement; pendingEnforcement?: TasteEnforcement
   upgradeTaskId?: string; personalId?: string; mergedInto?: string
+  repropose?: { at: number; outcome: 'proposed' | 'doc_is_max'; reason?: string }   // 最近一次自動重新提案
+  withdrawTaskId?: string                                                           // 廢除已落實條目時建立的撤回卡
   layerHistory: { layer: TasteLayer; at: number }[]
   createdAt: number; updatedAt: number
 }
@@ -140,7 +143,7 @@ export interface TasteLedger { version: 1; project: TasteProjectRef | null; entr
 
 `ledger.ts`：
 
-- 常數：`PROPOSAL_THRESHOLD = 4`
+- 常數：`PROPOSAL_THRESHOLD = 4`、`REPROPOSE_CATCHES = 3`、`REPROPOSE_WINDOW_MS = 8 * 7 * 86_400_000`
 - 路徑與讀寫：
   - `projectKey(origin: string | null, projectPath: string): string`：回傳 16 個 hex 字元。
   - `tastePaths(userDataDir: string): { dir: string; personal: string; project(key: string): string; pending(taskId: string): string }`
@@ -152,7 +155,13 @@ export interface TasteLedger { version: 1; project: TasteProjectRef | null; entr
   - `mergeCandidate(l, fromId, intoId, now)`
   - `approve(l, id, { layer?, upgradeTaskId }, now)`、`reject(l, id, reason, now)`
   - `recordPendingEnforcement(l, id, e, now)`、`promote(l, id, now)`、`reopen(l, id, reason, now)`
-  - `recordCatch(l, id, c)`、`retire(l, id, now)`
+  - `recordCatch(l, id, c)`
+  - `needsRepropose(entry, now): boolean`：`promoted`、`layer === 'doc'`、近 8 週 `catches` ≥ 3，
+    且 `repropose.at` 不在近 8 週內。
+  - `repropose(l, id, proposal | null, reason, now)`：有提案 → `promoted` 改 `proposed`，保留 `enforcement`；
+    沒有提案 → 狀態不變，記 `repropose.outcome = 'doc_is_max'`。
+  - `reject` 在條目已有 `enforcement` 時（重新提案被拒）回到 `promoted`，不變成 `rejected`。
+  - `retire(l, id, reason, now)`：任何非 `retired`、非 `mergedInto` 的狀態都可廢除；理由必填，記進 `decisions`。
 
 - [ ] **Step 1：寫會失敗的測試**
   - `projectKey normalizes ssh and https origins to the same key`
@@ -170,6 +179,9 @@ export interface TasteLedger { version: 1; project: TasteProjectRef | null; entr
   - `reject records the reason and the proposed layer`
   - `invalid transitions throw TASTE_BAD_TRANSITION`
   - `mergeCandidate moves evidence and catches and marks mergedInto`
+  - `needsRepropose fires on the third doc-layer catch within 8 weeks and not again for 8 weeks`
+  - `rejecting a re-proposal returns the entry to promoted at the doc layer`
+  - `retire needs a reason and records it as a decision`
   - core-boundary：`taste/ imports only node builtins and taste/ itself`
 - [ ] **Step 2：確認測試失敗。**
   執行 `node scripts/run-tests.mjs ./test/taste-ledger.test.mjs ./test/core-boundary.test.mjs`，預期 FAIL。
@@ -234,11 +246,12 @@ export interface TasteMetrics {
   docTrend: { weekStart: number; count: number }[]          // 最近 8 週
   agreement: { decided: number; agreed: number; rate: number | null }
   recentCatches: { entryId: string; moments: CatchMoment[] }[]  // 每條取最近 5 次，舊 → 新
-  staleDoc: { entryId: string; since: number }[]
   measured: CatchMoment[]                                     // ['production','review','diff','verify','static']
   inferred: CatchMoment[]                                     // ['structure']
 }
 export function tasteMetrics(ledgers: TasteLedger[], now: number): TasteMetrics
+/** 一行品味摘要，例：品味：程式碼 4 · 靜態 6 · 驗證 3 · 文件 2｜文件層近 8 週 5 → 2｜AI 與你一致 7/9；帳本是空的回 null */
+export function metricsLine(m: TasteMetrics): string | null
 ```
 
 - [ ] **Step 1：寫會失敗的測試**
@@ -247,7 +260,8 @@ export function tasteMetrics(ledgers: TasteLedger[], now: number): TasteMetrics
     - 沒有任何決定時，`rate === null`。
   - `docTrend counts doc-layer entries per week from layerHistory`
   - `structure is reported as inferred, never measured`
-  - `staleDoc orders by time spent at doc layer`
+  - `metricsLine is null for an empty ledger and keeps three parts otherwise`
+  - `metricsLine omits the agreement part while nothing has been decided`
   - `retired, rejected and merged entries are excluded from layerCounts`
 - [ ] **Step 2–4：** 先確認測試失敗，再實作，最後確認通過。
 - [ ] **Step 5：Commit** `feat: compute taste loop metrics`
@@ -351,6 +365,8 @@ export function tasteMetrics(ledgers: TasteLedger[], now: number): TasteMetrics
     enforce(upgradeTaskId: string, e: TasteEnforcement): TasteEntry
     refresh(): Promise<void>            // 升級卡的 PR：MERGED → promote，CLOSED → reopen
     createRetro(projectPath: string, errorText: string): Promise<string>
+    /** 廢除；已落實的條目另建撤回卡，回傳它的 id */
+    retire(entryId: string, reason: string): Promise<{ entry: TasteEntry; withdrawTaskId?: string }>
     metrics(): TasteMetrics
   }
   export function createTasteService(deps: TasteServiceDeps): TasteService
@@ -362,6 +378,8 @@ export function tasteMetrics(ledgers: TasteLedger[], now: number): TasteMetrics
   - `diffSummary`：由 `getWorktreeDiff` 取得，截到 20,000 字。
   - `userMessages`：只取 `readTurns(transcripts)` 中 `role === 'user'` 的部分。
   - PR 的 repo 與編號：來自 `captureTaskOutcome` 的 `pr`。
+- 自動重新提案：`recordCatch` 之後檢查 `needsRepropose`，符合就排進同一個打分佇列，prompt 帶條目、
+  最近 3 次抓到的證據，要求提出比文件層更高的落實，或說明為何文件層已是最高（`parseScoring` 共用）。
 - PR review comment 在打分時才用 `gh api repos/<repo>/pulls/<n>/comments` 抓，所以不需要 worktree。
 - 執行打分：`agentRunner(agent, retroArgs(agent, model), prompt, { cwd: os.tmpdir(), timeout: SCORE_TIMEOUT_MS })`
   → `readRetroOutput` → `parseScoring`。
@@ -379,6 +397,9 @@ export function tasteMetrics(ledgers: TasteLedger[], now: number): TasteMetrics
     - 缺少 `projectPath` 時丟出 `TASTE_PROJECT_REQUIRED`。
   - `refresh promotes on MERGED and reopens on CLOSED`（用假的 gh runner）
   - `enforce from a non-upgrade card is refused`：丟出 `NOT_AN_UPGRADE_CARD`。
+  - `a third doc-layer catch queues a re-proposal that lands as a proposed entry`
+  - `a re-proposal answered doc_is_max is not retried for 8 weeks`
+  - `retiring a promoted entry creates a backlog withdrawal card; retiring a candidate does not`
   - `the taste service never reads member experience, guards or pipeline state`
     - 檢查 `taste-service.ts` 與 `taste-verify.ts` 的 import 中沒有 `agent-members`、`agent-guards`、`pipeline`。
 - [ ] **Step 2–4：** 先確認測試失敗，再實作，最後確認通過。
@@ -413,15 +434,16 @@ export function tasteMetrics(ledgers: TasteLedger[], now: number): TasteMetrics
   - `taste:enforce`（taskId, layer, where, command?）
   - `taste:refresh`
   - `taste:createRetro`（projectPath, errorText）
-  - `taste:metrics`
+  - `taste:metrics`（回 `TasteMetrics` 與 `metricsLine`）
+  - `taste:retire`（entryId, reason）
 
   帳本有變動時 emit `taste:changed`。
-- `client.ts`：`taste: { verify, dismissVerify, mark, add, list, pendingCount, approve, reject, enforce, refresh, createRetro, metrics, onChanged }`
+- `client.ts`：`taste: { verify, dismissVerify, mark, add, list, pendingCount, approve, reject, enforce, refresh, createRetro, retire, metrics, onChanged }`
 - CLI：
   - `vibeflow task verify --task <id>`
-  - `vibeflow taste list|show|add|approve|reject|enforce|retro`
+  - `vibeflow taste list|show|metrics|add|approve|reject|retire|enforce|retro`（`metrics` 印一行摘要，`--json` 給 agent）
 
-  全部都經過 host。`approve`／`reject` 在 `VIBEFLOW_TASK_ID` 存在時直接回 `TASTE_HUMAN_ONLY`，不連 host。
+  全部都經過 host。`approve`／`reject`／`retire` 在 `VIBEFLOW_TASK_ID` 存在時直接回 `TASTE_HUMAN_ONLY`，不連 host。
   這只擋住 agent 不小心呼叫，不是安全邊界；`docs/cli-reference.md` 要照實寫。
 - [ ] **Step 1：寫會失敗的測試**
   - `taste:verify rejects an unknown task id`
@@ -501,6 +523,7 @@ export function proposalQueueItem(entry: TasteEntry, sourceTitle?: string): Tast
 | 驗收需要你 | `看這段 diff`（主要） | 開 `DiffFileModal`，捲到第一筆發現 |
 | | `交給 agent 再修一次` | `taste:verify`（重新開一輪，輪數重算） |
 | | `接受現況` | `taste:dismissVerify`（Task 6） |
+| | 依據裡的「這條不對？」→ 一句理由 →`廢除這條品味` | `taste:retire`；該發現一併視為已處理。只在發現對應到品味時出現 |
 | 品味提案 | `核准並建立升級卡`（主要） | `taste:approve` |
 | | `改層級…` | 展開四格層級後 `taste:approve` 帶 `layer` |
 | | `拒絕…` | 展開必填理由後 `taste:reject` |
@@ -517,6 +540,7 @@ diff 標記表單只有三件事：引用片段、一句意見、好／壞。送
   - e2e：
     - `mark a diff file as taste and see it as a candidate`（fake agent 改一個檔 → 開 diff 視窗 → 標記品味 → 送出 → 看到「已加入候選」）
     - `a verify needing you shows once in 等你 and in the card's decision bar, and clears from both`
+    - `retire the cited taste from a verify item with a reason`
 - [ ] **Step 2：實作。**
 - [ ] **Step 3：驗證。**
   - 依序執行 `npx tsc --noEmit -p renderer/tsconfig.json`、`npm test`、`npm run build:web`、`npm run test:e2e`，預期全部通過。
@@ -525,43 +549,38 @@ diff 標記表單只有三件事：引用片段、一句意見、好／壞。送
     - 卡片在 `needs_you` 時，看板上只有一行琥珀色狀態，沒有多出的徽章；inspector 沒有主要按鈕。
 - [ ] **Step 4：Commit** `feat: route taste verification and proposals into the attention queue`
 
-### Task 8：「品味」參考頁
+### Task 8：品味摘要與回溯卡入口（取代品味頁）
 
-依 spec §6.6 與 design 方案 B 的「品味：只剩參考」實作。前置條件同 Task 7（頁首的「更多」選單由 attention-queue 提供）。
+依 spec §5、§6.6 實作。第一版不做品味頁（D15）。
 
 **Files:**
-- Create：`renderer/components/taste-view.tsx`
 - Modify:
-  - `renderer/components/ui/view-tabs.tsx`：`BoardView` 加入 `'taste'`，登記在「更多」選單，不放徽章。
-  - `renderer/components/kanban-board.tsx`：掛上新的 view，切換時用 `hidden`，不 unmount。
-  - view persistence 的合法值清單。
-- Test：`e2e/web.e2e.mjs`
+  - `packages/core/src/report.ts`：晨報產生時，帳本不是空的就在末尾加 `## 品味` 一段，內容是 `metricsLine`。
+    報告的表格只寫事實（既有規則），這一行也是程式算的，不交給 agent 寫。
+  - attention-queue 的空狀態：佇列沒有項目時，「沒有等你的事」下面顯示 `taste.metrics()` 的 `metricsLine`；
+    是 null 就不顯示。
+  - 頁首 `＋ 新增任務`：旁邊加下拉選單，項目「開回溯卡…」。開一個只有兩個欄位的小對話框（專案、錯誤描述），
+    送出呼叫 `taste:createRetro`。專案選擇沿用 `project-folder-picker.tsx`。
+- Test：`test/report.test.mjs`（既有 suite 加案例）、`e2e/web.e2e.mjs`
 
-不加實驗功能開關：頁面只讀帳本，沒有要你決定的按鈕，藏在「更多」裡已不搶注意力。
+前置條件：佇列空狀態那一項要等 attention-queue 合併；晨報與回溯卡入口不用等，可以先做。
 
-**Interfaces:**
-- 頁首摘要：`{total} 條 · {upgrading} 個升級中 · {pending} 個提案在「等你」裡`，最多三個數字；最後一段連到「等你」。
-  右側只有次要按鈕 `開回溯卡`。開啟頁面時呼叫一次 `taste:refresh`，不放「重新整理」按鈕。
-- 主欄：帳本。
-  - 狀態 chip：全部／候選／升級中／已落實。
-  - 「篩選」選單：範圍（專案或個人）、層級。
-  - 排序：最近更新／停在文件層最久。
-  - 點開一列：最近 5 次抓到違反的時刻、證據、`重新提案`（只有文件層條目才有；提案進「等你」）。
-- 右側欄：倒金字塔、文件層 8 週趨勢、一致率。推算出來的時刻標成「推得」。
-
-- [ ] **Step 1：寫 e2e，先確認失敗**
-  - `approve a proposal from 等你 creates an upgrade card in 待辦 and moves to the next item`
-  - `reject requires a reason`
-  - `the taste page has no primary action and links pending proposals to 等你`
+- [ ] **Step 1：寫會失敗的測試**
+  - `test/report.test.mjs`
+    - `the morning report ends with a taste line when the ledger has entries`
+    - `the morning report has no taste section for an empty ledger`
+  - e2e：
+    - `an empty 等你 shows the taste line and no button`
+    - `open a retro card from the new-task menu`：送出後待辦出現標著「回溯」的卡。
 - [ ] **Step 2：實作。**
 - [ ] **Step 3：驗證。**
   先跑 Task 7 Step 3 的所有指令。再做一次 runtime 檢查：
-  執行 `npm start -- --store-path <tmp> --no-open --port 47831`，實際走一遍「標記 → 完成 → 提案進等你 → 核准」。
+  執行 `npm start -- --store-path <tmp> --no-open --port 47831`，實際走一遍「標記 → 完成 → 提案進等你 → 核准 → 等你清空」。
   確認三件事：
-  - 「等你」一次只有一件，品味頁沒有主要按鈕。
-  - 頁首摘要不超過三個數字。
-  - 右側欄只有三個指標。
-- [ ] **Step 4：Commit** `feat: add the taste page as a ledger and metrics reference`
+  - 「等你」一次只有一件；清空後只出現一行品味摘要，沒有按鈕。
+  - 有事要處理時，品味摘要不出現。
+  - 「這條不對？」廢除一條已落實的品味後，待辦出現撤回卡。
+- [ ] **Step 4：Commit** `feat: show the taste digest and add a retro card entry`
 
 ### Task 9：文件同步
 
@@ -583,11 +602,12 @@ diff 標記表單只有三件事：引用片段、一句意見、好／壞。送
 | §2 候選來源：diff 標記 | T5、T7 |
 | §2 候選來源：PR comment、使用者訊息 | T5 |
 | §2 候選來源：驗收發現 | T4 |
-| §2 候選來源：回溯卡 | T5、T8 |
+| §2 候選來源：回溯卡 | T5、T8（入口） |
+| §4 自動重新提案、廢除與撤回卡 | T1、T5、T6、T7 |
 | §3 驗收 | T4、T6、T7 |
 | §4 打分與升級 | T5、T6、T8 |
-| §5 量測 | T3、T8 |
+| §5 量測與品味摘要 | T3、T8 |
 | §6 介面（含 D13 注意力預算、D14 等你佇列） | T7、T8（依賴 attention-queue） |
 | D10–D12 共存 | T4、T5、T6 |
 
-**刻意不做（spec 列為非目標）：** 觸發器、自動升級、跨機器同步、串接錯誤收集服務、TUI 的品味頁。
+**刻意不做（spec 列為非目標）：** 觸發器、自動升級、跨機器同步、串接錯誤收集服務、品味頁（D15）。
