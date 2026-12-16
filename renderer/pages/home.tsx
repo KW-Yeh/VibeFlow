@@ -13,6 +13,7 @@ import { SettingsDialog } from '@/components/settings-dialog'
 import { TmuxNotice } from '@/components/tmux-notice'
 import { ReleaseControl, ReportsDialog } from '@/components/autonomous'
 import { AppHeaderContext } from '@/components/app-header-actions'
+import { RetroCardDialog } from '@/components/retro-card-dialog'
 import { InboxView, type InboxTab } from '@/components/inbox-view'
 import { AgentPageEnabledContext, AgentWaitingContext, type BoardView } from '@/components/ui/view-tabs'
 import { pipelineCards, pipelineWaiting } from '@/lib/pipeline'
@@ -222,6 +223,7 @@ export default function HomePage() {
   const [inboxTab, setInboxTab] = useState<InboxTab | null>(null)
   const [jiraScope, setJiraScope] = useState<JiraScope>('sprint')
   const [recentProjects, setRecentProjects] = useState<RecentProjectEntry[]>([])
+  const [retroOpen, setRetroOpen] = useState(false)
 
   useEffect(() => {
     let active = true
@@ -688,6 +690,10 @@ export default function HomePage() {
         setSettingsError(null)
         setSettingsOpen(true)
       },
+      onOpenRetro: () => {
+        void listRecentProjects().then(setRecentProjects)
+        setRetroOpen(true)
+      },
     }),
     []
   )
@@ -872,6 +878,16 @@ export default function HomePage() {
                     .map((t) => ({ id: t.id, title: t.title }))}
                   onSubmit={handleCreateTask}
                   onClose={() => setNewTaskOpen(false)}
+                />
+              )}
+            </AnimatePresence>
+            <AnimatePresence>
+              {retroOpen && (
+                <RetroCardDialog
+                  key="retro-card-dialog"
+                  recentProjects={recentProjects}
+                  onCreated={(state) => setBoard(state.board)}
+                  onClose={() => setRetroOpen(false)}
                 />
               )}
             </AnimatePresence>

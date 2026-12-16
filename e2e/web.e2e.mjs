@@ -1841,3 +1841,39 @@ test('Web UI: a master card on the pipeline stops at 確認拆分, its cards get
   assert.equal(child.masterId, task.id)
   assert.deepEqual(child.pipeline.stages, ['implement', 'verify', 'pr', 'feedback'])
 })
+
+test('Web UI: open a retro card from the new-task menu', { skip: !hasWeb && 'run npm run build:web first', timeout: 60_000 }, async (t) => {
+  const browser = await launchBrowser()
+  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
+  t.after(() => browser.close())
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-retro-e2e-'))
+  const { projectPath, cleanup } = await makeRepo({ withRemote: false })
+  setPlatform(createNodePlatform({ userDataDir: tmp }))
+  getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws') })
+  const bus = new EventBus()
+  const sessions = {
+    kind: 'pty', start: async () => ({ pid: 1, scrollback: null }), write() {}, resize() {},
+    kill: async () => {}, isAlive: async () => false, scrollback: () => null,
+    list: async () => [], shutdown() {},
+  }
+  const core = createCore({ sessions, bus, version: '9.9.9' })
+  const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'retro-e2e' })
+  t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
+  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+  await page.goto(server.loginUrl())
+  await page.getByRole('button', { name: '更多新增方式' }).filter({ visible: true }).first().click()
+  await page.getByRole('menuitem', { name: '開回溯卡…' }).click()
+  const dialog = page.getByRole('dialog', { name: '開回溯卡' })
+  const submit = dialog.getByRole('button', { name: '建立回溯卡' })
+  assert.equal(await submit.isDisabled(), true, 'needs a project and an error')
+  await dialog.getByLabel('輸入專案資料夾路徑').fill(projectPath)
+  await dialog.getByLabel('輸入專案資料夾路徑').press('Enter')
+  await dialog.getByLabel('錯誤描述').fill('PR column is blank after release')
+  await submit.click()
+  await dialog.waitFor({ state: 'detached' })
+  await page.getByRole('button', { name: '開啟任務：回溯：PR column is blank after release', exact: true }).waitFor()
+  const card = core.handlers['vibeflow:getState']().board.backlog[0]
+  assert.equal(card.title, '回溯：PR column is blank after release')
+  assert.equal(card.projectPath, projectPath)
+  assert.match(card.description, /--moment production/)
+})

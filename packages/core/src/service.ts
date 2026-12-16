@@ -1028,6 +1028,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return out
     },
     usageOf: (task) => (columnOf(task.id) === 'in_progress' ? usageThroughCurrentRun(task) : task.usage),
+    tasteLine: () => taste.metrics().line,
     keep: () => resolveAutonomousSettings(getSettings()).reportKeep,
     retryMs: () => resolveAutonomousSettings(getSettings()).heartbeatMinutes * 60_000,
     clock: heartbeatClock,
