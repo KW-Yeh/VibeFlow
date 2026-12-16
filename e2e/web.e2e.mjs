@@ -278,6 +278,7 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
   assert.equal(new URL(page.url()).search, '', 'the token leaves the address bar')
   // No side menu: the tab row switches pages and holds settings and new task.
   await page.getByRole('tab', { name: '看板' }).first().waitFor()
+  assert.equal(await page.getByRole('tab', { name: /^Agent/ }).count(), 0, 'a new store opens with the Agent page off')
   assert.equal(await page.locator('aside').filter({ has: page.getByRole('img', { name: 'VibeFlow' }) }).count(), 0)
   await page.getByRole('tab', { name: '收件匣' }).first().click()
   assert.equal(await page.getByRole('tab', { name: '收件匣' }).last().getAttribute('aria-selected'), 'true')
@@ -1412,7 +1413,7 @@ test('Web UI: Agent page adds a member, dispatches a Backlog card to it, follows
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-crew-e2e-'))
   const { projectPath, cleanup } = await makeRepo({ withRemote: false })
   setPlatform(createNodePlatform({ userDataDir: tmp }))
-  getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws') })
+  getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws'), agentCrew: { enabled: true } })
   getStore().set('agents', [])
   const bus = new EventBus()
   const sessions = {
@@ -1599,15 +1600,26 @@ test('Web UI: Agent page adds a member, dispatches a Backlog card to it, follows
   writeSkinFile({ scene: { layout: 'grid' } })
   await page.getByRole('article', { name: '阿明' }).locator('iframe').waitFor({ state: 'detached' })
 
-  // Switched off in settings, the tab goes and the board stays.
+  // A member's card is still running: the switch refuses to go off and says which card.
   await page.getByRole('button', { name: '設定', exact: true }).filter({ visible: true }).click()
   await page.getByRole('button', { name: /^實驗功能/ }).click()
-  await page.getByRole('switch', { name: 'Agent 協作頁（實驗）' }).click()
+  const agentSwitch = page.getByRole('switch', { name: 'Agent 協作頁（實驗）' })
+  const memberCount = state().agents.length
+  await agentSwitch.click()
+  await page.getByText(/還有 1 張卡在進行：Add a README/).waitFor()
+  assert.equal(await agentSwitch.getAttribute('aria-checked'), 'true')
+  assert.equal(state().settings.agentCrew.enabled, true)
+
+  // Once the card is Done, switching off hides the tab and the board stays.
+  const board = state().board
+  core.handlers['vibeflow:setBoard']({ ...board, in_progress: [], done: [...board.in_progress, ...board.done] })
+  await agentSwitch.click()
   await page.keyboard.press('Escape')
   await page.getByRole('tab', { name: '看板', exact: true }).filter({ visible: true }).waitFor()
   assert.equal(state().settings.agentCrew.enabled, false)
   await page.waitForFunction(() => ![...document.querySelectorAll('[role="tab"]')].some((tab) => tab.textContent.startsWith('Agent')))
-  assert.ok(state().board.in_progress.some((task) => task.title === 'Add a README'))
+  assert.ok(state().board.done.some((task) => task.title === 'Add a README'))
+  assert.equal(state().agents.length, memberCount, 'switching off keeps the members')
 })
 
 test('Web UI: a pipeline dispatch stops at 確認規劃, the plan reads in the panel and approving it hands the card on', { skip: !hasWeb && 'run npm run build:web first', timeout: 90_000 }, async (t) => {
@@ -1618,7 +1630,7 @@ test('Web UI: a pipeline dispatch stops at 確認規劃, the plan reads in the p
   const home = path.join(tmp, 'home')
   const { projectPath, cleanup } = await makeRepo({ withRemote: false })
   setPlatform(createNodePlatform({ userDataDir: tmp, sourceRoot: root }))
-  getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws') })
+  getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws'), agentCrew: { enabled: true } })
   getStore().set('agents', [])
   const bus = new EventBus()
   const starts = []
@@ -1697,7 +1709,7 @@ test('Web UI: a pipeline decision is sent in the background, the panel moves on 
   t.after(() => browser.close())
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-pipe-bg-e2e-'))
   setPlatform(createNodePlatform({ userDataDir: tmp, sourceRoot: root }))
-  getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws') })
+  getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws'), agentCrew: { enabled: true } })
   getStore().set('agents', [])
   const bus = new EventBus()
   const sessions = {
@@ -1767,7 +1779,7 @@ test('Web UI: a master card on the pipeline stops at 確認拆分, its cards get
   const home = path.join(tmp, 'home')
   const api = await makeRepo({ withRemote: false })
   setPlatform(createNodePlatform({ userDataDir: tmp, sourceRoot: root }))
-  getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws') })
+  getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws'), agentCrew: { enabled: true } })
   getStore().set('agents', [])
   const bus = new EventBus()
   const sessions = {

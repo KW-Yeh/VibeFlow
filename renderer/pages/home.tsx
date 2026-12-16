@@ -17,6 +17,7 @@ import { InboxView, type InboxTab } from '@/components/inbox-view'
 import { AgentPageEnabledContext, AgentWaitingContext, type BoardView } from '@/components/ui/view-tabs'
 import { pipelineCards, pipelineWaiting } from '@/lib/pipeline'
 import { AgentCrewView } from '@/components/agent-crew/agent-crew-view'
+import { agentCrewEnabled } from '@/lib/agent-crew'
 import { RemoteShareDialog } from '@/components/remote-share-dialog'
 import { NotificationToaster, type Toast } from '@/components/notification-toaster'
 import { withNotificationDefaults } from '@/components/notification-settings'
@@ -250,7 +251,7 @@ export default function HomePage() {
       }
       const where = readViewUrl()
       // The Agent page is experimental: an address naming it while it is off opens the board.
-      setView(where.view === 'agents' && state?.settings.agentCrew?.enabled === false ? 'board' : where.view)
+      setView(where.view === 'agents' && !(state && agentCrewEnabled(state)) ? 'board' : where.view)
       if (where.view === 'agents') setPipelineTaskId(where.taskId)
       else setSelectedTaskId(where.taskId)
       clearRetiredKeys()
@@ -289,12 +290,16 @@ export default function HomePage() {
     })
   }, [])
 
-  const agentPage = agentCrew.enabled !== false
+  const agentPage = agentCrewEnabled({ settings: { agentCrew } })
   const agentWaiting = React.useMemo(() => pipelineCards(board).filter(pipelineWaiting).length, [board])
   useEffect(() => { if (!agentPage && view === 'agents') setView('board') }, [agentPage, view])
   const changeAgentPage = useCallback((next: boolean) => {
     setAgentCrew((current) => ({ ...current, enabled: next }))
-    void setSettings({ agentCrew: { enabled: next } }).catch(() => setAgentCrew((current) => ({ ...current, enabled: !next })))
+    setSettingsError(null)
+    void setSettings({ agentCrew: { enabled: next } }).catch((err) => {
+      setAgentCrew((current) => ({ ...current, enabled: !next }))
+      setSettingsError(err instanceof Error ? err.message : String(err))
+    })
   }, [])
 
   useEffect(() => onTerminalForked(({ taskId, sessionKey, inWorkspace }) => {
