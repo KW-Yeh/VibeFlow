@@ -18,6 +18,7 @@ import {
   dropCoveredEntries,
   captureTaskOutcome,
   resetWorktreeToBase,
+  checkedOutBranch,
 } from '../packages/core/src/git.ts'
 import { ARTIFACTS_FALLBACK_DIR } from '../packages/core/src/artifacts.ts'
 import { ATTACHMENTS_DIR } from '../packages/core/src/attachments.ts'
@@ -88,6 +89,20 @@ test('getGitInfo — repo with a remote reports remote + branches', async () => 
     assert.equal(info.currentBranch, 'main')
     assert.ok(info.branches.includes('main'))
     assert.equal(info.defaultBase, 'main')
+  } finally {
+    await cleanup()
+  }
+})
+
+test('checkedOutBranch — follows a branch switched in place; detached or missing is null', async () => {
+  const { root, projectPath, cleanup } = await makeRepo({ withRemote: false })
+  try {
+    assert.equal(await checkedOutBranch(projectPath), 'main')
+    await git(projectPath, 'checkout', '-b', 'fix/follow-up')
+    assert.equal(await checkedOutBranch(projectPath), 'fix/follow-up')
+    await git(projectPath, 'checkout', '--detach')
+    assert.equal(await checkedOutBranch(projectPath), null)
+    assert.equal(await checkedOutBranch(path.join(root, 'missing')), null)
   } finally {
     await cleanup()
   }

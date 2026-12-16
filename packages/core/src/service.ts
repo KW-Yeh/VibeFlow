@@ -56,6 +56,7 @@ import { createJiraService, DEFAULT_POINT_FIELDS, isJiraRef, type JiraRef } from
 import { cancelJiraLogin, getJiraAuthStatus, inputJiraLogin, logoutJira, startJiraLogin, type AcliRunner, type JiraAuthStatus } from './jira-auth'
 import {
   captureTaskOutcome,
+  checkedOutBranch,
   collectWorkingEntries,
   commitAndPush,
   deleteBranch,
@@ -1638,6 +1639,10 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     run: ghRunner,
     authStatus: githubAuthStatus ?? getGitHubCliAuthStatus,
     repoOf: async (projectPath) => parseGithubRepo((await getGitInfo(projectPath)).remoteUrl),
+    branchOf: async (task) => {
+      const worktree = gitWorktree(task)
+      return worktree && fs.existsSync(worktree) ? checkedOutBranch(worktree) : null
+    },
   })
   const jira = createJiraService({
     run: acliRunner,

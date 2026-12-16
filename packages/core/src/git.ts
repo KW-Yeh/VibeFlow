@@ -1352,6 +1352,16 @@ export async function captureTaskOutcome(
   }
 }
 
+/** The branch a worktree has checked out, or null when it is detached or unreadable. */
+export async function checkedOutBranch(worktreePath: string): Promise<string | null> {
+  try {
+    const branch = await git(worktreePath, ['rev-parse', '--abbrev-ref', 'HEAD'])
+    return branch && branch !== 'HEAD' ? branch : null
+  } catch {
+    return null
+  }
+}
+
 export interface PrStatus {
   url: string
   number: number

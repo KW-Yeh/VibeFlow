@@ -226,6 +226,18 @@ test('resolveTaskLinks: source ref, PR by branch with its closing issue, outcome
   assert.equal(links.f, undefined)
 })
 
+test('resolveTaskLinks: a card whose worktree moved to another branch links that branch PR', () => {
+  const repoOf = new Map([['/p/demo', 'acme/demo']])
+  const index = new Map([['acme/demo', [
+    { number: 5, url: 'u5', state: 'merged', headRefName: 'vf-a', closingIssues: [] },
+    { number: 9, url: 'u9', state: 'open', headRefName: 'fix/follow-up', closingIssues: [] },
+  ]]])
+  const live = new Map([['a', 'fix/follow-up']])
+  const links = resolveTaskLinks([task('a'), task('b', { branch: 'vf-a' })], repoOf, index, live)
+  assert.deepEqual(links.a, { pr: { kind: 'pr', number: 9, url: 'u9', state: 'open' } })
+  assert.deepEqual(links.b, { pr: { kind: 'pr', number: 5, url: 'u5', state: 'merged' } })
+})
+
 function board(tasks) {
   return { backlog: tasks, in_progress: [], done: [] }
 }
