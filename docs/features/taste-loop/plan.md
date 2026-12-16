@@ -3,12 +3,14 @@
 > 依序執行各 Task，步驟用 checkbox（`- [ ]`）追蹤。每個 Task 結束時 commit。
 
 - 狀態：草稿，待使用者確認
-- 對應 Spec：[spec.md](./spec.md)（2026-12-16 版：維持獨立 D9–D12、注意力層級 D13）
+- 對應 Spec：[spec.md](./spec.md)（2026-12-16 版：維持獨立 D9–D12、注意力層級 D13、「等你」佇列 D14）
 - 版面設計：[VibeFlow 品味循環版面](https://claude.ai/artifact/MeThmBrux7hkofQ1XX6p1q)
 - 程式碼基準：`origin/main` @ `8ad7224`（2026-12-16）
 - 更新日期：2026-12-16
 - 修訂紀錄：2026-12-16 依實際 Web UI 重排 Task 7、8（D13）：驗收狀態併進 `card-state`，不新增徽章；
   驗收分頁改成 inspector 的圖示分頁；diff 標記改在同一個視窗內展開；品味頁沿用 Agent 頁版面，提案一次一張。
+  2026-12-16 改採方案 B（D14）：要你動手的事都進「等你」佇列（另一個功能 attention-queue），Task 7、8 依賴它；
+  inspector 分頁降為「驗收紀錄」；品味頁只剩帳本與指標，收進「更多」，不再需要實驗功能開關。
 
 **Goal：** 在 VibeFlow 加上一套獨立的品味循環，流程是：
 
@@ -73,8 +75,8 @@
 - `taste approve`／`taste reject` 在 `VIBEFLOW_TASK_ID` 存在時拒絕，錯誤碼 `TASTE_HUMAN_ONLY`。
 - handler 只收 entry id 或 task id。唯一例外是 `taste:createRetro` 的 `projectPath`，因為那時還沒有卡片。
 - 錯誤一律寫成 `Object.assign(new Error(msg), { code })`。
-- 會留存的資料：store 只新增 optional 欄位（`Task.tasteVerify`、`Task.tasteScoring`、`Task.tasteCandidates`、
-  `settings.experimental.tastePage`），不升 `STATE_VERSION`。舊 store 讀起來就是「沒有品味資料」，不需要 migration。
+- 會留存的資料：store 只新增 optional 欄位（`Task.tasteVerify`、`Task.tasteScoring`、`Task.tasteCandidates`），
+  不升 `STATE_VERSION`。舊 store 讀起來就是「沒有品味資料」，不需要 migration。
   帳本是新檔案，有自己的 `version: 1`；不認得的版本一律回 `TASTE_LEDGER_CORRUPT`，不覆寫（Task 1）。
 - renderer 遵守 `docs/DESIGN.md` 與 `ui-consistency`。
 - 介面遵守 spec 的注意力預算（D13）：
@@ -82,6 +84,7 @@
   - 品味狀態不新增徽章，一律經 `card-state` 進既有的狀態格。
   - 使用者看到的驗收狀態只有 進行中／`驗收通過`／`需要你` 三種。
   - 「在等你」一律用琥珀色（`warning`）。
+  - 要你動手的事只進「等你」佇列與卡片的決定列（D14）；品味頁與 inspector 不放主要按鈕。
 - 每個 Task 結束時 commit：英文的 conventional commit，加上 `Co-Authored-By` trailer，不 push。
 
 ## Review Focus
@@ -263,7 +266,7 @@ export function tasteMetrics(ledgers: TasteLedger[], now: number): TasteMetrics
   ```ts
   // store.ts
   export type TasteVerifyStatus = 'checking' | 'reviewing' | 'fixing' | 'passed' | 'needs_you' | 'stalled' | 'failed'
-  export interface TaskTasteVerify { status: TasteVerifyStatus; round: number; maxRounds: number; findings: number; error?: string; updatedAt: number }
+  export interface TaskTasteVerify { status: TasteVerifyStatus; round: number; maxRounds: number; findings: number; error?: string; acceptedAt?: number; updatedAt: number }
   // Task 新增欄位：tasteVerify?: TaskTasteVerify
 
   // taste-verify.ts
@@ -399,6 +402,8 @@ export function tasteMetrics(ledgers: TasteLedger[], now: number): TasteMetrics
 **Interfaces:**
 - Handler（每個參數都要驗證）：
   - `taste:verify`（taskId）
+  - `taste:dismissVerify`（taskId）：使用者在決定列選「接受現況」。只在 `needs_you`／`stalled`／`failed` 時接受，
+    狀態改 `passed` 並記 `acceptedAt`，發現留在紀錄；其他狀態回 `TASTE_VERIFY_NOT_WAITING`。
   - `taste:mark`（taskId, file, excerpt, note, polarity）
   - `taste:add`
   - `taste:list`
@@ -411,7 +416,7 @@ export function tasteMetrics(ledgers: TasteLedger[], now: number): TasteMetrics
   - `taste:metrics`
 
   帳本有變動時 emit `taste:changed`。
-- `client.ts`：`taste: { verify, mark, add, list, pendingCount, approve, reject, enforce, refresh, createRetro, metrics, onChanged }`
+- `client.ts`：`taste: { verify, dismissVerify, mark, add, list, pendingCount, approve, reject, enforce, refresh, createRetro, metrics, onChanged }`
 - CLI：
   - `vibeflow task verify --task <id>`
   - `vibeflow taste list|show|add|approve|reject|enforce|retro`
@@ -421,6 +426,7 @@ export function tasteMetrics(ledgers: TasteLedger[], now: number): TasteMetrics
 - [ ] **Step 1：寫會失敗的測試**
   - `taste:verify rejects an unknown task id`
   - `taste:verify rejects a pipeline card`
+  - `taste:dismissVerify only accepts a verify that is waiting for you`
   - `taste:mark validates its arguments`
   - `progress waiting reaches the taste verify loop`
   - `cleanup captures taste material before the worktree is removed`
@@ -431,22 +437,29 @@ export function tasteMetrics(ledgers: TasteLedger[], now: number): TasteMetrics
   接著執行 `npx tsc --noEmit -p tsconfig.json` 與完整的 `npm test`，預期都通過，包含既有的 agent-crew 與 pipeline 測試。
 - [ ] **Step 5：Commit** `feat: expose the taste loop over the handler table and CLI`
 
-### Task 7：內圈介面（卡片狀態、品味驗收分頁、diff 標記、已完成面板）
+### Task 7：內圈介面（卡片狀態、決定列項目、驗收紀錄、diff 標記、已完成面板）
 
-依 spec §6.1–6.4 與 design 的「看板與清單」「任務詳情：品味驗收」「diff 視窗：標記品味」三個畫面實作。
+依 spec §6.1–6.5 與 design 方案 B 的「任務詳情：決定列」實作。
+
+**前置條件：** attention-queue（`docs/features/attention-queue/`）已合併，提供「等你」佇列、決定列元件，
+以及登記項目來源的介面。Task 1–6 不受影響，可先做。
 
 **Files:**
 - Create:
-  - `packages/core/src/taste-display.ts`：使用者看到的驗收狀態。只 import 型別，加進 `core-boundary` 的 `RENDERER_SAFE`。
+  - `packages/core/src/taste-display.ts`：使用者看到的驗收狀態，以及兩種佇列項目的內容（標題、依據、動作）。
+    只 import 型別，加進 `core-boundary` 的 `RENDERER_SAFE`。
   - `renderer/lib/taste.ts`：re-export `taste-display.ts`，同 `renderer/lib/pipeline.ts`。
-  - `renderer/components/taste-verify-panel.tsx`：「品味驗收」分頁的內容。
+  - `renderer/components/taste-verify-log.tsx`：inspector 的「驗收紀錄」分頁。
 - Modify:
   - `renderer/lib/card-state.ts`：把驗收狀態併進 `cardState`，同 `pipelineHandoff` 的做法。
     看板卡片、任務詳情清單、接續摘要因此自動顯示，不改這三個元件的版面。
-  - `renderer/components/task-workspace-panel.tsx`：`TaskTab` 加入 `'verify'`，`TAB_LABEL` 是「品味驗收」，
-    在 `TAB_ICON` 加圖示，放在 `TASK_TABS` 的最後。pipeline、master、skin 卡不放。需要你時，圖示上顯示琥珀點。
-  - `renderer/components/diff-file.tsx`：`DiffFileModal` 標頭加「標記品味」，按下後在同一個視窗底部展開表單。
-  - `renderer/components/done-task-sheet.tsx`：右側欄加 `品味` 一列。
+  - attention-queue 的項目來源：登記「驗收需要你」與「品味提案」兩種項目（介面依 attention-queue 的 plan）。
+  - `renderer/components/task-workspace-panel.tsx`：`TaskTab` 加入 `'verify'`，`TAB_LABEL` 是「驗收紀錄」，
+    在 `TAB_ICON` 加圖示，放在 `TASK_TABS` 的最後。pipeline、master、skin 卡不放。圖示上不加點或數字：
+    需要你的事已在決定列。
+  - `renderer/components/diff-file.tsx`：`DiffFileModal` 標頭加「標記品味」，按下後在同一個視窗底部展開表單；
+    接受一個可選的起始位置，從決定列開啟時捲到該發現。
+  - `renderer/components/done-task-sheet.tsx`：右側欄加 `品味` 一列，連到「等你」。
   - `test/core-boundary.test.mjs`：`RENDERER_SAFE` 加入 `taste-display.ts`。
 - Test：`test/taste-display.test.mjs`、`test/ui-consistency.test.mjs`（既有規則照樣要過）、`e2e/web.e2e.mjs`
 
@@ -457,6 +470,16 @@ export function tasteMetrics(ledgers: TasteLedger[], now: number): TasteMetrics
 export type VerifyTone = 'active' | 'passed' | 'needs_you'
 export interface VerifyDisplay { tone: VerifyTone; label: string; detail?: string }
 export function verifyDisplay(v: TaskTasteVerify | undefined): VerifyDisplay | null
+
+export interface TasteQueueItem {
+  kind: 'taste_verify' | 'taste_proposal'
+  id: string               // 驗收：task id；提案：entry id
+  title: string
+  facts: string[]          // 最多 3 項，第 2 層的依據
+  more?: string            // 「還有 n 項」，沒有就省略
+}
+export function verifyQueueItem(task: Task): TasteQueueItem | null
+export function proposalQueueItem(entry: TasteEntry, sourceTitle?: string): TasteQueueItem
 ```
 
 | `TasteVerifyStatus` | `tone` | `label` | `detail` |
@@ -471,11 +494,16 @@ export function verifyDisplay(v: TaskTasteVerify | undefined): VerifyDisplay | n
 `cardState` 的優先順序：`stuck` / `quota` / `stopped` > 交接 > 驗收 `needs_you` > 驗收 `active` > `working` / `background`。
 `passed` 不改變卡片狀態，只在接續摘要的說明顯示 `驗收通過`。
 
-「品味驗收」分頁依三層排列：
+兩種項目的動作（呼叫既有 handler，不新增 channel）：
 
-1. 一行狀態，加上一個主要按鈕。
-2. 尚未解決的發現，最多 3 筆，其餘收成「還有 n 項」。
-3. 「驗收紀錄」，預設收合。
+| 項目 | 動作 | handler |
+|---|---|---|
+| 驗收需要你 | `看這段 diff`（主要） | 開 `DiffFileModal`，捲到第一筆發現 |
+| | `交給 agent 再修一次` | `taste:verify`（重新開一輪，輪數重算） |
+| | `接受現況` | `taste:dismissVerify`（Task 6） |
+| 品味提案 | `核准並建立升級卡`（主要） | `taste:approve` |
+| | `改層級…` | 展開四格層級後 `taste:approve` 帶 `layer` |
+| | `拒絕…` | 展開必填理由後 `taste:reject` |
 
 diff 標記表單只有三件事：引用片段、一句意見、好／壞。送出後呼叫 `taste:mark`，在 diff 上方顯示一行「已加入候選」。
 
@@ -484,68 +512,56 @@ diff 標記表單只有三件事：引用片段、一句意見、好／壞。送
     - `verifyDisplay maps the seven statuses onto three tones`
     - `needs_you, stalled and failed all read 需要你 with their reason in detail`
     - `no verify state shows nothing`
+    - `queue items carry at most three facts and fold the rest into more`
   - core-boundary：`taste-display.ts` 只 import 型別。
-  - e2e：`mark a diff file as taste and see it as a candidate`（fake agent 改一個檔 → 開 diff 視窗 → 標記品味 → 送出 → 看到「已加入候選」）。
+  - e2e：
+    - `mark a diff file as taste and see it as a candidate`（fake agent 改一個檔 → 開 diff 視窗 → 標記品味 → 送出 → 看到「已加入候選」）
+    - `a verify needing you shows once in 等你 and in the card's decision bar, and clears from both`
 - [ ] **Step 2：實作。**
 - [ ] **Step 3：驗證。**
   - 依序執行 `npx tsc --noEmit -p renderer/tsconfig.json`、`npm test`、`npm run build:web`、`npm run test:e2e`，預期全部通過。
   - runtime 檢查：
     - 看板卡片、任務詳情清單、接續摘要三處的驗收狀態文字一致。
-    - 卡片在 `needs_you` 時，看板上只有一行琥珀色狀態，沒有多出的徽章。
-- [ ] **Step 4：Commit** `feat: show taste verification in the task view`
+    - 卡片在 `needs_you` 時，看板上只有一行琥珀色狀態，沒有多出的徽章；inspector 沒有主要按鈕。
+- [ ] **Step 4：Commit** `feat: route taste verification and proposals into the attention queue`
 
-### Task 8：頂層「品味」頁
+### Task 8：「品味」參考頁
 
-依 spec §6.5 與 design 的「品味頁」畫面實作。版面沿用 Agent 頁：頁首（標題、摘要一行、右側按鈕）＋ 主欄 ＋ 右側欄。
+依 spec §6.6 與 design 方案 B 的「品味：只剩參考」實作。前置條件同 Task 7（頁首的「更多」選單由 attention-queue 提供）。
 
 **Files:**
-- Create：`renderer/components/taste-view.tsx`、`renderer/components/taste-proposal.tsx`（一張提案與它的動作）
+- Create：`renderer/components/taste-view.tsx`
 - Modify:
-  - `renderer/components/ui/view-tabs.tsx`：
-    - `BoardView` 加入 `'taste'`。
-    - `VIEWS` 加入 `{ id: 'taste', label: '品味', icon, badge: '實驗' }`，放在 Agent 後面。
-    - 新增 `TasteWaitingContext`，作法同 `AgentWaitingContext`；0 時不顯示數字。
+  - `renderer/components/ui/view-tabs.tsx`：`BoardView` 加入 `'taste'`，登記在「更多」選單，不放徽章。
   - `renderer/components/kanban-board.tsx`：掛上新的 view，切換時用 `hidden`，不 unmount。
   - view persistence 的合法值清單。
-  - `packages/core/src/store.ts` `ExperimentalSettings` 加 `tastePage?: boolean`（預設關），設定 › 實驗功能加開關。
-    關閉時頁籤不出現；品味的收集、驗收與打分照常運作。
 - Test：`e2e/web.e2e.mjs`
 
+不加實驗功能開關：頁面只讀帳本，沒有要你決定的按鈕，藏在「更多」裡已不搶注意力。
+
 **Interfaces:**
-- 頁首摘要：`{pending} 個待核准 · {upgrading} 個升級中 · 文件層 {doc} 條（{trend}）`，最多三個數字。
-  `trend` 依 `docTrend` 顯示 近 8 週下降／持平／上升。
-- 主欄：
-  - **待核准提案一次一張**。上方是 `等你 i / n ‹ ›`，行為同 pipeline 面板：
-    - 送出後立刻換到下一張還沒送出的提案，前一張在背景送出，送出前它的按鈕鎖住。
-    - 背景送出失敗時，在頁面上方的通知列顯示。
-  - 提案卡片的內容：
-    - 規則（標題）與為什麼
-    - 目標層的四格選擇（預選 AI 提的層），以及為何不能更高
-    - 已知錯誤範例
-    - 動作：`核准並建立升級卡`（主要按鈕）、`拒絕`（展開必填的理由欄）
-    - 「依據」收合：三項分數、證據來源、合併建議
-  - 沒有提案時，這一區縮成一行「沒有等你核准的提案」。
-  - 帳本：
-    - 狀態 chip：全部／候選／升級中／已落實。
-    - 「篩選」選單：範圍（專案或個人）、層級。
-    - 排序：最近更新／停在文件層最久。
-    - 點開一列：最近 5 次抓到違反的時刻、證據、`重新提案`（只有文件層條目才有）。
+- 頁首摘要：`{total} 條 · {upgrading} 個升級中 · {pending} 個提案在「等你」裡`，最多三個數字；最後一段連到「等你」。
+  右側只有次要按鈕 `開回溯卡`。開啟頁面時呼叫一次 `taste:refresh`，不放「重新整理」按鈕。
+- 主欄：帳本。
+  - 狀態 chip：全部／候選／升級中／已落實。
+  - 「篩選」選單：範圍（專案或個人）、層級。
+  - 排序：最近更新／停在文件層最久。
+  - 點開一列：最近 5 次抓到違反的時刻、證據、`重新提案`（只有文件層條目才有；提案進「等你」）。
 - 右側欄：倒金字塔、文件層 8 週趨勢、一致率。推算出來的時刻標成「推得」。
-- 頁首右側只有 `開回溯卡`。開啟頁面時呼叫一次 `taste:refresh`，不放「重新整理」按鈕。
 
 - [ ] **Step 1：寫 e2e，先確認失敗**
-  - `approve a proposal creates an upgrade card in 待辦 and moves to the next one`
+  - `approve a proposal from 等你 creates an upgrade card in 待辦 and moves to the next item`
   - `reject requires a reason`
-  - `the taste tab shows the pending count and hides it at zero`
+  - `the taste page has no primary action and links pending proposals to 等你`
 - [ ] **Step 2：實作。**
 - [ ] **Step 3：驗證。**
   先跑 Task 7 Step 3 的所有指令。再做一次 runtime 檢查：
-  執行 `npm start -- --store-path <tmp> --no-open --port 47831`，實際走一遍「標記 → 完成 → 提案 → 核准」。
+  執行 `npm start -- --store-path <tmp> --no-open --port 47831`，實際走一遍「標記 → 完成 → 提案進等你 → 核准」。
   確認三件事：
-  - 提案區一次只有一張。
+  - 「等你」一次只有一件，品味頁沒有主要按鈕。
   - 頁首摘要不超過三個數字。
   - 右側欄只有三個指標。
-- [ ] **Step 4：Commit** `feat: add the taste page for proposals, ledger and metrics`
+- [ ] **Step 4：Commit** `feat: add the taste page as a ledger and metrics reference`
 
 ### Task 9：文件同步
 
@@ -571,7 +587,7 @@ diff 標記表單只有三件事：引用片段、一句意見、好／壞。送
 | §3 驗收 | T4、T6、T7 |
 | §4 打分與升級 | T5、T6、T8 |
 | §5 量測 | T3、T8 |
-| §6 介面（含 D13 注意力預算） | T7、T8 |
+| §6 介面（含 D13 注意力預算、D14 等你佇列） | T7、T8（依賴 attention-queue） |
 | D10–D12 共存 | T4、T5、T6 |
 
 **刻意不做（spec 列為非目標）：** 觸發器、自動升級、跨機器同步、串接錯誤收集服務、TUI 的品味頁。
