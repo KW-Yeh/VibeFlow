@@ -1,7 +1,6 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type MutableRefObject, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import {
-  applyDeferred,
   collectAttention,
   type AttentionAction,
   type AttentionActions,
@@ -20,11 +19,8 @@ export interface AttentionFailure {
 }
 
 export interface AttentionValue {
-  /** In queue order, 稍後 applied. */
+  /** Most urgent first. */
   items: AttentionItem[]
-  count: number
-  /** Pushes an item to the end of the queue until the page is reloaded. */
-  defer(key: string): void
   /** Runs an action; one that settles the item reports a failure instead of throwing. */
   perform(item: AttentionItem, action: AttentionAction, value?: string): void
   /** Settled here, so the page can tell that from an item some other place took care of. */
@@ -35,21 +31,16 @@ export interface AttentionValue {
   commentsRequest: { taskId: string; nonce: number } | null
   /** Set by 看這段 diff: the card and the file whose diff should open. */
   diffRequest: { taskId: string; file?: string; nonce: number } | null
-  /** Opens 等你 on the given item. */
-  openQueue(itemKey: string): void
 }
 
 const EMPTY: AttentionValue = {
   items: [],
-  count: 0,
-  defer: () => undefined,
   perform: () => undefined,
   settledKeys: new Set(),
   failure: null,
   dismissFailure: () => undefined,
   commentsRequest: null,
   diffRequest: null,
-  openQueue: () => undefined,
 }
 
 const AttentionContext = createContext<AttentionValue>(EMPTY)
@@ -62,8 +53,6 @@ export function AttentionProvider({
   view,
   selectedTaskId,
   openTerminal,
-  onOpenQueue,
-  valueRef,
   children,
 }: {
   board: BoardState
@@ -72,15 +61,11 @@ export function AttentionProvider({
   selectedTaskId: string | null
   /** Selects the card in 任務詳情. */
   openTerminal: (taskId: string) => void
-  onOpenQueue: (itemKey: string) => void
-  /** Lets the page, which sits above this provider, read the queue (a notification opens the item). */
-  valueRef?: MutableRefObject<AttentionValue | null>
   children: ReactNode
 }) {
   const seenStops = useSeenStops()
   const seenPrs = useSeenPrComments()
   const prs = usePrComments(board)
-  const [deferred, setDeferred] = useState<string[]>([])
   const [failure, setFailure] = useState<AttentionFailure | null>(null)
   const [settledKeys, setSettledKeys] = useState<ReadonlySet<string>>(new Set())
   const [commentsRequest, setCommentsRequest] = useState<AttentionValue['commentsRequest']>(null)
@@ -89,11 +74,10 @@ export function AttentionProvider({
   const taste = useTasteEntries()
 
   const viewingTaskId = view === 'workspace' ? selectedTaskId : null
-  const collected = useMemo(
+  const items = useMemo(
     () => collectAttention({ board, progress, seenStops, seenPrs, prs, viewingTaskId, taste, now: Date.now() }),
     [board, progress, seenStops, seenPrs, prs, viewingTaskId, taste]
   )
-  const items = useMemo(() => applyDeferred(collected, deferred), [collected, deferred])
 
   const actions = useMemo<AttentionActions>(
     () => ({
@@ -136,18 +120,14 @@ export function AttentionProvider({
   const value = useMemo<AttentionValue>(
     () => ({
       items,
-      count: items.length,
-      defer: (key) => setDeferred((current) => [...current.filter((k) => k !== key), key]),
       perform,
       settledKeys,
       failure,
       dismissFailure: () => setFailure(null),
       commentsRequest,
       diffRequest,
-      openQueue: onOpenQueue,
     }),
-    [items, perform, settledKeys, failure, commentsRequest, diffRequest, onOpenQueue]
+    [items, perform, settledKeys, failure, commentsRequest, diffRequest]
   )
-  if (valueRef) valueRef.current = value
   return <AttentionContext.Provider value={value}>{children}</AttentionContext.Provider>
 }

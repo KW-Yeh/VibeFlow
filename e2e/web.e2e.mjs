@@ -1917,7 +1917,7 @@ test('Web UI: open a retro card from the new-task menu', { skip: !hasWeb && 'run
   assert.match(card.description, /--moment production/)
 })
 
-test('Web UI: 等你 lists what waits on the person, one at a time, with a decision bar and a folded Done column', { skip: !hasWeb && 'run npm run build:web first', timeout: 90_000 }, async (t) => {
+test('Web UI: waiting cards lead the board and wait in a decision bar, with no 等你 page and a folded Done column', { skip: !hasWeb && 'run npm run build:web first', timeout: 90_000 }, async (t) => {
   const browser = await launchBrowser()
   if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
   t.after(() => browser.close())
@@ -1964,42 +1964,37 @@ test('Web UI: 等你 lists what waits on the person, one at a time, with a decis
 
   const page = await openPage(browser, { viewport: { width: 1280, height: 900 } })
   await page.goto(server.loginUrl())
-  const queueTab = () => page.getByRole('tab', { name: /^等你/ }).filter({ visible: true })
   await page.getByRole('button', { name: '開啟任務：Stuck', exact: true }).waitFor()
-  progress(quiet.id, { state: 'working', tool: 'Edit', at: Date.now() })
-  progress(stuck.id, { state: 'waiting', waitingFor: 'permission', at: Date.now() - 2 * 60_000 })
-  progress(stopped.id, { state: 'waiting', waitingFor: 'input', at: Date.now() - 4 * 60_000 }, 'Finished the refactor')
-  await queueTab().getByLabel('2 件等你').waitFor()
+  const sendProgress = () => {
+    progress(quiet.id, { state: 'working', tool: 'Edit', at: Date.now() })
+    progress(stuck.id, { state: 'waiting', waitingFor: 'permission', at: Date.now() - 2 * 60_000 })
+    progress(stopped.id, { state: 'waiting', waitingFor: 'input', at: Date.now() - 4 * 60_000 }, 'Finished the refactor')
+  }
+  sendProgress()
 
-  // On the board the waiting cards lead In Progress and say why.
+  // On the board the waiting cards lead In Progress and say why; there is no 等你 page.
   await page.getByText('· 2 張等你').first().waitFor()
+  assert.equal(await page.getByRole('tab', { name: /^等你/ }).count(), 0, 'no 等你 tab')
   const order = await page.locator('section[data-column="in_progress"] [data-card-id]').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-card-id')))
   assert.deepEqual(order.slice(0, 2), [stuck.id, stopped.id])
   assert.deepEqual(state().board.in_progress.map((task) => task.id), [quiet.id, stopped.id, stuck.id], 'the stored order is untouched')
 
-  // One at a time, stuck before stopped.
-  await queueTab().click()
-  const current = () => page.locator('section[aria-label^="卡住："], section[aria-label^="已停下："]').filter({ visible: true })
-  await current().getByRole('heading', { name: 'Stuck' }).waitFor()
-  assert.ok(page.url().includes('view=queue'))
-  await page.getByRole('button', { name: '稍後' }).click()
-  await current().getByRole('heading', { name: 'Stopped' }).waitFor()
-  await page.getByRole('navigation', { name: '等你清單' }).getByRole('button', { name: /Stopped/ }).click()
-  await page.waitForURL(/item=stopped(%3A|:)/)
-  // The address names the item; progress is live data, so it is sent again after the reload.
-  await page.reload()
-  const sendProgress = () => {
-    progress(stuck.id, { state: 'waiting', waitingFor: 'permission', at: Date.now() - 2 * 60_000 })
-    progress(stopped.id, { state: 'waiting', waitingFor: 'input', at: Date.now() - 4 * 60_000 }, 'Finished the refactor')
-  }
-  await page.getByRole('heading', { name: '沒有等你的事' }).waitFor()
+  // An address saved on the old 等你 page opens the board and drops the item.
+  const old = new URL(page.url())
+  old.searchParams.set('view', 'queue')
+  old.searchParams.set('item', `stuck:${stuck.id}`)
+  await page.goto(old.href)
+  await page.getByRole('button', { name: '開啟任務：Stuck', exact: true }).waitFor()
   sendProgress()
-  await current().getByRole('heading', { name: 'Stopped' }).waitFor()
-  await page.getByRole('navigation', { name: '等你清單' }).getByRole('button', { name: /Stuck/ }).click()
-  await current().getByRole('heading', { name: 'Stuck' }).waitFor()
+  await page.getByText('· 2 張等你').first().waitFor()
+  await page.waitForURL((url) => !url.searchParams.has('view') && !url.searchParams.has('item'))
 
-  // 打開終端機 goes to the card; the decision bar above it does not repeat that button.
-  await page.getByRole('button', { name: '打開終端機' }).click()
+  // The card's sheet shows the wait; 打開終端機 goes to the workspace, whose decision bar does not repeat that button.
+  await page.getByRole('button', { name: '開啟任務：Stuck', exact: true }).click()
+  const sheet = page.getByRole('dialog', { name: '任務詳情' })
+  await sheet.getByRole('region', { name: '等你', exact: true }).getByText('等你允許權限').waitFor()
+  await sheet.getByRole('button', { name: '打開終端機' }).click()
+  await sheet.waitFor({ state: 'detached' })
   const bar = page.getByRole('region', { name: '等你', exact: true })
   await bar.getByText('等你允許權限').waitFor()
   assert.equal(await bar.getByRole('button', { name: '打開終端機' }).count(), 0)
@@ -2012,20 +2007,24 @@ test('Web UI: 等你 lists what waits on the person, one at a time, with a decis
   await bar.waitFor()
   assert.equal(await page.locator('.xterm[data-keep="same"]').count(), 1, 'the terminal was not mounted again')
 
-  // Reading a stop settles it at once and the number drops.
-  await queueTab().click()
-  await page.getByRole('button', { name: /Stopped/ }).first().click()
-  await page.getByRole('button', { name: '標成已讀' }).click()
-  await queueTab().getByLabel('1 件等你').waitFor()
+  // 標成已讀 in a stopped card's sheet settles it there, and the board drops to one waiting card.
+  await page.getByRole('tab', { name: '看板' }).filter({ visible: true }).click()
+  await page.getByRole('button', { name: '開啟任務：Stopped', exact: true }).click()
+  const stoppedBar = sheet.getByRole('region', { name: '等你', exact: true })
+  await stoppedBar.getByText('Finished the refactor').waitFor()
+  await stoppedBar.getByRole('button', { name: '標成已讀' }).click()
+  await stoppedBar.waitFor({ state: 'detached' })
+  await page.keyboard.press('Escape')
+  await sheet.waitFor({ state: 'detached' })
+  await page.getByText('· 1 張等你').first().waitFor()
 
-  // Nothing left to do: the empty state has no button.
+  // Nothing left to do: no card is pinned.
   core.handlers['vibeflow:setBoard']({ backlog: [], in_progress: [quiet], done: [] })
   bus.emit('state:changed', state())
-  await page.getByRole('heading', { name: '沒有等你的事' }).waitFor()
-  assert.equal(await queueTab().getByLabel(/件等你/).count(), 0)
+  await page.getByText(/張等你/).first().waitFor({ state: 'detached' })
 })
 
-test('Web UI: taste verify and a taste proposal wait in 等你 and the decision bar, a diff file is marked as taste', { skip: !hasWeb && 'run npm run build:web first', timeout: 120_000 }, async (t) => {
+test('Web UI: taste verify waits in the decision bar, a cardless proposal under 更多, a diff file is marked as taste', { skip: !hasWeb && 'run npm run build:web first', timeout: 120_000 }, async (t) => {
   const browser = await launchBrowser()
   if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
   t.after(() => browser.close())
@@ -2045,12 +2044,14 @@ test('Web UI: taste verify and a taste proposal wait in 等你 and the decision 
   await core.handlers['vibeflow:createTask']({ title: 'Checked card', projectPath, baseBranch: 'main' })
   const state = () => core.handlers['vibeflow:getState']()
   const card = state().board.backlog[0]
+  await core.handlers['vibeflow:createTask']({ title: 'Finished card', projectPath, baseBranch: 'main' })
+  const finished = state().board.backlog.find((task) => task.title === 'Finished card')
   const verify = (status, extra = {}) => ({ status, round: 2, maxRounds: 2, findings: 2, updatedAt: Date.now(), ...extra })
   const setVerify = (tasteVerify) => {
     setBoard({
       backlog: [],
       in_progress: [{ ...card, worktreePath: projectPath, branch: 'main', tasteVerify }],
-      done: [],
+      done: [finished],
     })
     bus.emit('state:changed', state())
   }
@@ -2066,21 +2067,28 @@ test('Web UI: taste verify and a taste proposal wait in 等你 and the decision 
     targetLayer: 'static', whyNotHigher: 'no lint rule can see intent', change: 'add a lint rule', badExample: 'catch {}',
   }, Date.now()))
 
+  const fromCard = await core.handlers['taste:add']({ statement: 'Name the retry budget', why: 'Magic numbers drift', moment: 'review', taskId: finished.id })
+  writeLedger(file, applyScore(readLedger(file, listed.project), fromCard.id, { recurs: 2, notDerivable: 1, costly: 2 }, {
+    targetLayer: 'static', whyNotHigher: 'a constant has no lint rule', change: 'add a lint rule', badExample: 'retry(3)',
+  }, Date.now()))
+
   const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'taste-e2e' })
   t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
   const page = await openPage(browser, { viewport: { width: 1280, height: 900 } })
   await page.goto(server.loginUrl())
-  const queueTab = () => page.getByRole('tab', { name: /^等你/ }).filter({ visible: true })
-  await queueTab().getByLabel('2 件等你').waitFor()
+  await page.getByText('· 1 張等你').first().waitFor()
 
-  await queueTab().click()
-  const item = (kind) => page.locator(`section[aria-label^="${kind}："]`).filter({ visible: true })
-  await item('驗收需要你').getByRole('heading', { name: 'Checked card' }).waitFor()
-  await item('驗收需要你').getByText('The catch block swallows the error').waitFor()
-  await item('驗收需要你').getByText('還有 1 項').waitFor()
-  await item('驗收需要你').getByText('新候選').waitFor()
-
-  await item('驗收需要你').getByRole('button', { name: '看這段 diff' }).click()
+  await page.getByRole('button', { name: '開啟任務：Checked card', exact: true }).click()
+  // The card's sheet carries the decision; 看這段 diff leaves it for the card's diff.
+  const sheet = page.getByRole('dialog', { name: '任務詳情' })
+  const item = (where, kind) => where.getByRole('region', { name: '等你', exact: true }).locator(`section[aria-label^="${kind}："]`)
+  await item(sheet, '驗收需要你').getByRole('heading', { name: 'Checked card' }).waitFor()
+  await item(sheet, '驗收需要你').getByText('The catch block swallows the error').waitFor()
+  await item(sheet, '驗收需要你').getByText('還有 1 項').waitFor()
+  await item(sheet, '驗收需要你').getByText('新候選').waitFor()
+  await item(sheet, '驗收需要你').getByRole('button', { name: '看這段 diff' }).click()
+  await sheet.waitFor({ state: 'detached' })
+  const bar = page.getByRole('region', { name: '等你', exact: true })
   const dialog = page.getByRole('dialog', { name: /handler\.ts/ })
   await dialog.waitFor()
 
@@ -2093,21 +2101,46 @@ test('Web UI: taste verify and a taste proposal wait in 等你 and the decision 
   await page.keyboard.press('Escape')
   await dialog.waitFor({ state: 'detached' })
 
-  const bar = page.getByRole('region', { name: '等你', exact: true })
   await bar.getByText('The catch block swallows the error').waitFor()
   await page.getByRole('tab', { name: '驗收紀錄' }).filter({ visible: true }).first().click()
   await page.getByRole('button', { name: '再驗收一次' }).waitFor()
   assert.equal(await page.getByRole('button', { name: '再驗收一次' }).locator('xpath=ancestor::section[@aria-label="等你"]').count(), 0, 'the log holds no decision button')
   await bar.getByRole('button', { name: '接受現況' }).click()
-  await queueTab().getByLabel('1 件等你').waitFor()
+  await bar.waitFor({ state: 'detached' })
 
-  await queueTab().click()
-  await item('品味提案').getByRole('heading', { name: 'Never swallow errors' }).waitFor()
-  await item('品味提案').getByText(/no lint rule can see intent/).waitFor()
-  await item('品味提案').getByRole('button', { name: '拒絕…' }).click()
-  assert.equal(await item('品味提案').getByRole('button', { name: '拒絕', exact: true }).isDisabled(), true, 'a reason is required')
-  await item('品味提案').getByRole('textbox', { name: '拒絕的理由（必填）' }).fill('Too broad')
-  await item('品味提案').getByRole('button', { name: '拒絕', exact: true }).click()
-  await page.getByRole('heading', { name: '沒有等你的事' }).waitFor()
+  // A proposal from a done card is decided in that card's 品味 row.
+  await page.getByRole('tab', { name: '看板' }).filter({ visible: true }).click()
+  const finishedCard = page.getByRole('button', { name: '開啟任務：Finished card', exact: true })
+  await page.getByRole('button', { name: /^(展開已完成|收合)$/ }).first().waitFor()
+  if (await page.getByRole('button', { name: '展開已完成' }).count()) await page.getByRole('button', { name: '展開已完成' }).click()
+  await finishedCard.click()
+  const doneSheet = page.getByRole('dialog', { name: '任務詳情' })
+  const onCard = doneSheet.locator('section[aria-label^="品味提案："]')
+  await doneSheet.getByText('1 個提案在等你', { exact: false }).waitFor()
+  await onCard.getByRole('heading', { name: 'Name the retry budget' }).waitFor()
+  await onCard.getByRole('button', { name: '拒絕…' }).click()
+  await onCard.getByRole('textbox', { name: '拒絕的理由（必填）' }).fill('Fine as is')
+  await onCard.getByRole('button', { name: '拒絕', exact: true }).click()
+  await onCard.waitFor({ state: 'detached' })
+  assert.equal((await core.handlers['taste:list']()).flatMap((l) => l.entries).find((e) => e.id === fromCard.id).status, 'rejected')
+  await page.keyboard.press('Escape')
+  await doneSheet.waitFor({ state: 'detached' })
+
+  // A proposal with no card to sit on waits under 更多 › 品味提案.
+  await page.getByRole('tab', { name: /^更多/ }).filter({ visible: true }).click()
+  await page.getByRole('menuitem', { name: /品味提案/ }).click()
+  const proposals = page.getByRole('dialog', { name: '品味提案' })
+  const proposal = proposals.locator('section[aria-label^="品味提案："]')
+  await proposal.getByRole('heading', { name: 'Never swallow errors' }).waitFor()
+  await proposal.getByText(/no lint rule can see intent/).waitFor()
+  await proposal.getByRole('button', { name: '拒絕…' }).click()
+  assert.equal(await proposal.getByRole('button', { name: '拒絕', exact: true }).isDisabled(), true, 'a reason is required')
+  await proposal.getByRole('textbox', { name: '拒絕的理由（必填）' }).fill('Too broad')
+  await proposal.getByRole('button', { name: '拒絕', exact: true }).click()
+  await proposals.getByText('沒有待決定的提案。').waitFor()
   assert.equal((await core.handlers['taste:list']()).flatMap((l) => l.entries).find((e) => e.id === entry.id).status, 'rejected')
+  await page.keyboard.press('Escape')
+  await proposals.waitFor({ state: 'detached' })
+  await page.getByRole('tab', { name: /^更多/ }).filter({ visible: true }).click()
+  assert.equal(await page.getByRole('menuitem', { name: /品味提案/ }).count(), 0, 'the entry goes once nothing waits')
 })

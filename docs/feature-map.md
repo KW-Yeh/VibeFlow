@@ -16,7 +16,7 @@
 
 ## 頂列（每個頁面都有）
 
-頁籤：**看板**／**任務詳情**／**等你**／**更多 ▾**。「等你」有項目時顯示琥珀色數字，這是全 app 唯一的待辦數字。「更多」的選單是：收件匣、終端機、（Agent 頁開啟時）Agent、下班派工 (N)、晨報；目前在收件匣、終端機或 Agent 時，「更多」顯示該頁名稱。網址會記錄 `?view=board|workspace|queue|github|terminals&task=<id>`，在「等你」頁多一個 `item=<種類>:<卡片 id>`，重新整理後仍停在同一個畫面（[view-persistence](features/view-persistence/spec.md)、[attention-queue](features/attention-queue/spec.md)）。右側按鈕：
+頁籤：**看板**／**任務詳情**／**更多 ▾**。等你的事不另開頁面，在卡片上處理（看板置頂、決定列）。「更多」的選單是：收件匣、終端機、（Agent 頁開啟時）Agent、下班派工 (N)、晨報，有沒有卡片可放的品味提案時多一項「品味提案 (n)」；目前在收件匣、終端機或 Agent 時，「更多」顯示該頁名稱。網址會記錄 `?view=board|workspace|github|terminals&task=<id>`，重新整理後仍停在同一個畫面；舊的 `view=queue` 打開看板（[view-persistence](features/view-persistence/spec.md)、[attention-queue](features/attention-queue/spec.md)）。右側按鈕：
 
 | 頁面 | 右側按鈕 |
 |---|---|
@@ -61,18 +61,16 @@
 - **02.6｜單卡／多卡** ✅：任務詳情預設單卡；多卡只能在設定 › 實驗功能開啟（頂列的切換鈕已移除）。**預期：** 每四張進行中的卡片排成一組，每格有自己的 inspector 和版面選單；切換模式時終端機不會重新掛載。規格：[multi-card-workspace](features/multi-card-workspace/spec.md)。元件：`kanban-board.tsx`、`layout-menu.tsx`。
 - **02.7｜多卡的 master／slave 辨識**：多卡模式下，master 的標題列有「Master」標籤，它派出的卡有「Master 標題」標籤（點一下切到 master），兩者 pane 頂端有 master 色的細條。元件：`task-workspace-panel.tsx`、`kanban-board.tsx`。規格：[text-drag-and-pane-identity](features/text-drag-and-pane-identity/spec.md)。
 
-- **02.9｜決定列** ✅：選中的進行中卡有等你的事時，終端機上方出現琥珀色的決定列（種類、標題、依據、按鈕），多件時右側寫「還有 n 件」。動作是「打開終端機」時不顯示該按鈕。**預期：** 處理完決定列消失，終端機不重新掛載。元件：`decision-bar.tsx`。
+- **02.9｜決定列** ✅：進行中卡有等你的事時，琥珀色的決定列（種類、標題、依據、按鈕）出現在兩處：在看板點卡片打開的卡片詳情最上方，以及任務詳情終端機上方。多件時右側「下一件（i/n）」輪換。終端機上方不顯示「打開終端機」；卡片詳情裡按會離開的動作（打開終端機、看留言、看這段 diff）會關掉卡片詳情並切到任務詳情。送出失敗時下方一行寫原因與「重試」。**預期：** 處理完決定列消失，終端機不重新掛載。元件：`decision-bar.tsx`、`edit-task-dialog.tsx`、`attention-failure-line.tsx`。
 
-## 02a｜等你
+## 02a｜等你的事（不另開頁面）
 
-**入口：** 頂列「等你」。一次只看一件：左邊清單只用來導覽，中間是標題、依據與按鈕，上方有 `‹ ›` 與「稍後」。排序：卡住 → 驗收需要你 → 已停下未讀 → PR 新留言 → 品味提案；同種類舊的在前。
+「等你」頁已在 2026-12-16 拿掉：卡住、驗收需要你、已停下未讀、PR 新留言都在那張卡上處理（01.11 置頂、02.9 決定列）。排序照舊：卡住 → 驗收需要你 → 已停下未讀 → PR 新留言 → 品味提案。
 
-- **02a.1｜處理一件** ✅：按「打開終端機」→ 切到任務詳情並選中那張卡；「標成已讀」→ 立刻換下一件，數字減一；「稍後」→ 移到清單最後，只在這個分頁有效。**預期：** 正在看的那件被別處處理掉時，顯示下一件並在通知列寫「這件已在別處處理」。
-- **02a.1a｜品味的兩種項目**：`驗收需要你` 的依據是第一筆發現、檔案、對應的品味（或「新候選」）與「還有 n 項」，按鈕為 `看這段 diff`（打開該卡的 diff 並捲到該檔）、`交給 agent 再修一次`、`接受現況`，有對應品味時多一個「這條不對？」→ 一句理由 → `廢除這條品味`。`品味提案` 的依據是為什麼、落實在哪層與為何不能更高、必須抓到的錯誤；按鈕為 `核准並建立升級卡`、`改層級…`（四選一）、`拒絕…`（理由必填）。同一件事在等你與該卡的決定列是同一項，處理一處兩處都消失。已完成卡的右側欄有候選時多一列「品味」，有提案時連到等你。元件：`taste-attention.ts`、`attention-item-view.tsx`、`done-task-sheet.tsx`。
-- **02a.2｜空狀態** ✅：沒有任何項目 →「沒有等你的事」，沒有按鈕，頁籤沒有數字；有品味資料時下面多一行品味摘要。
-- **02a.3｜通知** ✅：點系統通知 → 打開「等你」並停在對應的那件；那張卡沒有等你的事時打開卡片。
+- **02a.1｜品味的兩種項目**：`驗收需要你` 在決定列，依據是第一筆發現、檔案、對應的品味（或「新候選」）與「還有 n 項」，按鈕為 `看這段 diff`（打開該卡的 diff 並捲到該檔）、`交給 agent 再修一次`、`接受現況`，有對應品味時多一個「這條不對？」→ 一句理由 → `廢除這條品味`。`品味提案` 的依據是為什麼、落實在哪層與為何不能更高、必須抓到的錯誤；按鈕為 `核准並建立升級卡`、`改層級…`（四選一）、`拒絕…`（理由必填）。提案來自已完成卡時，在那張卡右側欄的「品味」列直接處理；來自進行中卡時在決定列；沒有卡時在「更多 › 品味提案」對話框。元件：`taste-attention.ts`、`attention-item-view.tsx`、`done-task-sheet.tsx`、`taste-proposals-dialog.tsx`。
+- **02a.2｜通知** ✅：點系統通知 → 打開那張卡。
 
-規格：[attention-queue](features/attention-queue/spec.md)。元件：`attention-view.tsx`、`attention-item-view.tsx`、`more-menu.tsx`；項目與排序在 `lib/attention.ts`，PR 留言每 60 秒由 `lib/use-pr-comments.ts` 輪詢。
+規格：[attention-queue](features/attention-queue/spec.md)。元件：`attention-item-view.tsx`、`decision-bar.tsx`、`more-menu.tsx`；項目與排序在 `lib/attention.ts`，PR 留言每 60 秒由 `lib/use-pr-comments.ts` 輪詢。
 
 ## 03｜收件匣
 

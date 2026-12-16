@@ -15,10 +15,9 @@ import { NightShiftStatus, ReportsDialog, tonightCount } from '@/components/auto
 import { AppHeaderContext } from '@/components/app-header-actions'
 import { RetroCardDialog } from '@/components/retro-card-dialog'
 import { InboxView, type InboxTab } from '@/components/inbox-view'
-import { AttentionView } from '@/components/attention-view'
 import { MoreMenuContext, type MoreEntry } from '@/components/more-menu'
 import type { BoardView } from '@/components/ui/view-tabs'
-import { AttentionProvider, type AttentionValue } from '@/lib/attention-context'
+import { AttentionProvider } from '@/lib/attention-context'
 import { CardBusyProvider, useCardBusyState } from '@/lib/card-busy'
 import { pipelineCards, pipelineWaiting } from '@/lib/pipeline'
 import { AgentCrewView } from '@/components/agent-crew/agent-crew-view'
@@ -231,9 +230,7 @@ export default function HomePage() {
   const [jiraScope, setJiraScope] = useState<JiraScope>('sprint')
   const [recentProjects, setRecentProjects] = useState<RecentProjectEntry[]>([])
   const [retroOpen, setRetroOpen] = useState(false)
-  const [queueItemKey, setQueueItemKey] = useState<string | null>(null)
   const [releaseError, setReleaseError] = useState<string | null>(null)
-  const attentionRef = useRef<AttentionValue | null>(null)
 
   useEffect(() => {
     let active = true
@@ -265,7 +262,6 @@ export default function HomePage() {
       setView(where.view === 'agents' && !(state && agentCrewEnabled(state)) ? 'board' : where.view)
       if (where.view === 'agents') setPipelineTaskId(where.taskId)
       else setSelectedTaskId(where.taskId)
-      setQueueItemKey(where.item)
       clearRetiredKeys()
       setInboxTab(readInboxTab())
       setJiraScope(readJiraScope())
@@ -344,7 +340,7 @@ export default function HomePage() {
   }, [])
 
   // Written only once restored, so the first render cannot overwrite what a reload should bring back.
-  useEffect(() => { if (loaded) writeViewUrl(view, view === 'agents' ? pipelineTaskId : selectedTaskId, queueItemKey) }, [loaded, view, selectedTaskId, pipelineTaskId, queueItemKey])
+  useEffect(() => { if (loaded) writeViewUrl(view, view === 'agents' ? pipelineTaskId : selectedTaskId) }, [loaded, view, selectedTaskId, pipelineTaskId])
   useEffect(() => { if (loaded) writeInboxTab(inboxTab) }, [loaded, inboxTab])
   useEffect(() => { if (loaded) writeJiraScope(jiraScope) }, [loaded, jiraScope])
   useEffect(() => { if (loaded) writeGithubFilters(githubFilters) }, [loaded, githubFilters])
@@ -497,12 +493,6 @@ export default function HomePage() {
   // the user is looking at the card is a UI fact, so that check lives here.
   // A pipeline card waiting on the person opens in the Agent page's panel, where its gate is decided.
   const openFromNotice = (taskId: string) => {
-    const waiting = attentionRef.current?.items.find((item) => item.taskId === taskId)
-    if (waiting) {
-      setQueueItemKey(waiting.key)
-      setView('queue')
-      return
-    }
     const task = findTask(board, taskId)
     if (agentPage && task && pipelineWaiting(task)) {
       setPipelineTaskId(taskId)
@@ -511,13 +501,9 @@ export default function HomePage() {
     }
     openTask(taskId)
   }
-  const openQueueItem = useCallback((key: string) => {
-    setQueueItemKey(key)
-    setView('queue')
-  }, [])
   const openCardRef = useRef(openTask)
   openCardRef.current = openTask
-  const openFromQueue = useCallback((taskId: string) => openCardRef.current(taskId), [])
+  const openWaitingCard = useCallback((taskId: string) => openCardRef.current(taskId), [])
   const openTaskRef = useRef(openFromNotice)
   openTaskRef.current = openFromNotice
   const selectedRef = useRef(selectedTaskId)
@@ -795,7 +781,7 @@ export default function HomePage() {
         <AppBackdrop appearance={appearance} />
         {loaded ? (
           <MoreMenuContext.Provider value={moreEntries}>
-          <AttentionProvider board={board} progress={progress} view={view} selectedTaskId={selectedTaskId} openTerminal={openFromQueue} onOpenQueue={openQueueItem} valueRef={attentionRef}>
+          <AttentionProvider board={board} progress={progress} view={view} selectedTaskId={selectedTaskId} openTerminal={openWaitingCard}>
           <CardBusyProvider busy={cardBusy} setBusy={setCardBusy}>
           <AppHeaderContext.Provider value={headerActions}>
             <div className="flex h-screen overflow-hidden">
@@ -843,7 +829,7 @@ export default function HomePage() {
                   onSaveLayout={saveTerminalLayout}
                   onClose={closeGridTerminal}
                 >
-                <div className={view === 'terminals' || view === 'agents' || view === 'queue' ? 'hidden' : 'h-full'}>
+                <div className={view === 'terminals' || view === 'agents' ? 'hidden' : 'h-full'}>
                 <KanbanBoard
                   onSelectTask={selectInWorkspace}
                   onOpenTaskSheet={handleOpenEditTask}
@@ -890,15 +876,6 @@ export default function HomePage() {
                     />
                   }
                 />
-                </div>
-                <div className={view === 'queue' ? 'h-full' : 'hidden'}>
-                  <AttentionView
-                    view={view}
-                    onViewChange={selectView}
-                    onNewTask={handleOpenNewTask}
-                    itemKey={queueItemKey}
-                    onItemKeyChange={setQueueItemKey}
-                  />
                 </div>
                 <div className={view === 'terminals' ? 'h-full' : 'hidden'}>
                   <TerminalGrid

@@ -216,12 +216,6 @@ export function collectAttention(snapshot: AttentionSnapshot, from: readonly Att
   return items.sort((a, b) => (order.get(a.kind) ?? 99) - (order.get(b.kind) ?? 99) || a.since - b.since)
 }
 
-/** Items the person pushed back with 稍後 go last, in the order they were pushed. */
-export function applyDeferred(items: AttentionItem[], deferredKeys: readonly string[]): AttentionItem[] {
-  const deferred = deferredKeys.flatMap((key) => items.filter((i) => i.key === key))
-  const rest = items.filter((i) => !deferredKeys.includes(i.key))
-  return [...rest, ...deferred]
-}
 
 export function itemsFor(items: readonly AttentionItem[], taskId: string): { first: AttentionItem; rest: number } | null {
   const mine = items.filter((i) => i.taskId === taskId)

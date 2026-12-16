@@ -1,18 +1,16 @@
 import { useLayoutEffect, useRef } from 'react'
 import { animate, motion, useMotionValue, useReducedMotion, type AnimationPlaybackControls } from 'motion/react'
-import { Bell, LayoutPanelLeft, SquareKanban, type LucideIcon } from 'lucide-react'
+import { LayoutPanelLeft, SquareKanban, type LucideIcon } from 'lucide-react'
 
 import { MoreMenu } from '@/components/more-menu'
-import { useAttention } from '@/lib/attention-context'
 import { MOTION_SPRING } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
-export type BoardView = 'board' | 'workspace' | 'queue' | 'github' | 'terminals' | 'agents'
+export type BoardView = 'board' | 'workspace' | 'github' | 'terminals' | 'agents'
 
 const TABS: { id: BoardView; label: string; icon: LucideIcon }[] = [
   { id: 'board', label: '看板', icon: SquareKanban },
   { id: 'workspace', label: '任務詳情', icon: LayoutPanelLeft },
-  { id: 'queue', label: '等你', icon: Bell },
 ]
 
 /**
@@ -22,7 +20,7 @@ const TABS: { id: BoardView; label: string; icon: LucideIcon }[] = [
  */
 let lastIndicator: { left: number; width: number } | null = null
 
-/** The「看板 ｜ 任務詳情 ｜ 等你 ｜ 更多」switch heading every page. */
+/** The「看板 ｜ 任務詳情 ｜ 更多」switch heading every page. */
 export function ViewTabs({
   value,
   onChange,
@@ -31,7 +29,6 @@ export function ViewTabs({
   onChange: (next: BoardView) => void
 }) {
   const reducedMotion = useReducedMotion() ?? false
-  const waiting = useAttention().count
   const listRef = useRef<HTMLDivElement>(null)
   const x = useMotionValue(0)
   const width = useMotionValue(0)
@@ -95,9 +92,6 @@ export function ViewTabs({
           >
             <view.icon aria-hidden="true" className="size-4 shrink-0" />
             {view.label}
-            {view.id === 'queue' && waiting > 0 && (
-              <span aria-label={`${waiting} 件等你`} className="min-w-4 rounded-full bg-warning px-1 py-px text-center text-[10px] font-semibold leading-none text-background">{waiting}</span>
-            )}
           </button>
         )
       })}

@@ -8,7 +8,7 @@ import type { BoardFilters } from '@/lib/board-filter'
 // address names them), the rest per browser. Anything unreadable falls back
 // to the defaults instead of breaking the page.
 
-const VIEWS: BoardView[] = ['board', 'workspace', 'queue', 'github', 'terminals', 'agents']
+const VIEWS: BoardView[] = ['board', 'workspace', 'github', 'terminals', 'agents']
 const INBOX_TABS: InboxTab[] = ['jira', 'issues', 'prs']
 const WORKSPACE_RAIL_KEY = 'vibeflow:workspace-rail'
 const RAIL_BACKLOG_KEY = 'vibeflow:workspace-rail-backlog'
@@ -23,26 +23,27 @@ const DONE_COLLAPSED_KEY = 'vibeflow:done-collapsed'
 
 export type GithubFilterState = Record<'issues' | 'prs', GithubFilters>
 
-export function readViewUrl(): { view: BoardView; taskId: string | null; item: string | null } {
+export function readViewUrl(): { view: BoardView; taskId: string | null } {
   const params = new URLSearchParams(window.location.search)
-  const view = params.get('view') as BoardView | null
+  const raw = params.get('view')
+  const view = raw as BoardView | null
   const taskId = params.get('task') || null
-  const item = params.get('item') || null
-  if (view && VIEWS.includes(view)) return { view, taskId, item }
+  if (view && VIEWS.includes(view)) return { view, taskId }
+  // The retired 等你 page (`view=queue`) has no card to show; its waiting items live on the board.
+  if (raw === 'queue') return { view: 'board', taskId: null }
   // Before the workspace had its own page, a card with no view named meant "show this card's workspace".
-  return { view: taskId ? 'workspace' : 'board', taskId, item }
+  return { view: taskId ? 'workspace' : 'board', taskId }
 }
 
 /** Replace, not push: switching views is not navigation the back button should step through. */
-export function writeViewUrl(view: BoardView, taskId: string | null, item: string | null = null): void {
+export function writeViewUrl(view: BoardView, taskId: string | null): void {
   const url = new URL(window.location.href)
   // The board keeps a bare address only without a card: a bare `?task=` now opens the workspace.
   if (view === 'board' && !taskId) url.searchParams.delete('view')
   else url.searchParams.set('view', view)
   if (taskId) url.searchParams.set('task', taskId)
   else url.searchParams.delete('task')
-  if (view === 'queue' && item) url.searchParams.set('item', item)
-  else url.searchParams.delete('item')
+  url.searchParams.delete('item')
   if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url)
 }
 

@@ -2,7 +2,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 
 import {
-  applyDeferred,
   collectAttention,
   itemsFor,
   pinWaiting,
@@ -145,13 +144,6 @@ test('actions run against the page: open the terminal, mark a stop read', () => 
   item.actions[0].run(actions)
   item.actions[1].run(actions)
   assert.deepEqual(calls, [['terminal', 'a'], ['stop', 'a', NOW - 1000]])
-})
-
-test('applyDeferred moves pushed-back items last without reordering the others', () => {
-  const mk = (key) => ({ key, kind: 'x', taskId: key, title: key, evidence: [], since: 0, actions: [] })
-  const items = ['a', 'b', 'c', 'd'].map(mk)
-  assert.deepEqual(applyDeferred(items, ['b', 'a']).map((i) => i.key), ['c', 'd', 'b', 'a'])
-  assert.deepEqual(applyDeferred(items, ['gone']).map((i) => i.key), ['a', 'b', 'c', 'd'])
 })
 
 test('a registered source joins in kind order and a throwing source is skipped', (t) => {
