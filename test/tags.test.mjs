@@ -6,11 +6,12 @@ import fs from 'node:fs/promises'
 import { getStoreAtPath, moveTaskInColumn, writeBoard } from '../packages/core/src/store.ts'
 import { createTag, deleteTag, setTaskTags, updateTag } from '../packages/core/src/tags.ts'
 import { moveTaskFromInput } from '../packages/core/src/tasks.ts'
+import { removeSync } from './support/tmp.mjs'
 
 const card = (id, extra = {}) => ({ id, title: id, branch: '', ...extra })
 
 const tempDirs = []
-test.after(() => Promise.all(tempDirs.map((dir) => fs.rm(dir, { recursive: true, force: true }))))
+test.after(() => removeSync(...tempDirs))
 
 async function tempDir() {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-tags-'))

@@ -12,7 +12,7 @@ const scored = (extra = {}) => ({ id: null, statement: 'Parse gh output once', w
 
 function setup(t, opts = {}) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-taste-svc-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 }))
   let now = opts.now ?? 1_000_000
   let seq = 0
   const s = {
@@ -102,7 +102,7 @@ test('capture stores material that survives the worktree being removed', async (
   const task = card('t1', { outcome: { pr: { url: 'https://github.com/me/app/pull/7', number: 7, state: 'OPEN', title: 'x' } } })
   s.answers.push(fence('items', [scored()]))
   assert.equal(await svc.captureForScoring(task, ['x.jsonl']), true)
-  fs.rmSync(worktree, { recursive: true, force: true })
+  fs.rmSync(worktree, { recursive: true, force: true, maxRetries: 10 })
   await svc.queueScoring('t1')
   assert.equal(s.tasks.get('t1').tasteScoring, 'done')
   assert.equal(s.tasks.get('t1').tasteCandidates, 1)

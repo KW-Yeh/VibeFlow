@@ -9,6 +9,7 @@ import { getSettings, getStore, resolveAppearanceSettings, DEFAULT_BACKGROUND_VI
 import { backgroundFile, removeBackground, writeBackground, MAX_BACKGROUND_BYTES } from '../packages/core/src/appearance.ts'
 import { createCore } from '../packages/core/src/service.ts'
 import { EventBus } from '../packages/core/src/events.ts'
+import { removeSync } from './support/tmp.mjs'
 
 const PNG = Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0, 0, 0, 0])
 const JPG = Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0, 0])
@@ -18,7 +19,7 @@ const b64 = (buf) => buf.toString('base64')
 const storeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-appearance-'))
 setPlatform(createNodePlatform({ userDataDir: storeDir }))
 getStore().set('settings', { autoMode: true, workstationPath: storeDir })
-test.after(() => fs.rm(storeDir, { recursive: true, force: true }))
+test.after(() => removeSync(storeDir))
 
 function fakeSessions() {
   return { kind: 'pty', start: async () => ({}), write() {}, resize() {}, kill() {}, has: () => false, list: () => [], onData: () => () => {}, onExit: () => () => {}, shutdown() {} }

@@ -33,7 +33,7 @@ function setup(t) {
   })
   t.after(() => {
     tracker.untrackAll()
-    fs.rmSync(root, { recursive: true, force: true })
+    fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 })
   })
   const projectDir = claudeProjectDir(home, worktree)
   fs.mkdirSync(projectDir, { recursive: true })

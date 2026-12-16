@@ -7,7 +7,7 @@ import { acquireLock, liveHost, lockPath, readLock, releaseLock, updateLock } fr
 
 function dir(t) {
   const d = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-lock-'))
-  t.after(() => fs.rmSync(d, { recursive: true, force: true }))
+  t.after(() => fs.rmSync(d, { recursive: true, force: true, maxRetries: 10 }))
   return d
 }
 

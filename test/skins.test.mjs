@@ -27,7 +27,7 @@ const SVG = Buffer.from('<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/20
 
 function storeDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-skins-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 }))
   return dir
 }
 

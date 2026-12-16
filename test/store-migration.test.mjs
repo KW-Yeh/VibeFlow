@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs/promises'
+import { removeSync } from './support/tmp.mjs'
 import {
   DEFAULT_AUTONOMOUS_SETTINGS,
   STATE_VERSION,
@@ -13,7 +14,7 @@ import {
 } from '../packages/core/src/store.ts'
 
 const tempDirs = []
-test.after(() => Promise.all(tempDirs.map((dir) => fs.rm(dir, { recursive: true, force: true }))))
+test.after(() => removeSync(...tempDirs))
 
 async function storeDirWith(state) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-migrate-'))

@@ -11,7 +11,7 @@ const repoRoot = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..'
 
 function fixture(t, name = '@kw-yeh/vibeflow') {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-update-'))
-  t.after(() => fs.rmSync(root, { recursive: true, force: true }))
+  t.after(() => fs.rmSync(root, { recursive: true, force: true, maxRetries: 10 }))
   const globalRoot = path.join(root, 'global', 'node_modules')
   const packageRoot = path.join(globalRoot, ...name.split('/'))
   fs.mkdirSync(path.join(packageRoot, 'dist'), { recursive: true })

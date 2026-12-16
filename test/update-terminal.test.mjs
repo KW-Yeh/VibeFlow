@@ -74,7 +74,7 @@ test('needsSudo reads real permissions', { skip: process.platform === 'win32' &&
   const bin = path.join(prefix, 'bin')
   t.after(() => {
     fs.chmodSync(bin, 0o755)
-    fs.rmSync(prefix, { recursive: true, force: true })
+    fs.rmSync(prefix, { recursive: true, force: true, maxRetries: 10 })
   })
   const pkg = path.join(prefix, 'lib', 'node_modules', '@kw-yeh', 'vibeflow')
   fs.mkdirSync(pkg, { recursive: true })

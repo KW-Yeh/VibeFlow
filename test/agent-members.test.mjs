@@ -25,7 +25,7 @@ const skill = (name, body = 'do it') => ({ 'SKILL.md': `---\nname: ${name}\ndesc
 
 function storeDir(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-members-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 }))
   return dir
 }
 

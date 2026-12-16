@@ -5,6 +5,7 @@ import path from 'node:path'
 import fs from 'node:fs/promises'
 import { getStoreAtPath, writeBoard } from '../packages/core/src/store.ts'
 import { deleteTag, updateTag } from '../packages/core/src/tags.ts'
+import { removeSync } from './support/tmp.mjs'
 import {
   STATUS_KEYS,
   ensureStatusTags,
@@ -17,7 +18,7 @@ import {
 
 const card = (id, extra = {}) => ({ id, title: id, branch: '', ...extra })
 const tempDirs = []
-test.after(() => Promise.all(tempDirs.map((dir) => fs.rm(dir, { recursive: true, force: true }))))
+test.after(() => removeSync(...tempDirs))
 
 async function storeWith(board, tags) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-status-'))

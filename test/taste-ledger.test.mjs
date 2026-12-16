@@ -61,7 +61,7 @@ test('readLedger returns an empty ledger for a missing file', () => {
   try {
     assert.deepEqual(readLedger(file, null), { version: 1, project: null, entries: [] })
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true })
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 })
   }
 })
 
@@ -74,7 +74,7 @@ test('readLedger refuses a corrupt file and leaves it untouched', () => {
       assert.equal(fs.readFileSync(file, 'utf8'), content)
     }
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true })
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 })
   }
 })
 
@@ -86,7 +86,7 @@ test('writeLedger round-trips through readLedger', () => {
     assert.deepEqual(readLedger(file, null), ledger)
     assert.deepEqual(fs.readdirSync(path.dirname(file)), ['ledger.json'])
   } finally {
-    fs.rmSync(dir, { recursive: true, force: true })
+    fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 })
   }
 })
 

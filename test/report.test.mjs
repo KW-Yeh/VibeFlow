@@ -14,6 +14,7 @@ import { findTask, getStore, getStoreAtPath } from '../packages/core/src/store.t
 import { createTaskFromInput } from '../packages/core/src/tasks.ts'
 import { setTaskStatus } from '../packages/core/src/status-tags.ts'
 import { makeRepo } from './support/repo.mjs'
+import { removeSync } from './support/tmp.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const card = (id, extra = {}) => ({ id, title: `Card ${id}`, branch: '', ...extra })
@@ -158,7 +159,7 @@ const storeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-report-host-'))
 const workstation = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-report-ws-'))
 setPlatform(createNodePlatform({ userDataDir: storeDir }))
 getStore().set('settings', { autoMode: true, workstationPath: workstation })
-test.after(() => Promise.all([fs.rm(storeDir, { recursive: true, force: true }), fs.rm(workstation, { recursive: true, force: true })]))
+test.after(() => removeSync(storeDir, workstation))
 
 const fakeSessions = () => ({
   kind: 'pty', starts: [], alive: new Set(),

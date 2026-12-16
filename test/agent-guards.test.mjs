@@ -41,7 +41,7 @@ test('proposals are checked and keyed by what they ask for', () => {
 
 test('AC-20 / AC-21: the plugin hook stops a guarded Bash or Skill call with its reason and lets everything else through', (t) => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-guard-hook-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 }))
   for (const [rel, text] of Object.entries(guardPluginFiles([prWatch, addressReview]))) {
     fs.mkdirSync(path.dirname(path.join(dir, rel)), { recursive: true })
     fs.writeFileSync(path.join(dir, rel), text)

@@ -9,7 +9,7 @@ import { TmuxBackend, hasTmux, systemCopyCommand, TMUX_SOCKET } from '../package
 /** A fake `tmux` that keeps its own set of sessions, plus fake attach clients. */
 function harness(t, extra = {}) {
   const stateDir = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-tmux-'))
-  t.after(() => fs.rmSync(stateDir, { recursive: true, force: true }))
+  t.after(() => fs.rmSync(stateDir, { recursive: true, force: true, maxRetries: 10 }))
   const sessions = new Set()
   const inMode = new Set()
   const scrolls = new Map()
@@ -208,7 +208,7 @@ test('against a real tmux: the session outlives the backend', { skip: !hasTmux()
   const first = new TmuxBackend(sink, { stateDir })
   t.after(async () => {
     await new TmuxBackend(sink, { stateDir }).kill(key)
-    fs.rmSync(stateDir, { recursive: true, force: true })
+    fs.rmSync(stateDir, { recursive: true, force: true, maxRetries: 10 })
   })
   await first.start(key, { cwd: os.tmpdir(), command: 'echo vf-real; sleep 30' })
   first.shutdown()
@@ -226,7 +226,7 @@ test('against a real tmux: a launch command over 16 KB still starts and runs', {
   const backend = new TmuxBackend(sink, { stateDir })
   t.after(async () => {
     await new TmuxBackend(sink, { stateDir }).kill(key)
-    fs.rmSync(stateDir, { recursive: true, force: true })
+    fs.rmSync(stateDir, { recursive: true, force: true, maxRetries: 10 })
   })
   const out = path.join(stateDir, 'out.txt')
   const text = '規'.repeat(8000)
@@ -272,7 +272,7 @@ test('against a real tmux: scrollTo moves the view and scrollState reports it', 
   const backend = new TmuxBackend(sink, { stateDir })
   t.after(async () => {
     await new TmuxBackend(sink, { stateDir }).kill(key)
-    fs.rmSync(stateDir, { recursive: true, force: true })
+    fs.rmSync(stateDir, { recursive: true, force: true, maxRetries: 10 })
   })
   await backend.start(key, { cwd: os.tmpdir(), command: 'seq 1 300; sleep 30', cols: 80, rows: 20 })
   let live = null

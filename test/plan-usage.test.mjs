@@ -9,7 +9,7 @@ const NOW = 1_797_219_830_000
 
 function tempFile(t, content) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-plan-usage-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 }))
   const file = path.join(dir, 'usage-snapshot.json')
   if (content !== undefined) fs.writeFileSync(file, content)
   return file

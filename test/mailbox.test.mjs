@@ -25,7 +25,7 @@ function setup({ activity = null, quietMs = 0, inbox = null, timeoutMs, elsewher
 
 function tempInbox(t) {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-inbox-'))
-  t.after(() => fs.rmSync(dir, { recursive: true, force: true }))
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10 }))
   return path.join(dir, '.vibeflow-inbox')
 }
 
