@@ -93,6 +93,8 @@ export interface TasteService {
   metrics(): { metrics: TasteMetrics; line: string | null }
   /** Wait for every queued scoring job (tests, shutdown). */
   idle(): Promise<void>
+  /** After this a running scoring job writes nothing: the store folder may be gone. */
+  stop(): void
 }
 
 interface PendingMaterial {
@@ -257,7 +259,10 @@ export function createTasteService(deps: TasteServiceDeps): TasteService {
     }
   }
 
+  let stopped = false
+
   async function score(taskId: string): Promise<void> {
+    if (stopped) return
     const file = paths().pending(taskId)
     let material: PendingMaterial
     try {
@@ -266,6 +271,7 @@ export function createTasteService(deps: TasteServiceDeps): TasteService {
       return
     }
     const ref = await projectRef(material.projectPath)
+    if (stopped) return
     setTaskField(taskId, { tasteScoring: 'running' })
     try {
       const prCommentsText = await prComments(material.pr)
@@ -274,6 +280,7 @@ export function createTasteService(deps: TasteServiceDeps): TasteService {
       const known = ledger.entries.filter((e) => e.status !== 'candidate' && e.status !== 'rejected' && e.status !== 'retired' && !e.mergedInto)
       const m: ScoringMaterial = { taskTitle: material.title, diffSummary: material.diffSummary, userMessages: material.userMessages, prComments: prCommentsText }
       const answer = await deps.runAgent(deps.findTask(taskId), scorerPrompt({ candidates, known, material: m }), SCORE_TIMEOUT_MS)
+      if (stopped) return
       const items = parseScoring(answer)
       const now = deps.now()
       const personal = items.filter((i) => i.scope === 'personal' && !i.id)
@@ -282,7 +289,7 @@ export function createTasteService(deps: TasteServiceDeps): TasteService {
       if (personal.length) mutate(null, (l) => personal.reduce((acc, item) => applyItem(acc, item, taskId, now), l))
       setTaskField(taskId, { tasteScoring: 'done', tasteCandidates: items.length })
     } catch {
-      setTaskField(taskId, { tasteScoring: 'failed', tasteCandidates: material.candidateIds.length })
+      if (!stopped) setTaskField(taskId, { tasteScoring: 'failed', tasteCandidates: material.candidateIds.length })
     } finally {
       fs.rmSync(file, { force: true })
     }
@@ -481,6 +488,10 @@ export function createTasteService(deps: TasteServiceDeps): TasteService {
     metrics() {
       const metrics = tasteMetrics(allLedgers(), deps.now())
       return { metrics, line: metricsLine(metrics) }
+    },
+
+    stop() {
+      stopped = true
     },
 
     async idle() {

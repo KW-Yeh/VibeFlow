@@ -355,3 +355,16 @@ test('createRetro makes a backlog card in the project', async (t) => {
   assert.match(s.created[0].title, /^回溯：PR column blank/)
   await assert.rejects(svc.createRetro('/repo/app', ' '), { code: 'TASTE_BAD_INPUT' })
 })
+
+test('a scoring job that is still running when the host stops writes nothing', async (t) => {
+  const { svc, s, card } = setup(t, { userTurns: ['the card prompt', 'use the helper'] })
+  const task = card('t1')
+  assert.equal(await svc.captureForScoring(task, ['x.jsonl']), true)
+  s.answers.push(fence('items', [scored()]))
+  const run = svc.queueScoring('t1')
+  svc.stop()
+  await run
+  assert.notEqual(s.tasks.get('t1').tasteScoring, 'done')
+  assert.equal(s.prompts.length, 0, 'the scorer was never asked')
+  assert.equal((await svc.list()).flatMap((l) => l.entries).length, 0, 'no scored items were written')
+})
