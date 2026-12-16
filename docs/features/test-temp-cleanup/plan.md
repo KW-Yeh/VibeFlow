@@ -52,7 +52,7 @@
 | `packages/core/src/store.ts` | `getStore()` 記住綁定的目錄，目錄改變時重新建立 | AC-2, AC-6 |
 | `packages/core/src/chat-store.ts` | `getChatStore()` 同上 | AC-6 |
 | `test/store-rebind.test.mjs`（新增） | 驗證換目錄後兩個 store 都指向新目錄，目錄不變時回傳同一個物件 | AC-6 |
-| `e2e/web.e2e.mjs` | 預期不改。修完 store 後仍有殘留才改用 helper | AC-2 |
+| `e2e/web.e2e.mjs` | 預期不改。修完 store 後仍有殘留才改用 helper。實際只刪了兩行過時的註解 | AC-2 |
 | `test/README.md` | 說明暫存目錄規則與防回歸機制，並加上新測試的列 | AC-5 |
 | `docs/README.md` | 加上本功能的索引 | AC-5 |
 
@@ -91,4 +91,34 @@
 
 ## 實作與驗證紀錄
 
-尚未實作。
+2026-12-16 完成。
+
+實作與計畫的差異：
+
+- `test/support/tmp.mjs` 提前到第 1 步建立，因為守門測試要用它。
+- 修好 `getStore()` 後，e2e 不需要改成用 helper，只刪了兩行「store 跨測試保留」的過時註解。
+- `chat-store.ts` 與 `getStore()` 是同一個寫法，一併修正。其他模組層級的快取（`env.ts`、`git-bash.ts`、`inbox.ts`）與資料目錄無關，沒有動。
+
+重現（修正前）：
+
+- 用獨立 `TMPDIR` 逐檔量測，7 個單元測試檔共殘留 90 個項目，e2e 殘留 4 個目錄。
+- 加入守門機制後、修正前跑 `npm test`：956 個測試全過，但輸出「The run left 90 item(s)」並以 1 結束，清單與量測一致。
+- `test/store-rebind.test.mjs` 在修正前 4 個測試中有 3 個失敗，修正後全過。
+
+修正後：
+
+| 檢查 | 結果 |
+| --- | --- |
+| `npx tsc --noEmit -p tsconfig.json` | 通過 |
+| `npx tsc --noEmit -p renderer/tsconfig.json` | 通過 |
+| `npm test` | 960 個測試全過，沒有殘留訊息 |
+| `npm run test:e2e`（先 `npm run build:web`） | 10 個測試全過，沒有殘留訊息 |
+| `find $TMPDIR -maxdepth 1 -name 'vf-*' \| wc -l`，`npm test` 前後 | 271 → 271 |
+| 同一指令，`npm run test:e2e` 前後 | 271 → 271 |
+
+271 是開始前就存在的舊殘留，包含先前版本與其他 session 留下的項目。這次沒有清理它們。
+
+沒有驗證的項目：
+
+- Windows 上的 `TEMP` / `TMP` 行為，只依 `os.tmpdir()` 的文件行為設計，沒有在 Windows 實際跑。
+- 沒有手動在測試加入漏清理再看 `npm test` 失敗；`run-tests-guard.test.mjs` 以 fixture 涵蓋這個情境。
