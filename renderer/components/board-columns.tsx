@@ -31,7 +31,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { ViewTabs, type BoardView } from '@/components/ui/view-tabs'
 import { itemsFor, KIND_LABELS, pinWaiting, waitingTaskIds, type AttentionItem } from '@/lib/attention'
 import { useAttention } from '@/lib/attention-context'
-import { CARD_BUSY_DETAIL, CARD_BUSY_LABEL, useCardBusy } from '@/lib/card-busy'
+import { CARD_BUSY_DETAIL, CARD_BUSY_LABEL, useCardBusy, useCardBusyMap } from '@/lib/card-busy'
 import { openExternal, setTaskStatus } from '@/lib/api'
 import { RedoDialog } from '@/components/autonomous'
 import { taskStatus } from '@/lib/status'
@@ -712,6 +712,8 @@ export function BoardColumns({
   }
   const { items: attentionItems } = useAttention()
   const waitingIds = waitingTaskIds(attentionItems)
+  const busyMap = useCardBusyMap()
+  const finishingCount = board.done.filter((t) => busyMap[t.id]).length
   const [doneCollapsed, setDoneCollapsed] = useState(readDoneCollapsed)
   const changeDoneCollapsed = (collapsed: boolean) => {
     setDoneCollapsed(collapsed)
@@ -918,14 +920,26 @@ export function BoardColumns({
               </div>
 
               {folded ? (
-                <button
-                  type="button"
-                  onClick={() => changeDoneCollapsed(false)}
-                  aria-label="展開已完成"
-                  className="mx-auto rounded-sm px-1.5 py-0.5 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
-                >
-                  展開
-                </button>
+                <>
+                  <button
+                    type="button"
+                    onClick={() => changeDoneCollapsed(false)}
+                    aria-label="展開已完成"
+                    className="mx-auto rounded-sm px-1.5 py-0.5 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                  >
+                    展開
+                  </button>
+                  {finishingCount > 0 && (
+                    <p
+                      role="status"
+                      title={CARD_BUSY_DETAIL.finishing}
+                      className="mx-auto mt-2 flex flex-col items-center gap-1 text-center text-xs text-muted-foreground"
+                    >
+                      <Loader2 className="size-3.5 animate-spin" />
+                      {CARD_BUSY_LABEL.finishing} {finishingCount}
+                    </p>
+                  )}
+                </>
               ) : (
               <motion.div layoutScroll className="min-h-0 flex-1 space-y-2 overflow-y-auto rounded-md p-1">
                 <AnimatePresence initial={false} custom={allIds}>

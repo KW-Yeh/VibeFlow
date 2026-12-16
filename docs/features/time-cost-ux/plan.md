@@ -32,7 +32,7 @@
 | `renderer/lib/card-busy.tsx`（新增） | `CardBusy` 型別、`CardBusyProvider`、`useCardBusy(id)`、`useSetCardBusy()`、兩種狀態的顯示文字 | AC-1、AC-2、AC-4 |
 | `renderer/pages/home.tsx` | 持有 busy state 並包 provider；`handleDeleteTask`／`handleTaskDone` 前後標記與清除，失敗時推 toast | AC-1、AC-2、AC-3 |
 | `renderer/components/kanban-board.tsx` | `confirmTaskDone` 多張時先全部標成 `finishing` | AC-2 |
-| `renderer/components/board-columns.tsx` | `TaskCard` 讀 busy：`aria-busy`、淡化、`cursor-wait`、不開啟、不能拖、選單鈕或「complete」換 spinner、底部狀態列 | AC-1、AC-2 |
+| `renderer/components/board-columns.tsx` | 收合的已完成欄顯示「收尾中 n」；`TaskCard` 讀 busy：`aria-busy`、淡化、`cursor-wait`、不開啟、不能拖、選單鈕或「complete」換 spinner、底部狀態列 | AC-1、AC-2 |
 | `renderer/components/workspace-task-rail.tsx` | 三種項目讀 busy：`disabled`、淡化、狀態點換 spinner、副標換狀態文字、不能拖 | AC-4 |
 | `docs/feature-map.md`、`docs/README.md` | 補上刪除與完成的等待行為、新增本功能文件 | 文件 |
 
@@ -65,4 +65,20 @@
 
 ## 實作與驗證紀錄
 
-（實作後填寫）
+2026-12-16
+
+實作：`renderer/lib/card-busy.tsx`（新增）、`home.tsx`、`kanban-board.tsx`、`board-columns.tsx`、`workspace-task-rail.tsx`，以及 `docs/feature-map.md`、`docs/README.md`。
+
+瀏覽器驗收時發現，已完成欄預設收合，收尾中的卡片看不到，因此補上收合欄位的「收尾中 n」，spec 已加入這一列。
+
+| 檢查 | 結果 |
+|---|---|
+| `npx tsc --noEmit -p renderer/tsconfig.json` | 通過 |
+| `npm test` | 1085 pass / 0 fail |
+| `npm run build:web` | 通過 |
+| `npm run test:e2e` | 通過（exit 0；收合欄位那次修改之前跑的） |
+| 瀏覽器驗收（臨時 store、臨時 repo，Chrome 1440×900，用延遲 3 秒的包裝取代 `window.vibeflow.deleteTask`／`cleanupTask`） | AC-1：`aria-busy=true`，狀態列顯示「刪除中：停止終端、移除 worktree…」，點擊不會開啟，回應後卡片移除。AC-3：失敗時跳出 toast「刪除失敗：…」，`aria-busy` 清除。AC-2：收合欄位顯示「收尾中 1」；展開後卡片顯示「收尾中」標籤與狀態列，收尾期間點擊不開啟表單（dialog 0），結束後可開啟（dialog 1）。AC-4：工作區清單的項目為 disabled，顯示 spinner 與刪除中文字 |
+
+未驗證：375／768 寬度（看板本身不支援窄螢幕，不在本次範圍）、收尾失敗的 toast（與刪除失敗共用 `toastFailure`，沒有另外跑）、從編輯表單與已完成表單刪除（都走同一個 `handleDeleteTask`，沒有逐一點過）。
+
+已知限制：工作區右側面板在刪除期間仍可操作（spec 範圍只到左側清單）。完成拖曳後約 0.3 秒內，卡片會因既有的退場動畫同時出現在兩欄，這是原本就有的行為。
