@@ -1,6 +1,5 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs/promises'
 import {
@@ -8,9 +7,10 @@ import {
   decisionsPath,
   deleteDecisions,
 } from '../packages/core/src/decisions.ts'
+import { makeTmpDir } from './support/tmp.mjs'
 
 async function tmpDir() {
-  return fs.mkdtemp(path.join(os.tmpdir(), 'vf-decisions-'))
+  return makeTmpDir('vf-decisions-')
 }
 
 // --- decisionsKey ---

@@ -1301,7 +1301,6 @@ test('Web UI: cards reorder within a column and carry tags until Done', { skip: 
     list: async () => [], shutdown() {},
   }
   const core = createCore({ sessions, bus, version: '9.9.9' })
-  // The store outlives the earlier tests in this file; start from an empty board.
   core.handlers['vibeflow:setBoard']({ backlog: [], in_progress: [], done: [] })
   getStore().set('tags', [])
   for (const title of ['Alpha', 'Bravo', 'Charlie']) {
@@ -1538,7 +1537,6 @@ test('Web UI: Agent page adds a member, dispatches a Backlog card to it, follows
   await agentTab().click()
 
   // A skin applied from outside the page shows without a reload.
-  // The store is built once per process, so it may live in an earlier test's folder.
   const name = 'sheep'
   const storeDir = path.dirname(getStorePath())
   if (fs.existsSync(skinDir(storeDir, name))) fs.rmSync(skinDir(storeDir, name), { recursive: true, force: true })

@@ -1,6 +1,5 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
 import { JsonStore } from '../packages/core/src/json-store.ts'
@@ -11,9 +10,10 @@ import {
   clearConversation,
   loadConversation,
 } from '../packages/core/src/chat-store.ts'
+import { makeTmpDirSync } from './support/tmp.mjs'
 
 function tempDir() {
-  return fs.mkdtempSync(path.join(os.tmpdir(), 'vf-json-store-'))
+  return makeTmpDirSync('vf-json-store-')
 }
 
 test('reads a state file written by electron-store as-is', () => {

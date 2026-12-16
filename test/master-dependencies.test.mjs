@@ -1,10 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import os from 'node:os'
 import path from 'node:path'
-import fs from 'node:fs/promises'
 import { assertDependencies, updateTaskFromInput, createTaskFromInput } from '../packages/core/src/tasks.ts'
 import { getStoreAtPath } from '../packages/core/src/store.ts'
+import { makeTmpDir } from './support/tmp.mjs'
 
 const card = (id, extra = {}) => ({ id, title: id, branch: `vf-${id}`, ...extra })
 const master = card('m1', { branch: '', role: 'master' })
@@ -37,7 +36,7 @@ test('waits that loop or point at the card itself are refused', () => {
 })
 
 async function seed(cards) {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-deps-'))
+  const dir = await makeTmpDir('vf-deps-')
   getStoreAtPath(dir).set('board', board(...cards))
   return dir
 }
@@ -55,7 +54,7 @@ test('update sets, keeps and clears a card\'s waits', async () => {
 
 test('related projects belong to a master and must be existing folders', async () => {
   const dir = await seed([])
-  const project = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-deps-project-'))
+  const project = await makeTmpDir('vf-deps-project-')
   const { task } = await createTaskFromInput({ role: 'master', title: 'plan', projects: [project, project], storePath: dir })
   assert.deepEqual(task.projects, [project])
   await assert.rejects(

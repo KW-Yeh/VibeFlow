@@ -9,14 +9,16 @@ import { startWebServer, resolveStatic, TOKEN_COOKIE } from '../packages/core/sr
 import { EventBus } from '../packages/core/src/events.ts'
 import { createWsTransport } from '../packages/core/src/ws-transport.ts'
 import { createBridge } from '../packages/core/src/client.ts'
+import { makeTmpDir } from './support/tmp.mjs'
 
 const TOKEN = 'test-token-0123456789abcdef'
 
 async function serve(t, handlers = {}, extra = {}) {
-  const webDir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-web-'))
+  const outer = await makeTmpDir('vf-web-')
+  const webDir = path.join(outer, 'web')
   await fs.mkdir(path.join(webDir, 'home'), { recursive: true })
   await fs.writeFile(path.join(webDir, 'home', 'index.html'), '<h1>board</h1>')
-  await fs.writeFile(path.join(os.tmpdir(), 'vf-outside-secret.txt'), 'secret')
+  await fs.writeFile(path.join(outer, 'vf-outside-secret.txt'), 'secret')
   const bus = new EventBus()
   const server = await startWebServer({
     handlers: { 'vibeflow:getState': () => ({ ok: true }), ...handlers },
@@ -27,7 +29,6 @@ async function serve(t, handlers = {}, extra = {}) {
   })
   t.after(async () => {
     await server.close()
-    await fs.rm(webDir, { recursive: true, force: true })
   })
   return { server, bus, port: server.port, webDir }
 }

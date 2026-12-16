@@ -1,4 +1,5 @@
 import { JsonStore } from './json-store'
+import { getPlatform } from './platform'
 import { homedir } from 'os'
 import { join } from 'path'
 import type { AgentCliId, AgentEffort } from './agents'
@@ -689,15 +690,20 @@ const defaults: VibeFlowState = {
 }
 
 let _store: JsonStore<VibeFlowState> | null = null
+let _storeDir: string | null = null
 
 /**
  * Lazily construct the store on first use. This must happen AFTER the host has
  * registered its PlatformServices and finalized `userData` (main.ts redirects
  * it in dev) — constructing at import time would bind the wrong directory.
+ * A host never changes its data directory; a test that calls `setPlatform`
+ * again gets a store for the new directory instead of the old one.
  */
 export function getStore(): JsonStore<VibeFlowState> {
-  if (!_store) {
+  const dir = getPlatform().userDataDir()
+  if (!_store || _storeDir !== dir) {
     _store = new JsonStore<VibeFlowState>({ name: 'vibeflow-state', defaults })
+    _storeDir = dir
     migrateStore(_store)
   }
   return _store

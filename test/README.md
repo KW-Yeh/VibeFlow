@@ -74,6 +74,7 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 | `commit-diff.test.mjs` | `packages/core/src/commit-diff.ts` | a branch's commits and per-commit files; done-card reads from a merged base, a squash (gh fallback with a fake runner), and the no-PR reason |
 | `git-bash.test.mjs` | `packages/core/src/git-bash.ts` | locating Git Bash on Windows |
 | `json-store.test.mjs` | `packages/core/src/json-store.ts`, `chat-store.ts` | reads electron-store-era files, atomic writes, corrupt-file refusal |
+| `store-rebind.test.mjs` | `packages/core/src/store.ts`, `chat-store.ts` | `getStore()` and the chat store follow the platform data directory when `setPlatform` changes it, return the same object while it does not, and never write into a directory the platform moved away from |
 | `library.test.mjs` | `packages/core/src/library.ts` | library entries: naming, frontmatter, per-kind storage; delivery (plugin dir, CODEX_HOME, prompt text) |
 | `builtin-pr-skills.test.mjs` | `builtin-skills/pr-watch/scripts/*.mjs`, `builtin-skills/address-review/scripts/*.mjs` | unanswered-item detection via the reply marker, watcher event priority/backoff/state, both scripts run against a fake `gh` |
 | `lock.test.mjs` | `packages/core/src/lock.ts` | one host per machine: takeover of dead locks, port, file mode |
@@ -118,12 +119,25 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 | `tmux-setup.test.mjs` | `packages/cli/src/tmux-setup.ts` | when a pty host suggests tmux, finding Homebrew, the install terminal command |
 | `ui-consistency.test.mjs` | `renderer/**` (source grep) | design-system rules: radius ladder, focus rings, `DialogShell` headers, terminal inset, inert mermaid |
 | `web-server.test.mjs` | `packages/core/src/web-server.ts`, `ws-transport.ts` | loopback only, token → cookie, Host / Origin checks |
+| `run-tests-guard.test.mjs` | `scripts/run-tests.mjs` | the temp-folder check: a run that leaves a directory fails and names it (also when a test fails), a clean run passes, and the run's temp folder is always removed |
 
-`test/support/` holds the harness: the resolve hook, its registrar, and
+`test/support/` holds the harness: the resolve hook, its registrar,
 `repo.mjs` (creates isolated throwaway git repos with deterministic identity so
 tests never touch the user's git config or network), and `store.mjs`
 (`makeStore()`: a throwaway store whose `workstationPath` sits inside it, so
-creating a card never makes folders under the real `~/Desktop` default).
+creating a card never makes folders under the real `~/Desktop` default), and
+`tmp.mjs` (`makeTmpDir()` / `makeTmpDirSync()`: a temp directory removed when
+the test file ends).
+
+## Temp files
+
+`scripts/run-tests.mjs` points `TMPDIR` (`TEMP` / `TMP` on Windows) at a folder
+of its own for each run. When the run ends that folder must be empty: anything
+left is listed, removed, and the command fails. So a test that needs a
+directory under `os.tmpdir()` takes it from `makeTmpDir()` / `makeTmpDirSync()`
+(or `makeRepo()` / `makeStore()` with their `cleanup()` in `t.after`), never from a
+bare `mkdtemp`. The check sees only this run's folder, so other programs writing to
+the system temp folder cannot fail it.
 
 ## Known gaps (not covered here)
 

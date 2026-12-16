@@ -1,6 +1,5 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs/promises'
 import fsSync from 'node:fs'
@@ -26,9 +25,10 @@ import {
   userSkillShadows,
   withUserShadows,
 } from '../packages/core/src/library.ts'
+import { makeTmpDir } from './support/tmp.mjs'
 
 async function tmpDir(prefix = 'vf-library-') {
-  return fs.mkdtemp(path.join(os.tmpdir(), prefix))
+  return makeTmpDir(prefix)
 }
 
 const SKILL_MD = `---
