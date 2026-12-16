@@ -162,7 +162,13 @@ import { taskStatus, type StatusKey } from './status-keys'
 import { resolveAppearanceSettings, resolveAutonomousSettings, type QuotaWait } from './store'
 import { removeBackground, writeBackground } from './appearance'
 import {
+  AGENT_CREW_BUSY,
+  AGENT_CREW_OFF,
+  AGENT_CREW_OFF_MESSAGE,
   MAX_SEATS,
+  agentCrewBusyCards,
+  agentCrewBusyMessage,
+  agentCrewEnabled,
   assignedCards,
   dispatchProblem,
   seatLimit,
@@ -577,7 +583,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       mailbox.poke(taskId)
       quotaFromActivity(taskId, value.activity)
       settleIdleDispatched(taskId, value.activity)
-      pipelines.onActivity(taskId, value.activity)
+      if (agentCrewOn()) pipelines.onActivity(taskId, value.activity)
       taste.onActivity(taskId, value.activity)
     },
     onNotify: (taskId, list) => {
@@ -924,6 +930,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
    * with the correction the person wrote on its status first.
    */
   async function dispatchCard(card: Task, batchId: string): Promise<void> {
+    if (card.pipeline || card.agentId) requireAgentCrewOn()
     const redo = columnOf(card.id) === 'in_progress' ? card.statusNote?.reason : undefined
     updateTask(card.id, { dispatch: { batchId, at: Date.now(), ...(redo ? { redo } : {}) } })
     if (card.pipeline?.phase === 'scheduled') {
@@ -1301,7 +1308,16 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   // A switch left on keeps releasing; every board change may free a slot or ready a card.
   // Deferred: a tick may start a card, which needs the whole core built first.
   const scheduleRelease = () => queueMicrotask(() => void releaseTick())
-  const schedulePipelines = () => queueMicrotask(() => void pipelines.tick().catch(() => {}))
+  function agentCrewOn(): boolean {
+    try {
+      return agentCrewEnabled(getState())
+    } catch {
+      return false
+    }
+  }
+  const schedulePipelines = () => queueMicrotask(() => {
+    if (agentCrewOn()) void pipelines.tick().catch(() => {})
+  })
   const stopReleaseWatch = bus.on((channel) => {
     if (channel !== 'state:changed') return
     scheduleRelease()
@@ -1309,7 +1325,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   })
   scheduleRelease()
   try {
-    pipelines.resume()
+    if (agentCrewOn()) pipelines.resume()
   } catch {
     // No store yet: no pipeline is running.
   }
@@ -1941,9 +1957,14 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
 
   type RetroTarget = { kind: 'card'; taskId: string; runEntryId?: string } | { kind: 'tidy' }
 
+  function requireAgentCrewOn(): void {
+    if (!agentCrewEnabled(getState())) throw coded(AGENT_CREW_OFF, AGENT_CREW_OFF_MESSAGE)
+  }
+
   /** One retro at a time per member, so two never write over each other's experience. */
   const retroQueues = new Map<string, Promise<void>>()
   function queueRetro(memberId: string, taskId: string, runEntryId?: string): Promise<void> {
+    if (!agentCrewEnabled(getState())) return Promise.resolve()
     if (runEntryId) setRunRetro(taskId, runEntryId, { state: 'running' })
     return enqueueRetro(memberId, { kind: 'card', taskId, runEntryId })
   }
@@ -2177,13 +2198,22 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         const enabled = obj<{ enabled?: unknown }>(value.agentCrew, 'agentCrew').enabled
         if (enabled !== undefined && typeof enabled !== 'boolean') invalid('agentCrew.enabled must be a boolean')
         value.agentCrew = enabled === undefined ? undefined : { enabled }
+        if (enabled === false && agentCrewEnabled(getState())) {
+          const busy = agentCrewBusyCards(getState().board)
+          if (busy.length) throw coded(AGENT_CREW_BUSY, agentCrewBusyMessage(busy))
+        }
       }
       if (value.jira !== undefined) {
         const fields = obj<{ storyPointsFields?: unknown }>(value.jira, 'jira')?.storyPointsFields
         if (fields !== undefined && (!Array.isArray(fields) || !fields.every((field) => typeof field === 'string' && /^customfield_\d+$/.test(field)))) invalid('jira.storyPointsFields must contain customfield IDs')
         jira.clear()
       }
+      const crewWasOn = agentCrewEnabled(getState())
       setSettings(value)
+      if (!crewWasOn && agentCrewEnabled(getState())) {
+        pipelines.resume()
+        bus.emit('state:changed', getState())
+      }
       return getState()
     },
 
@@ -2969,7 +2999,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       // A pipeline card learns per stage: its open session gets its retro here.
       if (task.pipeline) await pipelines.closeOnDone(task.id)
       // Last read of the run's transcripts while the worktree they are keyed by still exists.
-      const learns = Boolean(task.agentId && task.launchedAt && !task.retro?.at && !task.pipeline)
+      const learns = Boolean(task.agentId && task.launchedAt && !task.retro?.at && !task.pipeline && agentCrewEnabled(getState()))
       const transcripts = runTranscripts(task)
       const usage = usageThroughCurrentRun(task)
       taste.verify.stop(task.id)
@@ -3118,6 +3148,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     // Run a member's retro on one of its Done cards by hand: a retry after a
     // failure, or a card that was never looked back on.
     'agents:retro': (payload) => {
+      requireAgentCrewOn()
       const p = obj<{ agentId: unknown; taskId: unknown; runId?: unknown }>(payload, 'payload')
       const seat = requireSeat(p.agentId)
       const task = requireTask(p.taskId)
@@ -3137,6 +3168,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     },
 
     'agents:tidy': (agentIdValue) => {
+      requireAgentCrewOn()
       const seat = requireSeat(agentIdValue)
       if (seat.retro?.state === 'running') throw coded('RETRO_RUNNING', '這個成員正在覆盤，等它結束再整理')
       void enqueueRetro(seat.id, { kind: 'tidy' })
@@ -3338,6 +3370,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     // check and the reservation happen in one synchronous stretch, so two quick
     // dispatches can never both take the last slot.
     'agents:dispatch': async (payload) => {
+      requireAgentCrewOn()
       const p = obj<{ agentId: unknown; taskId: unknown }>(payload, 'payload')
       const seat = requireSeat(p.agentId)
       const task = requireTask(p.taskId)
@@ -3447,6 +3480,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
 
     // 流程派工: a Backlog card goes through the stages, starting now or once the first member has a slot.
     'pipeline:start': async (payload) => {
+      requireAgentCrewOn()
       const p = obj<{ taskId: unknown; stages?: unknown; config: unknown; confirmPlan?: unknown; maxRounds?: unknown; child?: unknown; tonight?: unknown }>(payload, 'payload')
       const task = requireTask(p.taskId)
       if (p.confirmPlan !== undefined && typeof p.confirmPlan !== 'boolean') invalid('confirmPlan must be a boolean')

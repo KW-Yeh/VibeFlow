@@ -1,9 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs/promises'
 import { quoteWindowsBin, runAgentPrint } from '../packages/core/src/agent-print.ts'
+import { makeTmpDir } from './support/tmp.mjs'
 
 const isWindows = process.platform === 'win32'
 
@@ -13,7 +13,7 @@ const isWindows = process.platform === 'win32'
  * execFile cannot start.
  */
 async function makeFakeAgent(name, script) {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-agent-'))
+  const dir = await makeTmpDir('vf-agent-')
   const js = path.join(dir, `${name}.js`)
   await fs.writeFile(js, script)
   if (isWindows) {
@@ -58,7 +58,7 @@ test('runAgentPrint — a failing CLI rejects with its exit code and stderr', as
 })
 
 test('runAgentPrint — a missing CLI rejects instead of hanging', async () => {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-agent-'))
+  const dir = await makeTmpDir('vf-agent-')
   await assert.rejects(runAgentPrint('vf-no-such-agent-cli', ['-p'], 'hi', { cwd: dir }))
 })
 

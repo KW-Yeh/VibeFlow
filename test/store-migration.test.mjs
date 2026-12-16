@@ -199,3 +199,27 @@ test('agent-pipeline AC-15: a store without pipelines opens as before, and one w
   assert.deepEqual(store.get('board').in_progress[0].pipeline, pipeline)
   assert.deepEqual(store.get('settings').agentCrew.pipeline, { maxRounds: 2 })
 })
+
+test('agent-crew-off AC-10: the Agent page stays on only for a store that already uses it', async () => {
+  const seat = { id: 'agent_1', name: 'A', avatar: 'robot', maxConcurrent: 1 }
+  const withCard = (card) => ({ ...v4(), version: STATE_VERSION, board: { ...v4().board, in_progress: [{ ...v4().board.in_progress[0], ...card }] } })
+  const enabled = async (state) => getStoreAtPath(await storeDirWith(state)).get('settings').agentCrew.enabled
+
+  assert.equal(await enabled(v4()), false, 'a store with no members or cards opens with the page off')
+  assert.equal(await enabled({ ...v4(), agents: [seat] }), true, 'a member keeps it on')
+  assert.equal(await enabled(withCard({ agentId: 'agent_1' })), true, 'a member card keeps it on')
+  assert.equal(await enabled(withCard({ pipeline: { phase: 'running' } })), true, 'a pipeline card keeps it on')
+  assert.equal(await enabled({ ...v4(), agents: [seat], settings: { agentCrew: { enabled: false } } }), false, 'an explicit false stays')
+  assert.equal(await enabled({ ...v4(), settings: { agentCrew: { enabled: true, skin: 'cats' } } }), true, 'an explicit true stays')
+})
+
+test('agent-crew-off AC-10: each store is decided once, keeping other agentCrew settings', async () => {
+  const dir = await storeDirWith({ ...v4(), settings: { agentCrew: { skin: 'cats', pipeline: { maxRounds: 2 } } } })
+  const first = getStoreAtPath(dir)
+  assert.deepEqual(first.get('settings').agentCrew, { skin: 'cats', pipeline: { maxRounds: 2 }, enabled: false })
+
+  first.set('agents', [{ id: 'agent_1', name: 'A', avatar: 'robot', maxConcurrent: 1 }])
+  const again = getStoreAtPath(dir)
+  assert.equal(again.get('settings').agentCrew.enabled, false, 'a member added after the decision does not turn the page on')
+  assert.deepEqual(again.get('settings').agentCrew, first.get('settings').agentCrew)
+})

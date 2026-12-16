@@ -16,8 +16,8 @@ const VIEWS: { id: BoardView; label: string; icon: LucideIcon; badge?: string }[
   { id: 'agents', label: 'Agent', icon: Bot, badge: '實驗' },
 ]
 
-/** Whether the experimental Agent page is on (`settings.agentCrew.enabled !== false`). */
-export const AgentPageEnabledContext = createContext(true)
+/** Whether the experimental Agent page is on (`agentCrewEnabled`: off unless chosen). */
+export const AgentPageEnabledContext = createContext(false)
 
 /** How many pipeline cards wait on the person: shown on the Agent tab (agent-pipeline). */
 export const AgentWaitingContext = createContext(0)

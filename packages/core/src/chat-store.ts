@@ -1,4 +1,5 @@
 import { JsonStore } from './json-store'
+import { getPlatform } from './platform'
 
 export interface ChatAttachment {
   id: string
@@ -34,13 +35,16 @@ interface ChatStoreSchema {
 }
 
 let _chatStore: JsonStore<ChatStoreSchema> | null = null
+let _chatStoreDir: string | null = null
 
 function getChatStore(): JsonStore<ChatStoreSchema> {
-  if (!_chatStore) {
+  const dir = getPlatform().userDataDir()
+  if (!_chatStore || _chatStoreDir !== dir) {
     _chatStore = new JsonStore<ChatStoreSchema>({
       name: 'vibeflow-chats',
       defaults: { conversations: {} },
     })
+    _chatStoreDir = dir
   }
   return _chatStore
 }

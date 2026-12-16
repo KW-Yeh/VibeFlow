@@ -147,7 +147,8 @@ npm run vibeflow -- report list | show --report <id>                       # no 
   empty, else a batch, then 準備開工 cards in order (待辦, then In Progress cards marked
   to go again; cards whose `after` is not Done wait) up to `concurrency`. Every
   non-master In Progress card holds a slot unless its status is needs_review / stuck /
-  pr_opened / ready. A sent card gets `Task.dispatch`; its first launch sends
+  pr_opened / ready. While the Agent page is off, a card with a member (`agentId`) or a pipeline is
+  not sent: it is marked `stuck` with `AGENT_CREW_OFF` and the others go on. A sent card gets `Task.dispatch`; its first launch sends
   `nightShiftBrief()` once (`dispatch.briefedAt`): use work-mode, with the night's
   overrides only — confirmations count as given, no questions, a Draft PR, report a
   status and end the turn, never watch the PR; re-run the sheet's 資源檢查 first and
@@ -279,7 +280,9 @@ not an injected prompt.
 experience, versions, skills, Library skill names and limit. `vibeflow agent import
 <file>` checks the whole pack, prints what each member holds and asks before adding;
 `--yes` skips the question and is required with `--json`. A taken name becomes
-「名稱 (2)」. No running host is needed (docs/features/agent-team).
+「名稱 (2)」. No running host is needed (docs/features/agent-team). These commands only read and write
+member files, so they work while the Agent page is off (it is off by default,
+`settings.agentCrew.enabled`, docs/features/agent-crew-off); an import never turns it on.
 
 ## CLI stage (agent-pipeline)
 
@@ -289,6 +292,9 @@ pipeline stage is finished (docs/features/agent-pipeline). It needs the running 
 the host acts once the agent's turn ends — it checks the stage (git facts, Artifacts, locked
 test files) and hands the card to the next member, or opens a gate on the Agent page.
 `--verdict` is required in a verify stage and a master's integration check, and refused elsewhere.
+While the Agent page is off the host refuses to start a pipeline (`pipeline:start`) and to
+switch the page off while a pipeline card is still running, so no stage waits at a gate nobody sees
+(`AGENT_CREW_OFF` / `AGENT_CREW_BUSY`).
 
 A master card on a pipeline (v2) never runs `task create`: its split stage writes `split.json`
 into its Artifacts and the host checks it (projects, `after` cycles, branches) and creates the

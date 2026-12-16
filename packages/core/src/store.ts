@@ -1,4 +1,5 @@
 import { JsonStore } from './json-store'
+import { getPlatform } from './platform'
 import { homedir } from 'os'
 import { join } from 'path'
 import type { AgentCliId, AgentEffort } from './agents'
@@ -292,8 +293,9 @@ export interface TaskRetro {
   version?: number
 }
 
-/** The Agent page's settings. Absent = on, built-in skin. */
+/** The Agent page's settings. Absent = off (read it through `agentCrewEnabled`), built-in skin. */
 export interface AgentCrewSettings {
+  /** Only `true` turns the page on. Spec: docs/features/agent-crew-off/. */
   enabled?: boolean
   /** Active skin name under `<storeDir>/skins/`; absent = the built-in default. */
   skin?: string
@@ -675,6 +677,21 @@ function retireCaptains(store: JsonStore<VibeFlowState>): void {
   store.set('agentCrewNotice', 'captains_removed')
 }
 
+/**
+ * The Agent page is off unless `agentCrew.enabled` is true (docs/features/agent-crew-off/).
+ * A store that never chose and already uses it (members, member cards, pipeline cards)
+ * keeps it on; every other store gets an explicit false. Keyed on the field, so each store
+ * is decided once, and a member imported later never turns the page on by itself.
+ */
+function inheritAgentCrew(store: JsonStore<VibeFlowState>): void {
+  const settings = store.get('settings') as AppSettings | undefined
+  if (settings?.agentCrew?.enabled !== undefined) return
+  const board = normalizeBoard(store.get('board'))
+  const inUse = (store.get('agents') ?? []).length > 0
+    || COLUMN_IDS.some((col) => board[col].some((t) => t.agentId || t.pipeline))
+  store.set('settings', { ...(settings ?? DEFAULT_SETTINGS), agentCrew: { ...settings?.agentCrew, enabled: inUse } })
+}
+
 function retireInventory(store: JsonStore<VibeFlowState>): void {
   const raw = store.get('board') as (Partial<BoardState> & { inventory?: unknown }) | undefined
   if (raw && 'inventory' in raw) {
@@ -708,15 +725,20 @@ const defaults: VibeFlowState = {
 }
 
 let _store: JsonStore<VibeFlowState> | null = null
+let _storeDir: string | null = null
 
 /**
  * Lazily construct the store on first use. This must happen AFTER the host has
  * registered its PlatformServices and finalized `userData` (main.ts redirects
  * it in dev) — constructing at import time would bind the wrong directory.
+ * A host never changes its data directory; a test that calls `setPlatform`
+ * again gets a store for the new directory instead of the old one.
  */
 export function getStore(): JsonStore<VibeFlowState> {
-  if (!_store) {
+  const dir = getPlatform().userDataDir()
+  if (!_store || _storeDir !== dir) {
     _store = new JsonStore<VibeFlowState>({ name: 'vibeflow-state', defaults })
+    _storeDir = dir
     migrateStore(_store)
   }
   return _store
@@ -742,6 +764,7 @@ function migrateStore(store: JsonStore<VibeFlowState>): void {
   if (!store.has('tags')) store.set('tags', [])
   retireInventory(store)
   retireCaptains(store)
+  inheritAgentCrew(store)
   syncWorkspaceGrid(store)
   if (!store.has('release')) store.set('release', { enabled: false })
   if (!store.has('batches')) store.set('batches', [])

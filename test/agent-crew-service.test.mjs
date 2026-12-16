@@ -39,7 +39,7 @@ const workstation = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-crew-ws-'))
 const home = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-crew-home-'))
 // sourceRoot gives launches a board CLI, which a skin card needs.
 setPlatform(createNodePlatform({ userDataDir: storeDir, sourceRoot: repoRoot }))
-getStore().set('settings', { autoMode: true, workstationPath: workstation })
+getStore().set('settings', { autoMode: true, workstationPath: workstation, agentCrew: { enabled: true } })
 
 test.after(() => {
   fs.rmSync(storeDir, { recursive: true, force: true })
