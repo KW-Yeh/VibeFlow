@@ -260,6 +260,7 @@ export function createTasteService(deps: TasteServiceDeps): TasteService {
   }
 
   let stopped = false
+  const gone = () => stopped || !fs.existsSync(deps.userDataDir())
 
   async function score(taskId: string): Promise<void> {
     if (stopped) return
@@ -271,7 +272,7 @@ export function createTasteService(deps: TasteServiceDeps): TasteService {
       return
     }
     const ref = await projectRef(material.projectPath)
-    if (stopped) return
+    if (gone()) return
     setTaskField(taskId, { tasteScoring: 'running' })
     try {
       const prCommentsText = await prComments(material.pr)
@@ -280,7 +281,7 @@ export function createTasteService(deps: TasteServiceDeps): TasteService {
       const known = ledger.entries.filter((e) => e.status !== 'candidate' && e.status !== 'rejected' && e.status !== 'retired' && !e.mergedInto)
       const m: ScoringMaterial = { taskTitle: material.title, diffSummary: material.diffSummary, userMessages: material.userMessages, prComments: prCommentsText }
       const answer = await deps.runAgent(deps.findTask(taskId), scorerPrompt({ candidates, known, material: m }), SCORE_TIMEOUT_MS)
-      if (stopped) return
+      if (gone()) return
       const items = parseScoring(answer)
       const now = deps.now()
       const personal = items.filter((i) => i.scope === 'personal' && !i.id)
@@ -289,7 +290,7 @@ export function createTasteService(deps: TasteServiceDeps): TasteService {
       if (personal.length) mutate(null, (l) => personal.reduce((acc, item) => applyItem(acc, item, taskId, now), l))
       setTaskField(taskId, { tasteScoring: 'done', tasteCandidates: items.length })
     } catch {
-      if (!stopped) setTaskField(taskId, { tasteScoring: 'failed', tasteCandidates: material.candidateIds.length })
+      if (!gone()) setTaskField(taskId, { tasteScoring: 'failed', tasteCandidates: material.candidateIds.length })
     } finally {
       fs.rmSync(file, { force: true })
     }
