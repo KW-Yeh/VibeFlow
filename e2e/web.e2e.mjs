@@ -22,6 +22,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
 import { makeRepo, git } from '../test/support/repo.mjs'
+import { makeTmpDirSync } from '../test/support/tmp.mjs'
 import { createCore } from '../packages/core/src/service.ts'
 import { EventBus } from '../packages/core/src/events.ts'
 import { createNodePlatform, setPlatform } from '../packages/core/src/platform.ts'
@@ -113,8 +114,10 @@ async function launchBrowser() {
   const channel =
     process.env.VIBEFLOW_E2E_BROWSER ?? (process.platform === 'win32' ? 'msedge' : 'chrome')
   const executablePath = process.env.VIBEFLOW_E2E_EXECUTABLE
+  const tmp = makeTmpDirSync('vf-browser-')
+  const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp }
   try {
-    return await chromium.launch(executablePath ? { executablePath } : { channel })
+    return await chromium.launch(executablePath ? { executablePath, env } : { channel, env })
   } catch (err) {
     return { error: err }
   }
@@ -2001,6 +2004,7 @@ test('Web UI: 等你 lists what waits on the person, one at a time, with a decis
   await bar.getByText('等你允許權限').waitFor()
   assert.equal(await bar.getByRole('button', { name: '打開終端機' }).count(), 0)
   // AC-11: the bar coming and going only changes the terminal's height, never mounts it again.
+  await page.locator('.xterm').first().waitFor()
   await page.evaluate(() => { document.querySelector('.xterm').dataset.keep = 'same' })
   progress(stuck.id, { state: 'working', tool: 'Edit', at: Date.now() })
   await bar.waitFor({ state: 'detached' })

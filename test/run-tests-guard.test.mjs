@@ -29,6 +29,12 @@ test('a run that leaves a temp directory fails and names it', () => {
   assert.match(stderr, /vf-guard-leak-/)
 })
 
+test('a run that leaves a file fails and names it', () => {
+  const { status, stderr } = run('leaks-file')
+  assert.equal(status, 1, stderr)
+  assert.match(stderr, /left 1 item[\s\S]*vf-guard-leak\.log/)
+})
+
 test('a failing run that also leaks still names the leak', () => {
   const { status, stderr } = run('failing-leaks')
   assert.notEqual(status, 0)
@@ -42,7 +48,7 @@ test('a run whose tests clean up passes', () => {
 })
 
 test('the run removes its own temp folder, leaks included', () => {
-  for (const fixture of ['leaks', 'clean']) {
+  for (const fixture of ['leaks', 'leaks-file', 'clean']) {
     assert.deepEqual(run(fixture).outerEntries, [], fixture)
   }
 })
