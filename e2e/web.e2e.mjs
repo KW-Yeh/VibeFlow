@@ -1912,3 +1912,110 @@ test('Web UI: open a retro card from the new-task menu', { skip: !hasWeb && 'run
   assert.equal(card.projectPath, projectPath)
   assert.match(card.description, /--moment production/)
 })
+
+test('Web UI: 等你 lists what waits on the person, one at a time, with a decision bar and a folded Done column', { skip: !hasWeb && 'run npm run build:web first', timeout: 90_000 }, async (t) => {
+  const browser = await launchBrowser()
+  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
+  t.after(() => browser.close())
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-queue-e2e-'))
+  const { projectPath, cleanup } = await makeRepo({ withRemote: false })
+  setPlatform(createNodePlatform({ userDataDir: tmp }))
+  getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws') })
+  const bus = new EventBus()
+  const sessions = {
+    kind: 'pty', start: async () => ({ pid: 1, scrollback: null }), write() {}, resize() {},
+    kill: async () => {}, isAlive: async () => false, scrollback: () => null,
+    list: async () => [], shutdown() {},
+  }
+  const core = createCore({ sessions, bus, version: '9.9.9' })
+  core.handlers['vibeflow:setBoard']({ backlog: [], in_progress: [], done: [] })
+  for (const title of ['Quiet', 'Stopped', 'Stuck']) {
+    await core.handlers['vibeflow:createTask']({ title, projectPath, baseBranch: null })
+  }
+  const state = () => core.handlers['vibeflow:getState']()
+  const byTitle = (title) => state().board.backlog.find((task) => task.title === title)
+  const [quiet, stopped, stuck] = ['Quiet', 'Stopped', 'Stuck'].map(byTitle)
+  core.handlers['vibeflow:setBoard']({
+    backlog: [],
+    in_progress: [quiet, stopped, stuck],
+    done: [],
+  })
+  const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 }
+  const progress = (taskId, activity, lastReply) => bus.emit('progress:update', {
+    taskId,
+    progress: { todos: null, runUsage: usage, totalUsage: usage, activity, ...(lastReply ? { lastReply } : {}) },
+  })
+  const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'queue-e2e' })
+  t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
+
+  // A new browser has never opened the Done column: it is the narrow strip.
+  const fresh = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+  await fresh.goto(server.loginUrl())
+  await fresh.getByRole('button', { name: '展開已完成' }).waitFor()
+  await fresh.getByRole('button', { name: '展開已完成' }).click()
+  await fresh.reload()
+  await fresh.getByRole('button', { name: '收合' }).waitFor()
+  assert.equal(await fresh.getByRole('button', { name: '展開已完成' }).count(), 0, 'an opened Done column stays open after a reload')
+  await fresh.close()
+
+  const page = await openPage(browser, { viewport: { width: 1280, height: 900 } })
+  await page.goto(server.loginUrl())
+  const queueTab = () => page.getByRole('tab', { name: /^等你/ }).filter({ visible: true })
+  await page.getByRole('button', { name: '開啟任務：Stuck', exact: true }).waitFor()
+  progress(quiet.id, { state: 'working', tool: 'Edit', at: Date.now() })
+  progress(stuck.id, { state: 'waiting', waitingFor: 'permission', at: Date.now() - 2 * 60_000 })
+  progress(stopped.id, { state: 'waiting', waitingFor: 'input', at: Date.now() - 4 * 60_000 }, 'Finished the refactor')
+  await queueTab().getByLabel('2 件等你').waitFor()
+
+  // On the board the waiting cards lead In Progress and say why.
+  await page.getByText('· 2 張等你').first().waitFor()
+  const order = await page.locator('section[data-column="in_progress"] [data-card-id]').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-card-id')))
+  assert.deepEqual(order.slice(0, 2), [stuck.id, stopped.id])
+  assert.deepEqual(state().board.in_progress.map((task) => task.id), [quiet.id, stopped.id, stuck.id], 'the stored order is untouched')
+
+  // One at a time, stuck before stopped.
+  await queueTab().click()
+  const current = () => page.locator('section[aria-label^="卡住："], section[aria-label^="已停下："]').filter({ visible: true })
+  await current().getByRole('heading', { name: 'Stuck' }).waitFor()
+  assert.ok(page.url().includes('view=queue'))
+  await page.getByRole('button', { name: '稍後' }).click()
+  await current().getByRole('heading', { name: 'Stopped' }).waitFor()
+  await page.getByRole('navigation', { name: '等你清單' }).getByRole('button', { name: /Stopped/ }).click()
+  await page.waitForURL(/item=stopped(%3A|:)/)
+  // The address names the item; progress is live data, so it is sent again after the reload.
+  await page.reload()
+  const sendProgress = () => {
+    progress(stuck.id, { state: 'waiting', waitingFor: 'permission', at: Date.now() - 2 * 60_000 })
+    progress(stopped.id, { state: 'waiting', waitingFor: 'input', at: Date.now() - 4 * 60_000 }, 'Finished the refactor')
+  }
+  await page.getByRole('heading', { name: '沒有等你的事' }).waitFor()
+  sendProgress()
+  await current().getByRole('heading', { name: 'Stopped' }).waitFor()
+  await page.getByRole('navigation', { name: '等你清單' }).getByRole('button', { name: /Stuck/ }).click()
+  await current().getByRole('heading', { name: 'Stuck' }).waitFor()
+
+  // 打開終端機 goes to the card; the decision bar above it does not repeat that button.
+  await page.getByRole('button', { name: '打開終端機' }).click()
+  const bar = page.getByRole('region', { name: '等你', exact: true })
+  await bar.getByText('等你允許權限').waitFor()
+  assert.equal(await bar.getByRole('button', { name: '打開終端機' }).count(), 0)
+  // AC-11: the bar coming and going only changes the terminal's height, never mounts it again.
+  await page.evaluate(() => { document.querySelector('.xterm').dataset.keep = 'same' })
+  progress(stuck.id, { state: 'working', tool: 'Edit', at: Date.now() })
+  await bar.waitFor({ state: 'detached' })
+  progress(stuck.id, { state: 'waiting', waitingFor: 'permission', at: Date.now() })
+  await bar.waitFor()
+  assert.equal(await page.locator('.xterm[data-keep="same"]').count(), 1, 'the terminal was not mounted again')
+
+  // Reading a stop settles it at once and the number drops.
+  await queueTab().click()
+  await page.getByRole('button', { name: /Stopped/ }).first().click()
+  await page.getByRole('button', { name: '標成已讀' }).click()
+  await queueTab().getByLabel('1 件等你').waitFor()
+
+  // Nothing left to do: the empty state has no button.
+  core.handlers['vibeflow:setBoard']({ backlog: [], in_progress: [quiet], done: [] })
+  bus.emit('state:changed', state())
+  await page.getByRole('heading', { name: '沒有等你的事' }).waitFor()
+  assert.equal(await queueTab().getByLabel(/件等你/).count(), 0)
+})

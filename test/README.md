@@ -91,6 +91,7 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 | `service.test.mjs` | `packages/core/src/service.ts` | the handler table with a fake session backend: launches, resume, refusals, progress events and usage folded into the card, `continueTask` (usage folded once, brief as the first message, busy / duplicate / failed-start handling), tag and `moveTask` handlers, `taste:*` validation, progress reaching the taste verify loop, taste material captured before cleanup removes the worktree |
 | `subagents.test.mjs` | `packages/core/src/subagents.ts` | resetting sub-agent hook events |
 | `task-order.test.mjs` | `renderer/lib/task-order.ts` | newest-first card ordering |
+| `attention.test.mjs` | `renderer/lib/attention.ts` | the 等你 queue: item sources (stuck, stopped-unread, PR comments), order, deferral, registered sources, pinning, and which cards the PR poller asks about |
 | `board-moves.test.mjs` | `renderer/lib/board-moves.ts` | which column drops are allowed and what each means |
 | `terminal-layout.test.mjs` | `packages/core/src/terminal-layout.ts` | quadrant placement in a card's workspace: forks, moves and edge drops, reconcile |
 | `terminal-text-drag.test.mjs` | `renderer/lib/terminal-text-drag.ts` | dragging a terminal selection: point → buffer cell, selection hit test, dropped text cleanup |
