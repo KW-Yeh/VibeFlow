@@ -38,7 +38,7 @@ the project folder is chosen **per task** at creation time (there is no global
 |---|---|---|
 | One-click start | `./start.command` / `start.cmd` | macOS/Linux / Windows; a double-click works for both. Same steps: `npm ci` only when `package-lock.json` is newer than the last install, then `npm run build:web` and `npm start` (extra args pass through). |
 | Web UI from source | `npm start` | Builds `app/` once if missing, then runs the `vibeflow` CLI from source (`npm start -- tui`, `npm start -- --profile dev --no-open`). |
-| Any CLI command | `npm run vibeflow -- <command>` | `status`, `stop`, `shutdown`, `open <path>`, `doctor`, `update`, `tui`, `task …`, `tag …`, `release …`, `report …`, `skin …` — see `vibeflow --help` |
+| Any CLI command | `npm run vibeflow -- <command>` | `status`, `stop`, `shutdown`, `open <path>`, `doctor`, `update`, `tui`, `task …`, `tag …`, `release …`, `report …` — see `vibeflow --help` |
 | Build Web UI | `npm run build:web` | Static export of the renderer into `app/` (what `vibeflow` serves). `-- --webpack` on restricted runners. |
 | Build npm package | `npm run build:npm` | esbuild bundle of core+cli+tui + the Web UI into `dist-npm/`; then `npm pack ./dist-npm`. Never `npm publish` locally — CI publishes with provenance. |
 | E2E | `npm run test:e2e` | Playwright (playwright-core, the installed Edge/Chrome) drives the Web UI against a real host with a fake agent. Needs `npm run build:web` first. |
@@ -81,45 +81,6 @@ sends, the launch environment). The invariants to keep when changing that code:
 - The launch environment (`boardEnvPrefix` in `launch.ts`) exports `VIBEFLOW_TASK_ID`,
   `VIBEFLOW_STORE_DIR`, `VIBEFLOW_CLI` / `VIBEFLOW_CLI_LOADER`, `VIBEFLOW_ARTIFACTS_DIR`, …;
   `VIBEFLOW_CLI` absent = the board is read-only, and card-writing code must degrade.
-- **Agent page (experimental, `docs/features/agent-crew/`, members in `docs/features/agent-team/`)**:
-  members live in `VibeFlowState.agents` (list fields only); their instruction, experience, versions
-  and skills live in `<store>/agents/<id>/` (`agent-members.ts`), never in the store. Every member
-  state is derived from the board and progress in `agent-crew.ts` (no stored status). A dispatch
-  sets `agentId` on an existing Backlog card and starts it with the card's own CLI, model and effort
-  (`dispatchProblem` says which cards qualify); the member reaches the launch only as
-  `memberSystemPrompt` and its skills (a second `--plugin-dir`, or its own `CODEX_HOME`). A retro
-  (`agent-retro.ts`) runs headless after a member's card is cleaned up in Done, one at a time per
-  member; the agent only answers JSON, which the host checks before `commitVersion` writes it. A member keeps only its newest
-  `VERSIONS_KEPT` versions (`pruneVersions`, also at host start); version numbers are never reused.
-  A retro or tidy answers a change list (`applyRetro`: any bad item writes nothing) and never
-  touches the instruction or a guard: those change only by the person, a guard proposal included
-  (`agents:resolveProposal`). Guards (`agent-guards.ts`) reach Claude as a PreToolUse hook in the
-  member plugin and Codex only as prompt lines; they are not a security boundary.
-  The page is off unless `settings.agentCrew.enabled` is true, read only through `agentCrewEnabled`
-  (`docs/features/agent-crew-off/`): while off, core refuses `agents:dispatch`, `pipeline:start`, `agents:retro`,
-  `agents:tidy` and a night-shift send of a member or pipeline card (`AGENT_CREW_OFF`), queues no retro, keeps the pipeline engine still, and the
-  switch cannot go off while a pipeline card or a member's In Progress card runs (`AGENT_CREW_BUSY`).
-  A skin card has `role: 'skin'`, runs by a temporary agent and, like a master, has no repo — git
-  code asks `isRepolessTask`, master-only behaviour still asks `isMasterTask`.
-  A skin reaches the app's own document only as data (`<img src="data:">`, text nodes, validated
-  `#rrggbb` mapped to `--crew-*` variables, predefined animation classes). Its HTML/CSS templates
-  (`card.html`, `scene.html`, `skin-template.ts`) run only inside `skin-frame.tsx`:
-  `sandbox="allow-same-origin"`, never `allow-scripts`, with a no-network CSP, filled through
-  `data-bind` with `textContent` — buttons stay outside the frame. `settings.agentCrew.skin`
-  is written only by `skins:apply` / `vibeflow skin apply` after validation.
-  A member's session (`agents:openSession`) is a standalone terminal with `memberId`, not a card:
-  no worktree, no board CLI, no retro; one per member.
-- **Stage pipeline (experimental, `docs/features/agent-pipeline/`)**: a card's `pipeline` field drives
-  hand-offs in `pipeline-engine.ts`; each stage swaps the card's `agentId` / CLI / model / effort and
-  continues it with `continueTask` (same branch and worktree), and `pipeline.cardDefaults` puts them
-  back when it ends. An agent's `vibeflow task stage done` only records a report; the engine acts
-  when the turn ends. A pipeline card reaches the night shift only when it was 排進今晚
-  (`phase: 'scheduled'`); it is out of plain dispatch (`dispatchProblem`), and its retros run per
-  stage (`runRetro(…, runEntryId)`), never per card. A master on a pipeline only writes
-  `split.json`: the host creates its cards (`createChild`, branch unique per project) and
-  `ensureProvisioned` creates worktrees one project at a time.
-  PR feedback is watched by the host (`pr-watcher.ts`), and replies go out only from the person's
-  確認回覆 (`pipeline:replies`).
 - Library skills reach cards as a session-only plugin (`--plugin-dir`), except those the
   user's own `~/.claude/skills` already holds (`SKILL_CONTRACTS` in `library.ts`); Codex gets
   `CODEX_HOME=<library>/codex-home` and also reads `~/.agents/skills` by itself, which
@@ -155,10 +116,6 @@ packages/                  npm workspaces (see packages/core/IPC_API_MAP.md)
 │   ├── status-keys.ts / status-tags.ts  reserved status tags (`status:<key>`) and the one status writer
 │   ├── heartbeat.ts / quota-probe.ts  per-card usage-limit timers and the provider probe
 │   ├── release.ts / report.ts  release slots and order; batch reports (table, narrative, retention)
-│   ├── agent-crew.ts      Agent page: member rules and states, dispatchable cards, dashboard — types-only (renderer-safe)
-│   ├── agent-members.ts / agent-retro.ts / agent-bundle.ts  member files and versions / retros / member packs
-│   ├── skins.ts           Agent page skins: schema, validation, loading, uploads (`<store>/skins/<name>/`)
-│   ├── skin-template.ts   skin HTML templates: bindings, checks, frame CSP, built-in trading card — no imports
 │   ├── progress-tracker.ts finds and tails each running card's transcripts + hook events
 │   └── artifacts.ts, decisions.ts, recent-projects.ts, library.ts, subagents.ts, …
 ├── core/builtin-skills/   skills VibeFlow ships (copied to dist/builtin-skills by build:npm)
@@ -186,7 +143,6 @@ renderer/                  Next.js app (Pages Router)
 │   ├── workspace-task-rail.tsx   the workspace page's foldable list: running cards, then Backlog (drag up to start)
 │   ├── resume-summary.tsx        one line above a running card's terminal: its state and the reason behind it
 │   ├── backlog-task-pane.tsx     a Backlog card picked in the workspace: its content, 編輯 and 開始
-│   ├── agent-crew/        the experimental Agent page: members, dispatch, member panel, import/export, dashboard, skin menu/editor
 │   └── ui/button.tsx      shadcn button
 ├── lib/
 │   ├── types.ts           re-exports domain types FROM core (single source of truth)
@@ -281,12 +237,14 @@ docs/                      everything that is not code (index: docs/README.md)
 - **Column names shown to people come from `column-labels.ts`** (待辦 / 進行中 /
   已完成), in the Web UI, TUI, reports and messages alike; column ids stay English in
   data, the CLI's JSON and its flags. Jira's own column names are external data and stay as Jira has them.
-- **The store is v6** (`STATE_VERSION`): `release`, `batches`, `reports` are added
+- **The store is v7** (`STATE_VERSION`): `release`, `batches`, `reports` are added
   by field in `migrateStore`, and a board that still has an `inventory` column (v5,
   or rewritten by a v5 binary) has its cards moved to the head of Backlog —
   準備開工 kept, the inventory statuses and limit waits dropped, the person's inventory
-  context appended to the description. Read a board through `normalizeBoard` and
-  iterate `COLUMN_IDS`, never a hard-coded column list.
+  context appended to the description. v7 removed the Agent page (`retireAgentCrew`):
+  members, pipelines, retros, skin cards and `<store>/agents|skins|skin-cards|pipeline/`
+  go; a card a member or pipeline was running stays with a line saying so. Read a board
+  through `normalizeBoard` and iterate `COLUMN_IDS`, never a hard-coded column list.
 - **Appearance**: see [architecture notes](docs/architecture-notes.md); `settings.appearance` is written only by `appearance:*` handlers.
 - **Only Backlog cards are editable** (`vibeflow:updateTask` refuses others; the
   CLI's `task update` is the exception). Editing a Backlog card's project, base or

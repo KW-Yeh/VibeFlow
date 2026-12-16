@@ -323,27 +323,3 @@
     backdrop-filter: blur(calc(4px + (1 - var(--glass-visibility)) * 14px)) saturate(1.5);
   }
 }
-
-/* Agent page (agent-crew): a skin's palette overrides these per page, never the app's own tokens. */
-.agent-crew {
-  --crew-accent: var(--primary);
-  --crew-surface: var(--card);
-  --crew-idle: #9aa0a6;
-  --crew-working: var(--success);
-  --crew-waiting: var(--warning);
-  --crew-stopped: #8a8a8a;
-  --crew-error: var(--destructive);
-}
-
-/* The only motion a skin can pick (`animation` in skin.json). */
-@keyframes crew-bob { 0%, 100% { transform: translateY(0); } 50% { transform: translateY(-4px); } }
-@keyframes crew-wander { 0%, 100% { transform: translateX(-3px) rotate(-2deg); } 50% { transform: translateX(3px) rotate(2deg); } }
-@keyframes crew-sleep { 0%, 100% { transform: scale(1); opacity: 0.85; } 50% { transform: scale(0.97); opacity: 0.65; } }
-@keyframes crew-pulse { 0%, 100% { transform: scale(1); } 50% { transform: scale(1.06); } }
-.crew-anim-bob { animation: crew-bob 1.6s ease-in-out infinite; }
-.crew-anim-wander { animation: crew-wander 2.4s ease-in-out infinite; }
-.crew-anim-sleep { animation: crew-sleep 3.2s ease-in-out infinite; }
-.crew-anim-pulse { animation: crew-pulse 1.2s ease-in-out infinite; }
-@media (prefers-reduced-motion: reduce) {
-  .crew-anim-bob, .crew-anim-wander, .crew-anim-sleep, .crew-anim-pulse { animation: none; }
-}

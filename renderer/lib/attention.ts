@@ -261,7 +261,7 @@ export function prPollTargets(
     return now - entry.at >= wait
   }
   const running = board.in_progress
-    .filter((t) => t.role !== 'master' && t.role !== 'skin' && t.worktreePath && !t.noBranch && !t.inPlace)
+    .filter((t) => t.role !== 'master' && t.worktreePath && !t.noBranch && !t.inPlace)
     .map((t) => t.id)
   const finished = board.done.filter((t) => t.outcome?.pr?.state === 'OPEN').map((t) => t.id)
   return [...running, ...finished].filter(due)

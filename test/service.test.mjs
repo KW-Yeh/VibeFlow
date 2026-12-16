@@ -1343,12 +1343,6 @@ test('taste:verify rejects an unknown task id', async (t) => {
   await assert.rejects(Promise.resolve().then(() => core.handlers['taste:verify']('nope')))
 })
 
-test('taste:verify rejects a pipeline card', async (t) => {
-  const { core, task } = await coreWithTask(t, { task: { status: 'in_progress' } })
-  updateTask(task.id, { pipeline: { phase: 'running' } })
-  await assert.rejects(core.handlers['taste:verify'](task.id), { code: 'TASTE_PIPELINE_CARD' })
-})
-
 test('taste:dismissVerify only accepts a verify that is waiting for you', async (t) => {
   const { core, task } = await coreWithTask(t, { task: { status: 'in_progress' } })
   assert.throws(() => core.handlers['taste:dismissVerify'](task.id), { code: 'TASTE_VERIFY_NOT_WAITING' })

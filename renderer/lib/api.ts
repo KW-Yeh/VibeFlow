@@ -53,17 +53,6 @@ import type {
   WorkspaceGrid,
   ForkResult,
   TerminalForkedPayload,
-  SeatInput,
-  DispatchInput,
-  ImportPick,
-  MemberPreview,
-  MemberProfile,
-  GuardSpec,
-  MemberVersion,
-  SkinListEntry,
-  ActiveSkin,
-  SkinSlots,
-  SkinEditResult,
   PlanUsageSnapshot,
   CodexUsageSnapshot,
 } from '@/lib/types'
@@ -829,104 +818,6 @@ export async function openTerminalFile(sessionKey: string, path: string) {
   return b ? b.term.openFile(sessionKey, path) : null
 }
 
-// --- Agent page (agent-crew) ---
-
-export async function agentRunningIds(): Promise<string[] | null> {
-  const b = bridge()
-  return b ? b.agents.runningIds() : null
-}
-export async function createAgent(input: SeatInput & { name: string }) {
-  const b = bridge()
-  return b ? b.agents.create(input) : null
-}
-export async function updateAgent(input: SeatInput & { agentId: string }): Promise<VibeFlowState | null> {
-  const b = bridge()
-  return b ? b.agents.update(input) : null
-}
-export async function removeAgent(agentId: string): Promise<VibeFlowState | null> {
-  const b = bridge()
-  return b ? b.agents.remove(agentId) : null
-}
-export async function dispatchToAgent(input: DispatchInput) {
-  const b = bridge()
-  return b ? b.agents.dispatch(input) : null
-}
-export async function openMemberSession(input: { agentId: string; projectPath: string; agentCli: AgentCliId; model?: string }): Promise<{ sessionKey: string } | null> {
-  const b = bridge()
-  return b ? b.agents.openSession(input) : null
-}
-export async function dismissAgentNotice(): Promise<VibeFlowState | null> {
-  const b = bridge()
-  return b ? b.agents.dismissNotice() : null
-}
-export async function retroMember(input: { agentId: string; taskId: string; runId?: string }): Promise<VibeFlowState | null> {
-  const b = bridge()
-  return b ? b.agents.retro(input) : null
-}
-export async function getMemberProfile(agentId: string): Promise<MemberProfile | null> {
-  const b = bridge()
-  return b ? b.agents.profile(agentId) : null
-}
-export async function getMemberVersion(input: { agentId: string; n: number }): Promise<MemberVersion | null> {
-  const b = bridge()
-  return b ? b.agents.version(input) : null
-}
-export async function setMemberExperience(input: { agentId: string; experience: string }): Promise<MemberProfile | null> {
-  const b = bridge()
-  return b ? b.agents.setExperience(input) : null
-}
-export async function rollbackMember(input: { agentId: string; n: number }): Promise<MemberProfile | null> {
-  const b = bridge()
-  return b ? b.agents.rollback(input) : null
-}
-export async function saveMemberSkill(input: { agentId: string; name: string; content: string }): Promise<MemberProfile | null> {
-  const b = bridge()
-  return b ? b.agents.saveSkill(input) : null
-}
-export async function deleteMemberSkill(input: { agentId: string; name: string }): Promise<MemberProfile | null> {
-  const b = bridge()
-  return b ? b.agents.deleteSkill(input) : null
-}
-export async function markMemberSeen(agentId: string): Promise<VibeFlowState | null> {
-  const b = bridge()
-  return b ? b.agents.markSeen(agentId) : null
-}
-export async function tidyMember(agentId: string): Promise<VibeFlowState | null> {
-  const b = bridge()
-  return b ? b.agents.tidy(agentId) : null
-}
-export async function saveMemberGuard(input: { agentId: string; guard: GuardSpec & { id?: string } }): Promise<MemberProfile | null> {
-  const b = bridge()
-  return b ? b.agents.saveGuard(input) : null
-}
-export async function deleteMemberGuard(input: { agentId: string; id: string }): Promise<MemberProfile | null> {
-  const b = bridge()
-  return b ? b.agents.deleteGuard(input) : null
-}
-export async function resolveMemberProposal(input: { agentId: string; id: string; accept: boolean; guard?: GuardSpec; text?: string; dropInstructionLine?: boolean }): Promise<MemberProfile | null> {
-  const b = bridge()
-  return b ? b.agents.resolveProposal(input) : null
-}
-export async function exportMembers(input: { agentIds: string[] } | { all: true }): Promise<{ text: string; names: string[] } | null> {
-  const b = bridge()
-  return b ? b.agents.exportMembers(input) : null
-}
-export async function previewMemberImport(text: string): Promise<MemberPreview[] | null> {
-  const b = bridge()
-  return b ? b.agents.importPreview(text) : null
-}
-export async function importMembers(input: { text: string; picks: ImportPick[] }): Promise<{ state: VibeFlowState; imported: string[] } | null> {
-  const b = bridge()
-  return b ? b.agents.importMembers(input) : null
-}
-export async function restyleAgents(input: {
-  description: string
-  skin: string | { new: string }
-  attachments?: AttachmentInput[]
-}) {
-  const b = bridge()
-  return b ? b.agents.restyle(input) : null
-}
 export async function getPlanUsage(): Promise<PlanUsageSnapshot | null> {
   const b = bridge()
   return b ? b.usage.planSnapshot() : null
@@ -935,58 +826,6 @@ export async function getCodexUsage(): Promise<CodexUsageSnapshot | null> {
   const b = bridge()
   return b ? b.usage.codexSnapshot() : null
 }
-export async function listSkins(): Promise<SkinListEntry[]> {
-  const b = bridge()
-  return b ? b.skins.list() : []
-}
-export async function getActiveSkin(): Promise<ActiveSkin | null> {
-  const b = bridge()
-  return b ? b.skins.getActive() : null
-}
-export async function applySkin(name: string | null): Promise<VibeFlowState | null> {
-  const b = bridge()
-  return b ? b.skins.apply(name) : null
-}
-export async function getSkinSlots(name: string | null): Promise<SkinSlots | null> {
-  const b = bridge()
-  return b ? b.skins.slots(name) : null
-}
-export async function uploadSkinAsset(input: { skin?: string; slot: string; fileName: string; dataBase64: string; label?: string }): Promise<SkinEditResult | null> {
-  const b = bridge()
-  return b ? b.skins.uploadAsset(input) : null
-}
-export async function clearSkinSlot(input: { skin?: string; slot: string }): Promise<SkinEditResult | null> {
-  const b = bridge()
-  return b ? b.skins.clearSlot(input) : null
-}
-export async function removeSkinAvatar(input: { skin?: string; avatarId: string }): Promise<SkinEditResult | null> {
-  const b = bridge()
-  return b ? b.skins.removeAvatar(input) : null
-}
-export function onSkinsChanged(callback: () => void): () => void {
-  const b = bridge()
-  return b ? b.skins.onChanged(callback) : () => {}
-}
-
-type PipelineApi = NonNullable<ReturnType<typeof bridge>>['pipeline']
-
-export async function savePipelineSettings(input: Parameters<PipelineApi['saveSettings']>[0]): Promise<VibeFlowState | null> {
-  const b = bridge()
-  return b ? b.pipeline.saveSettings(input) : null
-}
-export async function startPipeline(input: Parameters<PipelineApi['start']>[0]): Promise<{ state: VibeFlowState; task: Task } | null> {
-  const b = bridge()
-  return b ? b.pipeline.start(input) : null
-}
-export async function decidePipeline(input: Parameters<PipelineApi['decide']>[0]): Promise<VibeFlowState | null> {
-  const b = bridge()
-  return b ? b.pipeline.decide(input) : null
-}
-export async function sendPipelineReplies(input: Parameters<PipelineApi['replies']>[0]): Promise<VibeFlowState | null> {
-  const b = bridge()
-  return b ? b.pipeline.replies(input) : null
-}
-
 type TasteApi = NonNullable<ReturnType<typeof bridge>>['taste']
 
 export async function verifyTaste(taskId: string): Promise<Awaited<ReturnType<TasteApi['verify']>>> {

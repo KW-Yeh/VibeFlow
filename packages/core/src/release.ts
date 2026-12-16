@@ -9,8 +9,6 @@ const SLOT_FREEING: readonly StatusKey[] = ['needs_review', 'stuck', 'pr_opened'
 
 function holdsSlot(task: Task): boolean {
   if (isRepolessTask(task)) return false
-  // A pipeline card counts only when 下班派工 sent it (agent-pipeline D13, AC-25).
-  if (task.pipeline && !task.dispatch) return false
   const status = taskStatus(task)
   return !status || !SLOT_FREEING.includes(status)
 }
@@ -25,16 +23,12 @@ export function occupiedSlots(board: BoardState): number {
 }
 
 function dependenciesDone(board: BoardState, task: Task): boolean {
-  // A pipeline card is scheduled only once its pipeline's own rule lets it go (childDepsDone).
-  if (task.pipeline) return true
   const done = new Set(board.done.map((t) => t.id))
   return (task.after ?? []).every((id) => done.has(id))
 }
 
 function isReady(task: Task): boolean {
-  const scheduled = task.pipeline?.phase === 'scheduled'
-  if (task.pipeline && !scheduled) return false
-  if (isRepolessTask(task) && !scheduled) return false
+  if (isRepolessTask(task)) return false
   return taskStatus(task) === 'ready' && !task.quotaWait
 }
 

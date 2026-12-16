@@ -135,11 +135,6 @@ test('unparseable verifier output marks failed with the reason', async () => {
   assert.match(state.task.tasteVerify.error, /json/)
 })
 
-test('start refuses a pipeline card with TASTE_PIPELINE_CARD', async () => {
-  const { loop } = setup({ task: { pipeline: { phase: 'running' } } })
-  await assert.rejects(loop.start('t1'), { code: 'TASTE_PIPELINE_CARD' })
-})
-
 test('start refuses a master card, a non-running card and a busy card', async () => {
   await assert.rejects(setup({ task: { role: 'master' } }).loop.start('t1'), { code: 'NOT_A_REPO_CARD' })
   await assert.rejects(setup({ running: false }).loop.start('t1'), { code: 'TASK_NOT_RUNNING' })

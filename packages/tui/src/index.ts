@@ -364,12 +364,10 @@ function BoardView({ opts, initial, initialMessage, onAction }: BoardViewProps) 
             const mark = running.has(t.id) ? '● ' : '  '
             const tagText = (t.tags ?? []).flatMap((id) => tags.find((x) => x.id === id)?.name ?? [])
             const tagSuffix = tagText.length ? ` [${tagText.join(', ')}]` : ''
-            const role = t.role === 'master' ? '◆ ' : t.role === 'skin' ? '✎ ' : t.masterId ? '↳ ' : ''
+            const role = t.role === 'master' ? '◆ ' : t.masterId ? '↳ ' : ''
             const masterTitle = t.masterId ? COLUMNS.flatMap((c) => board[c]).find((m) => m.id === t.masterId)?.title : undefined
             const detail = t.role === 'master'
               ? `Master · ${COLUMNS.flatMap((c) => board[c]).filter((x) => x.masterId === t.id).length} 個 slave`
-              : t.role === 'skin'
-              ? `造型 · ${t.skinName ?? ''}`
               : `${t.projectName ?? ''} · ${t.branch}${masterTitle ? ` · ◆ ${masterTitle}` : ''}`
             const waitingOn = col === 'backlog' ? (t.after ?? []).filter((id) => !board.done.some((d) => d.id === id)) : []
             const summary = col === 'backlog'

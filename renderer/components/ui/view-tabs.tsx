@@ -6,7 +6,7 @@ import { MoreMenu } from '@/components/more-menu'
 import { MOTION_SPRING } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
-export type BoardView = 'board' | 'workspace' | 'github' | 'terminals' | 'agents'
+export type BoardView = 'board' | 'workspace' | 'github' | 'terminals'
 
 const TABS: { id: BoardView; label: string; icon: LucideIcon }[] = [
   { id: 'board', label: '看板', icon: SquareKanban },

@@ -9,7 +9,6 @@ import type { AgentCliId } from './agents'
 import type { BoardCliLaunchInfo } from './board-cli'
 import type { LibraryLaunchInfo } from './library'
 import type { Task } from './store'
-import type { GuardSpec } from './agent-guards'
 
 /**
  * Temporary-artifact directory suffix. User-facing files are copied to
@@ -327,19 +326,6 @@ export function slaveSystemPrompt(opts: { canWrite: boolean; context?: MasterCon
   return lines.join('\n')
 }
 
-/**
- * A master on a stage pipeline (agent-pipeline D10): the host creates and
- * starts its cards from `split.json`, so the agent only writes what each
- * stage's first message asks for.
- */
-export function masterPipelineSystemPrompt(projects: readonly string[] | undefined): string {
-  return [
-    '這是一張 VibeFlow Master 卡，正在走階段流程。它沒有 repo，不寫程式碼。',
-    '每個階段要做的事寫在這個 session 的第一則訊息裡，照它做。不要用 task create 建卡，也不要啟動任何卡片：拆分寫進 split.json 後，由系統檢查並建卡。',
-    ...(projects?.length ? ['', '相關專案（可以直接唯讀查看）：', ...projects.map((p) => `- ${p}`)] : []),
-  ].join('\n')
-}
-
 export function masterSystemPrompt(opts: {
   canWrite: boolean
   autoMode: boolean
@@ -393,104 +379,6 @@ export function masterSystemPrompt(opts: {
     '   使用者要你轉達時才用 VF task send --store-path "$VIBEFLOW_STORE_DIR" --task <id> --text <內容> 對卡片下指示。你不會把卡片移到 Done、不會合併 PR。',
     '   跟使用者提到任何一張卡時，一律寫成 <id>「<標題>」——卡片上看得到 id，使用者靠它對上是哪一張。'
   )
-  return lines.join('\n')
-}
-
-/**
- * The skin format, as `vibeflow skin schema` prints it and a skin card's launch
- * tells its agent (agent-crew spec「造型」). One text, so the two never differ.
- */
-export const SKIN_GUIDE = [
-  '# VibeFlow Agent 頁造型（skin）格式 — schemaVersion 1',
-  '',
-  '造型是一個資料夾：<storeDir>/skins/<name>/，裡面有 skin.json 與圖片。名稱只能用 a-z、0-9、-（1–32 字）。',
-  '造型可以改 Agent 頁的形象、文案、配色、場景、版面、儀表板組成，也可以用 HTML／CSS 樣板任意改整張卡片與背景區域。',
-  '不能放 JavaScript、外部網址或網路字型。',
-  '按鈕、對話框、錯誤訊息、可及性標籤與狀態推導規則都不受造型影響。',
-  '',
-  '## skin.json（未知欄位一律視為錯誤）',
-  '{',
-  '  "schemaVersion": 1,',
-  '  "title": "牧場",            // 頁面標題，≤ 24 字（可省略）',
-  '  "unit": "綿羊",             // 單位名稱，取代「Agent」，≤ 12 字（可省略）',
-  '  "states": {                 // 五種狀態的文案，都可省略；label ≤ 12 字、hint ≤ 40 字',
-  '    "idle": { "label": "吃草中", "hint": "可以派工" },',
-  '    "working": { "label": "奔跑中" }, "waiting": { "label": "咩咩叫" },',
-  '    "stopped": { "label": "睡著了" }, "error": { "label": "迷路了" }',
-  '  },',
-  '  "avatars": [                // 形象變體 1–12 個，每個 Agent 選一個',
-  '    { "id": "white", "label": "白羊",                     // id 用 a-z0-9-，label ≤ 12 字',
-  '      "sprites": { "idle": "img/white-idle.png", "working": "img/white-run.gif" },  // 只有 idle 必填，缺的狀態用 idle 圖',
-  '      "animation": { "idle": "bob", "working": "wander", "waiting": "pulse", "stopped": "sleep" } }  // none | bob | wander | sleep | pulse',
-  '  ],',
-  '  "scene": { "background": "img/meadow.webp", "layout": "scatter",     // layout：grid | scatter | list | card',
-  '             "html": "scene.html" },                                  // 背景樣板（可省略，任何版面都能用）',
-  '  "card": { "html": "card.html", "width": 300, "height": 420 },        // 只在 layout 是 card 時可用；整個欄位可省略',
-  '  "palette": { "accent": "#7cc35a", "surface": "#1f2a1c", "idle": "#9fd88a", "working": "#f2c14e",',
-  '               "waiting": "#e07a5f", "stopped": "#9e9e9e", "error": "#ef5350" },   // 只接受 #rrggbb',
-  '  "dashboard": [ { "widget": "status-counts", "title": "羊群狀態" }, { "widget": "tokens-by-seat" },',
-  '                 { "widget": "waiting-list" }, { "widget": "done-by-seat" }, { "widget": "plan-usage" } ]  // 每種 widget 最多一次，title ≤ 24 字；plan-usage = Claude 方案 5 小時／每週用量',
-  '}',
-  '',
-  '## 圖片',
-  '- 只接受 PNG、WebP、GIF、SVG（依檔案內容判斷，不只看副檔名），單檔 ≤ 512 KB，整份造型的圖片合計 ≤ 5 MB。',
-  '- 路徑必須是造型資料夾內的相對路徑（例如 img/a.png）；不能用 ../、絕對路徑、網址或指向資料夾外的 symlink。',
-  '- 圖片只會以 <img> 顯示，SVG 裡的 script 不會執行。建議 128×128 以上、透明背景；GIF 可以做動畫。',
-  '',
-  '## 卡牌版面與樣板',
-  '- "layout": "card" 把每個席位畫成一張卡。沒有 card.html 時用內建的集換卡樣式（銀框、名稱、HP、能量球、插畫、招式、底部統計）。',
-  '- 想要任何其他樣子：改 card.html（skin init 會放一份內建卡片樣板當起點）並在 skin.json 寫 "card": { "html": "card.html" }。',
-  '  結構與樣式完全由你決定，用一般的 HTML、<style> 與內嵌 SVG。卡片固定寬高（寬 200–480、高 240–720），超出的內容會被裁掉。',
-  '- 背景區域用 "scene": { "html": "scene.html" }，鋪滿整個頁面內容區、在卡片後面。',
-  '- 資料：在元素上寫 data-bind="欄位"，主程式填入文字（原內容會被取代）；值是空的就隱藏。data-if="欄位" 讓整塊跟著隱藏。',
-  '  card 可用：name、tag、unit、status、hint、avatar、hp、task、project、branch、todos、damage、model、done、running、limit、tokens。',
-  '  一定要有 name 與 status。',
-  '    tag＝基礎／隊長；avatar 寫在 <img> 上（填入該狀態的形象圖與動畫）；hp＝剩餘上下文 0–100；damage＝目前任務的 token；',
-  '    tokens＝席位累計 token；todos＝"完成/總數"；running／limit＝同時任務。',
-  '  scene 可用：title、unit。',
-  '- 依狀態寫樣式：<html> 帶 data-status="idle|working|waiting|stopped|error"、data-kind="worker"、data-waiting="input|permission|quota"，',
-  '  以及 CSS 變數 --hp、--running、--limit、--done、--status-color、--crew-accent、--crew-surface、--crew-<狀態>。',
-  '  例：[data-status="working"] .card { animation: glow 2s infinite; }　.bar { width: calc(var(--hp) * 1%); }',
-  '- 樣板裡的圖片寫 asset:img/frame.png（<img src="asset:img/frame.png"> 或 url(asset:img/frame.png)），檔案要在造型資料夾內。',
-  '- 樣板在禁止執行腳本、不能連網的隔離框裡顯示：<script>、on* 事件屬性、<iframe>／<link>／<meta>／<base>／<form>／<object>／<embed>、',
-  '  外部網址與 @import 都會讓 validate 失敗。單一樣板檔 ≤ 64 KB。',
-  '- 按鈕不寫在樣板裡：派工等按鈕由主程式放在卡片下方，點卡片會開席位詳情。',
-  '- 自訂樣板的文字對比由你負責：深色主題，文字與底色至少 4.5:1。',
-  '',
-  '## 配色',
-  '- 頁面是深色主題。surface 要讓淺色文字看得清楚；accent 與各狀態色要跟 surface 有至少 4.5:1 的對比。',
-  '- 對比不足的顏色不會讓造型失效，只會在 validate 時警告，並在頁面上改用預設色。',
-  '',
-  '## 指令',
-  '- vibeflow skin init <name>       產生骨架（中性機器人圖＋所有欄位）',
-  '- vibeflow skin validate <name>   逐欄位檢查，有錯就以非 0 結束',
-  '- vibeflow skin apply <name>      通過檢查才套用；Agent 頁不需重新整理就會換上',
-  '- vibeflow skin list | reset | schema',
-  '都要帶上和看板相同的 --store-path（或 --profile）。',
-].join('\n')
-
-/**
- * What a skin card's agent is told: it edits one skin folder and applies it
- * with the board CLI. Never launched without that CLI (service.ts refuses).
- */
-export function skinSystemPrompt(opts: { canWrite: boolean; skinName: string; skinDir: string }): string {
-  const lines = [
-    '你是 VibeFlow 的造型卡 agent：這張卡不屬於任何 repo，你的工作目錄就是一份 Agent 頁造型的資料夾。',
-    `要修改的造型：${opts.skinName}（資料夾 ${opts.skinDir}）。只改這個資料夾裡的檔案。`,
-    '依使用者在卡片描述中的風格要求修改 skin.json 與圖片（可以自己畫 SVG，或用描述附上的參考圖）。',
-    '',
-    SKIN_GUIDE,
-  ]
-  if (opts.canWrite) {
-    lines.push(
-      '',
-      '## 檢查與套用',
-      ...BOARD_CLI_SETUP,
-      `  VF skin validate --store-path "$VIBEFLOW_STORE_DIR" ${opts.skinName}`,
-      `  VF skin apply --store-path "$VIBEFLOW_STORE_DIR" ${opts.skinName}`,
-      '改完一定要 validate 到沒有錯誤再 apply；apply 後 Agent 頁會即時換上。完成後簡短說明改了什麼，等使用者看過再決定要不要微調。'
-    )
-  }
   return lines.join('\n')
 }
 
@@ -586,40 +474,6 @@ function namespaceHash(namespace: string): string {
 }
 
 /** Options controlling how a launch command is built. */
-/** The team member a card belongs to (agent-team): what its agent is told and carries. */
-export interface MemberLaunch {
-  name: string
-  instructions: string
-  experience: string
-  /** A claude plugin with the member's skills. */
-  pluginDir?: string
-  /** A CODEX_HOME with the library's skills and the member's. */
-  codexHome?: string
-  /** What the host stops the agent from doing (agent-team D21). */
-  guards?: GuardSpec[]
-}
-
-/** One line per guard, as the member's agent and its retros read them. */
-export function guardPromptLines(guards: readonly GuardSpec[]): string[] {
-  return guards.map((g) => `- ${g.type === 'command' ? '執行含' : '使用 skill'}「${g.match}」${g.type === 'command' ? '的指令' : ''}：${g.reason}`)
-}
-
-/**
- * The member's part of the system prompt: the person's instruction outranks
- * the experience the member wrote for itself (agent-team D6).
- */
-export function memberSystemPrompt(member: Pick<MemberLaunch, 'name' | 'instructions' | 'experience' | 'guards'>): string {
-  const instructions = member.instructions.trim()
-  const experience = member.experience.trim()
-  const guards = member.guards ?? []
-  if (!instructions && !experience && !guards.length) return ''
-  const lines = [`你是 VibeFlow 團隊成員「${member.name}」，這張卡片指派給你。`]
-  if (instructions) lines.push('', '使用者給你的指示：', instructions)
-  if (experience) lines.push('', '以下是你從過去卡片累積的經驗，與上面的指示衝突時以指示為準：', experience)
-  if (guards.length) lines.push('', '下列動作會被系統擋下，不要嘗試：', ...guardPromptLines(guards))
-  return lines.join('\n')
-}
-
 export interface LaunchOptions {
   /**
    * Include the card title and description as the launch's initial message.
@@ -674,7 +528,6 @@ export interface LaunchOptions {
   forkSessionId?: string
   /** Launch Claude with its fullscreen renderer (`settings.claudeFullscreen`). Codex ignores it. */
   claudeFullscreen?: boolean
-  member?: MemberLaunch
 }
 
 /**
@@ -719,7 +572,7 @@ function assembleCommand(
     const libraryFlags = (library
       ? ` --plugin-dir ${shellQuote(toShellPath(library.pluginDir))}` +
         ` --add-dir ${shellQuote(toShellPath(library.libraryDir))}`
-      : '') + (opts?.member?.pluginDir ? ` --plugin-dir ${shellQuote(toShellPath(opts.member.pluginDir))}` : '')
+      : '')
     const flags = `--chrome${claudePermissionFlag(opts?.autoMode)}${modelFlag}${effortFlag}${settings}${addDir}${libraryFlags}`
     const sysFlag = systemPrompt
       ? ` --append-system-prompt ${shellQuote(systemPrompt)}`
@@ -749,7 +602,7 @@ function assembleCommand(
     ].filter(Boolean)
     // Codex discovers skills only from $CODEX_HOME/skills, so the library is
     // delivered by pointing the launch at the home VibeFlow assembled.
-    const home = opts?.member?.codexHome ?? opts?.library?.codexHome
+    const home = opts?.library?.codexHome
     const codexHome = home ? `CODEX_HOME=${shellQuote(toShellPath(home))} ` : ''
     cmd = `${codexHome}${['codex', ...args].join(' ')}\r`
   }
@@ -814,7 +667,7 @@ export function buildAgentCommand(
     | 'masterId'
     | 'projects'
     | 'nightPrep'
-  > & Partial<Pick<Task, 'skinName' | 'workDir' | 'agentId' | 'pipeline'>>,
+  >,
   systemPrompt?: string | null,
   opts?: LaunchOptions,
   workspacePath?: string
@@ -826,17 +679,12 @@ export function buildAgentCommand(
     .filter(Boolean)
     .join('\n\n')
   const canWrite = Boolean(opts?.boardCli?.cliPath)
-  const role = task.role === 'master' && task.pipeline?.kind === 'master'
-    ? masterPipelineSystemPrompt(task.projects)
-    : task.role === 'master'
+  const role = task.role === 'master'
     ? masterSystemPrompt({ canWrite, autoMode: opts?.autoMode === true, nightPrep: task.nightPrep, projects: task.projects })
-    : task.role === 'skin'
-      ? skinSystemPrompt({ canWrite, skinName: task.skinName ?? '', skinDir: task.workDir ?? task.worktreePath ?? '' })
     : task.masterId
       ? slaveSystemPrompt({ canWrite, context: opts?.masterContext })
       : null
-  const member = opts?.member ? memberSystemPrompt(opts.member) : null
-  const sys = [custom, role, member].filter(Boolean).join('\n\n')
+  const sys = [custom, role].filter(Boolean).join('\n\n')
   const includeTaskPrompt = opts?.includeTaskPrompt !== false
   // Resuming restores the existing conversation verbatim. Do not submit a new
   // user turn automatically; the user can decide what to ask next.

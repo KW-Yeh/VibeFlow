@@ -30,7 +30,6 @@ import {
   Loader2,
   Maximize2,
   Network,
-  Palette,
   RefreshCw,
   PanelRightClose,
   Pin,
@@ -56,8 +55,6 @@ import { DecisionBar } from '@/components/decision-bar'
 import { useAttention } from '@/lib/attention-context'
 import { TasteVerifyLog } from '@/components/taste-verify-log'
 import { ResumeSummary } from '@/components/resume-summary'
-import { HandoffOverlay } from '@/components/handoff-overlay'
-import { pipelineHandoff } from '@/lib/pipeline'
 import { MENU_ITEM } from '@/components/board-columns'
 import { SECTION_LABEL } from '@/components/ui/section-label'
 import { ZoomableImage } from '@/components/zoomable-image'
@@ -114,9 +111,7 @@ const TAB_LABEL: Record<TaskTab, string> = {
 
 const TASK_TABS: readonly TaskTab[] = ['task', 'artifacts', 'diff', 'verify']
 /** A master has no branch, so no diff; what it has is its slaves. */
-const PIPELINE_TABS: readonly TaskTab[] = ['task', 'artifacts', 'diff']
 const MASTER_TABS: readonly TaskTab[] = ['slaves', 'task', 'artifacts']
-const SKIN_TABS: readonly TaskTab[] = ['task', 'artifacts']
 
 const ARTIFACT_KIND_LABEL: Record<ArtifactKind, string> = {
   image: '截圖',
@@ -472,7 +467,6 @@ function TaskInfo({
   onSelectTask,
 }: Pick<TaskWorkspacePanelProps, 'task' | 'progress' | 'master' | 'onSelectTask'>) {
   const isMaster = task.role === 'master'
-  const isSkin = task.role === 'skin'
   return (
     <div className="space-y-4 text-base">
       <div>
@@ -484,12 +478,6 @@ function TaskInfo({
             <span className="flex items-center gap-1 rounded-xs bg-master/15 px-1.5 py-0.5 text-xs font-medium text-master">
               <Network className="size-3" />
               Master
-            </span>
-          )}
-          {isSkin && (
-            <span className="flex items-center gap-1 rounded-xs bg-primary/15 px-1.5 py-0.5 text-xs font-medium text-primary">
-              <Palette className="size-3" />
-              造型{task.skinName ? `：${task.skinName}` : ''}
             </span>
           )}
         </div>
@@ -537,7 +525,7 @@ function TaskInfo({
         </button>
       )}
 
-      {isMaster || isSkin ? (
+      {isMaster ? (
         <div className="space-y-1.5 rounded-md bg-muted/30 p-2.5 text-sm text-muted-foreground">
           <div className="flex items-start gap-2">
             <FolderOpen className="mt-0.5 size-3.5 shrink-0" />
@@ -1344,9 +1332,7 @@ export function TaskWorkspacePanel({
 }: TaskWorkspacePanelProps) {
   const pane = variant === 'pane'
   const isMaster = task.role === 'master'
-  // A skin card has no repo either: no Diff, no PR (agent-crew D8).
-  const isSkin = task.role === 'skin'
-  const repoless = isMaster || isSkin
+  const repoless = isMaster
   const [activeTaskTab, setActiveTaskTab] = useState<TaskTab | null>(null)
   const [artifacts, setArtifacts] = useState<TaskArtifact[]>([])
   const tabBaseId = useId()
@@ -1412,7 +1398,7 @@ export function TaskWorkspacePanel({
   const launchNonce = launch?.nonce ?? 0
 
   // A tab outside this card's set (a master's tab on a plain card) falls back to the first one.
-  const tabs = isMaster ? MASTER_TABS : isSkin ? SKIN_TABS : task.pipeline ? PIPELINE_TABS : TASK_TABS
+  const tabs = isMaster ? MASTER_TABS : TASK_TABS
   const activeTab = activeTaskTab && tabs.includes(activeTaskTab) ? activeTaskTab : tabs[0]
 
   const tabBadge = (tab: TaskTab) =>
@@ -1664,13 +1650,9 @@ export function TaskWorkspacePanel({
   const grip = pane
     ? paneGrip
     : split ? <DragGrip handle={dragHandleFor(task.id, setDragKey)} label="移動主線終端機" /> : null
-  const handoff = pipelineHandoff(task, progress?.activity)
-  const coverKey = handoff && handoff.step !== 'wrapping' ? `${handoff.step}:${handoff.since}` : null
-  const [uncoveredKey, setUncoveredKey] = useState<string | null>(null)
   const mainTerminal = (
     <TaskTerminal
       taskId={task.id}
-      overlay={handoff && coverKey && coverKey !== uncoveredKey ? <HandoffOverlay handoff={handoff} onDismiss={() => setUncoveredKey(coverKey)} /> : null}
       belowToolbar={
         <>
           {pane && master && (
@@ -1705,11 +1687,6 @@ export function TaskWorkspacePanel({
           {isMaster && (
             <span title="Master" className="flex shrink-0 items-center rounded-xs bg-master/15 p-1 text-master">
               <Network aria-label="Master" className="size-3.5" />
-            </span>
-          )}
-          {isSkin && (
-            <span title="造型卡" className="flex shrink-0 items-center rounded-xs bg-primary/15 p-1 text-primary">
-              <Palette aria-label="造型卡" className="size-3.5" />
             </span>
           )}
           <h1 title={task.title} className="m-0 min-w-0 truncate text-sm font-semibold text-foreground">

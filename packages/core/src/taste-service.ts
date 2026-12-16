@@ -308,7 +308,7 @@ export function createTasteService(deps: TasteServiceDeps): TasteService {
       ...loop,
       async start(taskId) {
         const task = deps.findTask(taskId)
-        if (task?.projectPath && !task.pipeline) await projectRef(task.projectPath)
+        if (task?.projectPath) await projectRef(task.projectPath)
         await loop.start(taskId)
       },
     },

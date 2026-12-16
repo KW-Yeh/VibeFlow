@@ -8,7 +8,7 @@ import type { BoardFilters } from '@/lib/board-filter'
 // address names them), the rest per browser. Anything unreadable falls back
 // to the defaults instead of breaking the page.
 
-const VIEWS: BoardView[] = ['board', 'workspace', 'github', 'terminals', 'agents']
+const VIEWS: BoardView[] = ['board', 'workspace', 'github', 'terminals']
 const INBOX_TABS: InboxTab[] = ['jira', 'issues', 'prs']
 const WORKSPACE_RAIL_KEY = 'vibeflow:workspace-rail'
 const RAIL_BACKLOG_KEY = 'vibeflow:workspace-rail-backlog'
@@ -29,8 +29,8 @@ export function readViewUrl(): { view: BoardView; taskId: string | null } {
   const view = raw as BoardView | null
   const taskId = params.get('task') || null
   if (view && VIEWS.includes(view)) return { view, taskId }
-  // The retired 等你 page (`view=queue`) has no card to show; its waiting items live on the board.
-  if (raw === 'queue') return { view: 'board', taskId: null }
+  // The retired 等你 page (`view=queue`) and Agent page (`view=agents`) have no card to show here.
+  if (raw === 'queue' || raw === 'agents') return { view: 'board', taskId: null }
   // Before the workspace had its own page, a card with no view named meant "show this card's workspace".
   return { view: taskId ? 'workspace' : 'board', taskId }
 }

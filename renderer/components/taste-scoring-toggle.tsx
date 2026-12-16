@@ -6,7 +6,7 @@ import { setTasteScoring } from '@/lib/api'
 import type { Task } from '@/lib/types'
 
 export function canScoreTaste(task: Task): boolean {
-  return Boolean(task.projectPath) && task.role !== 'master' && task.role !== 'skin'
+  return Boolean(task.projectPath) && task.role !== 'master'
 }
 
 const SCORING_STATE_LABEL: Record<NonNullable<Task['tasteScoring']>, string> = {

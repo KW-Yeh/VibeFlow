@@ -19,16 +19,13 @@ import { MoreMenuContext, type MoreEntry } from '@/components/more-menu'
 import type { BoardView } from '@/components/ui/view-tabs'
 import { AttentionProvider } from '@/lib/attention-context'
 import { CardBusyProvider, useCardBusyState } from '@/lib/card-busy'
-import { pipelineCards, pipelineWaiting } from '@/lib/pipeline'
-import { AgentCrewView } from '@/components/agent-crew/agent-crew-view'
-import { agentCrewEnabled } from '@/lib/agent-crew'
 import { RemoteShareDialog } from '@/components/remote-share-dialog'
 import { NotificationToaster, type Toast } from '@/components/notification-toaster'
 import { withNotificationDefaults } from '@/components/notification-settings'
 import { DialogShell } from '@/components/ui/dialog-shell'
 import { TagsProvider } from '@/components/task-tags'
 import { moveTaskInColumn } from '@/lib/board-order'
-import { Bot, FileText, Inbox, Loader2, Moon, Terminal, X } from 'lucide-react'
+import { FileText, Inbox, Loader2, Moon, Terminal, X } from 'lucide-react'
 import { useRemoteHost } from '@/hooks/use-remote-host'
 import {
   cleanupTask,
@@ -78,8 +75,6 @@ import {
   writeViewUrl,
 } from '@/lib/view-persistence'
 import type {
-  AgentSeat,
-  AgentCrewSettings,
   AvailableUpdate,
   LayoutCell,
   TerminalLayouts,
@@ -201,8 +196,6 @@ export default function HomePage() {
   const [remoteShareOpen, setRemoteShareOpen] = useState(false)
 
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
-  /** The pipeline card open in the Agent page's panel; the address's `task` while on that page. */
-  const [pipelineTaskId, setPipelineTaskId] = useState<string | null>(null)
   // The 終端機 page's shells live in core's store. A pane opened here shows at
   // once as pending; core has saved it once its start returns, and only then
   // can a rename reach core.
@@ -212,9 +205,6 @@ export default function HomePage() {
   const [focusedGridTerminal, setFocusedGridTerminal] = useState<string | null>(null)
   const [terminalLayouts, setTerminalLayouts] = useState<TerminalLayouts>({ workspace: {} })
   const [multiCard, setMultiCard] = useState(false)
-  const [seats, setSeats] = useState<AgentSeat[]>([])
-  const [agentCrewNotice, setAgentCrewNotice] = useState<VibeFlowState['agentCrewNotice']>(undefined)
-  const [agentCrew, setAgentCrew] = useState<AgentCrewSettings>({})
   const [workspaceGrid, setWorkspaceGridState] = useState<WorkspaceGrid>({ order: [], groups: [] })
   const [terminalFocus, setTerminalFocus] = useState<{ sessionKey: string; nonce: number } | null>(null)
   const [newTaskOpen, setNewTaskOpen] = useState(false)
@@ -253,15 +243,10 @@ export default function HomePage() {
         if (state.terminalLayouts) setTerminalLayouts(state.terminalLayouts)
         setMultiCard(state.settings.experimental?.multiCardWorkspace === true)
         if (state.workspaceGrid) setWorkspaceGridState(state.workspaceGrid)
-        setSeats(state.agents ?? [])
-        setAgentCrewNotice(state.agentCrewNotice)
-        setAgentCrew(state.settings.agentCrew ?? {})
       }
       const where = readViewUrl()
-      // The Agent page is experimental: an address naming it while it is off opens the board.
-      setView(where.view === 'agents' && !(state && agentCrewEnabled(state)) ? 'board' : where.view)
-      if (where.view === 'agents') setPipelineTaskId(where.taskId)
-      else setSelectedTaskId(where.taskId)
+      setView(where.view)
+      setSelectedTaskId(where.taskId)
       clearRetiredKeys()
       setInboxTab(readInboxTab())
       setJiraScope(readJiraScope())
@@ -292,21 +277,6 @@ export default function HomePage() {
       if (state.terminalLayouts) setTerminalLayouts(state.terminalLayouts)
       setMultiCard(state.settings.experimental?.multiCardWorkspace === true)
       if (state.workspaceGrid) setWorkspaceGridState(state.workspaceGrid)
-      setSeats(state.agents ?? [])
-        setAgentCrewNotice(state.agentCrewNotice)
-      setAgentCrew(state.settings.agentCrew ?? {})
-    })
-  }, [])
-
-  const agentPage = agentCrewEnabled({ settings: { agentCrew } })
-  const agentWaiting = React.useMemo(() => pipelineCards(board).filter(pipelineWaiting).length, [board])
-  useEffect(() => { if (!agentPage && view === 'agents') setView('board') }, [agentPage, view])
-  const changeAgentPage = useCallback((next: boolean) => {
-    setAgentCrew((current) => ({ ...current, enabled: next }))
-    setSettingsError(null)
-    void setSettings({ agentCrew: { enabled: next } }).catch((err) => {
-      setAgentCrew((current) => ({ ...current, enabled: !next }))
-      setSettingsError(err instanceof Error ? err.message : String(err))
     })
   }, [])
 
@@ -340,7 +310,7 @@ export default function HomePage() {
   }, [])
 
   // Written only once restored, so the first render cannot overwrite what a reload should bring back.
-  useEffect(() => { if (loaded) writeViewUrl(view, view === 'agents' ? pipelineTaskId : selectedTaskId) }, [loaded, view, selectedTaskId, pipelineTaskId])
+  useEffect(() => { if (loaded) writeViewUrl(view, selectedTaskId) }, [loaded, view, selectedTaskId])
   useEffect(() => { if (loaded) writeInboxTab(inboxTab) }, [loaded, inboxTab])
   useEffect(() => { if (loaded) writeJiraScope(jiraScope) }, [loaded, jiraScope])
   useEffect(() => { if (loaded) writeGithubFilters(githubFilters) }, [loaded, githubFilters])
@@ -491,16 +461,7 @@ export default function HomePage() {
 
   // Stage notifications. Core already applied the per-kind switches; whether
   // the user is looking at the card is a UI fact, so that check lives here.
-  // A pipeline card waiting on the person opens in the Agent page's panel, where its gate is decided.
-  const openFromNotice = (taskId: string) => {
-    const task = findTask(board, taskId)
-    if (agentPage && task && pipelineWaiting(task)) {
-      setPipelineTaskId(taskId)
-      setView('agents')
-      return
-    }
-    openTask(taskId)
-  }
+  const openFromNotice = (taskId: string) => openTask(taskId)
   const openCardRef = useRef(openTask)
   openCardRef.current = openTask
   const openWaitingCard = useCallback((taskId: string) => openCardRef.current(taskId), [])
@@ -723,7 +684,6 @@ export default function HomePage() {
     () => [
       { id: 'inbox', label: '收件匣', icon: Inbox, page: 'github' },
       { id: 'terminals', label: '終端機', icon: Terminal, page: 'terminals' },
-      ...(agentPage ? [{ id: 'agents', label: 'Agent', icon: Bot, page: 'agents' as const, badge: agentWaiting > 0 ? `${agentWaiting} 在等你` : '實驗' }] : []),
       {
         id: 'release',
         label: `下班派工（${tonight}）`,
@@ -741,7 +701,7 @@ export default function HomePage() {
       },
       { id: 'reports', label: '晨報', icon: FileText, onSelect: () => setReportsOpen(true) },
     ],
-    [agentPage, agentWaiting, tonight, release?.enabled, concurrency]
+    [tonight, release?.enabled, concurrency]
   )
 
   const headerActions = React.useMemo(
@@ -829,7 +789,7 @@ export default function HomePage() {
                   onSaveLayout={saveTerminalLayout}
                   onClose={closeGridTerminal}
                 >
-                <div className={view === 'terminals' || view === 'agents' ? 'hidden' : 'h-full'}>
+                <div className={view === 'terminals' ? 'hidden' : 'h-full'}>
                 <KanbanBoard
                   onSelectTask={selectInWorkspace}
                   onOpenTaskSheet={handleOpenEditTask}
@@ -891,29 +851,6 @@ export default function HomePage() {
                     onNewTask={handleOpenNewTask}
                   />
                 </div>
-                {loaded && agentPage && (
-                  <div className={view === 'agents' ? 'h-full' : 'hidden'}>
-                    <AgentCrewView
-                      view={view}
-                      onViewChange={selectView}
-                      onNewTask={handleOpenNewTask}
-                      board={board}
-                      progress={progress}
-                      seats={seats}
-                      skinSetting={agentCrew.skin ?? null}
-                      skinAppliedAt={agentCrew.skinAppliedAt ?? null}
-                      notice={agentCrewNotice}
-                      onOpenWorkspace={openTask}
-                      onOpenTaskSheet={handleOpenEditTask}
-                      terminals={gridTerminals}
-                      recentProjects={recentProjects}
-                      onShowTerminal={showGridTerminal}
-                      pipelineSettings={agentCrew.pipeline}
-                      openPipelineId={pipelineTaskId}
-                      onOpenPipeline={setPipelineTaskId}
-                    />
-                  </div>
-                )}
                 </TerminalHostProvider>
                 </div>
               </div>
@@ -1001,8 +938,6 @@ export default function HomePage() {
               appearance={appearance}
               multiCardWorkspace={multiCard}
               onMultiCardWorkspaceChange={changeMultiCard}
-              agentPage={agentPage}
-              onAgentPageChange={changeAgentPage}
               saving={savingSettings}
               error={settingsError}
               onSave={handleSaveSettings}

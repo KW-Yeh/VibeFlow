@@ -365,7 +365,7 @@ export function EditTaskDialog({
     </div>
   )
 
-  const locationGroup = !isMaster && displayedTask?.role !== 'skin' && (
+  const locationGroup = !isMaster && (
     <PropertyGroup label="位置">
       <div className="space-y-1 px-1">
         <span className="text-sm text-muted-foreground">專案</span>

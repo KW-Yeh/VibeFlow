@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   Clipboard,
   ExternalLink,
-  Bot,
   LayoutGrid,
   Loader2,
   LogOut,
@@ -90,8 +89,6 @@ interface SettingsDialogProps {
   multiCardWorkspace: boolean
   onMultiCardWorkspaceChange: (value: boolean) => void
   /** Applied as soon as it changes: the experimental Agent page tab. */
-  agentPage: boolean
-  onAgentPageChange: (value: boolean) => void
   saving: boolean
   error: string | null
   /** Called with the new custom prompt ('' = default), workstation path ('' = default), Auto Mode, notifications, Jira fields and Claude fullscreen. */
@@ -119,8 +116,6 @@ export function SettingsDialog({
   appearance,
   multiCardWorkspace,
   onMultiCardWorkspaceChange,
-  agentPage,
-  onAgentPageChange,
   saving,
   error,
   onSave,
@@ -628,18 +623,6 @@ export function SettingsDialog({
         </div>
         <p className="text-sm text-muted-foreground">
           工作區同時顯示所有進行中的卡片，每四張一組往下捲；每一格有自己的任務、Artifacts 與 Git diff。關閉後回到一次看一張卡。
-        </p>
-      </section>
-      <section className="space-y-2.5 rounded-lg border border-border/50 p-4">
-        <div className="flex items-center justify-between gap-3">
-          <span className="flex items-center gap-1.5 text-base font-medium">
-            <Bot className="size-4 text-muted-foreground" />
-            Agent 協作頁（實驗）
-          </span>
-          <AutoModeSwitch label="Agent 協作頁（實驗）" value={agentPage} onChange={onAgentPageChange} />
-        </div>
-        <p className="text-sm text-muted-foreground">
-          頂端多一個「Agent」頁籤：以 Agent 為中心派工、看狀態與用量，並可換造型。預設關閉；關閉時不能派給成員、建立流程卡，也不會覆盤，看板與工作區照舊，成員與造型資料保留。還有進行中的流程卡或成員卡時不能關閉。
         </p>
       </section>
       </div>

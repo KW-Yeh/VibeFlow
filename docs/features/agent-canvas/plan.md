@@ -148,4 +148,12 @@
 
 ## 實作與驗證紀錄
 
-尚未開始實作。
+### 階段 1：移除 Agent 頁（2026-12-16）
+
+- 刪除 core 的 Agent 頁、成員、覆盤、守則、成員包、造型與階段流程模組，CLI 的 `vibeflow agent`、`vibeflow skin`、`vibeflow task stage done`，renderer 的 `agent-crew/`、交接畫面與設定開關，以及對應測試與 e2e。
+- 保留給白板：`pipeline-checks.ts`（拿掉 `planProblem`）、`pr-watcher.ts`、`agent-print.ts`、`usage:*`。品味服務用到的一次性 agent 輸出讀取搬到 `headless-answer.ts`。
+- store v6 → v7（`retireAgentCrew`）：以欄位判斷，舊版 binary 寫回的 store 也會再清一次。刪除 `<store>/agents|skins|skin-cards|pipeline/`；成員 session 的 terminal 紀錄一併移除，但對應的 tmux session 不會被關掉。
+- 內建 skill `agent-skin` 從 repo 移除；`retireBuiltinSkills` 在 host 啟動時收回使用者 Library 裡沒改過的副本。
+- 舊網址 `view=agents` 打開看板。
+- 驗證：`npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json` 無錯誤；`npm test` 958 通過；`npm run build:web` 成功；`npm run test:e2e` 9 通過。實機：以含成員、流程卡、造型卡與 `agents/`、`skins/`、`pipeline/` 的 v6 臨時 store 啟動 host，確認 store 升到 v7、流程卡加上說明、造型卡與資料夾已移除、「更多」沒有 Agent、`view=agents&task=p1` 打開看板。
+- 發現：方案用量原本只顯示在 Agent 頁，目前沒有畫面。

@@ -16,7 +16,7 @@
 
 ## 頂列（每個頁面都有）
 
-頁籤：**看板**／**任務詳情**／**更多 ▾**。等你的事不另開頁面，在卡片上處理（看板置頂、決定列）。「更多」的選單是：收件匣、終端機、（Agent 頁開啟時）Agent、下班派工 (N)、晨報，有沒有卡片可放的品味提案時多一項「品味提案 (n)」；目前在收件匣、終端機或 Agent 時，「更多」顯示該頁名稱。網址會記錄 `?view=board|workspace|github|terminals&task=<id>`，重新整理後仍停在同一個畫面；舊的 `view=queue` 打開看板（[view-persistence](features/view-persistence/spec.md)、[attention-queue](features/attention-queue/spec.md)）。右側按鈕：
+頁籤：**看板**／**任務詳情**／**更多 ▾**。等你的事不另開頁面，在卡片上處理（看板置頂、決定列）。「更多」的選單是：收件匣、終端機、下班派工 (N)、晨報，有沒有卡片可放的品味提案時多一項「品味提案 (n)」；目前在收件匣或終端機時，「更多」顯示該頁名稱。網址會記錄 `?view=board|workspace|github|terminals&task=<id>`，重新整理後仍停在同一個畫面；舊的 `view=queue` 打開看板（[view-persistence](features/view-persistence/spec.md)、[attention-queue](features/attention-queue/spec.md)）。右側按鈕：
 
 | 頁面 | 右側按鈕 |
 |---|---|
@@ -96,25 +96,9 @@
 - **05.4｜改方向重派**：在派工中的進行中卡片選「改方向重派…」→ 填寫修正方向。**預期：** 卡片帶著這段修正開一個新 session 繼續工作。
 - 規格：[night-shift](features/night-shift/spec.md)、[autonomous-run](features/autonomous-run/spec.md)。元件：`autonomous.tsx`。
 
-## 06｜Agent（實驗）
+## 06｜Agent（已移除）
 
-**入口：** 頂列「Agent」（標「實驗」；預設關閉，設定 › 實驗功能打開。沒設定過選擇、但已經有成員、成員卡或流程卡的舊資料，升級時視為已開啟）。
-
-**預期：** 關閉時頁籤不出現、網址指到它會回到看板；core 也跟著停：派給成員、建立流程卡、手動覆盤與整理都回 `AGENT_CREW_OFF`（「Agent 頁已關閉，請先到設定 › 實驗功能開啟」），成員的卡完成後不覆盤，流程引擎不推進（舊版在關閉時留下的流程卡原地等待，打開後立即繼續），下班派工遇到有成員或流程的卡會標成卡住並寫出原因。還有進行中的流程卡或成員卡時不能關閉：開關彈回開，設定頁顯示「還有 N 張卡在進行：…」（`AGENT_CREW_BUSY`），要先完成卡片或停止流程。成員、經驗與造型資料關閉時都保留。
-
-- **06.1｜新增成員** ✅（空狀態）：「新增成員」→ 名稱、指示、同時任務上限、Library skill、形象（可上傳圖片）。**預期：** 出現一張閒置的成員卡，名稱下方顯示「經驗 v0」；名稱重複（不分大小寫）或已滿 12 個時無法新增並說明原因。
-- **06.2｜派工** ✅：成員卡「派工」→ 從待辦挑一張卡片（可搜尋）→「派工並開始」。**預期：** 卡片移到進行中並啟動，沿用卡片自己的 CLI、模型與 effort；成員顯示「x / 上限」；滿額時派工按鈕停用並說明。master、造型卡、由 master 啟動的卡片、前置卡片未完成的卡片會列出但不能選，並寫出原因。
-- **06.3｜等你處理**：成員在等輸入或權限時顯示「前往處理」，儀表板「在等你」也列出。**預期：** 跳到那張卡的工作區。
-- **06.4｜成員面板** ✅：點成員頭像或名稱，或成員卡上的「{n} 個提議待確認」「經驗待整理」。**預期：** 側欄最上方列出覆盤的提議（新守則、升格成指示），各有「核准」「修改後核准」「拒絕」，守則提議可勾「同時從指示刪掉這句」（預設不勾）；接著是指示、經驗（可編輯；超過 1,500 字時顯示提示與「整理」）、守則（新增、編輯、刪除，Codex 標「Codex 只提示」）、成員 skill（新增、編輯、刪除，顯示 n / 10）、版本（只保留最近 5 版，預設列最近 3 版、「顯示全部」展開其餘；可展開看每項變更與理由、可「回到這版」）、Library skill、進行中與最近完成的卡片。每次修改都會成為新版本；覆盤進行中時不能修改。打開面板後，卡片上的「新」標記消失。底部有移除、匯出、編輯（移除時卡片留在看板上繼續執行，成員資料夾刪除）。
-- **06.5｜覆盤** ✅：成員的卡片在「完成並清理」後，背景用卡片自己的 CLI 與模型覆盤。**預期：** 成員卡顯示「覆盤中」；完成後有學到東西就多一個版本、標「新」，最近完成的卡片顯示「已覆盤 vN」或「已覆盤，沒有新經驗」；失敗時面板顯示原因與「重試」，經驗不變。還沒覆盤的完成卡片可以按「覆盤」手動執行。經驗段的「整理」不看卡片，只把現有經驗分層（主題知識移進 skill、刪重複），用成員最新那張卡的 CLI 與模型；結果同樣存成版本，提議留給人核准。
-- **06.6｜造型**：「造型：…」選單切換、還原預設、編輯圖片；「調整風格」開一張造型卡，交給臨時 Agent 執行（不佔成員名額）。**預期：** 換造型、上傳圖片、`vibeflow skin apply` 後頁面不需重新整理就換上；壞掉的造型退回預設並提示。
-- **06.7｜卡牌版面與樣板**：套用 `scene.layout: "card"` 的造型。**預期：** 每個成員是一張卡（內建集換卡樣式或造型的 `card.html`），按鈕在卡片下方，點卡片開成員面板；造型有 `scene.html` 時背景換成它；改樣板檔後頁面自動更新；樣板含腳本或外部網址時造型判定無效並提示。
-- **06.8｜方案用量**：儀表板「方案用量」區塊（造型 widget `plan-usage`）。**預期：** 有 `~/.claude/usage-snapshot.json` 時顯示 5 小時與每週的剩餘百分比、距重置時間、快照更新時間，每 60 秒重讀；沒有檔案時說明要由 Claude Code 的 status line 寫出它；格式錯誤時提示。Codex 透過 App Server 獨立查詢相同區間，失敗不影響 Claude Code。
-- **06.9｜匯入與匯出成員** ✅：頁首「匯出全部」、面板「匯出」下載 `.vibeflow-agents.json`；頁首「匯入成員」→ 選擇成員包。**預期：** 匯入前列出每個成員的指示、經驗、skill（含腳本會標出）、守則與這台缺少的 Library skill，並提醒只匯入信任的來源；同名時可另外加入（預設「名稱 (2)」）或覆蓋。格式錯誤或版本太新時整份拒絕。CLI：`vibeflow agent list|export|import`。
-- **06.11｜成員 session**：成員卡或成員面板「開啟 session」→ 選專案資料夾、CLI、模型（預帶上次的選擇）→「開始」。**預期：** 切到終端機頁，新的 Terminal（標題「成員 · 資料夾」）在那個資料夾啟動 agent，帶著成員的指示、經驗與 skill，不建 branch、不覆盤；成員卡上的按鈕變成指向它的連結，點了跳到那個 Terminal；每個成員一次一個，關掉 Terminal 後可以再開。移除成員時 session 留著。⚠️ 會真的啟動 agent，只在臨時 store 上測試。
-- **06.12｜階段流程**：Agent 頁「流程」區 →「流程派工」→ 選待辦卡片 →「下一步」→ 勾選階段（實作必選）、每個階段的成員與 CLI／模型／effort（留空沿用卡片）、「規劃後等我確認」、輪數上限、「排進今晚」→「開始流程」（或「排進今晚」）。選 master 卡時改設 master 的拆分與整合驗收成員，以及子卡的流程。**預期：** 每張流程卡一列（卡片、5 格階段，master 為 4 格、目前、一個主要操作），等你處理的排最前面並標琥珀色，頁首「在等你」、右側「在等你」與 Agent 頁籤數字都算進去。第一個成員滿額時卡片留在待辦「等成員空位」。主要操作（確認規劃、決定下一步、處理、確認回覆）打開右側面板：左邊渲染 spec／plan／驗收報告與「階段紀錄」，右邊是關卡的選項與意見；網址的 `task` 記錄打開中的卡，重新整理後還在；「等你 i / n ‹ ›」連續處理：送出決定後面板立刻換到下一張還沒送出的等待卡，前一張在背景送出、送出前它的按鈕鎖住；面板隨時可以關，關了之後才失敗的決定顯示在 Agent 頁的通知列，留在面板裡看別張卡時顯示在面板右側；「停止流程」讓卡片變回一般卡片。master：確認拆分時逐張改子卡範本（完整／直接實作），確認後系統建出子卡；子卡都開了 PR 就整合驗收。排進今晚的卡要按下班派工才開始，夜裡自動放行確認、開出 PR 就停在「PR 已開（夜班）」。「流程設定」存派工預設值，存檔後流程區標題下方一直顯示「預設流程」（5 個階段的成員與執行中／上限、輪數上限）。階段交接時，卡片顯示「交接中・前一階段 → 下一階段・目前步驟」；等成員空位和啟動新 agent 這兩步，終端機被交接畫面蓋住（列出步驟與已等的時間，「先看終端機」可以關掉），新 agent 一開始動作就回到終端機。⚠️ 派工會真的啟動 agent，只在臨時 store 上測試。CLI：`vibeflow task stage done [--verdict pass|fail]`（agent 回報階段完成）。
-- **06.10｜隊長移除通知**：舊資料裡有隊長或工作者時，第一次打開 Agent 頁會看到一則通知（隊長移除，它的 master 卡片留在看板上；工作者成為成員）。**預期：** 按 × 後不再出現。
-- 規格：[agent-crew](features/agent-crew/spec.md)、[agent-team](features/agent-team/spec.md)、[agent-skin-templates](features/agent-skin-templates/spec.md)、[plan-usage](features/plan-usage/spec.md)、[agent-pipeline](features/agent-pipeline/spec.md)。元件：`agent-crew/*.tsx`、`agent-crew/pipeline/*.tsx`、`handoff-overlay.tsx`、`lib/use-agent-skin.ts`。CLI：`vibeflow skin init|validate|apply|reset|list|schema`、`vibeflow agent list|export|import`。
+Agent 頁、成員、階段流程與造型已移除，由白板取代（[agent-canvas](features/agent-canvas/spec.md)）。升級時 store 從 v6 轉成 v7：成員、流程、覆盤與造型卡消失，`<store>/agents|skins|skin-cards|pipeline/` 刪除，原本由成員或流程執行中的卡片變回一般卡片，描述最後加一行「原本的 Agent 流程已移除。」；網址的 `view=agents` 打開看板。`vibeflow skin`、`vibeflow agent`、`vibeflow task stage done` 已移除。方案用量（原 06.8）目前沒有畫面，core 的 `usage:*` 保留。
 
 ## 07｜設定
 
@@ -129,7 +113,7 @@
 | 模型與 Agent | Claude Code 全螢幕開關、Jev 自動選擇、各 CLI 的 model 清單與重新整理 | [claude-fullscreen](features/claude-fullscreen/spec.md)、[agent-model-catalog](features/agent-model-catalog/spec.md) |
 | 帳號連線 | GitHub CLI 與 Atlassian（Jira）登入 | [jira-inbox](features/jira-inbox/spec.md) |
 | Library | skill／prompt／script 的新增、編輯、匯入，以及還原內建版本 | [builtin-skills](features/builtin-skills/spec.md) |
-| 實驗功能 | 多卡工作區、Agent 協作頁的開關（Agent 協作頁預設關閉） | [multi-card-workspace](features/multi-card-workspace/spec.md)、[agent-crew](features/agent-crew/spec.md)、[agent-crew-off](features/agent-crew-off/spec.md) |
+| 實驗功能 | 多卡工作區 | [multi-card-workspace](features/multi-card-workspace/spec.md) |
 
 - **07.1｜Claude Code 全螢幕**：設定 › 模型與 Agent → 打開「Claude Code 全螢幕」→ 儲存設定 → 啟動或 resume 一張 Claude 卡片。**預期：** 預設是關閉；開啟後下一次啟動的 Claude 使用全螢幕畫面（輸入框固定在底部，對話要用滑鼠滾輪捲動 Claude 自己的畫面，終端機右側的捲軸看不到對話）；關閉後的下一次啟動回到一般模式。執行中的卡片不受影響，Codex 也不受影響。
 
@@ -147,7 +131,7 @@
 
 ## 09｜CLI
 
-沒有畫面的入口。完整說明在 [AGENTS.md](../AGENTS.md) 的 Commands 各節和 `vibeflow --help`：`task create|update|start|list|show|send|fork|tag|move|status|artifact|verify`、`tag …`、`dispatch`、`report …`、`skin …`、`taste list|show|metrics|add|approve|reject|retire|enforce|scoring|retro`（品味循環：[cli-reference](cli-reference.md#cli-taste-taste-loop)）、`status|stop|shutdown|open|doctor|update|tui`。驗證 CLI 時，確認看板（01）上看到的結果和 CLI 印出的一致。
+沒有畫面的入口。完整說明在 [AGENTS.md](../AGENTS.md) 的 Commands 各節和 `vibeflow --help`：`task create|update|start|list|show|send|fork|tag|move|status|artifact|verify`、`tag …`、`dispatch`、`report …`、`taste list|show|metrics|add|approve|reject|retire|enforce|scoring|retro`（品味循環：[cli-reference](cli-reference.md#cli-taste-taste-loop)）、`status|stop|shutdown|open|doctor|update|tui`。驗證 CLI 時，確認看板（01）上看到的結果和 CLI 印出的一致。
 
 ## 維護方式
 

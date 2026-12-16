@@ -15,7 +15,6 @@ import {
 } from './store'
 import { taskStatus, type StatusKey } from './status-keys'
 import { COLUMN_LABELS } from './column-labels'
-import { GATE_COPY, STAGE_LABELS, type TaskPipeline } from './pipeline'
 import { STATUS_DEFS } from './status-tags'
 import { formatTokens, totalTokens, type TokenUsage } from './progress'
 import type { HeartbeatClock } from './heartbeat'
@@ -80,8 +79,6 @@ export interface ReportRow {
   /** Not finished when the batch closed. */
   inProgress: boolean
   events: StatusEvent[]
-  /** A pipeline card: where it stands and the confirmations let through at night (agent-pipeline D13). */
-  pipeline?: string
 }
 
 function findOnBoard(board: BoardState, id: string): { task: Task; column: ColumnId } | null {
@@ -128,14 +125,8 @@ export function reportRows(batch: ReleaseBatch, board: BoardState, usageOf: (tas
       ...(pr ? { pr } : {}),
       inProgress: Boolean(found) && !finished,
       events,
-      ...(task?.pipeline ? { pipeline: pipelineSummary(task.pipeline) } : {}),
     }
   })
-}
-
-function pipelineSummary(p: TaskPipeline): string {
-  const at = p.phase === 'ended' ? '流程結束' : `流程：${STAGE_LABELS[p.stage]}${p.gate ? `・${GATE_COPY[p.gate.kind].title}` : ''}`
-  return p.autoApproved?.length ? `${at}；夜班已放行：${p.autoApproved.join('、')}` : at
 }
 
 const COLUMN_LABEL = COLUMN_LABELS
@@ -174,7 +165,7 @@ export function reportTable(batch: ReleaseBatch, rows: ReportRow[], tasteLine: s
     )
     for (const r of part) {
       const state = r.column === 'done' ? `已完成（${statusLabel(r.status)}）` : r.inProgress ? `進行中（${statusLabel(r.status)}）` : statusLabel(r.status)
-      lines.push(`| ${cell(`${r.taskId} ${r.title}`)} | ${r.column ? COLUMN_LABEL[r.column] : '已刪除'} | ${cell(state)} | ${cell([r.pipeline, r.reason].filter(Boolean).join('；'))} | ${r.usage ? formatTokens(totalTokens(r.usage)) : '—'} | ${r.durationMs !== undefined ? formatDuration(r.durationMs) : '—'} | ${cell(r.pr ?? '')} |`)
+      lines.push(`| ${cell(`${r.taskId} ${r.title}`)} | ${r.column ? COLUMN_LABEL[r.column] : '已刪除'} | ${cell(state)} | ${cell(r.reason ?? '')} | ${r.usage ? formatTokens(totalTokens(r.usage)) : '—'} | ${r.durationMs !== undefined ? formatDuration(r.durationMs) : '—'} | ${cell(r.pr ?? '')} |`)
     }
   }
   const skipped = batch.skipped ?? []

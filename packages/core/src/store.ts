@@ -1,7 +1,8 @@
 import { JsonStore } from './json-store'
 import { getPlatform } from './platform'
 import { homedir } from 'os'
-import { join } from 'path'
+import { dirname, join } from 'path'
+import { rmSync } from 'fs'
 import type { AgentCliId, AgentEffort } from './agents'
 import type { TokenUsage } from './progress'
 import type { GithubRef } from './github'
@@ -11,7 +12,6 @@ import { recentProjectsFromBoard, type RecentProject } from './recent-projects'
 import type { TagColor } from './tag-colors'
 import type { ManualEffort } from './effort'
 import type { StatusKey } from './status-keys'
-import type { PipelineSettings, TaskPipeline } from './pipeline'
 import {
   reconcileWorkspace,
   removeFromWorkspace,
@@ -138,10 +138,6 @@ export interface Task {
    * why every git operation must ask `isMasterTask` first.
    */
   role?: TaskRole
-  /** The skin a `skin` card edits (its folder is `workDir`). */
-  skinName?: string
-  /** The Agent page seat that dispatched this card (agent-crew). Absent = none. */
-  agentId?: string
   /** The master card this card was dispatched by. At most one; never set on a master. */
   masterId?: string
   /** A master that plans every request with the night-prep skill. Absent = off. */
@@ -174,10 +170,6 @@ export interface Task {
   statusNote?: TaskStatusNote
   /** Set when a night-shift batch sent the card out; absent = never dispatched. */
   dispatch?: TaskDispatch
-  /** Set on a member's card when it reaches Done (agent-team). */
-  retro?: TaskRetro
-  /** Set while the card goes through the stage pipeline (agent-pipeline); absent = an ordinary card. */
-  pipeline?: TaskPipeline
   /** The taste verify-and-fix loop on this card (taste-loop); absent = never verified. */
   tasteVerify?: TaskTasteVerify
   /** Progress of the background taste scoring after Done. */
@@ -227,97 +219,21 @@ export interface TagDef {
   color: TagColor
 }
 
-/**
- * `master` = an orchestrator; `skin` = a card that edits an Agent-page skin in
- * its folder (agent-crew). Both run without a repo.
- */
-export type TaskRole = 'master' | 'skin'
+/** `master` = an orchestrator that runs without a repo. */
+export type TaskRole = 'master'
 
 export function isMasterTask(task: Pick<Task, 'role'>): boolean {
   return task.role === 'master'
 }
 
 /**
- * A card with no repo behind it (a master or a skin card): it runs in a plain
+ * A card with no repo behind it (a master): it runs in a plain
  * folder kept in `worktreePath`, so no git operation, provisioning step or
  * teardown may treat that folder as a worktree. Master-only meaning (prompt,
  * dispatching, messages) still asks `isMasterTask`.
  */
 export function isRepolessTask(task: Pick<Task, 'role'>): boolean {
-  return task.role === 'master' || task.role === 'skin'
-}
-
-/**
- * One team member on the Agent page (agent-team spec). Its running state is
- * derived from the board; its instruction, experience, versions and skills
- * live in `<storeDir>/agents/<id>/` (agent-members.ts).
- */
-export interface AgentSeat {
-  /** `agent_<8 chars>`. */
-  id: string
-  name: string
-  /** An avatar id of the active skin; unknown = the skin's first. */
-  avatar?: string
-  /** Concurrent cards, 1–4. Absent = 1. */
-  maxConcurrent?: number
-  /** Library skills the member carries even where they are not enabled for every card. */
-  librarySkills?: string[]
-  /** A retro in flight or the last one that failed. Absent = none. */
-  retro?: MemberRetroState
-  /** Tokens its retros spent. */
-  retroUsage?: TokenUsage
-  /** Its newest experience version; absent = none yet. */
-  version?: number
-  /** The newest experience version the person has looked at. */
-  seenVersion?: number
-  /** Retro proposals waiting for the person (agent-team D22); absent = none. */
-  pendingProposals?: number
-  /** Its experience is past what a retro may leave (agent-team D24). */
-  tidyDue?: boolean
-  /** What the person picked the last time they opened the member's session (agent-team D16). */
-  sessionDefaults?: MemberSessionDefaults
-  createdAt: number
-}
-
-export interface MemberSessionDefaults {
-  projectPath: string
-  agentCli: AgentCliId
-  /** Absent = the CLI's default model. */
-  model?: string
-}
-
-export interface MemberRetroState {
-  state: 'running' | 'failed'
-  /** The card being looked back on; absent for a tidy (agent-team D19). */
-  taskId?: string
-  tidy?: true
-  error?: string
-}
-
-/** A member's card after Done: where its transcripts are, and whether its retro ran. */
-export interface TaskRetro {
-  /** Transcript files kept at cleanup, for a retro run after the worktree is gone. */
-  transcripts?: string[]
-  /** Epoch ms the retro finished; absent = not run yet. */
-  at?: number
-  /** The experience version it wrote; absent with `at` = nothing worth keeping. */
-  version?: number
-}
-
-/** The Agent page's settings. Absent = off (read it through `agentCrewEnabled`), built-in skin. */
-export interface AgentCrewSettings {
-  /** Only `true` turns the page on. Spec: docs/features/agent-crew-off/. */
-  enabled?: boolean
-  /** Active skin name under `<storeDir>/skins/`; absent = the built-in default. */
-  skin?: string
-  /**
-   * When a skin was last applied on purpose (`skins:apply`, `vibeflow skin apply|reset`),
-   * epoch ms. Internal switches (a fork, a rename) leave it alone, so the page can tell
-   * "the agent applied its skin" apart from "a skin file changed".
-   */
-  skinAppliedAt?: number
-  /** Stage pipeline defaults (agent-pipeline); written only by `pipeline:saveSettings`. */
-  pipeline?: PipelineSettings
+  return task.role === 'master'
 }
 
 /**
@@ -424,7 +340,6 @@ export interface AppSettings {
   /** Features people opt into before they become the default. Absent = all off. */
   experimental?: ExperimentalSettings
   /** The experimental Agent page. Spec: docs/features/agent-crew/. */
-  agentCrew?: AgentCrewSettings
 }
 
 export interface ExperimentalSettings {
@@ -542,10 +457,6 @@ export interface VibeFlowState {
   batches?: ReleaseBatch[]
   /** Batch reports, newest first. The report text lives in `<storeDir>/reports/<id>.md`. */
   reports?: ReportEntry[]
-  /** Agent page members, in creation order. Absent = none. */
-  agents?: AgentSeat[]
-  /** A one-time notice for the Agent page, cleared once shown. */
-  agentCrewNotice?: 'captains_removed'
 }
 
 export interface ReleaseState {
@@ -600,8 +511,6 @@ export interface StandaloneTerminalEntry {
   taskId?: string
   /** Set on a fork of the card's conversation: the Claude session id the fork was started with. */
   forkSessionId?: string
-  /** Set on a member's session (agent-team D13): the member it belongs to. */
-  memberId?: string
 }
 
 const DEFAULT_BOARD: BoardState = {
@@ -656,51 +565,60 @@ function fromInventoryColumn(task: Task & { inventory?: LegacyInventory }): Task
   return next
 }
 
-/** v6: the 盤點 column and its two status tags are gone. Keyed on the field, like the other migrations. */
-const RETIRED_SEAT_FIELDS = ['kind', 'agentCli', 'model', 'effort', 'projectPath', 'masterTaskId'] as const
+/** What the Agent page, its stage pipeline and its skins left in a store (agent-canvas D16). */
+const RETIRED_TASK_FIELDS = ['agentId', 'pipeline', 'retro', 'skinName'] as const
+export const RETIRED_AGENT_FLOW_NOTE = '原本的 Agent 流程已移除。'
+const RETIRED_STORE_DIRS = ['agents', 'skins', 'skin-cards', 'pipeline']
+
+interface StateWithAgentCrew extends VibeFlowState {
+  agents?: unknown
+  agentCrewNotice?: unknown
+}
+type TaskWithAgentCrew = Omit<Task, 'role'> & { role?: string } & Partial<Record<(typeof RETIRED_TASK_FIELDS)[number], unknown>>
 
 /**
- * Seats from before agent-team: workers keep their name, avatar and limit and
- * drop their run settings; captains go, their master cards stay on the board as
- * ordinary masters. Keyed on the fields, so a store an older binary rewrote is
- * migrated again.
+ * v7: the Agent page is gone (agent-canvas D16). Members, pipelines, retros and
+ * skins are dropped; a card a member or a pipeline was running stays as an
+ * ordinary card with a line saying so, and skin cards leave the board. Keyed on
+ * the fields, so a store an older binary rewrote is cleaned again; the folders
+ * those features kept beside the store go with them.
  */
-function retireCaptains(store: JsonStore<VibeFlowState>): void {
-  const seats = (store.get('agents') ?? []) as Array<AgentSeat & Record<string, unknown>>
-  if (!seats.some((s) => RETIRED_SEAT_FIELDS.some((f) => f in s))) return
-  const captains = new Set(seats.filter((s) => s.kind === 'captain').map((s) => s.id))
-  const kept = seats.filter((s) => !captains.has(s.id)).map((s) => {
-    const next = { ...s }
-    for (const f of RETIRED_SEAT_FIELDS) delete next[f]
-    return next as AgentSeat
-  })
-  store.set('agents', kept)
-  if (!captains.size) return
+function retireAgentCrew(store: JsonStore<VibeFlowState>): void {
+  const raw = store as JsonStore<StateWithAgentCrew>
+  const settings = store.get('settings') as (AppSettings & { agentCrew?: unknown }) | undefined
   const board = normalizeBoard(store.get('board'))
+  const terminals: Array<StandaloneTerminalEntry & { memberId?: unknown }> = store.get('terminals') ?? []
+  const leftover = terminals.some((t) => 'memberId' in t) || raw.has('agents') || raw.has('agentCrewNotice') || Boolean(settings && 'agentCrew' in settings)
+    || COLUMN_IDS.some((col) => board[col].some((t: TaskWithAgentCrew) => t.role === 'skin' || RETIRED_TASK_FIELDS.some((f) => f in t)))
+  if (!leftover) return
   for (const col of COLUMN_IDS) {
-    board[col] = board[col].map((t) => {
-      if (!t.agentId || !captains.has(t.agentId)) return t
-      const { agentId: _gone, ...rest } = t
-      return rest
+    const cards: TaskWithAgentCrew[] = board[col]
+    board[col] = cards.filter((t) => t.role !== 'skin').map((t) => {
+      if (!RETIRED_TASK_FIELDS.some((f) => f in t)) return t as Task
+      const ran = col === 'in_progress' && Boolean(t.agentId || t.pipeline)
+      const { agentId: _a, pipeline: _p, retro: _r, skinName: _s, role, ...rest } = t
+      return {
+        ...rest,
+        ...(role === 'master' ? { role } : {}),
+        ...(ran ? { description: [t.description?.trim(), RETIRED_AGENT_FLOW_NOTE].filter(Boolean).join('\n\n') } : {}),
+      } as Task
     })
   }
   writeBoard(store, board)
-  store.set('agentCrewNotice', 'captains_removed')
-}
-
-/**
- * The Agent page is off unless `agentCrew.enabled` is true (docs/features/agent-crew-off/).
- * A store that never chose and already uses it (members, member cards, pipeline cards)
- * keeps it on; every other store gets an explicit false. Keyed on the field, so each store
- * is decided once, and a member imported later never turns the page on by itself.
- */
-function inheritAgentCrew(store: JsonStore<VibeFlowState>): void {
-  const settings = store.get('settings') as AppSettings | undefined
-  if (settings?.agentCrew?.enabled !== undefined) return
-  const board = normalizeBoard(store.get('board'))
-  const inUse = (store.get('agents') ?? []).length > 0
-    || COLUMN_IDS.some((col) => board[col].some((t) => t.agentId || t.pipeline))
-  store.set('settings', { ...(settings ?? DEFAULT_SETTINGS), agentCrew: { ...settings?.agentCrew, enabled: inUse } })
+  store.set('terminals', terminals.filter((t) => !('memberId' in t)))
+  raw.delete('agents')
+  raw.delete('agentCrewNotice')
+  if (settings && 'agentCrew' in settings) {
+    const { agentCrew: _gone, ...rest } = settings
+    store.set('settings', rest)
+  }
+  for (const dir of RETIRED_STORE_DIRS) {
+    try {
+      rmSync(join(dirname(store.path), dir), { recursive: true, force: true })
+    } catch (error) {
+      console.warn(`[vibeflow] could not remove ${dir}: ${(error as Error).message}`)
+    }
+  }
 }
 
 function retireInventory(store: JsonStore<VibeFlowState>): void {
@@ -724,9 +642,9 @@ const DEFAULT_SETTINGS: AppSettings = {
  * Current persisted-state schema version. Bumped when a migration must run on
  * existing stores (see `migrateStore`). v3 introduced workspaces; v4 the
  * recent-projects list; v5 the inventory column, release batches and reports;
- * v6 removed the inventory column again (night shift).
+ * v6 removed the inventory column again (night shift); v7 removed the Agent page.
  */
-export const STATE_VERSION = 6
+export const STATE_VERSION = 7
 
 const defaults: VibeFlowState = {
   version: STATE_VERSION,
@@ -774,8 +692,7 @@ function migrateStore(store: JsonStore<VibeFlowState>): void {
   else if ('page' in layouts) store.set('terminalLayouts', { workspace: layouts.workspace ?? {} })
   if (!store.has('tags')) store.set('tags', [])
   retireInventory(store)
-  retireCaptains(store)
-  inheritAgentCrew(store)
+  retireAgentCrew(store)
   syncWorkspaceGrid(store)
   if (!store.has('release')) store.set('release', { enabled: false })
   if (!store.has('batches')) store.set('batches', [])
@@ -808,8 +725,6 @@ export function getState(): VibeFlowState {
     release: store.get('release') ?? { enabled: false },
     batches: store.get('batches') ?? [],
     reports: store.get('reports') ?? [],
-    agents: store.get('agents') ?? [],
-    agentCrewNotice: store.get('agentCrewNotice'),
   }
 }
 
@@ -887,9 +802,6 @@ export function setSettings(patch: Partial<AppSettings>): AppSettings {
     next.notifications = resolveNotificationSettings({
       notifications: { ...resolveNotificationSettings(getSettings()), ...(patch.notifications ?? {}) },
     })
-  }
-  if (patch.agentCrew !== undefined) {
-    next.agentCrew = { ...getSettings().agentCrew, ...(patch.agentCrew ?? {}) }
   }
   if (patch.experimental !== undefined) {
     next.experimental = { ...getSettings().experimental, ...(patch.experimental ?? {}) }
@@ -995,14 +907,6 @@ function withoutRef(task: Task, removedId: string): Task {
     next = { ...next, after: after.length ? after : undefined }
   }
   return next
-}
-
-export function listAgents(): AgentSeat[] {
-  return getStore().get('agents') ?? []
-}
-
-export function setAgents(agents: AgentSeat[]): void {
-  getStore().set('agents', agents)
 }
 
 /** Remove a task by id from whichever column holds it, and persist. */

@@ -147,8 +147,7 @@ npm run vibeflow -- report list | show --report <id>                       # no 
   empty, else a batch, then 準備開工 cards in order (待辦, then In Progress cards marked
   to go again; cards whose `after` is not Done wait) up to `concurrency`. Every
   non-master In Progress card holds a slot unless its status is needs_review / stuck /
-  pr_opened / ready. While the Agent page is off, a card with a member (`agentId`) or a pipeline is
-  not sent: it is marked `stuck` with `AGENT_CREW_OFF` and the others go on. A sent card gets `Task.dispatch`; its first launch sends
+  pr_opened / ready. A sent card gets `Task.dispatch`; its first launch sends
   `nightShiftBrief()` once (`dispatch.briefedAt`): use work-mode, with the night's
   overrides only — confirmations count as given, no questions, a Draft PR, report a
   status and end the turn, never watch the PR; re-run the sheet's 資源檢查 first and
@@ -273,39 +272,10 @@ are preserved by choosing a numbered filename. Core creates the Artifact root
 and `scratch/` at launch; agents receive their paths through the environment,
 not an injected prompt.
 
-## CLI agent (Agent page members)
-
-`vibeflow agent list` lists members. `vibeflow agent export <name>... [--out <file>]`
-(or `--all`) writes a member pack: one JSON file with each member's instruction,
-experience, versions, skills, Library skill names and limit. `vibeflow agent import
-<file>` checks the whole pack, prints what each member holds and asks before adding;
-`--yes` skips the question and is required with `--json`. A taken name becomes
-「名稱 (2)」. No running host is needed (docs/features/agent-team). These commands only read and write
-member files, so they work while the Agent page is off (it is off by default,
-`settings.agentCrew.enabled`, docs/features/agent-crew-off); an import never turns it on.
-
-## CLI stage (agent-pipeline)
-
-`vibeflow task stage done [--verdict pass|fail] [--task <id>]` is what an agent runs when its
-pipeline stage is finished (docs/features/agent-pipeline). It needs the running host
-(`pipeline:report`), takes the card from `VIBEFLOW_TASK_ID`, and only records the report:
-the host acts once the agent's turn ends — it checks the stage (git facts, Artifacts, locked
-test files) and hands the card to the next member, or opens a gate on the Agent page.
-`--verdict` is required in a verify stage and a master's integration check, and refused elsewhere.
-While the Agent page is off the host refuses to start a pipeline (`pipeline:start`) and to
-switch the page off while a pipeline card is still running, so no stage waits at a gate nobody sees
-(`AGENT_CREW_OFF` / `AGENT_CREW_BUSY`).
-
-A master card on a pipeline (v2) never runs `task create`: its split stage writes `split.json`
-into its Artifacts and the host checks it (projects, `after` cycles, branches) and creates the
-cards itself, each with its own pipeline. A card `排進今晚` starts with 下班派工; at night the
-plan and split confirmations count as given and an opened PR stops at `night_pr` instead of
-being watched.
-
 ## CLI taste (taste-loop)
 
 `vibeflow task verify [--task <id>]` starts the taste verify-and-fix loop on an In Progress card
-(`taste:verify`; `--task` defaults to `VIBEFLOW_TASK_ID`). Pipeline, master and skin cards are refused.
+(`taste:verify`; `--task` defaults to `VIBEFLOW_TASK_ID`). Master cards are refused.
 
 `vibeflow taste list|show|metrics|add|approve|reject|retire|enforce|scoring|retro` reads and changes the
 taste ledgers in `<store>/taste/`. Every subcommand needs the running host. `taste metrics` prints
@@ -313,24 +283,12 @@ the one-line digest (`--json` for the full metrics). An upgrade card reports whe
 rule with `taste enforce --layer <layer> --where <…> [--command <cmd>]`.
 
 `vibeflow taste scoring --task <id> --on|--off` turns the AI scoring of one card on or off (`--task`
-defaults to `VIBEFLOW_TASK_ID`; any column; master and skin cards are refused). `task create
+defaults to `VIBEFLOW_TASK_ID`; any column; master cards are refused). `task create
 --no-taste-scoring` creates a card with scoring off. Scoring is on by default.
 
 `approve`, `reject` and `retire` answer `TASTE_HUMAN_ONLY` without contacting the host when
 `VIBEFLOW_TASK_ID` is set. This only keeps an agent from calling them by mistake: anyone with a
 shell can unset the variable, so it is not a security boundary.
-
-## CLI skin (Agent page)
-
-`vibeflow skin init <name>` writes a skeleton skin into `<store>/skins/<name>/` (`skin.json`,
-default robot images under `img/`, `GUIDE.md`); `validate <name|dir>` checks it (unknown
-fields, URLs, paths outside the folder, image type and size, 512 KB a file, 5 MB a skin;
-low-contrast colours are warnings); `apply <name>` validates and then sets
-`settings.agentCrew.skin`; `reset` goes back to the default; `list`; `schema` prints the
-format. `--json` for machine output; the store comes from `--store-path`,
-`VIBEFLOW_STORE_DIR` (set in every card) or `--profile`. A running Web UI picks up changes
-to the skin folder by itself (`skins:changed`). The `agent-skin` built-in skill teaches an
-agent this loop.
 
 ## What a launch sends
 
@@ -342,11 +300,7 @@ wait for approval unless in auto mode, dispatch with `--after`, end the turn; an
 card with a `masterId` also gets `slaveSystemPrompt()`: which master's plan it
 belongs to and what its sibling cards do (`MasterContext`, built by `service.ts`
 since `launch.ts` reads no store) — background, not orders, and no duty to report.
-A member's card (Agent page) also gets `memberSystemPrompt()`: the member's
-instruction, then its experience, which the instruction overrides; its member
-skills come as a second `--plugin-dir` (Claude) or its own `CODEX_HOME` whose
-skills win over a same-name one (Codex). A skin card (`role: 'skin'`) gets `skinSystemPrompt()`: the skin
-format and `VF skin validate|apply` on its own folder; it is refused without the board CLI. A Jev scout
+A Jev scout
 analysis, when there is one, follows the card text in the first prompt. A continuation
 (`task start --new-session`) sends the brief instead, and never routes again. Enabled Library
 skills (`library.ts`, built-ins included) reach every card, a master's cards too: Claude

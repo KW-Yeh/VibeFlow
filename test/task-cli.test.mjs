@@ -59,18 +59,6 @@ test('task fork needs a running host and a card, taking it from VIBEFLOW_TASK_ID
   assert.equal((await task(['fork', ...store], { VIBEFLOW_TASK_ID: '' })).error.code, 'MISSING_ARGUMENT')
 })
 
-test('agent-pipeline: task stage done needs a running host, a card and a valid verdict', async (t) => {
-  const { storeDir } = await makeStore('vf-task-cli-')
-  t.after(() => fs.rm(storeDir, { recursive: true, force: true }))
-  const store = ['--store-path', storeDir]
-  assert.equal((await task(['stage', 'done', ...store], { VIBEFLOW_TASK_ID: 'abc' })).error.code, 'HOST_NOT_RUNNING')
-  assert.equal((await task(['stage', 'done', '--verdict', 'pass', ...store], { VIBEFLOW_TASK_ID: 'abc' })).error.code, 'HOST_NOT_RUNNING')
-  assert.equal((await task(['stage', 'done', '--verdict', 'maybe', ...store], { VIBEFLOW_TASK_ID: 'abc' })).error.code, 'INVALID_ARGUMENT')
-  assert.equal((await task(['stage', 'finish', ...store], { VIBEFLOW_TASK_ID: 'abc' })).error.code, 'UNKNOWN_COMMAND')
-  assert.equal((await task(['stage', 'done', ...store], { VIBEFLOW_TASK_ID: '' })).error.code, 'MISSING_ARGUMENT')
-  assert.equal((await task(['fork', '--verdict', 'pass', ...store], { VIBEFLOW_TASK_ID: 'abc' })).error.code, 'INVALID_ARGUMENT')
-})
-
 test('task start --new-session needs a running host; a misplaced flag fails before it', async (t) => {
   const { storeDir } = await makeStore('vf-task-cli-')
   t.after(() => fs.rm(storeDir, { recursive: true, force: true }))

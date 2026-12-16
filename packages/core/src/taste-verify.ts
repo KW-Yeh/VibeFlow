@@ -160,7 +160,6 @@ export function createVerifyLoop(deps: VerifyDeps, opts: { maxRounds?: number; t
   return {
     async start(taskId) {
       const task = deps.task(taskId)
-      if (task?.pipeline) throw tasteError('TASTE_PIPELINE_CARD', '流程卡有自己的驗收階段，不能啟動品味驗收')
       if (task && isRepolessTask(task)) throw tasteError('NOT_A_REPO_CARD', '這張卡沒有專案，不能驗收')
       if (!task || !deps.isRunning(taskId)) throw tasteError('TASK_NOT_RUNNING', '只有進行中的卡片能驗收')
       if (!deps.cwd(task)) throw tasteError('NOT_A_REPO_CARD', '這張卡沒有專案，不能驗收')

@@ -6,6 +6,7 @@ import fs from 'node:fs/promises'
 import { removeSync } from './support/tmp.mjs'
 import {
   DEFAULT_AUTONOMOUS_SETTINGS,
+  RETIRED_AGENT_FLOW_NOTE,
   STATE_VERSION,
   getStoreAtPath,
   normalizeBoard,
@@ -40,7 +41,7 @@ const v4 = () => ({
 test('a v4 store keeps its board, tags and settings and gains the later fields with defaults', async () => {
   const store = getStoreAtPath(await storeDirWith(v4()))
   assert.equal(store.get('version'), STATE_VERSION)
-  assert.equal(STATE_VERSION, 6)
+  assert.equal(STATE_VERSION, 7)
   const board = store.get('board')
   assert.deepEqual(Object.keys(board).sort(), ['backlog', 'done', 'in_progress'])
   assert.deepEqual(board.backlog.map((t) => t.id), ['a'])
@@ -86,7 +87,7 @@ const v5 = () => ({
 
 test('v5 → v6: 盤點 cards go back to the head of 待辦, keep 準備開工 and their worktree, and lose the inventory statuses (AC-10)', async () => {
   const store = getStoreAtPath(await storeDirWith(v5()))
-  assert.equal(store.get('version'), 6)
+  assert.equal(store.get('version'), STATE_VERSION)
   const board = store.get('board')
   assert.deepEqual(Object.keys(board).sort(), ['backlog', 'done', 'in_progress'])
   assert.deepEqual(board.backlog.map((t) => t.id), ['r', 'q', 'w', 'a'])
@@ -156,71 +157,62 @@ test('a store without a workspace grid gets an empty one, and board writes keep 
   assert.deepEqual(store.get('workspaceGrid').order, ['n'])
 })
 
-test('agent-team AC-12: workers become members, captains go and their master cards stay as plain masters', async () => {
-  const store = getStoreAtPath(await storeDirWith({
+test('agent-canvas AC-14: v6 → v7 drops the Agent page — members, pipelines, retros, skins and their folders', async () => {
+  const dir = await storeDirWith({
     ...v4(),
     version: 6,
     board: {
-      backlog: [],
+      backlog: [{ id: 'q', title: 'Q', branch: 'vf-q', agentId: 'agent_1' }],
       in_progress: [
-        { id: 'm', title: '隊長：Cap', branch: '', role: 'master', agentId: 'agent_cap' },
-        { id: 's', title: 'S', branch: 'vf-s', masterId: 'm' },
-        { id: 'w', title: 'W', branch: 'vf-w', agentId: 'agent_w' },
+        { id: 'p', title: 'P', branch: 'vf-p', description: '做 P', pipeline: { stage: 'implement', phase: 'running' }, agentId: 'agent_1' },
+        { id: 'k', title: '造型', branch: '', role: 'skin', skinName: 'cats', workDir: '/s/cats' },
+        { id: 'm', title: 'M', branch: '', role: 'master' },
+        { id: 'b', title: 'B', branch: 'vf-b' },
       ],
-      done: [],
+      done: [{ id: 'd', title: 'D', branch: 'vf-d', agentId: 'agent_1', retro: { at: 1 } }],
     },
-    agents: [
-      { id: 'agent_w', name: '阿明', agentCli: 'codex', model: 'gpt', effort: 'high', projectPath: '/p', avatar: 'robot', maxConcurrent: 2, createdAt: 1 },
-      { id: 'agent_cap', name: 'Cap', kind: 'captain', agentCli: 'claude', masterTaskId: 'm', maxConcurrent: 3, createdAt: 2 },
+    agents: [{ id: 'agent_1', name: 'A', avatar: 'robot', maxConcurrent: 1, createdAt: 1 }],
+    agentCrewNotice: 'captains_removed',
+    terminals: [
+      { sessionKey: 'terminal_1', title: '阿明', memberId: 'agent_1' },
+      { sessionKey: 'terminal_2', title: 'shell' },
     ],
-  }))
-  assert.deepEqual(store.get('agents'), [{ id: 'agent_w', name: '阿明', avatar: 'robot', maxConcurrent: 2, createdAt: 1 }])
+    settings: { autoMode: true, agentCrew: { enabled: true, skin: 'cats', pipeline: { maxRounds: 2 } } },
+  })
+  for (const sub of ['agents/agent_1', 'skins/cats', 'skin-cards/k', 'pipeline/p', 'reports']) {
+    await fs.mkdir(path.join(dir, sub), { recursive: true })
+    await fs.writeFile(path.join(dir, sub, 'x.txt'), 'x')
+  }
+
+  const store = getStoreAtPath(dir)
+  assert.equal(store.get('version'), 7)
   const board = normalizeBoard(store.get('board'))
-  const card = (id) => board.in_progress.find((t) => t.id === id)
-  assert.equal(card('m').role, 'master')
-  assert.equal(card('m').agentId, undefined)
-  assert.equal(card('s').masterId, 'm')
-  assert.equal(card('w').agentId, 'agent_w')
-  assert.equal(store.get('agentCrewNotice'), 'captains_removed')
+  assert.deepEqual(board.in_progress.map((t) => t.id), ['p', 'm', 'b'], 'the skin card leaves the board')
+  const p = board.in_progress[0]
+  assert.equal(p.pipeline, undefined)
+  assert.equal(p.agentId, undefined)
+  assert.equal(p.description, `做 P\n\n${RETIRED_AGENT_FLOW_NOTE}`)
+  assert.equal(board.in_progress[1].role, 'master', 'a master stays a master')
+  assert.equal(board.in_progress[2].description, undefined, 'an ordinary card is untouched')
+  assert.equal(board.backlog[0].agentId, undefined)
+  assert.equal(board.backlog[0].description, undefined, 'only a running card says its flow was removed')
+  assert.equal(board.done[0].retro, undefined)
+  assert.equal(store.has('agents'), false)
+  assert.equal(store.has('agentCrewNotice'), false)
+  assert.deepEqual(store.get('settings'), { autoMode: true })
+  assert.deepEqual(store.get('terminals').map((t) => t.sessionKey), ['terminal_2'])
+  for (const gone of ['agents', 'skins', 'skin-cards', 'pipeline']) {
+    await assert.rejects(fs.stat(path.join(dir, gone)), { code: 'ENOENT' }, `${gone}/ is removed`)
+  }
+  await fs.stat(path.join(dir, 'reports'))
 
-  store.delete('agentCrewNotice')
-  const again = getStoreAtPath(path.dirname(store.path))
-  assert.equal(again.get('agentCrewNotice'), undefined, 'migrating twice changes nothing')
-  assert.deepEqual(again.get('agents'), store.get('agents'))
-})
-
-test('agent-pipeline AC-15: a store without pipelines opens as before, and one with a pipeline keeps it untouched', async () => {
-  const plain = getStoreAtPath(await storeDirWith(v4()))
-  assert.equal(plain.get('board').in_progress[0].pipeline, undefined)
-  assert.equal(plain.get('settings').agentCrew?.pipeline, undefined)
-
-  const pipeline = { stages: ['implement'], config: { implement: { memberId: 'agent_1' } }, confirmPlan: false, maxRounds: 3, stage: 'implement', phase: 'running', round: 1, stageStartedAt: 1, feedback: 0, cardDefaults: {}, history: [], startedAt: 1 }
-  const withPipeline = { ...v4(), version: STATE_VERSION, board: { ...v4().board, in_progress: [{ ...v4().board.in_progress[0], pipeline }] }, settings: { agentCrew: { pipeline: { maxRounds: 2 } } } }
-  const store = getStoreAtPath(await storeDirWith(withPipeline))
-  assert.deepEqual(store.get('board').in_progress[0].pipeline, pipeline)
-  assert.deepEqual(store.get('settings').agentCrew.pipeline, { maxRounds: 2 })
-})
-
-test('agent-crew-off AC-10: the Agent page stays on only for a store that already uses it', async () => {
-  const seat = { id: 'agent_1', name: 'A', avatar: 'robot', maxConcurrent: 1 }
-  const withCard = (card) => ({ ...v4(), version: STATE_VERSION, board: { ...v4().board, in_progress: [{ ...v4().board.in_progress[0], ...card }] } })
-  const enabled = async (state) => getStoreAtPath(await storeDirWith(state)).get('settings').agentCrew.enabled
-
-  assert.equal(await enabled(v4()), false, 'a store with no members or cards opens with the page off')
-  assert.equal(await enabled({ ...v4(), agents: [seat] }), true, 'a member keeps it on')
-  assert.equal(await enabled(withCard({ agentId: 'agent_1' })), true, 'a member card keeps it on')
-  assert.equal(await enabled(withCard({ pipeline: { phase: 'running' } })), true, 'a pipeline card keeps it on')
-  assert.equal(await enabled({ ...v4(), agents: [seat], settings: { agentCrew: { enabled: false } } }), false, 'an explicit false stays')
-  assert.equal(await enabled({ ...v4(), settings: { agentCrew: { enabled: true, skin: 'cats' } } }), true, 'an explicit true stays')
-})
-
-test('agent-crew-off AC-10: each store is decided once, keeping other agentCrew settings', async () => {
-  const dir = await storeDirWith({ ...v4(), settings: { agentCrew: { skin: 'cats', pipeline: { maxRounds: 2 } } } })
-  const first = getStoreAtPath(dir)
-  assert.deepEqual(first.get('settings').agentCrew, { skin: 'cats', pipeline: { maxRounds: 2 }, enabled: false })
-
-  first.set('agents', [{ id: 'agent_1', name: 'A', avatar: 'robot', maxConcurrent: 1 }])
   const again = getStoreAtPath(dir)
-  assert.equal(again.get('settings').agentCrew.enabled, false, 'a member added after the decision does not turn the page on')
-  assert.deepEqual(again.get('settings').agentCrew, first.get('settings').agentCrew)
+  assert.deepEqual(normalizeBoard(again.get('board')), board, 'migrating twice changes nothing')
+})
+
+test('agent-canvas: a store an older binary rewrote with Agent fields is cleaned again', async () => {
+  const dir = await storeDirWith({ ...v4(), version: 7, agents: [{ id: 'agent_1', name: 'A' }], board: { ...v4().board, backlog: [{ id: 'a', title: 'A', branch: 'vf-a', agentId: 'agent_1' }] } })
+  const store = getStoreAtPath(dir)
+  assert.equal(store.has('agents'), false)
+  assert.equal(store.get('board').backlog[0].agentId, undefined)
 })
