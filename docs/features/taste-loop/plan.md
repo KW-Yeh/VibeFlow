@@ -615,7 +615,7 @@ diff 標記表單只有三件事：引用片段、一句意見、好／壞。送
 ## 實作紀錄（2026-12-16）
 
 分支 `feat/taste-loop`。已做：Task 1–6、Task 8 的晨報 `## 品味` 段與回溯卡入口、Task 9。
-未做：Task 7 全部、Task 8 的「等你」空狀態，兩者等 attention-queue（它又排在 Agent 頁預設隱藏那張卡之後）。
+Task 7 與 Task 8 的「等你」空狀態在 `feat/taste-loop-ui`（疊在 attention-queue 之上）完成，見下方〈內圈介面〉。
 
 **和計畫不同的地方：**
 
@@ -647,3 +647,26 @@ diff 標記表單只有三件事：引用片段、一句意見、好／壞。送
 `taste:setScoring`、`vibeflow taste scoring`、`task create --no-taste-scoring`；新增與編輯表單的「執行」區、進行中卡的任務頁籤、已完成卡的描述頁籤各有一個開關（`taste-scoring-toggle.tsx`）。
 驗證：兩個 tsc、`npm test`（1054 項）、`npm run build:web -- --webpack`、`npm run test:e2e`（11 項）全過；臨時 store 上用 CLI 與編輯表單實測切換。
 沒驗：進行中卡與已完成卡面板上的開關（只在編輯表單實測）；e2e 沒有新增開關的案例。
+
+### 內圈介面（Task 7、Task 8 的空狀態，2026-12-16）
+
+分支 `feat/taste-loop-ui`，疊在 `feat/attention-queue`（#137）之上。
+
+**做了：** `taste-display.ts`（驗收三種語氣、兩種佇列項目）；`card-state` 併入驗收狀態；`taste-attention.ts` 用
+`registerAttentionSource` 登記兩種項目；項目動作支援行內輸入（理由、四選一層級）；任務頁籤「驗收紀錄」；
+`DiffFileModal` 的「標記品味」表單；已完成卡右側欄的「品味」列。空狀態的品味摘要在 attention-queue 時已接上。
+
+**和計畫不同的地方：**
+
+- `TaskTasteVerify` 多一個 `items`（最近一輪最多 5 筆發現的問題、檔案、對應品味），決定列才有東西可顯示；
+  `taste-verify.ts` 在 `fixing`、`needs_you`、`stalled` 時寫入。舊資料沒有 `items` 時依據只列原因。
+- 「還有 n 項」放在三項依據之後，不算進三項。
+- 提案的 `改層級…` 是行內四選一，選了就送出。
+- 「標記品味」從 Git diff 頁籤打開的檔案才有；已完成卡的 commit diff 沒有。
+- 「這條不對？」廢除後，只有該卡只剩這一項發現時才一併「接受現況」；還有其他發現時留著。
+
+**驗證（實際執行）：** 兩個 tsc、`npm test`（1076 項）、`npm run build:web -- --webpack`、`npm run test:e2e`（13 項，含新的品味案例：
+驗收項目、看這段 diff、標記品味、驗收紀錄頁籤、接受現況、提案拒絕必填理由）。
+
+**沒驗：** 真 agent 跑驗收與打分；「這條不對？」廢除後出現撤回卡（沒有 e2e，只有 core 的測試）；核准提案後的升級卡；
+已完成卡的「品味」列；改層級的四選一；`交給 agent 再修一次`；窄視窗版面。

@@ -1,5 +1,5 @@
 import type { Activity } from './progress'
-import { isRepolessTask, type Task, type TaskTasteVerify, type TasteVerifyStatus } from './store'
+import { isRepolessTask, type Task, type TaskTasteVerify, type TasteVerifyItem, type TasteVerifyStatus } from './store'
 import { activeTastes, addCandidate, findEntry, recordCatch } from './taste/ledger'
 import { parseVerifyFindings, type CheckResult, type VerifyFinding } from './taste/parse'
 import { findingsMessage, verifierPrompt } from './taste/prompts'
@@ -34,6 +34,12 @@ export interface VerifyLoop {
   accept(taskId: string): void
   stop(taskId: string): void
   busy(taskId: string): boolean
+}
+
+const ITEMS_KEPT = 5
+
+function verifyItems(findings: VerifyFinding[]): TasteVerifyItem[] {
+  return findings.slice(0, ITEMS_KEPT).map((f) => ({ entryId: f.entryId, ...(f.file ? { file: f.file } : {}), problem: f.problem }))
 }
 
 const WAITING_FOR_YOU: TasteVerifyStatus[] = ['needs_you', 'stalled', 'failed']
@@ -126,18 +132,18 @@ export function createVerifyLoop(deps: VerifyDeps, opts: { maxRounds?: number; t
         return
       }
       if (n >= maxRounds) {
-        set(taskId, 'needs_you', n, { findings: findings.length })
+        set(taskId, 'needs_you', n, { findings: findings.length, items: verifyItems(findings) })
         end(taskId)
         return
       }
-      set(taskId, 'fixing', n, { findings: findings.length })
+      set(taskId, 'fixing', n, { findings: findings.length, items: verifyItems(findings) })
       await deps.deliver(taskId, findingsMessage(findings, n, maxRounds))
       const live = runs.get(taskId)
       if (!live) return
       live.deliveredAt = deps.now()
       live.cancelTimer = deps.setTimer(() => {
         if (runs.get(taskId) !== live) return
-        set(taskId, 'stalled', n, { findings: findings.length })
+        set(taskId, 'stalled', n, { findings: findings.length, items: verifyItems(findings) })
         end(taskId)
       }, turnTimeoutMs)
     } catch (err) {

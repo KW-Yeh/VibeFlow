@@ -190,11 +190,20 @@ export interface Task {
 
 export type TasteVerifyStatus = 'checking' | 'reviewing' | 'fixing' | 'passed' | 'needs_you' | 'stalled' | 'failed'
 
+export interface TasteVerifyItem {
+  /** The taste it cites; null = a new candidate. */
+  entryId: string | null
+  file?: string
+  problem: string
+}
+
 export interface TaskTasteVerify {
   status: TasteVerifyStatus
   round: number
   maxRounds: number
   findings: number
+  /** The first findings of the latest round, for the decision bar. */
+  items?: TasteVerifyItem[]
   error?: string
   /** Set when the person accepted the card as it is from needs_you / stalled / failed. */
   acceptedAt?: number

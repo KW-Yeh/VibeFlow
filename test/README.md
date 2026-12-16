@@ -109,6 +109,7 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 | `taste-ledger.test.mjs` | `packages/core/src/taste/ledger.ts` | taste ledger: project keys from origins, read/write (corrupt files refused, untouched), score → proposal threshold, approve / promote / reject / reopen / merge, re-proposal after 3 doc-layer catches in 8 weeks, retire |
 | `taste-parse.test.mjs` | `packages/core/src/taste/parse.ts`, `prompts.ts` | verifier and scorer answers (last ```json block, bad output refused), upgrade / retro / withdrawal card text, prompts |
 | `taste-metrics.test.mjs` | `packages/core/src/taste/metrics.ts` | layer counts, doc-layer trend, AI–person agreement, the one-line digest |
+| `taste-display.test.mjs` | `packages/core/src/taste-display.ts` | the three verify tones, the 需要你 reasons, and the two taste queue items (at most three facts, 還有 n 項, re-proposal line) |
 | `taste-verify.test.mjs` | `packages/core/src/taste-verify.ts` | the verify-and-fix loop with fakes: rounds, turn end, stalled / failed / needs_you, refusals, catches and new candidates, 接受現況 |
 | `taste-service.test.mjs` | `packages/core/src/taste-service.ts` | capture before cleanup and background scoring (one card at a time per project), marks, approve (personal entries need a project), refresh on MERGED / CLOSED, enforce, re-proposals, retire with a withdrawal card, no imports from members, guards or pipeline |
 | `tasks-update.test.mjs` | `packages/core/src/tasks.ts` | card updates: text patching, provisioned fields kept |

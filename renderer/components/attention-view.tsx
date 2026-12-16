@@ -113,7 +113,7 @@ export function AttentionView({
               key={current.key}
               item={current}
               locked={settledKeys.has(current.key) && !failed}
-              onPerform={(action) => perform(current, action)}
+              onPerform={(action, value) => perform(current, action, value)}
               onDefer={() => { defer(current.key); onItemKeyChange(null); setNotice(null) }}
             />
           </div>

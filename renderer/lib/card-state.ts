@@ -1,12 +1,13 @@
 import { HANDOFF_STEP_LABELS, pipelineHandoff } from '@/lib/pipeline'
 import { taskStatus } from '@/lib/status'
+import { verifyDisplay } from '@/lib/taste'
 import type { Task, TaskProgress } from '@/lib/types'
 
 /**
  * Where a running card stands. VibeFlow does not guess whether an agent that
  * ended its turn asked something or reported back: it is only `stopped`.
  */
-export type CardStateKind = 'working' | 'background' | 'handoff' | 'stuck' | 'quota' | 'stopped'
+export type CardStateKind = 'working' | 'background' | 'handoff' | 'stuck' | 'quota' | 'stopped' | 'verifying' | 'verify_needs_you'
 
 export interface CardState {
   kind: CardStateKind
@@ -24,7 +25,7 @@ function clock(ms: number): string {
 }
 
 export function cardState(
-  task: Pick<Task, 'launchError' | 'tags' | 'statusNote' | 'pipeline'>,
+  task: Pick<Task, 'launchError' | 'tags' | 'statusNote' | 'pipeline' | 'tasteVerify'>,
   progress: Pick<TaskProgress, 'activity'> | null | undefined
 ): CardState {
   const activity = progress?.activity
@@ -42,6 +43,10 @@ export function cardState(
   if (activity?.state === 'waiting' && activity.waitingFor === 'quota') {
     return { kind: 'quota', label: '等額度', detail: activity.resetsAt ? `${clock(activity.resetsAt)} 恢復` : undefined, at }
   }
+  // A verify that needs the person outranks a plain stop: the agent is idle because of it.
+  const verify = verifyDisplay(task.tasteVerify)
+  if (verify?.tone === 'needs_you') return { kind: 'verify_needs_you', label: verify.label, detail: verify.detail, at: task.tasteVerify?.updatedAt }
+  if (verify?.tone === 'active') return { kind: 'verifying', label: verify.label, at: task.tasteVerify?.updatedAt }
   if (activity?.state === 'waiting') {
     if (activity.background) return { kind: 'background', label: `背景執行中（${activity.background}）`, at }
     return { kind: 'stopped', label: '已停下', at }
@@ -57,7 +62,9 @@ export function cardStateMark(state: CardState): { dot: string; spinning: boolea
     case 'working':
     case 'background':
     case 'handoff':
+    case 'verifying':
       return { dot: 'bg-primary', spinning: true, label }
+    case 'verify_needs_you':
     case 'stuck':
       return { dot: 'bg-warning', spinning: false, label, pulse: true }
     case 'quota':
@@ -82,11 +89,11 @@ export function ago(at: number | undefined, now = Date.now()): string | null {
 /** One line for a list row: 「已停下 · 5 分鐘前」「卡住 · 等你允許權限」「執行中：Edit」. */
 export function cardStateLine(state: CardState, now = Date.now()): string {
   if (state.kind === 'working') return state.detail ? `執行中：${state.detail}` : '執行中'
-  if (state.kind === 'stuck' || state.kind === 'quota' || state.kind === 'handoff') return state.detail ? `${state.label} · ${state.detail}` : state.label
+  if (state.kind === 'stuck' || state.kind === 'quota' || state.kind === 'handoff' || state.kind === 'verify_needs_you') return state.detail ? `${state.label} · ${state.detail}` : state.label
   const when = ago(state.at, now)
   return when ? `${state.label} · ${when}` : state.label
 }
 
 export function needsAttention(state: CardState): boolean {
-  return state.kind === 'stuck'
+  return state.kind === 'stuck' || state.kind === 'verify_needs_you'
 }

@@ -11,6 +11,8 @@ import { SlavesContent, TaskOutcomeSection } from '@/components/task-workspace-p
 import { HoldButton } from '@/components/ui/hold-button'
 import { TabIndicator } from '@/components/ui/tab-indicator'
 import { TasteScoringToggle } from '@/components/taste-scoring-toggle'
+import { useAttention } from '@/lib/attention-context'
+import { useTasteEntries } from '@/lib/taste-attention'
 import { cn } from '@/lib/utils'
 import type { Task } from '@/lib/types'
 
@@ -172,6 +174,7 @@ function DoneTaskSheetBody({
           )}
         </div>
       </PropertyGroup>
+      <TasteRow task={task} onOpen={onClose} />
       {master && (
         <PropertyGroup label="隸屬於">
           <button
@@ -228,5 +231,36 @@ function DoneTaskSheetBody({
         </HoldButton>
       }
     />
+  )
+}
+
+function TasteRow({ task, onOpen }: { task: Task; onOpen: () => void }) {
+  const taste = useTasteEntries()
+  const { openQueue } = useAttention()
+  const mine = taste.filter(({ entry }) => (entry.status === 'candidate' || entry.status === 'proposed') && entry.evidence.some((e) => e.taskId === task.id))
+  const proposals = mine.filter(({ entry }) => entry.status === 'proposed')
+  if (mine.length === 0) return null
+  const scoring = task.tasteScoring === 'queued' || task.tasteScoring === 'running'
+  const text = proposals.length > 0
+    ? `${mine.length} 個候選 · ${proposals.length} 個提案在等你`
+    : `${mine.length} 個候選${scoring ? ' · 打分中' : ''}`
+  const first = proposals[0]
+  return (
+    <PropertyGroup label="品味">
+      <div className="px-1 text-sm text-muted-foreground">
+        {first ? (
+          <button
+            type="button"
+            onClick={() => { onOpen(); openQueue(`taste_proposal:${first.entry.id}`) }}
+            className="flex w-full items-center gap-1 rounded-sm text-left outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          >
+            <span className="min-w-0 flex-1">{text}</span>
+            <ChevronRight className="size-3.5 shrink-0" />
+          </button>
+        ) : (
+          <span>{text}</span>
+        )}
+      </div>
+    </PropertyGroup>
   )
 }

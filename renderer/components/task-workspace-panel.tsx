@@ -35,6 +35,7 @@ import {
   PanelRightClose,
   Pin,
   Play,
+  ShieldCheck,
   Tag,
   Split,
   Trash2,
@@ -52,6 +53,8 @@ import { DialogShell } from '@/components/ui/dialog-shell'
 import { IconButton } from '@/components/ui/icon-button'
 import { TagChips, TagPicker } from '@/components/task-tags'
 import { DecisionBar } from '@/components/decision-bar'
+import { useAttention } from '@/lib/attention-context'
+import { TasteVerifyLog } from '@/components/taste-verify-log'
 import { ResumeSummary } from '@/components/resume-summary'
 import { HandoffOverlay } from '@/components/handoff-overlay'
 import { pipelineHandoff } from '@/lib/pipeline'
@@ -99,17 +102,19 @@ import type {
 } from '@/lib/types'
 
 /** The aside's views of a running card. */
-type TaskTab = 'slaves' | 'task' | 'artifacts' | 'diff'
+type TaskTab = 'slaves' | 'task' | 'artifacts' | 'diff' | 'verify'
 
 const TAB_LABEL: Record<TaskTab, string> = {
   slaves: 'Slaves',
   task: '任務',
   artifacts: 'Artifacts',
   diff: 'Git diff',
+  verify: '驗收紀錄',
 }
 
-const TASK_TABS: readonly TaskTab[] = ['task', 'artifacts', 'diff']
+const TASK_TABS: readonly TaskTab[] = ['task', 'artifacts', 'diff', 'verify']
 /** A master has no branch, so no diff; what it has is its slaves. */
+const PIPELINE_TABS: readonly TaskTab[] = ['task', 'artifacts', 'diff']
 const MASTER_TABS: readonly TaskTab[] = ['slaves', 'task', 'artifacts']
 const SKIN_TABS: readonly TaskTab[] = ['task', 'artifacts']
 
@@ -162,6 +167,7 @@ const TAB_ICON: Record<TaskTab, typeof Info> = {
   task: Info,
   artifacts: ImageIcon,
   diff: FileDiff,
+  verify: ShieldCheck,
 }
 
 /**
@@ -1271,6 +1277,7 @@ function DiffContent({ taskId, diff }: { taskId: string; diff: TaskDiff }) {
               selectedEntry.path in contents ? contents[selectedEntry.path] : undefined
             }
             onClose={() => setSelectedPath(null)}
+            markTaskId={taskId}
           />
         )}
       </AnimatePresence>
@@ -1405,7 +1412,7 @@ export function TaskWorkspacePanel({
   const launchNonce = launch?.nonce ?? 0
 
   // A tab outside this card's set (a master's tab on a plain card) falls back to the first one.
-  const tabs = isMaster ? MASTER_TABS : isSkin ? SKIN_TABS : TASK_TABS
+  const tabs = isMaster ? MASTER_TABS : isSkin ? SKIN_TABS : task.pipeline ? PIPELINE_TABS : TASK_TABS
   const activeTab = activeTaskTab && tabs.includes(activeTaskTab) ? activeTaskTab : tabs[0]
 
   const tabBadge = (tab: TaskTab) =>
@@ -1430,6 +1437,8 @@ export function TaskWorkspacePanel({
       <TaskInfo task={task} progress={progress} master={master} onSelectTask={onSelectTask} />
     ) : activeTab === 'artifacts' ? (
       <ArtifactsContent taskId={task.id} artifacts={artifacts} artifactsDir={artifactsDir} />
+    ) : activeTab === 'verify' ? (
+      <TasteVerifyLog task={task} artifacts={artifacts} />
     ) : (
       <DiffContent taskId={task.id} diff={diff} />
     )
@@ -1458,6 +1467,29 @@ export function TaskWorkspacePanel({
     setActiveTaskTab(tab)
     if (!docked) setDrawerOpen(true)
   }
+
+  const { diffRequest } = useAttention()
+  const handledDiffRequest = useRef(0)
+  const wantedDiffFile = useRef<string | null>(null)
+  useEffect(() => {
+    if (!diffRequest || diffRequest.taskId !== task.id || diffRequest.nonce === handledDiffRequest.current) return
+    handledDiffRequest.current = diffRequest.nonce
+    wantedDiffFile.current = diffRequest.file ?? null
+    setActiveTaskTab('diff')
+    if (!docked) setDrawerOpen(true)
+  }, [diffRequest, task.id, docked])
+  const { entries: diffEntries, setSelectedPath: openDiffFile } = diff
+  useEffect(() => {
+    const wanted = wantedDiffFile.current
+    if (!wanted || activeTab !== 'diff') return
+    const match = diffEntries.find((e) => e.path === wanted || wanted.endsWith(`/${e.path}`) || e.path.endsWith(`/${wanted}`))
+    if (match) {
+      wantedDiffFile.current = null
+      openDiffFile(match.path)
+    } else if (diffEntries.length > 0) {
+      wantedDiffFile.current = null
+    }
+  }, [diffEntries, activeTab, openDiffFile])
 
   const pinInspector = () => {
     setDrawerOpen(false)
