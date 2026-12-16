@@ -997,6 +997,26 @@ test('continueTask — a new session on the same worktree: usage folded, the bri
   assert.equal(getStore().get('board').in_progress.find((c) => c.id === task.id).usage.output, 2364 + 100)
 })
 
+test('cleanupTask — removes a branch the agent made in the worktree, never one that already existed', async (t) => {
+  const { core, task } = await coreWithTask(t)
+  const { projectPath } = task
+  await git(projectPath, 'branch', 'theirs')
+  await core.handlers['pty:start']({ taskId: task.id, launch: {} })
+  const { task: other } = await core.handlers['vibeflow:createTask']({ title: 'Other card', projectPath, baseBranch: null, agentCli: 'claude' })
+  await core.handlers['pty:start']({ taskId: other.id, launch: {} })
+
+  const mine = findTask(task.id)
+  const theirs = findTask(other.id)
+  await new Promise((r) => setTimeout(r, 1100))
+  await git(mine.worktreePath, 'checkout', '-b', 'fix/follow-up')
+  await git(theirs.worktreePath, 'checkout', 'theirs')
+  await core.handlers['vibeflow:cleanupTask'](task.id)
+  await core.handlers['vibeflow:cleanupTask'](other.id)
+
+  const branches = (await git(projectPath, 'branch', '--format=%(refname:short)')).split('\n').filter(Boolean).sort()
+  assert.deepEqual(branches, ['main', 'theirs'])
+})
+
 test('continueTask — only a launched card in In Progress; a refusal changes nothing', async (t) => {
   const { core, task } = await coreWithTask(t)
   const board = () => JSON.stringify(core.handlers['vibeflow:getState']().board)
