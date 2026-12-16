@@ -1,7 +1,8 @@
-import { useCallback, useState } from 'react'
+import { useCallback, useEffect, useState } from 'react'
 import { useDismissible } from '@/components/board-columns'
 import { PrChip, PrDetails } from '@/components/pr-status-panel'
 import { StatusMark } from '@/components/task-progress'
+import { useAttention } from '@/lib/attention-context'
 import { ago, cardState, cardStateMark, type CardState } from '@/lib/card-state'
 import { useSeenPrComments } from '@/lib/seen-pr-comments'
 import { usePrPanel } from '@/lib/use-pr-panel'
@@ -46,6 +47,10 @@ export function ResumeSummary({ task, progress }: { task: Task; progress: TaskPr
   const pr = usePrPanel(task.id)
   const seen = useSeenPrComments()[task.id]
   const [prOpen, setPrOpen] = useState(false)
+  const commentsRequest = useAttention().commentsRequest
+  useEffect(() => {
+    if (commentsRequest?.taskId === task.id) setPrOpen(true)
+  }, [commentsRequest, task.id])
   const closePr = useCallback(() => setPrOpen(false), [])
   const prRef = useDismissible(prOpen, closePr)
 

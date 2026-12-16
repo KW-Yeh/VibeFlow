@@ -1,0 +1,104 @@
+import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { ChevronDown, type LucideIcon } from 'lucide-react'
+
+import type { BoardView } from '@/components/ui/view-tabs'
+import { cn } from '@/lib/utils'
+
+export interface MoreEntry {
+  id: string
+  label: string
+  icon: LucideIcon
+  /** A count or a tag drawn after the label. */
+  badge?: string | number
+  /** A page: choosing it switches there and the 更多 tab names it. */
+  page?: BoardView
+  /** An action that is not a page (start the night shift, open the reports). */
+  onSelect?: () => void
+  disabled?: boolean
+  title?: string
+}
+
+/** What the page puts under 更多; provided once by the home page. */
+export const MoreMenuContext = createContext<MoreEntry[]>([])
+
+export function MoreMenu({ value, onChange }: { value: BoardView; onChange: (next: BoardView) => void }) {
+  const entries = useContext(MoreMenuContext)
+  const [open, setOpen] = useState(false)
+  const rootRef = useRef<HTMLDivElement>(null)
+  const current = entries.find((entry) => entry.page === value)
+
+  useEffect(() => {
+    if (!open) return
+    const onPointer = (event: PointerEvent) => {
+      if (!rootRef.current?.contains(event.target as Node)) setOpen(false)
+    }
+    document.addEventListener('pointerdown', onPointer)
+    return () => document.removeEventListener('pointerdown', onPointer)
+  }, [open])
+
+  const choose = (entry: MoreEntry) => {
+    setOpen(false)
+    if (entry.page) onChange(entry.page)
+    else entry.onSelect?.()
+  }
+
+  return (
+    <div
+      ref={rootRef}
+      className="relative flex items-stretch"
+      onKeyDown={(event) => {
+        if (event.key === 'Escape' && open) {
+          event.stopPropagation()
+          setOpen(false)
+        }
+      }}
+    >
+      <button
+        type="button"
+        role="tab"
+        aria-selected={Boolean(current)}
+        aria-haspopup="menu"
+        aria-expanded={open}
+        onClick={() => setOpen((v) => !v)}
+        className={cn(
+          'flex items-center gap-1 px-1 text-sm font-medium outline-none transition-colors motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
+          current ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
+        )}
+      >
+        {current ? (
+          <>
+            <current.icon aria-hidden="true" className="size-4 shrink-0" />
+            {current.label}
+          </>
+        ) : (
+          '更多'
+        )}
+        <ChevronDown aria-hidden="true" className="size-3.5 shrink-0" />
+      </button>
+      {open && (
+        <div role="menu" aria-label="更多" className="absolute left-0 top-full z-50 mt-1 w-48 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-xl">
+          {entries.map((entry) => (
+            <button
+              key={entry.id}
+              type="button"
+              role="menuitem"
+              disabled={entry.disabled}
+              title={entry.title}
+              onClick={() => choose(entry)}
+              className={cn(
+                'flex h-8 w-full items-center gap-2 rounded-md px-2 text-sm outline-none transition-colors hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 motion-reduce:transition-none disabled:opacity-50',
+                entry.page === value && 'bg-accent text-foreground'
+              )}
+            >
+              <entry.icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
+              <span className="min-w-0 flex-1 truncate text-left">{entry.label}</span>
+              {entry.badge !== undefined && (
+                <span className="shrink-0 rounded-xs bg-primary/15 px-1 py-px text-[10px] font-medium leading-none text-primary">{entry.badge}</span>
+              )}
+            </button>
+          ))}
+        </div>
+      )}
+    </div>
+  )
+}

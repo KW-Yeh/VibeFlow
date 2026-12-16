@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react'
 import { AnimatePresence } from 'motion/react'
-import { FileText, Loader2, Moon, Square } from 'lucide-react'
+import { Loader2, Moon, Square } from 'lucide-react'
 
 import { MarkdownContent } from '@/components/markdown-content'
 import { Button } from '@/components/ui/button'
@@ -34,7 +34,7 @@ function occupied(board: BoardState): number {
 }
 
 /** Same order and rules as core's dispatchable(): 待辦, then running cards marked to go again. */
-function tonightCount(board: BoardState): number {
+export function tonightCount(board: BoardState): number {
   const done = new Set(board.done.map((t) => t.id))
   const ready = (t: Task) => t.role !== 'master' && taskStatus(t) === 'ready' && !t.quotaWait && (t.after ?? []).every((id) => done.has(id))
   return [
@@ -47,26 +47,24 @@ function tonightCount(board: BoardState): number {
 // 下班派工
 // ---------------------------------------------------------------------------
 
-export function ReleaseControl({
+/** The night shift while it runs: its slots and the way to stop it. Starting it is a 更多 menu entry. */
+export function NightShiftStatus({
   board,
   release,
   concurrency,
-  onOpenReports,
 }: {
   board: BoardState
   release: ReleaseState | undefined
   concurrency: number
-  onOpenReports: () => void
 }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
-  const on = release?.enabled === true
-  const tonight = tonightCount(board)
-  const run = async (enabled: boolean) => {
+  if (release?.enabled !== true) return null
+  const stop = async () => {
     setBusy(true)
     setError(null)
     try {
-      await setRelease(enabled)
+      await setRelease(false)
     } catch (err) {
       setError(err instanceof Error ? err.message : String(err))
     } finally {
@@ -75,48 +73,23 @@ export function ReleaseControl({
   }
   return (
     <div className="flex items-center gap-2 text-sm">
-      {on ? (
-        <>
-          <span
-            role="status"
-            className="flex items-center gap-1.5 rounded-full border border-success/50 bg-success/15 px-2.5 py-1 text-xs text-success"
-            title="執行中名額 / 並行上限 · 還沒派出的今晚卡片"
-          >
-            <Moon className="size-3" />
-            夜班進行中 <span className="tabular-nums">{occupied(board)}/{concurrency} · 待派 {tonight}</span>
-          </span>
-          <button
-            type="button"
-            disabled={busy}
-            onClick={() => void run(false)}
-            title="不再派出新卡片；執行中的卡片繼續跑完，並產生晨報"
-            className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground outline-none transition-colors motion-reduce:transition-none hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
-          >
-            {busy ? <Loader2 className="size-3 animate-spin" /> : <Square className="size-3" />}
-            停止派工
-          </button>
-        </>
-      ) : (
-        <button
-          type="button"
-          disabled={busy || tonight === 0}
-          onClick={() => void run(true)}
-          title={tonight === 0
-            ? '還沒有排進今晚的卡片：在卡片選單按「排進今晚」，或把卡片標成「準備開工」'
-            : `依序派出 ${tonight} 張準備開工的卡片，同時最多 ${concurrency} 張；早上按「停止派工」產生晨報`}
-          className="flex items-center gap-1.5 rounded-full border border-border px-2.5 py-1 text-xs text-foreground outline-none transition-colors motion-reduce:transition-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:text-muted-foreground disabled:opacity-60"
-        >
-          {busy ? <Loader2 className="size-3 animate-spin" /> : <Moon className="size-3" />}
-          下班派工 <span className="tabular-nums">（{tonight}）</span>
-        </button>
-      )}
+      <span
+        role="status"
+        className="flex items-center gap-1.5 rounded-full border border-success/50 bg-success/15 px-2.5 py-1 text-xs text-success"
+        title="執行中名額 / 並行上限 · 還沒派出的今晚卡片"
+      >
+        <Moon className="size-3" />
+        夜班進行中 <span className="tabular-nums">{occupied(board)}/{concurrency} · 待派 {tonightCount(board)}</span>
+      </span>
       <button
         type="button"
-        onClick={onOpenReports}
-        className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground outline-none transition-colors motion-reduce:transition-none hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        disabled={busy}
+        onClick={() => void stop()}
+        title="不再派出新卡片；執行中的卡片繼續跑完，並產生晨報"
+        className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground outline-none transition-colors motion-reduce:transition-none hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
       >
-        <FileText className="size-3" />
-        晨報
+        {busy ? <Loader2 className="size-3 animate-spin" /> : <Square className="size-3" />}
+        停止派工
       </button>
       {error && <span role="alert" className="text-xs text-destructive">{error}</span>}
     </div>

@@ -1,4 +1,4 @@
-import { createContext, useContext, useEffect, useRef, useState } from 'react'
+import { createContext, useContext, useEffect, useRef, useState, type ReactNode } from 'react'
 import { ChevronDown, Settings } from 'lucide-react'
 
 import { NewTaskButton } from '@/components/new-task-button'
@@ -6,7 +6,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { cn } from '@/lib/utils'
 
 /** What the page header's app-wide buttons do; provided once by the home page. */
-export const AppHeaderContext = createContext<{ onOpenSettings?: () => void; onOpenRetro?: () => void }>({})
+export const AppHeaderContext = createContext<{ onOpenSettings?: () => void; onOpenRetro?: () => void; nightShift?: ReactNode }>({})
 
 /** The new-task button's menu: the other kinds of card it can open. */
 function NewTaskMenu({ onOpenRetro }: { onOpenRetro: () => void }) {
@@ -64,9 +64,10 @@ function NewTaskMenu({ onOpenRetro }: { onOpenRetro: () => void }) {
 
 /** The right end of every view's tab row: settings, then the new-task button and its menu. */
 export function AppHeaderActions({ onNewTask, className }: { onNewTask: () => void; className?: string }) {
-  const { onOpenSettings, onOpenRetro } = useContext(AppHeaderContext)
+  const { onOpenSettings, onOpenRetro, nightShift } = useContext(AppHeaderContext)
   return (
     <div className={cn('ml-auto flex shrink-0 items-center gap-1.5', className)}>
+      {nightShift}
       {onOpenSettings && (
         <IconButton aria-label="設定" title="設定（System Prompt）" className="size-8" onClick={onOpenSettings}>
           <Settings className="size-4" />
