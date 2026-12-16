@@ -21,7 +21,7 @@ import {
   X,
   Search,
 } from 'lucide-react'
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion, type Variants } from 'motion/react'
 import { jevResultLabel, jevRoutingLabel } from '@/lib/jev'
@@ -29,6 +29,8 @@ import { jevResultLabel, jevRoutingLabel } from '@/lib/jev'
 import { SECTION_LABEL } from '@/components/ui/section-label'
 import { IconButton } from '@/components/ui/icon-button'
 import { ViewTabs, type BoardView } from '@/components/ui/view-tabs'
+import { itemsFor, KIND_LABELS, pinWaiting, waitingTaskIds, type AttentionItem } from '@/lib/attention'
+import { useAttention } from '@/lib/attention-context'
 import { openExternal, setTaskStatus } from '@/lib/api'
 import { RedoDialog } from '@/components/autonomous'
 import { taskStatus } from '@/lib/status'
@@ -65,7 +67,7 @@ import {
   type BoardFilters,
   type BoardSearch,
 } from '@/lib/board-filter'
-import { readBoardFilters, writeBoardFilters } from '@/lib/view-persistence'
+import { readBoardFilters, readDoneCollapsed, writeBoardFilters, writeDoneCollapsed } from '@/lib/view-persistence'
 import { cardState, cardStateMark } from '@/lib/card-state'
 
 const COLUMNS: ColumnId[] = ['backlog', 'in_progress', 'done']
@@ -385,11 +387,14 @@ function TaskCard({
   terminals,
   onShowTerminal,
   slaves,
+  waiting,
   onDragStart,
   onDragEnd,
 }: {
   task: Task
   column: ColumnId
+  /** The card's first item in 等你: its reason is written at the card's foot. */
+  waiting?: AttentionItem
   /** Present only for a master card: the cards it dispatched. */
   slaves?: SlaveEntry[]
   progress: TaskProgress | null
@@ -568,6 +573,12 @@ function TaskCard({
 
       {(running || done) && <TaskProgressBadge progress={progress} usage={task.usage} />}
 
+      {waiting && (
+        <p className="mt-1.5 truncate text-xs font-medium text-warning" title={waiting.evidence[0]}>
+          {KIND_LABELS[waiting.kind] ?? waiting.kind}{waiting.evidence[0] ? `：${waiting.evidence[0]}` : ''}
+        </p>
+      )}
+
       {task.jevRoute?.status === 'routing' && (
         <p className="mt-1.5 flex items-center gap-1.5 text-xs text-muted-foreground" role="status">
           <Loader2 className="size-3 shrink-0 animate-spin" />
@@ -639,7 +650,6 @@ export interface BoardColumnsProps {
   onViewChange: (next: BoardView) => void
   taskLinks: Record<string, GithubTaskLinks>
   /** Board-wide controls shown in the header before the new-task button (the release switch). */
-  toolbar?: ReactNode
 }
 
 export function BoardColumns({
@@ -658,7 +668,6 @@ export function BoardColumns({
   taskTerminals,
   onShowTaskTerminal,
   onNewTask,
-  toolbar,
 }: BoardColumnsProps) {
   const [dragging, setDragging] = useState<{ task: Task; from: ColumnId } | null>(null)
   const [dropTarget, setDropTarget] = useState<ColumnId | null>(null)
@@ -679,6 +688,13 @@ export function BoardColumns({
     if (insertAt.beforeId !== dragging.task.id && insertAt.beforeId !== next) {
       onMoveTask(dragging.task.id, insertAt.beforeId)
     }
+  }
+  const { items: attentionItems } = useAttention()
+  const waitingIds = waitingTaskIds(attentionItems)
+  const [doneCollapsed, setDoneCollapsed] = useState(readDoneCollapsed)
+  const changeDoneCollapsed = (collapsed: boolean) => {
+    setDoneCollapsed(collapsed)
+    writeDoneCollapsed(collapsed)
   }
   const { tags } = useTags()
   const [savedFilters, setSavedFilters] = useState<BoardFilters>(EMPTY_BOARD_FILTERS)
@@ -743,8 +759,7 @@ export function BoardColumns({
     <div className="flex h-full min-h-0 flex-col">
       <div className="flex h-12 shrink-0 items-center gap-3 border-b border-border px-5">
         <ViewTabs value={view} onChange={onViewChange} />
-        {toolbar && <div className="ml-auto flex items-center gap-2">{toolbar}</div>}
-        <AppHeaderActions onNewTask={onNewTask} className={toolbar ? 'ml-0' : undefined} />
+        <AppHeaderActions onNewTask={onNewTask} />
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-5 py-2">
         <label className="flex h-8 w-64 min-w-0 shrink items-center gap-2 rounded-md border border-input bg-glass px-2.5 text-sm focus-within:ring-[3px] focus-within:ring-ring/50">
@@ -804,9 +819,15 @@ export function BoardColumns({
           tree on return so workspace updates cannot leave stale projections.
           Filter and master expansion state stay in BoardColumns. */}
       {view === 'board' && <LayoutGroup id="board-cards">
-      <div className="grid min-h-0 flex-1 grid-cols-3 gap-4 overflow-hidden px-5 pb-4 pt-3">
+      <div
+        className="grid min-h-0 flex-1 gap-4 overflow-hidden px-5 pb-4 pt-3"
+        style={{ gridTemplateColumns: doneCollapsed ? 'minmax(0,1fr) minmax(0,1fr) 5rem' : 'repeat(3, minmax(0,1fr))' }}
+      >
         {COLUMNS.map((column) => {
-          const tasks = visible(column)
+          const shown = visible(column)
+          const tasks = column === 'in_progress' ? pinWaiting(shown, waitingIds) : shown
+          const pinned = column === 'in_progress' ? new Set(tasks.filter((t) => waitingIds.includes(t.id)).map((t) => t.id)) : new Set<string>()
+          const folded = column === 'done' && doneCollapsed
           const droppable = dragging !== null && cardMove(dragging.from, column) !== null
           return (
             <section
@@ -814,6 +835,7 @@ export function BoardColumns({
               data-column={column}
               onDragOver={(event) => {
                 if (dragging?.from === column) {
+                  if (pinned.has(dragging.task.id)) return
                   event.preventDefault()
                   event.dataTransfer.dropEffect = 'move'
                   // Below the last card: the end of the column. Cards aim for themselves.
@@ -832,6 +854,7 @@ export function BoardColumns({
               }}
               onDrop={(event) => {
                 if (dragging?.from === column) {
+                  if (pinned.has(dragging.task.id)) return
                   event.preventDefault()
                   dropInColumn(column)
                   endDrag()
@@ -849,7 +872,7 @@ export function BoardColumns({
                 dragging && !droppable && dragging.from !== column && 'opacity-40'
               )}
             >
-              <div className="flex shrink-0 items-center gap-2 px-1">
+              <div className={cn('flex shrink-0 items-center gap-2 px-1', folded && 'flex-col gap-1.5 pt-1')}>
                 <span
                   className={cn('size-1.5 shrink-0 rounded-full', COLUMN_DOT[column])}
                 />
@@ -859,8 +882,30 @@ export function BoardColumns({
                   {COLUMN_LABEL[column]}
                 </h2>
                 <AnimatedNumber value={tasks.length} className="text-xs tabular-nums text-muted-foreground/80" />
+                {column === 'in_progress' && pinned.size > 0 && (
+                  <span className="text-xs font-medium text-warning">· {pinned.size} 張等你</span>
+                )}
+                {column === 'done' && !folded && (
+                  <button
+                    type="button"
+                    onClick={() => changeDoneCollapsed(true)}
+                    className="ml-auto rounded-sm px-1.5 py-0.5 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                  >
+                    收合
+                  </button>
+                )}
               </div>
 
+              {folded ? (
+                <button
+                  type="button"
+                  onClick={() => changeDoneCollapsed(false)}
+                  aria-label="展開已完成"
+                  className="mx-auto rounded-sm px-1.5 py-0.5 text-xs text-muted-foreground outline-none hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
+                >
+                  展開
+                </button>
+              ) : (
               <motion.div layoutScroll className="min-h-0 flex-1 space-y-2 overflow-y-auto rounded-md p-1">
                 <AnimatePresence initial={false} custom={allIds}>
                 {tasks.map((task, index) => {
@@ -884,7 +929,7 @@ export function BoardColumns({
                       className="relative"
                       data-card-id={task.id}
                       onDragOver={(event) => {
-                        if (dragging?.from !== column) return
+                        if (dragging?.from !== column || pinned.has(dragging.task.id)) return
                         const rect = event.currentTarget.getBoundingClientRect()
                         const upper = event.clientY < rect.top + rect.height / 2
                         aimInsert(column, upper ? task.id : tasks[index + 1]?.id ?? null)
@@ -896,6 +941,7 @@ export function BoardColumns({
                         task={task}
                         column={column}
                         slaves={slaves}
+                        waiting={column === 'in_progress' ? itemsFor(attentionItems, task.id)?.first : undefined}
                         progress={column === 'in_progress' ? progress[task.id] ?? null : null}
                         links={taskLinks[task.id]}
                         selected={task.id === selectedTaskId}
@@ -952,6 +998,7 @@ export function BoardColumns({
                   <p className="px-2 py-1 text-sm text-muted-foreground/60">尚無任務</p>
                 )}
               </motion.div>
+              )}
             </section>
           )
         })}

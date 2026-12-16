@@ -36,8 +36,10 @@ import {
   termSessionExists,
 } from '@/lib/api'
 import { cardMove } from '@/lib/board-moves'
-import { cardState, needsAttention } from '@/lib/card-state'
-import { isStopUnread, markStopSeen, pruneSeenStops, useSeenStops } from '@/lib/seen-stops'
+import { cardState } from '@/lib/card-state'
+import { waitingTaskIds } from '@/lib/attention'
+import { useAttention } from '@/lib/attention-context'
+import { markStopSeen, pruneSeenStops } from '@/lib/seen-stops'
 import { pruneSeenPrComments } from '@/lib/seen-pr-comments'
 import { createEnterVariants } from '@/lib/motion'
 import { cn } from '@/lib/utils'
@@ -78,7 +80,6 @@ interface KanbanBoardProps {
   startRequest: string | null
   onStartRequest: (taskId: string | null) => void
   /** Board-wide controls for the board header (the release switch). */
-  boardToolbar?: ReactNode
   /** Open the new-task dialog. */
   onNewTask: () => void
   /** 'workspace' shows the task workspace; 'board' and 'github' show the board page. */
@@ -231,7 +232,6 @@ export function KanbanBoard({
   onViewChange,
   githubView,
   taskLinks,
-  boardToolbar,
   multiCard,
   workspaceGrid,
   onWorkspaceGridChange,
@@ -482,14 +482,11 @@ export function KanbanBoard({
     for (const group of groups) for (const pane of group.panes) map.set(pane.taskId, { group, area: pane.area })
     return map
   }, [groups])
-  const seenStops = useSeenStops()
-  const waitingOnPerson = useMemo(() => new Set(board.in_progress
-    .filter((task) => task.role !== 'master')
-    .filter((task) => {
-      const state = cardState(task, progress[task.id])
-      return needsAttention(state) || (state.kind === 'stopped' && task.id !== selectedTaskId && isStopUnread(seenStops, task.id, state.at))
-    })
-    .map((task) => task.id)), [board.in_progress, progress, seenStops, selectedTaskId])
+  const { items: attentionItems } = useAttention()
+  const waitingOnPerson = useMemo(() => {
+    const running = new Set(board.in_progress.map((t) => t.id))
+    return new Set(waitingTaskIds(attentionItems).filter((id) => running.has(id)))
+  }, [board.in_progress, attentionItems])
   const positions = useMemo(() => Object.fromEntries(
     [...paneOf].map(([taskId, { group, area }]) => [taskId, `${group.index + 1}·${area.label}`])
   ), [paneOf])
@@ -560,7 +557,6 @@ export function KanbanBoard({
             view={view}
             onViewChange={onViewChange}
             taskLinks={taskLinks}
-            toolbar={boardToolbar}
           />
         )}
       </div>

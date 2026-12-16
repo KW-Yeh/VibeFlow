@@ -86,6 +86,28 @@ while read -r line; do
 done
 `
 
+/** A page with the Done column open: it starts as a narrow strip, which hides the cards most flows look at. */
+async function openPage(browser, options) {
+  const page = await browser.newPage(options)
+  await page.addInitScript(() => window.localStorage.setItem('vibeflow:done-collapsed', 'false'))
+  return page
+}
+
+/** Pages other than the first three live under 更多. */
+async function goMore(page, label) {
+  await page.locator('[role="tab"][aria-haspopup="menu"]').filter({ visible: true }).click()
+  await page.getByRole('menuitem', { name: new RegExp(`^${label}`) }).click()
+}
+
+/** The 更多 menu's entries, read with the menu open and closed again. */
+async function moreEntries(page) {
+  const trigger = page.locator('[role="tab"][aria-haspopup="menu"]').filter({ visible: true })
+  await trigger.click()
+  const entries = await page.getByRole('menuitem').filter({ visible: true }).allTextContents()
+  await page.keyboard.press('Escape')
+  return entries
+}
+
 async function launchBrowser() {
   const channel =
     process.env.VIBEFLOW_E2E_BROWSER ?? (process.platform === 'win32' ? 'msedge' : 'chrome')
@@ -115,7 +137,7 @@ function waitForLock(storeDir, timeoutMs = 30_000) {
 
 async function eventually(check, what, timeoutMs = 30_000) {
   const deadline = Date.now() + timeoutMs
-  while (!check()) {
+  while (!(await check())) {
     if (Date.now() > deadline) assert.fail(`timed out waiting: ${what}`)
     await new Promise((r) => setTimeout(r, 100))
   }
@@ -273,14 +295,14 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
 
   const lock = await waitForLock(storeDir)
   const base = `http://127.0.0.1:${lock.port}`
-  const page = await browser.newPage()
+  const page = await openPage(browser)
   await page.goto(`${base}/home/?token=${encodeURIComponent(lock.token)}`)
   assert.equal(new URL(page.url()).search, '', 'the token leaves the address bar')
   // No side menu: the tab row switches pages and holds settings and new task.
   await page.getByRole('tab', { name: '看板' }).first().waitFor()
-  assert.equal(await page.getByRole('tab', { name: /^Agent/ }).count(), 0, 'a new store opens with the Agent page off')
+  assert.ok(!(await moreEntries(page)).some((entry) => entry.startsWith('Agent')), 'a new store opens with the Agent page off')
   assert.equal(await page.locator('aside').filter({ has: page.getByRole('img', { name: 'VibeFlow' }) }).count(), 0)
-  await page.getByRole('tab', { name: '收件匣' }).first().click()
+  await goMore(page, '收件匣')
   assert.equal(await page.getByRole('tab', { name: '收件匣' }).last().getAttribute('aria-selected'), 'true')
   await page.getByRole('tab', { name: '看板' }).last().click()
   await page.locator('section[data-column="backlog"]').waitFor()
@@ -607,7 +629,7 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
     )
     await sidebar.getByRole('button', { name: '看板' }).click()
     await page.getByText('Seed card').first().waitFor()
-    await page.getByRole('tab', { name: '收件匣' }).first().click()
+    await goMore(page, '收件匣')
     await page.getByRole('tab', { name: /^Issues/ }).last().click()
     await page.getByRole('region', { name: 'e2e/clcom-frontend' }).waitFor()
     await page.getByRole('region', { name: 'e2e/VibeFlow' }).waitFor()
@@ -657,7 +679,7 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
     await page.getByRole('button', { name: '在 GitHub 開啟 Issue #112' }).waitFor()
 
     // PR filters remain independent of Issues and include reviewed PRs.
-    await sidebar.getByRole('button', { name: '收件匣' }).click()
+    await goMore(page, '收件匣')
     await page.getByRole('tab', { name: /^Pull Requests/ }).click()
     await page.getByRole('button', { name: /^Assignee篩選/ }).waitFor()
     await page.getByRole('button', { name: /#107/ }).waitFor()
@@ -732,7 +754,7 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
   await waitForTerminal(page, 'got:still-the-agent')
 
   // Another origin cannot open the socket, even from the same browser.
-  const other = await browser.newPage()
+  const other = await openPage(browser)
   await other.goto('about:blank')
   const refused = await other.evaluate(
     (url) =>
@@ -809,7 +831,7 @@ test('Web UI: update notice, version, Jira status columns, attachment links and 
   t.after(async () => { core.shutdown(); await server.close() })
   t.after(async () => { await cleanup(); await cleanupNewProject(); await removeDir(tmp) })
   await core.handlers['vibeflow:createTask']({ title: 'Seed project', projectPath, baseBranch: null })
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+  const page = await openPage(browser, { viewport: { width: 1280, height: 800 } })
   await page.goto(server.loginUrl())
   await page.getByText('VibeFlow v10.0.0 已發布', { exact: false }).waitFor()
   await page.getByRole('button', { name: '更新 VibeFlow' }).click()
@@ -849,7 +871,7 @@ test('Web UI: update notice, version, Jira status columns, attachment links and 
   await page.getByRole('button', { name: '移除金鑰' }).click()
   await page.waitForFunction(async () => (await window.vibeflow.getJevKeyStatus()).source !== 'saved')
   await page.getByRole('button', { name: '取消' }).click()
-  await page.getByRole('tab', { name: '收件匣' }).first().click()
+  await goMore(page, '收件匣')
   await page.getByRole('tab', { name: /Jira/ }).waitFor()
   assert.equal(await page.getByRole('tab', { name: /Jira/ }).getAttribute('aria-selected'), 'true')
   assert.equal(await page.getByRole('separator', { name: '調整看板與工作區的高度' }).isVisible(), false)
@@ -907,7 +929,7 @@ test('Web UI: update notice, version, Jira status columns, attachment links and 
   assert.equal(await page.getByRole('tab', { name: '收件匣' }).filter({ visible: true }).getAttribute('aria-selected'), 'true')
   await ticketSheet.getByRole('button', { name: '關閉編輯任務' }).click()
   await ticketSheet.waitFor({ state: 'detached' })
-  await page.getByRole('tab', { name: '收件匣' }).filter({ visible: true }).click()
+  await goMore(page, '收件匣')
   await page.getByRole('tab', { name: /Issues/ }).last().click()
   await page.getByRole('button', { name: /#112/ }).click()
   await page.getByRole('dialog').waitFor()
@@ -941,7 +963,7 @@ test('Web UI: board cards close gaps after completing or deleting in the workspa
   core.handlers['vibeflow:setBoard']({ backlog: [], in_progress: tasks, done: [] })
   const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'board-layout-e2e' })
   t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 }, reducedMotion: 'no-preference' })
+  const page = await openPage(browser, { viewport: { width: 1280, height: 900 }, reducedMotion: 'no-preference' })
   await page.goto(server.loginUrl())
   const tab = (name) => page.getByRole('tab', { name, exact: true }).filter({ visible: true })
   const card = (title) => page.getByRole('button', { name: `開啟任務：${title}`, exact: true })
@@ -1095,7 +1117,7 @@ test('Web UI: terminal grid opens the card column directory and selected folders
   const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'terminal-e2e-token' })
   t.after(async () => { core.shutdown(); await server.close() })
   t.after(async () => { await cleanup(); await removeDir(tmp) })
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } })
+  const page = await openPage(browser, { viewport: { width: 1280, height: 800 } })
   await page.goto(server.loginUrl())
   assert.equal(await page.getByText(/個任務 · .*個專案/).count(), 0)
 
@@ -1120,7 +1142,7 @@ test('Web UI: terminal grid opens the card column directory and selected folders
     [projectPath, runningCard.worktreePath, projectPath].sort()
   )
   assert.ok(starts.every(({ command }) => command === undefined))
-  await page.getByRole('tab', { name: '終端機' }).click()
+  await goMore(page, '終端機')
   const panes = page.locator('section[aria-label^="Terminal："]')
   fs.writeFileSync(path.join(projectPath, 'standalone-preview.png'), PREVIEW_PNG)
   const standalonePreview = path.join(projectPath, 'standalone-preview.png')
@@ -1194,7 +1216,7 @@ test('Web UI: terminal grid opens the card column directory and selected folders
   assert.equal(starts.length, 3)
   await page.getByRole('tab', { name: '看板' }).click()
   assert.equal(await page.getByRole('button', { name: '查看 Terminal：My shell' }).count(), 0)
-  await page.getByRole('tab', { name: '終端機' }).click()
+  await goMore(page, '終端機')
 
   await page.getByRole('button', { name: '新增 Terminal' }).click()
   await chooseOption(page.getByRole('combobox', { name: '專案資料夾' }), projectPath)
@@ -1226,7 +1248,7 @@ test('Web UI: terminal grid opens the card column directory and selected folders
   assert.deepEqual(starts.slice(4).map(({ key }) => key).sort(), saved.map((e) => e.sessionKey).sort())
   assert.equal(kills.length, 1, 'a reload ends no session')
 
-  await page.getByRole('tab', { name: '收件匣' }).click()
+  await goMore(page, '收件匣')
   await page.reload()
   await page.getByRole('tab', { name: '收件匣' }).waitFor()
   assert.equal(await page.getByRole('tab', { name: '收件匣' }).getAttribute('aria-selected'), 'true')
@@ -1309,7 +1331,7 @@ test('Web UI: cards reorder within a column and carry tags until Done', { skip: 
   }
   const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'tags-e2e' })
   t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+  const page = await openPage(browser, { viewport: { width: 1280, height: 900 } })
   await page.goto(server.loginUrl())
   const card = (title) => page.getByRole('button', { name: `開啟任務：${title}`, exact: true })
   // The card's own tags, not the picker it opens, which renders inside it.
@@ -1382,7 +1404,7 @@ test('Web UI: multi-card workspace groups running cards, moves one to a half and
   core.handlers['vibeflow:setSettings']({ experimental: { multiCardWorkspace: true } })
   const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'multi-card-e2e' })
   t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const page = await openPage(browser, { viewport: { width: 1440, height: 900 } })
   await page.goto(server.loginUrl())
   const state = () => core.handlers['vibeflow:getState']()
   const groups = () => page.locator('[data-workspace-group]').allTextContents()
@@ -1432,10 +1454,13 @@ test('Web UI: Agent page adds a member, dispatches a Backlog card to it, follows
   core.handlers['usage:codexSnapshot'] = readCodex
   const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'crew-e2e' })
   t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const page = await openPage(browser, { viewport: { width: 1440, height: 900 } })
   await page.goto(server.loginUrl())
   const state = () => core.handlers['vibeflow:getState']()
-  const agentTab = () => page.getByRole('tab', { name: /^Agent/ }).filter({ visible: true })
+  const agentTab = () => ({
+    waitFor: () => eventually(async () => (await moreEntries(page)).some((entry) => entry.startsWith('Agent')), 'the Agent entry in 更多'),
+    click: () => goMore(page, 'Agent'),
+  })
 
   await agentTab().waitFor()
   assert.equal(readCodex.mock.callCount(), 0)
@@ -1651,9 +1676,9 @@ test('Web UI: a pipeline dispatch stops at 確認規劃, the plan reads in the p
   await core.handlers['agents:create']({ name: '規劃者' })
   await core.handlers['agents:create']({ name: '實作者' })
   await core.handlers['vibeflow:createTask']({ title: 'Remember me', projectPath, baseBranch: null })
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const page = await openPage(browser, { viewport: { width: 1440, height: 900 } })
   await page.goto(server.loginUrl())
-  await page.getByRole('tab', { name: /^Agent/ }).filter({ visible: true }).click()
+  await goMore(page, 'Agent')
 
   // 流程派工: pick the card, keep only 規劃 and 實作, give each a member.
   await page.getByRole('button', { name: '流程派工' }).click()
@@ -1689,7 +1714,7 @@ test('Web UI: a pipeline dispatch stops at 確認規劃, the plan reads in the p
   fs.mkdirSync(events, { recursive: true })
   fs.writeFileSync(path.join(events, `${Date.now()}-stop.json`), JSON.stringify({ hook_event_name: 'Stop' }))
   await section.getByRole('button', { name: '確認規劃' }).waitFor({ timeout: 20_000 })
-  await page.getByRole('tab', { name: /^Agent/ }).filter({ visible: true }).getByLabel('1 張流程卡等你').waitFor()
+  await eventually(async () => (await moreEntries(page)).some((entry) => entry.startsWith('Agent') && entry.includes('1 在等你')), 'the Agent entry counts one waiting card')
 
   // 確認規劃 opens the panel on spec.md; approving hands the card to the implementer.
   await section.getByRole('button', { name: '確認規劃' }).click()
@@ -1743,9 +1768,9 @@ test('Web UI: a pipeline decision is sent in the background, the panel moves on 
   const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'pipe-bg-e2e' })
   t.after(async () => { core.shutdown(); await server.close(); await removeDir(tmp) })
 
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const page = await openPage(browser, { viewport: { width: 1440, height: 900 } })
   await page.goto(server.loginUrl())
-  await page.getByRole('tab', { name: /^Agent/ }).filter({ visible: true }).click()
+  await goMore(page, 'Agent')
   const section = page.getByRole('region', { name: '流程' })
   await section.getByRole('button', { name: '確認規劃' }).first().click()
   const first = page.getByRole('dialog', { name: 'First card' })
@@ -1800,9 +1825,9 @@ test('Web UI: a master card on the pipeline stops at 確認拆分, its cards get
   await core.handlers['agents:create']({ name: '拆分者' })
   await core.handlers['agents:create']({ name: '實作者' })
   await core.handlers['vibeflow:createTask']({ title: 'Split me', role: 'master', projects: [api.projectPath] })
-  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  const page = await openPage(browser, { viewport: { width: 1440, height: 900 } })
   await page.goto(server.loginUrl())
-  await page.getByRole('tab', { name: /^Agent/ }).filter({ visible: true }).click()
+  await goMore(page, 'Agent')
 
   // A master card gets its own stages plus what its cards run with.
   await page.getByRole('button', { name: '流程派工' }).click()
@@ -1869,7 +1894,7 @@ test('Web UI: open a retro card from the new-task menu', { skip: !hasWeb && 'run
   const core = createCore({ sessions, bus, version: '9.9.9' })
   const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'retro-e2e' })
   t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
-  const page = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+  const page = await openPage(browser, { viewport: { width: 1280, height: 900 } })
   await page.goto(server.loginUrl())
   await page.getByRole('button', { name: '更多新增方式' }).filter({ visible: true }).first().click()
   await page.getByRole('menuitem', { name: '開回溯卡…' }).click()
@@ -1886,4 +1911,111 @@ test('Web UI: open a retro card from the new-task menu', { skip: !hasWeb && 'run
   assert.equal(card.title, '回溯：PR column is blank after release')
   assert.equal(card.projectPath, projectPath)
   assert.match(card.description, /--moment production/)
+})
+
+test('Web UI: 等你 lists what waits on the person, one at a time, with a decision bar and a folded Done column', { skip: !hasWeb && 'run npm run build:web first', timeout: 90_000 }, async (t) => {
+  const browser = await launchBrowser()
+  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
+  t.after(() => browser.close())
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-queue-e2e-'))
+  const { projectPath, cleanup } = await makeRepo({ withRemote: false })
+  setPlatform(createNodePlatform({ userDataDir: tmp }))
+  getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws') })
+  const bus = new EventBus()
+  const sessions = {
+    kind: 'pty', start: async () => ({ pid: 1, scrollback: null }), write() {}, resize() {},
+    kill: async () => {}, isAlive: async () => false, scrollback: () => null,
+    list: async () => [], shutdown() {},
+  }
+  const core = createCore({ sessions, bus, version: '9.9.9' })
+  core.handlers['vibeflow:setBoard']({ backlog: [], in_progress: [], done: [] })
+  for (const title of ['Quiet', 'Stopped', 'Stuck']) {
+    await core.handlers['vibeflow:createTask']({ title, projectPath, baseBranch: null })
+  }
+  const state = () => core.handlers['vibeflow:getState']()
+  const byTitle = (title) => state().board.backlog.find((task) => task.title === title)
+  const [quiet, stopped, stuck] = ['Quiet', 'Stopped', 'Stuck'].map(byTitle)
+  core.handlers['vibeflow:setBoard']({
+    backlog: [],
+    in_progress: [quiet, stopped, stuck],
+    done: [],
+  })
+  const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 }
+  const progress = (taskId, activity, lastReply) => bus.emit('progress:update', {
+    taskId,
+    progress: { todos: null, runUsage: usage, totalUsage: usage, activity, ...(lastReply ? { lastReply } : {}) },
+  })
+  const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'queue-e2e' })
+  t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
+
+  // A new browser has never opened the Done column: it is the narrow strip.
+  const fresh = await browser.newPage({ viewport: { width: 1280, height: 900 } })
+  await fresh.goto(server.loginUrl())
+  await fresh.getByRole('button', { name: '展開已完成' }).waitFor()
+  await fresh.getByRole('button', { name: '展開已完成' }).click()
+  await fresh.reload()
+  await fresh.getByRole('button', { name: '收合' }).waitFor()
+  assert.equal(await fresh.getByRole('button', { name: '展開已完成' }).count(), 0, 'an opened Done column stays open after a reload')
+  await fresh.close()
+
+  const page = await openPage(browser, { viewport: { width: 1280, height: 900 } })
+  await page.goto(server.loginUrl())
+  const queueTab = () => page.getByRole('tab', { name: /^等你/ }).filter({ visible: true })
+  await page.getByRole('button', { name: '開啟任務：Stuck', exact: true }).waitFor()
+  progress(quiet.id, { state: 'working', tool: 'Edit', at: Date.now() })
+  progress(stuck.id, { state: 'waiting', waitingFor: 'permission', at: Date.now() - 2 * 60_000 })
+  progress(stopped.id, { state: 'waiting', waitingFor: 'input', at: Date.now() - 4 * 60_000 }, 'Finished the refactor')
+  await queueTab().getByLabel('2 件等你').waitFor()
+
+  // On the board the waiting cards lead In Progress and say why.
+  await page.getByText('· 2 張等你').first().waitFor()
+  const order = await page.locator('section[data-column="in_progress"] [data-card-id]').evaluateAll((nodes) => nodes.map((n) => n.getAttribute('data-card-id')))
+  assert.deepEqual(order.slice(0, 2), [stuck.id, stopped.id])
+  assert.deepEqual(state().board.in_progress.map((task) => task.id), [quiet.id, stopped.id, stuck.id], 'the stored order is untouched')
+
+  // One at a time, stuck before stopped.
+  await queueTab().click()
+  const current = () => page.locator('section[aria-label^="卡住："], section[aria-label^="已停下："]').filter({ visible: true })
+  await current().getByRole('heading', { name: 'Stuck' }).waitFor()
+  assert.ok(page.url().includes('view=queue'))
+  await page.getByRole('button', { name: '稍後' }).click()
+  await current().getByRole('heading', { name: 'Stopped' }).waitFor()
+  await page.getByRole('navigation', { name: '等你清單' }).getByRole('button', { name: /Stopped/ }).click()
+  await page.waitForURL(/item=stopped(%3A|:)/)
+  // The address names the item; progress is live data, so it is sent again after the reload.
+  await page.reload()
+  const sendProgress = () => {
+    progress(stuck.id, { state: 'waiting', waitingFor: 'permission', at: Date.now() - 2 * 60_000 })
+    progress(stopped.id, { state: 'waiting', waitingFor: 'input', at: Date.now() - 4 * 60_000 }, 'Finished the refactor')
+  }
+  await page.getByRole('heading', { name: '沒有等你的事' }).waitFor()
+  sendProgress()
+  await current().getByRole('heading', { name: 'Stopped' }).waitFor()
+  await page.getByRole('navigation', { name: '等你清單' }).getByRole('button', { name: /Stuck/ }).click()
+  await current().getByRole('heading', { name: 'Stuck' }).waitFor()
+
+  // 打開終端機 goes to the card; the decision bar above it does not repeat that button.
+  await page.getByRole('button', { name: '打開終端機' }).click()
+  const bar = page.getByRole('region', { name: '等你', exact: true })
+  await bar.getByText('等你允許權限').waitFor()
+  assert.equal(await bar.getByRole('button', { name: '打開終端機' }).count(), 0)
+  // AC-11: the bar coming and going only changes the terminal's height, never mounts it again.
+  await page.evaluate(() => { document.querySelector('.xterm').dataset.keep = 'same' })
+  progress(stuck.id, { state: 'working', tool: 'Edit', at: Date.now() })
+  await bar.waitFor({ state: 'detached' })
+  progress(stuck.id, { state: 'waiting', waitingFor: 'permission', at: Date.now() })
+  await bar.waitFor()
+  assert.equal(await page.locator('.xterm[data-keep="same"]').count(), 1, 'the terminal was not mounted again')
+
+  // Reading a stop settles it at once and the number drops.
+  await queueTab().click()
+  await page.getByRole('button', { name: /Stopped/ }).first().click()
+  await page.getByRole('button', { name: '標成已讀' }).click()
+  await queueTab().getByLabel('1 件等你').waitFor()
+
+  // Nothing left to do: the empty state has no button.
+  core.handlers['vibeflow:setBoard']({ backlog: [], in_progress: [quiet], done: [] })
+  bus.emit('state:changed', state())
+  await page.getByRole('heading', { name: '沒有等你的事' }).waitFor()
+  assert.equal(await queueTab().getByLabel(/件等你/).count(), 0)
 })

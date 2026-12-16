@@ -11,11 +11,14 @@ import { EditTaskDialog, type EditTaskPayload } from '@/components/edit-task-dia
 import { NewTaskDialog, type NewTaskDraft, type NewTaskInitial } from '@/components/new-task-dialog'
 import { SettingsDialog } from '@/components/settings-dialog'
 import { TmuxNotice } from '@/components/tmux-notice'
-import { ReleaseControl, ReportsDialog } from '@/components/autonomous'
+import { NightShiftStatus, ReportsDialog, tonightCount } from '@/components/autonomous'
 import { AppHeaderContext } from '@/components/app-header-actions'
 import { RetroCardDialog } from '@/components/retro-card-dialog'
 import { InboxView, type InboxTab } from '@/components/inbox-view'
-import { AgentPageEnabledContext, AgentWaitingContext, type BoardView } from '@/components/ui/view-tabs'
+import { AttentionView } from '@/components/attention-view'
+import { MoreMenuContext, type MoreEntry } from '@/components/more-menu'
+import type { BoardView } from '@/components/ui/view-tabs'
+import { AttentionProvider, type AttentionValue } from '@/lib/attention-context'
 import { pipelineCards, pipelineWaiting } from '@/lib/pipeline'
 import { AgentCrewView } from '@/components/agent-crew/agent-crew-view'
 import { agentCrewEnabled } from '@/lib/agent-crew'
@@ -25,7 +28,7 @@ import { withNotificationDefaults } from '@/components/notification-settings'
 import { DialogShell } from '@/components/ui/dialog-shell'
 import { TagsProvider } from '@/components/task-tags'
 import { moveTaskInColumn } from '@/lib/board-order'
-import { Loader2, X } from 'lucide-react'
+import { Bot, FileText, Inbox, Loader2, Moon, Terminal, X } from 'lucide-react'
 import { useRemoteHost } from '@/hooks/use-remote-host'
 import {
   cleanupTask,
@@ -49,6 +52,7 @@ import {
   setTerminalLayout,
   setWorkspaceGrid,
   pickFolder,
+  setRelease,
   setSettings,
   standaloneTermRename,
   termKill,
@@ -225,6 +229,9 @@ export default function HomePage() {
   const [jiraScope, setJiraScope] = useState<JiraScope>('sprint')
   const [recentProjects, setRecentProjects] = useState<RecentProjectEntry[]>([])
   const [retroOpen, setRetroOpen] = useState(false)
+  const [queueItemKey, setQueueItemKey] = useState<string | null>(null)
+  const [releaseError, setReleaseError] = useState<string | null>(null)
+  const attentionRef = useRef<AttentionValue | null>(null)
 
   useEffect(() => {
     let active = true
@@ -256,6 +263,7 @@ export default function HomePage() {
       setView(where.view === 'agents' && !(state && agentCrewEnabled(state)) ? 'board' : where.view)
       if (where.view === 'agents') setPipelineTaskId(where.taskId)
       else setSelectedTaskId(where.taskId)
+      setQueueItemKey(where.item)
       clearRetiredKeys()
       setInboxTab(readInboxTab())
       setJiraScope(readJiraScope())
@@ -334,7 +342,7 @@ export default function HomePage() {
   }, [])
 
   // Written only once restored, so the first render cannot overwrite what a reload should bring back.
-  useEffect(() => { if (loaded) writeViewUrl(view, view === 'agents' ? pipelineTaskId : selectedTaskId) }, [loaded, view, selectedTaskId, pipelineTaskId])
+  useEffect(() => { if (loaded) writeViewUrl(view, view === 'agents' ? pipelineTaskId : selectedTaskId, queueItemKey) }, [loaded, view, selectedTaskId, pipelineTaskId, queueItemKey])
   useEffect(() => { if (loaded) writeInboxTab(inboxTab) }, [loaded, inboxTab])
   useEffect(() => { if (loaded) writeJiraScope(jiraScope) }, [loaded, jiraScope])
   useEffect(() => { if (loaded) writeGithubFilters(githubFilters) }, [loaded, githubFilters])
@@ -487,6 +495,12 @@ export default function HomePage() {
   // the user is looking at the card is a UI fact, so that check lives here.
   // A pipeline card waiting on the person opens in the Agent page's panel, where its gate is decided.
   const openFromNotice = (taskId: string) => {
+    const waiting = attentionRef.current?.items.find((item) => item.taskId === taskId)
+    if (waiting) {
+      setQueueItemKey(waiting.key)
+      setView('queue')
+      return
+    }
     const task = findTask(board, taskId)
     if (agentPage && task && pipelineWaiting(task)) {
       setPipelineTaskId(taskId)
@@ -495,6 +509,13 @@ export default function HomePage() {
     }
     openTask(taskId)
   }
+  const openQueueItem = useCallback((key: string) => {
+    setQueueItemKey(key)
+    setView('queue')
+  }, [])
+  const openCardRef = useRef(openTask)
+  openCardRef.current = openTask
+  const openFromQueue = useCallback((taskId: string) => openCardRef.current(taskId), [])
   const openTaskRef = useRef(openFromNotice)
   openTaskRef.current = openFromNotice
   const selectedRef = useRef(selectedTaskId)
@@ -689,8 +710,40 @@ export default function HomePage() {
   const createJiraTask = (ticket: JiraTicket) => openNewTaskSheet(draftFromTicket(ticket))
 
 
+  const tonight = tonightCount(board)
+  const moreEntries = React.useMemo<MoreEntry[]>(
+    () => [
+      { id: 'inbox', label: '收件匣', icon: Inbox, page: 'github' },
+      { id: 'terminals', label: '終端機', icon: Terminal, page: 'terminals' },
+      ...(agentPage ? [{ id: 'agents', label: 'Agent', icon: Bot, page: 'agents' as const, badge: agentWaiting > 0 ? `${agentWaiting} 在等你` : '實驗' }] : []),
+      {
+        id: 'release',
+        label: `下班派工（${tonight}）`,
+        icon: Moon,
+        disabled: release?.enabled === true || tonight === 0,
+        title: release?.enabled === true
+          ? '夜班進行中，停止鍵在頁首右側'
+          : tonight === 0
+            ? '還沒有排進今晚的卡片：在卡片選單按「排進今晚」，或把卡片標成「準備開工」'
+            : `依序派出 ${tonight} 張準備開工的卡片，同時最多 ${concurrency} 張；早上按「停止派工」產生晨報`,
+        onSelect: () => {
+          setReleaseError(null)
+          void setRelease(true).catch((err) => setReleaseError(err instanceof Error ? err.message : String(err)))
+        },
+      },
+      { id: 'reports', label: '晨報', icon: FileText, onSelect: () => setReportsOpen(true) },
+    ],
+    [agentPage, agentWaiting, tonight, release?.enabled, concurrency]
+  )
+
   const headerActions = React.useMemo(
     () => ({
+      nightShift: (
+        <>
+          <NightShiftStatus board={board} release={release} concurrency={concurrency} />
+          {releaseError && <span role="alert" className="text-xs text-destructive">{releaseError}</span>}
+        </>
+      ),
       onOpenSettings: () => {
         setSettingsError(null)
         setSettingsOpen(true)
@@ -700,7 +753,7 @@ export default function HomePage() {
         setRetroOpen(true)
       },
     }),
-    []
+    [board, release, concurrency, releaseError]
   )
   const remoteHost = useRemoteHost({
     board,
@@ -719,8 +772,8 @@ export default function HomePage() {
       <div className="text-foreground">
         <AppBackdrop appearance={appearance} />
         {loaded ? (
-          <AgentPageEnabledContext.Provider value={agentPage}>
-          <AgentWaitingContext.Provider value={agentPage ? agentWaiting : 0}>
+          <MoreMenuContext.Provider value={moreEntries}>
+          <AttentionProvider board={board} progress={progress} view={view} selectedTaskId={selectedTaskId} openTerminal={openFromQueue} onOpenQueue={openQueueItem} valueRef={attentionRef}>
           <AppHeaderContext.Provider value={headerActions}>
             <div className="flex h-screen overflow-hidden">
               <div className="flex min-w-0 flex-1 flex-col overflow-hidden">
@@ -767,7 +820,7 @@ export default function HomePage() {
                   onSaveLayout={saveTerminalLayout}
                   onClose={closeGridTerminal}
                 >
-                <div className={view === 'terminals' || view === 'agents' ? 'hidden' : 'h-full'}>
+                <div className={view === 'terminals' || view === 'agents' || view === 'queue' ? 'hidden' : 'h-full'}>
                 <KanbanBoard
                   onSelectTask={selectInWorkspace}
                   onOpenTaskSheet={handleOpenEditTask}
@@ -791,14 +844,6 @@ export default function HomePage() {
                   view={view}
                   onViewChange={selectView}
                   taskLinks={taskLinks.links}
-                  boardToolbar={
-                    <ReleaseControl
-                      board={board}
-                      release={release}
-                      concurrency={concurrency}
-                      onOpenReports={() => setReportsOpen(true)}
-                    />
-                  }
                   githubView={
                     <InboxView
                       view={view}
@@ -822,6 +867,15 @@ export default function HomePage() {
                     />
                   }
                 />
+                </div>
+                <div className={view === 'queue' ? 'h-full' : 'hidden'}>
+                  <AttentionView
+                    view={view}
+                    onViewChange={selectView}
+                    onNewTask={handleOpenNewTask}
+                    itemKey={queueItemKey}
+                    onItemKeyChange={setQueueItemKey}
+                  />
                 </div>
                 <div className={view === 'terminals' ? 'h-full' : 'hidden'}>
                   <TerminalGrid
@@ -1002,8 +1056,8 @@ export default function HomePage() {
               onDismiss={dismissToast}
             />
           </AppHeaderContext.Provider>
-          </AgentWaitingContext.Provider>
-          </AgentPageEnabledContext.Provider>
+          </AttentionProvider>
+          </MoreMenuContext.Provider>
         ) : (
           <div className="flex min-h-screen items-center justify-center bg-background text-base text-muted-foreground">
             載入中…

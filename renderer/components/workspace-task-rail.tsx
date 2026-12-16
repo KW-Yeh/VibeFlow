@@ -8,6 +8,8 @@ import { SECTION_LABEL } from '@/components/ui/section-label'
 import { TagChips } from '@/components/task-tags'
 import { cardState, cardStateLine, cardStateMark, needsAttention, type CardState } from '@/lib/card-state'
 import { isStopUnread, useSeenStops } from '@/lib/seen-stops'
+import { waitingTaskIds } from '@/lib/attention'
+import { useAttention } from '@/lib/attention-context'
 import { taskStatus } from '@/lib/status'
 import { cn } from '@/lib/utils'
 import { readRailBacklogOpen, writeRailBacklogOpen } from '@/lib/view-persistence'
@@ -125,15 +127,12 @@ export function WorkspaceTaskRail({
   const stateOf = (task: Task) => cardState(task, progress[task.id])
   const unreadStop = (task: Task, state: CardState) =>
     state.kind === 'stopped' && task.id !== selectedTaskId && isStopUnread(seen, task.id, state.at)
-  const flagged = rows
-    .map(({ task }) => ({ task, state: stateOf(task) }))
-    .filter(({ task, state }) => task.role !== 'master' && (needsAttention(state) || unreadStop(task, state)))
-  const stuckCount = flagged.filter(({ state }) => needsAttention(state)).length
-  const unreadCount = flagged.length - stuckCount
+  const { items } = useAttention()
+  const runningIds = new Set(rows.map(({ task }) => task.id))
+  const waitingIds = waitingTaskIds(items).filter((id) => runningIds.has(id))
   const jumpNext = () => {
-    const ids = flagged.map(({ task }) => task.id)
-    const at = selectedTaskId ? ids.indexOf(selectedTaskId) : -1
-    const next = ids[(at + 1) % ids.length]
+    const at = selectedTaskId ? waitingIds.indexOf(selectedTaskId) : -1
+    const next = waitingIds[(at + 1) % waitingIds.length]
     if (next) onSelect(next)
   }
 
@@ -277,8 +276,8 @@ export function WorkspaceTaskRail({
     const selected = task.id === selectedTaskId
     const isMaster = task.role === 'master'
     const state = stateOf(task)
-    const stuck = !isMaster && needsAttention(state)
-    const unread = !isMaster && unreadStop(task, state)
+    const stuck = needsAttention(state)
+    const unread = unreadStop(task, state)
     const waiting = isMaster ? waitingOf(task.id) : []
     const runningSlaves = isMaster && running.some((t) => t.masterId === task.id)
     const button = (
@@ -442,15 +441,13 @@ export function WorkspaceTaskRail({
           <PanelLeftClose className="size-3.5" />
         </IconButton>
       </div>
-      {flagged.length > 0 && (
+      {waitingIds.length > 0 && (
         <button
           type="button"
           onClick={jumpNext}
           className="mx-1.5 mt-1.5 flex shrink-0 items-center gap-2 rounded-md bg-muted px-2.5 py-1.5 text-left text-xs outline-none transition-colors motion-reduce:transition-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50"
         >
-          {stuckCount > 0 && <span className="font-semibold text-warning">{stuckCount} 張卡住</span>}
-          {stuckCount > 0 && unreadCount > 0 && <span className="text-muted-foreground/60">·</span>}
-          {unreadCount > 0 && <span className="font-semibold text-primary">{unreadCount} 張未讀</span>}
+          <span className="font-semibold text-warning">等你 {waitingIds.length}</span>
           <span className="flex-1" />
           <span className="text-muted-foreground">下一張 ↓</span>
         </button>

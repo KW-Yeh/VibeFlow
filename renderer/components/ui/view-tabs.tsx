@@ -1,26 +1,19 @@
-import { createContext, useContext, useLayoutEffect, useRef } from 'react'
+import { useLayoutEffect, useRef } from 'react'
 import { animate, motion, useMotionValue, useReducedMotion, type AnimationPlaybackControls } from 'motion/react'
-import { Bot, Inbox, LayoutPanelLeft, SquareKanban, Terminal, type LucideIcon } from 'lucide-react'
+import { Bell, LayoutPanelLeft, SquareKanban, type LucideIcon } from 'lucide-react'
 
+import { MoreMenu } from '@/components/more-menu'
+import { useAttention } from '@/lib/attention-context'
 import { MOTION_SPRING } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
-export type BoardView = 'board' | 'workspace' | 'github' | 'terminals' | 'agents'
+export type BoardView = 'board' | 'workspace' | 'queue' | 'github' | 'terminals' | 'agents'
 
-// Same icons as the side menu, so a page reads the same in both places.
-const VIEWS: { id: BoardView; label: string; icon: LucideIcon; badge?: string }[] = [
+const TABS: { id: BoardView; label: string; icon: LucideIcon }[] = [
   { id: 'board', label: '看板', icon: SquareKanban },
   { id: 'workspace', label: '任務詳情', icon: LayoutPanelLeft },
-  { id: 'github', label: '收件匣', icon: Inbox },
-  { id: 'terminals', label: '終端機', icon: Terminal },
-  { id: 'agents', label: 'Agent', icon: Bot, badge: '實驗' },
+  { id: 'queue', label: '等你', icon: Bell },
 ]
-
-/** Whether the experimental Agent page is on (`agentCrewEnabled`: off unless chosen). */
-export const AgentPageEnabledContext = createContext(false)
-
-/** How many pipeline cards wait on the person: shown on the Agent tab (agent-pipeline). */
-export const AgentWaitingContext = createContext(0)
 
 /**
  * Where the underline last stood. Every page draws its own copy of these tabs
@@ -29,7 +22,7 @@ export const AgentWaitingContext = createContext(0)
  */
 let lastIndicator: { left: number; width: number } | null = null
 
-/** The「看板 ｜ 任務詳情 ｜ 收件匣 ｜ 終端機」switch heading every page. */
+/** The「看板 ｜ 任務詳情 ｜ 等你 ｜ 更多」switch heading every page. */
 export function ViewTabs({
   value,
   onChange,
@@ -38,9 +31,7 @@ export function ViewTabs({
   onChange: (next: BoardView) => void
 }) {
   const reducedMotion = useReducedMotion() ?? false
-  const agentPage = useContext(AgentPageEnabledContext)
-  const agentWaiting = useContext(AgentWaitingContext)
-  const views = agentPage ? VIEWS : VIEWS.filter((v) => v.id !== 'agents')
+  const waiting = useAttention().count
   const listRef = useRef<HTMLDivElement>(null)
   const x = useMotionValue(0)
   const width = useMotionValue(0)
@@ -84,11 +75,11 @@ export function ViewTabs({
       moves.forEach((move) => move.stop())
       observer.disconnect()
     }
-  }, [value, reducedMotion, x, width, agentPage])
+  }, [value, reducedMotion, x, width])
 
   return (
     <div ref={listRef} role="tablist" aria-label="檢視" className="relative flex h-full items-stretch gap-4">
-      {views.map((view) => {
+      {TABS.map((view) => {
         const active = view.id === value
         return (
           <button
@@ -104,15 +95,13 @@ export function ViewTabs({
           >
             <view.icon aria-hidden="true" className="size-4 shrink-0" />
             {view.label}
-            {view.id === 'agents' && agentWaiting > 0 && (
-              <span aria-label={`${agentWaiting} 張流程卡等你`} className="min-w-4 rounded-full bg-warning px-1 py-px text-center text-[10px] font-semibold leading-none text-background">{agentWaiting}</span>
-            )}
-            {view.badge && (
-              <span className="rounded-xs bg-primary/15 px-1 py-px text-[10px] font-medium leading-none text-primary">{view.badge}</span>
+            {view.id === 'queue' && waiting > 0 && (
+              <span aria-label={`${waiting} 件等你`} className="min-w-4 rounded-full bg-warning px-1 py-px text-center text-[10px] font-semibold leading-none text-background">{waiting}</span>
             )}
           </button>
         )
       })}
+      <MoreMenu value={value} onChange={onChange} />
       <motion.span
         aria-hidden="true"
         className="pointer-events-none absolute -bottom-px left-0 h-0.5 rounded-full bg-primary"

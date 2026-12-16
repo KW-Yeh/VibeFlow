@@ -16,14 +16,11 @@
 
 ## 頂列（每個頁面都有）
 
-頁籤：**看板**／**任務詳情**／**收件匣**／**終端機**，網址會記錄 `?view=board|workspace|github|terminals&task=<id>`，重新整理後仍停在同一個畫面（[view-persistence](features/view-persistence/spec.md)）。右側按鈕依頁面不同（盤點時實測）：
+頁籤：**看板**／**任務詳情**／**等你**／**更多 ▾**。「等你」有項目時顯示琥珀色數字，這是全 app 唯一的待辦數字。「更多」的選單是：收件匣、終端機、（Agent 頁開啟時）Agent、下班派工 (N)、晨報；目前在收件匣、終端機或 Agent 時，「更多」顯示該頁名稱。網址會記錄 `?view=board|workspace|queue|github|terminals&task=<id>`，在「等你」頁多一個 `item=<種類>:<卡片 id>`，重新整理後仍停在同一個畫面（[view-persistence](features/view-persistence/spec.md)、[attention-queue](features/attention-queue/spec.md)）。右側按鈕：
 
 | 頁面 | 右側按鈕 |
 |---|---|
-| 看板 | 下班派工 (N)、晨報、設定、新增任務（旁邊的 ⌄ 選單：開回溯卡…） |
-| 任務詳情 | 設定、新增任務（⌄ 選單） |
-| 收件匣 | 設定、新增任務（⌄ 選單） |
-| 終端機 | 新增 Terminal、設定、新增任務（⌄ 選單） |
+| 所有頁面 | 夜班進行中時的狀態膠囊與「停止派工」（夜班沒開時不出現）、設定、新增任務（旁邊的 ⌄ 選單：開回溯卡…）；終端機頁另有「新增 Terminal」 |
 
 元件：`renderer/components/ui/view-tabs.tsx`、`app-header-actions.tsx`、`pages/home.tsx`。
 
@@ -47,6 +44,9 @@
 - **01.8｜Master 卡**：Master 卡在看板上會列出它的 Slave 卡片；它的所有卡片都完成後，把 Master 拖到已完成，會依序清理每張卡片。規格：[master-cards](features/master-cards/spec.md)。
 - **01.9｜開回溯卡**：按「新增任務」旁的 ⌄ →「開回溯卡…」→ 選專案資料夾、填錯誤描述 →「建立回溯卡」。**預期：** 待辦欄最上方出現「回溯：<錯誤第一行>」，描述要 agent 找出原因並修正，再用 `vibeflow taste add --moment production` 記下能更早抓到它的品味。2026-12-16 在臨時 store 實測。規格：[taste-loop](features/taste-loop/spec.md)。元件：`app-header-actions.tsx`、`retro-card-dialog.tsx`。
 
+- **01.10｜已完成欄收合** ✅：已完成欄預設是一條窄欄（欄名、張數、「展開」）；拖卡片進窄欄就是完成。按「展開」恢復完整欄，「收合」再收起；選擇記在這個瀏覽器，重新整理後保留。規格：[attention-queue](features/attention-queue/spec.md)。元件：`board-columns.tsx`。
+- **01.11｜等你的卡置頂** ✅：進行中欄裡，等你的卡排在最上面，欄名寫「n 張等你」，卡片底部用琥珀色寫原因；置頂只是顯示順序，處理完回到原位，置頂的卡不能在欄內拖曳。元件：`board-columns.tsx`、`lib/attention.ts`。
+
 ## 02｜任務詳情（工作區）
 
 **入口：** 頂列「任務詳情」，或在看板點進行中的卡片。左側是可以收合的清單：上半是進行中，下半是待辦，從待辦往上拖就會開始執行。
@@ -59,9 +59,21 @@
 - **02.6｜單卡／多卡** ✅：任務詳情預設單卡；多卡只能在設定 › 實驗功能開啟（頂列的切換鈕已移除）。**預期：** 每四張進行中的卡片排成一組，每格有自己的 inspector 和版面選單；切換模式時終端機不會重新掛載。規格：[multi-card-workspace](features/multi-card-workspace/spec.md)。元件：`kanban-board.tsx`、`layout-menu.tsx`。
 - **02.7｜多卡的 master／slave 辨識**：多卡模式下，master 的標題列有「Master」標籤，它派出的卡有「Master 標題」標籤（點一下切到 master），兩者 pane 頂端有 master 色的細條。元件：`task-workspace-panel.tsx`、`kanban-board.tsx`。規格：[text-drag-and-pane-identity](features/text-drag-and-pane-identity/spec.md)。
 
+- **02.9｜決定列** ✅：選中的進行中卡有等你的事時，終端機上方出現琥珀色的決定列（種類、標題、依據、按鈕），多件時右側寫「還有 n 件」。動作是「打開終端機」時不顯示該按鈕。**預期：** 處理完決定列消失，終端機不重新掛載。元件：`decision-bar.tsx`。
+
+## 02a｜等你
+
+**入口：** 頂列「等你」。一次只看一件：左邊清單只用來導覽，中間是標題、依據與按鈕，上方有 `‹ ›` 與「稍後」。排序：卡住 → 驗收需要你 → 已停下未讀 → PR 新留言 → 品味提案；同種類舊的在前。
+
+- **02a.1｜處理一件** ✅：按「打開終端機」→ 切到任務詳情並選中那張卡；「標成已讀」→ 立刻換下一件，數字減一；「稍後」→ 移到清單最後，只在這個分頁有效。**預期：** 正在看的那件被別處處理掉時，顯示下一件並在通知列寫「這件已在別處處理」。
+- **02a.2｜空狀態** ✅：沒有任何項目 →「沒有等你的事」，沒有按鈕，頁籤沒有數字；有品味資料時下面多一行品味摘要。
+- **02a.3｜通知** ✅：點系統通知 → 打開「等你」並停在對應的那件；那張卡沒有等你的事時打開卡片。
+
+規格：[attention-queue](features/attention-queue/spec.md)。元件：`attention-view.tsx`、`attention-item-view.tsx`、`more-menu.tsx`；項目與排序在 `lib/attention.ts`，PR 留言每 60 秒由 `lib/use-pr-comments.ts` 輪詢。
+
 ## 03｜收件匣
 
-**入口：** 頂列「收件匣」。三個頁籤：Jira、Issues、Pull Requests。資料來自使用者自己登入的 `gh` 和 `acli`，所以內容是使用者帳號下的真實資料，截圖或寫進文件前要先去識別化。
+**入口：** 頂列「更多」→「收件匣」。三個頁籤：Jira、Issues、Pull Requests。資料來自使用者自己登入的 `gh` 和 `acli`，所以內容是使用者帳號下的真實資料，截圖或寫進文件前要先去識別化。
 
 - **03.1｜瀏覽與篩選** ✅：切換頁籤 → Issues 和 PR 依 repo 分欄（Jira 分成四欄），可以用專案、指派對象、作者篩選 → 按「重新整理」強制重新抓取。**預期：** 快取 5 分鐘；沒有登入時提示到設定的「帳號連線」。規格：[github-issues-prs](features/github-issues-prs/spec.md)、[github-filters](features/github-filters/spec.md)、[jira-inbox](features/jira-inbox/spec.md)、[jira-board-scope](features/jira-board-scope/spec.md)、[work-order-page](features/work-order-page/spec.md)。元件：`github-view.tsx`、`github-filter-menu.tsx`、`jira-panel.tsx`、`inbox-view.tsx`。
 - **03.2｜轉成卡片** ✅（按鈕）：點擊項目 → 詳情 modal →「建立卡片」。**預期：** 打開已經預先填好內容的新增任務表單（只引用該項目，也可以建成 Master）；建立後，卡片會連結到那個 Issue 或 PR。規格：[task-sheet](features/task-sheet/spec.md)。
@@ -75,7 +87,7 @@
 
 ## 05｜下班派工與晨報
 
-**入口：** 看板頂列的「下班派工 (N)」「晨報」，以及卡片選單的「排進今晚」。
+**入口：** 頂列「更多」選單的「下班派工 (N)」「晨報」，以及卡片選單的「排進今晚」。夜班進行中時，狀態膠囊與「停止派工」留在每一頁的頂列右側。
 
 - **05.1｜排進今晚** ✅：卡片選單 →「排進今晚」。**預期：** 卡片加上「準備開工」標籤，頂列的 N 加一。
 - **05.2｜下班派工／停止派工**：按「下班派工」。**預期：** 在並行上限內依序派出卡片，按鈕顯示「執行中名額／並行上限」；按「停止派工」後不再派出新卡片，並產生晨報。沒有準備開工的卡片時，會提示怎麼排卡片。⚠️ 會真的啟動 agent，只在臨時 store 上測試。

@@ -8,7 +8,7 @@ import type { BoardFilters } from '@/lib/board-filter'
 // address names them), the rest per browser. Anything unreadable falls back
 // to the defaults instead of breaking the page.
 
-const VIEWS: BoardView[] = ['board', 'workspace', 'github', 'terminals', 'agents']
+const VIEWS: BoardView[] = ['board', 'workspace', 'queue', 'github', 'terminals', 'agents']
 const INBOX_TABS: InboxTab[] = ['jira', 'issues', 'prs']
 const WORKSPACE_RAIL_KEY = 'vibeflow:workspace-rail'
 const RAIL_BACKLOG_KEY = 'vibeflow:workspace-rail-backlog'
@@ -19,26 +19,30 @@ const FILTERS_KEY = 'vibeflow:github-filters'
 const JIRA_SCOPE_KEY = 'vibeflow:jira-scope'
 const DIFF_VIEW_KEY = 'vibeflow:diff-view'
 const BOARD_FILTERS_KEY = 'vibeflow:board-filters'
+const DONE_COLLAPSED_KEY = 'vibeflow:done-collapsed'
 
 export type GithubFilterState = Record<'issues' | 'prs', GithubFilters>
 
-export function readViewUrl(): { view: BoardView; taskId: string | null } {
+export function readViewUrl(): { view: BoardView; taskId: string | null; item: string | null } {
   const params = new URLSearchParams(window.location.search)
   const view = params.get('view') as BoardView | null
   const taskId = params.get('task') || null
-  if (view && VIEWS.includes(view)) return { view, taskId }
+  const item = params.get('item') || null
+  if (view && VIEWS.includes(view)) return { view, taskId, item }
   // Before the workspace had its own page, a card with no view named meant "show this card's workspace".
-  return { view: taskId ? 'workspace' : 'board', taskId }
+  return { view: taskId ? 'workspace' : 'board', taskId, item }
 }
 
 /** Replace, not push: switching views is not navigation the back button should step through. */
-export function writeViewUrl(view: BoardView, taskId: string | null): void {
+export function writeViewUrl(view: BoardView, taskId: string | null, item: string | null = null): void {
   const url = new URL(window.location.href)
   // The board keeps a bare address only without a card: a bare `?task=` now opens the workspace.
   if (view === 'board' && !taskId) url.searchParams.delete('view')
   else url.searchParams.set('view', view)
   if (taskId) url.searchParams.set('task', taskId)
   else url.searchParams.delete('task')
+  if (view === 'queue' && item) url.searchParams.set('item', item)
+  else url.searchParams.delete('item')
   if (url.href !== window.location.href) window.history.replaceState(window.history.state, '', url)
 }
 
@@ -146,3 +150,10 @@ export function readBoardFilters(): BoardFilters {
 }
 
 export const writeBoardFilters = (filters: BoardFilters) => write(BOARD_FILTERS_KEY, filters)
+
+/** The Done column starts as a narrow strip; opening it is remembered per browser. */
+export function readDoneCollapsed(): boolean {
+  return read(DONE_COLLAPSED_KEY) !== false
+}
+
+export const writeDoneCollapsed = (collapsed: boolean) => write(DONE_COLLAPSED_KEY, collapsed)

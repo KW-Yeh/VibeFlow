@@ -51,6 +51,7 @@ import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog-shell'
 import { IconButton } from '@/components/ui/icon-button'
 import { TagChips, TagPicker } from '@/components/task-tags'
+import { DecisionBar } from '@/components/decision-bar'
 import { ResumeSummary } from '@/components/resume-summary'
 import { HandoffOverlay } from '@/components/handoff-overlay'
 import { pipelineHandoff } from '@/lib/pipeline'
@@ -1652,6 +1653,7 @@ export function TaskWorkspacePanel({
               <span className="min-w-0 truncate font-medium">{master.title}</span>
             </button>
           )}
+          <DecisionBar taskId={task.id} />
           <ResumeSummary task={task} progress={progress ?? null} />
         </>
       }
