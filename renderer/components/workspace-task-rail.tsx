@@ -278,8 +278,8 @@ export function WorkspaceTaskRail({
     const selected = task.id === selectedTaskId
     const isMaster = task.role === 'master'
     const state = stateOf(task)
-    const stuck = !isMaster && needsAttention(state)
-    const unread = !isMaster && unreadStop(task, state)
+    const stuck = needsAttention(state)
+    const unread = unreadStop(task, state)
     const waiting = isMaster ? waitingOf(task.id) : []
     const runningSlaves = isMaster && running.some((t) => t.masterId === task.id)
     const button = (

@@ -94,11 +94,11 @@ test('working, background, quota and Backlog or Done cards never wait as stops',
   assert.equal(items.length, 0)
 })
 
-test('master cards do not wait as stuck or stopped', () => {
+test('master cards wait as stopped like any other card', () => {
   const items = collectAttention(
     snap({ board: { backlog: [], in_progress: [card('m', { role: 'master' })], done: [] }, progress: { m: stopped(NOW - 1000) } })
   )
-  assert.equal(items.length, 0)
+  assert.deepEqual(items.map((i) => i.key), ['stopped:m'])
 })
 
 test('stopped evidence is the last reply line, the age and the project, at most three', () => {

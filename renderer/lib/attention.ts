@@ -101,9 +101,8 @@ function openTerminalAction(taskId: string): AttentionAction {
   return { id: 'open-terminal', label: '打開終端機', primary: true, run: (a) => a.openTerminal(taskId) }
 }
 
-// A master card is a coordinator that idles between dispatches; stopping is not waiting on the person.
 function runningCards(snapshot: AttentionSnapshot): Task[] {
-  return snapshot.board.in_progress.filter((t) => t.role !== 'master')
+  return snapshot.board.in_progress
 }
 
 function stuckReason(state: CardState): string {
