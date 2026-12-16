@@ -657,6 +657,21 @@ function retireCaptains(store: JsonStore<VibeFlowState>): void {
   store.set('agentCrewNotice', 'captains_removed')
 }
 
+/**
+ * The Agent page is off unless `agentCrew.enabled` is true (docs/features/agent-crew-off/).
+ * A store that never chose and already uses it (members, member cards, pipeline cards)
+ * keeps it on; every other store gets an explicit false. Keyed on the field, so each store
+ * is decided once, and a member imported later never turns the page on by itself.
+ */
+function inheritAgentCrew(store: JsonStore<VibeFlowState>): void {
+  const settings = store.get('settings') as AppSettings | undefined
+  if (settings?.agentCrew?.enabled !== undefined) return
+  const board = normalizeBoard(store.get('board'))
+  const inUse = (store.get('agents') ?? []).length > 0
+    || COLUMN_IDS.some((col) => board[col].some((t) => t.agentId || t.pipeline))
+  store.set('settings', { ...(settings ?? DEFAULT_SETTINGS), agentCrew: { ...settings?.agentCrew, enabled: inUse } })
+}
+
 function retireInventory(store: JsonStore<VibeFlowState>): void {
   const raw = store.get('board') as (Partial<BoardState> & { inventory?: unknown }) | undefined
   if (raw && 'inventory' in raw) {
@@ -724,6 +739,7 @@ function migrateStore(store: JsonStore<VibeFlowState>): void {
   if (!store.has('tags')) store.set('tags', [])
   retireInventory(store)
   retireCaptains(store)
+  inheritAgentCrew(store)
   syncWorkspaceGrid(store)
   if (!store.has('release')) store.set('release', { enabled: false })
   if (!store.has('batches')) store.set('batches', [])
