@@ -3797,6 +3797,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       pipelines.stopAll()
       reporter.stop()
       heartbeat.stop()
+      taste.stop()
       cancelJiraLogin()
       sessions.shutdown()
       cancelAllChatSends()
