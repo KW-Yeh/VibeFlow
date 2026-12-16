@@ -121,6 +121,7 @@ vibeflow open <path>         # 把專案資料夾加進最近使用清單並開�
 vibeflow doctor              # 檢查前置需求
 vibeflow update              # 更新全域 npm 安裝的 VibeFlow
 vibeflow task create …       # 不開 UI 直接建卡，選項見 vibeflow task --help
+vibeflow taste metrics       # 品味循環的一行摘要；taste --help 列出其他子指令
 ```
 
 沒有全域安裝、改用 `npx` 時，把 `vibeflow` 換成 `npx @kw-yeh/vibeflow`。
@@ -135,6 +136,13 @@ vibeflow task create …       # 不開 UI 直接建卡，選項見 vibeflow tas
 - 你的專案資料夾本身不會被切換分支，也不會多出 worktree。
 - 新分支只建在本地，VibeFlow 不會 push；要開 PR 時再由 agent 或你自己 push。
 - 看板資料存在 `~/Library/Application Support/vibeflow/`（macOS）、`%APPDATA%\vibeflow\`（Windows）或 `~/.config/vibeflow/`（Linux）。
+
+**品味循環**
+
+- 在進行中的卡片執行 `vibeflow task verify`，會跑專案已落實的檢查、請 agent 看 diff，把發現送回卡片的 agent 修正，最多兩輪。
+- 卡片完成後，VibeFlow 在背景替這張卡收集到的品味候選打分；值得升級的會成為提案，你核准後才建一張升級卡，把規則落實進 repo（程式碼結構、lint、測試或 `AGENTS.md`）。
+- 品味帳本只存在本機（看板資料夾底下的 `taste/`），不會注入任何 agent 的 prompt；repo 只收到升級卡落實的內容。
+- 它和 Agent 頁的成員覆盤、階段流程各自運作、互不讀取：流程卡不能啟動品味驗收，但完成時一樣會打分。
 
 **同一台電腦只有一個 VibeFlow**
 

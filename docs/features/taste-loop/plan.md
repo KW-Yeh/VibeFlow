@@ -2,7 +2,7 @@
 
 > 依序執行各 Task，步驟用 checkbox（`- [ ]`）追蹤。每個 Task 結束時 commit。
 
-- 狀態：草稿，待使用者確認
+- 狀態：已確認（2026-12-16 使用者說「開始實作」）；Task 1–6、Task 8 的晨報與回溯卡入口、Task 9 已實作，Task 7 與 Task 8 的「等你」空狀態等 attention-queue
 - 對應 Spec：[spec.md](./spec.md)（2026-12-16 版：維持獨立 D9–D12、注意力層級 D13、「等你」佇列 D14、不做品味頁 D15）
 - 版面設計：[VibeFlow 品味循環版面](https://claude.ai/artifact/MeThmBrux7hkofQ1XX6p1q)
 - 程式碼基準：`origin/main` @ `8ad7224`（2026-12-16）
@@ -163,7 +163,7 @@ export interface TasteLedger { version: 1; project: TasteProjectRef | null; entr
   - `reject` 在條目已有 `enforcement` 時（重新提案被拒）回到 `promoted`，不變成 `rejected`。
   - `retire(l, id, reason, now)`：任何非 `retired`、非 `mergedInto` 的狀態都可廢除；理由必填，記進 `decisions`。
 
-- [ ] **Step 1：寫會失敗的測試**
+- [x] **Step 1：寫會失敗的測試**
   - `projectKey normalizes ssh and https origins to the same key`
     - `projectKey('git@github.com:a/b.git','/x') === projectKey('https://github.com/A/b','/y')`
   - `projectKey falls back to the resolved path without an origin`
@@ -183,14 +183,14 @@ export interface TasteLedger { version: 1; project: TasteProjectRef | null; entr
   - `rejecting a re-proposal returns the entry to promoted at the doc layer`
   - `retire needs a reason and records it as a decision`
   - core-boundary：`taste/ imports only node builtins and taste/ itself`
-- [ ] **Step 2：確認測試失敗。**
+- [x] **Step 2：確認測試失敗。**
   執行 `node scripts/run-tests.mjs ./test/taste-ledger.test.mjs ./test/core-boundary.test.mjs`，預期 FAIL。
-- [ ] **Step 3：實作。**
+- [x] **Step 3：實作。**
   - `projectKey`：去掉 `.git`、host 轉小寫、`git@h:o/r` 轉成 `h/o/r`，取 `sha256` 的前 16 碼。
     沒有 origin 時，改對 `path.resolve(projectPath)` 取雜湊。
   - entry id 用 `crypto.randomUUID().slice(0, 8)`。
-- [ ] **Step 4：確認測試通過。** 同 Step 2 的指令，預期 PASS。
-- [ ] **Step 5：Commit** `feat: add local taste ledger model`
+- [x] **Step 4：確認測試通過。** 同 Step 2 的指令，預期 PASS。
+- [x] **Step 5：Commit** `feat: add local taste ledger model`
 
 ### Task 2：AI 輸出解析與 prompt 產生
 
@@ -217,7 +217,7 @@ export interface TasteLedger { version: 1; project: TasteProjectRef | null; entr
   export function findingsMessage(f: VerifyFinding[], round: number, maxRounds: number): string
   ```
 
-- [ ] **Step 1：寫會失敗的測試**
+- [x] **Step 1：寫會失敗的測試**
   - `parseVerifyFindings reads the last fenced json block`
   - `parseVerifyFindings rejects output without json`：丟出 `TASTE_BAD_OUTPUT`。
   - `parseVerifyFindings rejects a finding missing problem`：丟出 `TASTE_BAD_OUTPUT`。
@@ -227,10 +227,10 @@ export interface TasteLedger { version: 1; project: TasteProjectRef | null; entr
   - `upgradeCardText forbids ledger ids, scores and ledger references in repo changes`
   - `retroCardText tells the agent to add candidates with --moment production`
   - `scorerPrompt includes the user's messages as correction signals`
-- [ ] **Step 2–4：** 先確認測試失敗，再實作，最後確認通過。
+- [x] **Step 2–4：** 先確認測試失敗，再實作，最後確認通過。
   每個 prompt 都要求模型只在最後輸出一個 ```` ```json ```` 區塊，並附上 schema；
   `verifierPrompt` 只放入 `status === 'promoted'` 的條目。
-- [ ] **Step 5：Commit** `feat: parse taste verifier and scorer output`
+- [x] **Step 5：Commit** `feat: parse taste verifier and scorer output`
 
 ### Task 3：品味量測
 
@@ -254,7 +254,7 @@ export function tasteMetrics(ledgers: TasteLedger[], now: number): TasteMetrics
 export function metricsLine(m: TasteMetrics): string | null
 ```
 
-- [ ] **Step 1：寫會失敗的測試**
+- [x] **Step 1：寫會失敗的測試**
   - `agreement counts an approval at the proposed layer as agreed`
     - 改了層級再核准，或直接拒絕，都算不一致。
     - 沒有任何決定時，`rate === null`。
@@ -263,8 +263,8 @@ export function metricsLine(m: TasteMetrics): string | null
   - `metricsLine is null for an empty ledger and keeps three parts otherwise`
   - `metricsLine omits the agreement part while nothing has been decided`
   - `retired, rejected and merged entries are excluded from layerCounts`
-- [ ] **Step 2–4：** 先確認測試失敗，再實作，最後確認通過。
-- [ ] **Step 5：Commit** `feat: compute taste loop metrics`
+- [x] **Step 2–4：** 先確認測試失敗，再實作，最後確認通過。
+- [x] **Step 5：Commit** `feat: compute taste loop metrics`
 
 ### Task 4：驗收迴圈（驗收 → 修正 → 自動連跑）
 
@@ -321,7 +321,7 @@ export function metricsLine(m: TasteMetrics): string | null
   - 發現能對應到品味時 → `recordCatch`；`fromCheck` 為真記成 `'static'`，否則記成 `'verify'`。
   - `entryId === null` 時 → `addCandidate`，`evidence.kind = 'verify_finding'`，moment 記成 `'verify'`。
 
-- [ ] **Step 1：寫會失敗的測試**（全部用假的 deps 與假時鐘）
+- [x] **Step 1：寫會失敗的測試**（全部用假的 deps 與假時鐘）
   - `a clean first round ends passed without delivering`
   - `findings are delivered and the next round starts when the agent turn ends`
   - `round 2 with findings stops at needs_you and does not deliver again`
@@ -332,8 +332,8 @@ export function metricsLine(m: TasteMetrics): string | null
   - `start refuses a pipeline card with TASTE_PIPELINE_CARD`
   - `start refuses a master card, a non-running card and a busy card`
   - `findings without a taste become candidates; failed checks record static catches`
-- [ ] **Step 2–4：** 先確認測試失敗，再實作，最後確認通過。
-- [ ] **Step 5：Commit** `feat: run the taste verify-and-fix loop`
+- [x] **Step 2–4：** 先確認測試失敗，再實作，最後確認通過。
+- [x] **Step 5：Commit** `feat: run the taste verify-and-fix loop`
 
 ### Task 5：打分（cleanup 前擷取材料、背景執行）、核准與升級卡
 
@@ -383,7 +383,7 @@ export function metricsLine(m: TasteMetrics): string | null
 - PR review comment 在打分時才用 `gh api repos/<repo>/pulls/<n>/comments` 抓，所以不需要 worktree。
 - 執行打分：`agentRunner(agent, retroArgs(agent, model), prompt, { cwd: os.tmpdir(), timeout: SCORE_TIMEOUT_MS })`
   → `readRetroOutput` → `parseScoring`。
-- [ ] **Step 1：寫會失敗的測試**
+- [x] **Step 1：寫會失敗的測試**
   - `capture with no marks, user messages or PR stores nothing and queues nothing`
   - `capture stores material that survives the worktree being removed`
     - 擷取之後刪掉 worktree，`queueScoring` 仍能完成，且帳本有分數。
@@ -402,8 +402,8 @@ export function metricsLine(m: TasteMetrics): string | null
   - `retiring a promoted entry creates a backlog withdrawal card; retiring a candidate does not`
   - `the taste service never reads member experience, guards or pipeline state`
     - 檢查 `taste-service.ts` 與 `taste-verify.ts` 的 import 中沒有 `agent-members`、`agent-guards`、`pipeline`。
-- [ ] **Step 2–4：** 先確認測試失敗，再實作，最後確認通過。
-- [ ] **Step 5：Commit** `feat: score taste candidates in the background after a card's cleanup`
+- [x] **Step 2–4：** 先確認測試失敗，再實作，最後確認通過。
+- [x] **Step 5：Commit** `feat: score taste candidates in the background after a card's cleanup`
 
 ### Task 6：接上 host、handler table、client 與 CLI
 
@@ -445,7 +445,7 @@ export function metricsLine(m: TasteMetrics): string | null
 
   全部都經過 host。`approve`／`reject`／`retire` 在 `VIBEFLOW_TASK_ID` 存在時直接回 `TASTE_HUMAN_ONLY`，不連 host。
   這只擋住 agent 不小心呼叫，不是安全邊界；`docs/cli-reference.md` 要照實寫。
-- [ ] **Step 1：寫會失敗的測試**
+- [x] **Step 1：寫會失敗的測試**
   - `taste:verify rejects an unknown task id`
   - `taste:verify rejects a pipeline card`
   - `taste:dismissVerify only accepts a verify that is waiting for you`
@@ -455,9 +455,9 @@ export function metricsLine(m: TasteMetrics): string | null
     - 用假的 `removeTaskWorktree` 順序斷言：capture 一定發生在 remove 之前。
   - `cleanup of a member card still queues its member retro`（回歸測試）
   - CLI：`taste approve refuses inside a task shell`、`unknown taste flags are rejected`
-- [ ] **Step 2–4：** 先確認測試失敗，再實作，最後確認通過。
+- [x] **Step 2–4：** 先確認測試失敗，再實作，最後確認通過。
   接著執行 `npx tsc --noEmit -p tsconfig.json` 與完整的 `npm test`，預期都通過，包含既有的 agent-crew 與 pipeline 測試。
-- [ ] **Step 5：Commit** `feat: expose the taste loop over the handler table and CLI`
+- [x] **Step 5：Commit** `feat: expose the taste loop over the handler table and CLI`
 
 ### Task 7：內圈介面（卡片狀態、決定列項目、驗收紀錄、diff 標記、已完成面板）
 
@@ -587,10 +587,10 @@ diff 標記表單只有三件事：引用片段、一句意見、好／壞。送
 **Files:**
 - Modify：`docs/feature-map.md`、`docs/cli-reference.md`、`test/README.md`、`README.md`，以及 spec 與 plan 的狀態欄。
   - 要寫清楚三件事：帳本只在本機、品味不注入 prompt、與成員覆盤和 pipeline 的分工。
-- [ ] **Step 1：更新文件。**
-- [ ] **Step 2：最終驗收。**
+- [x] **Step 1：更新文件。**
+- [x] **Step 2：最終驗收。**
   執行 `npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json`、`npm test`，預期全部通過。
-- [ ] **Step 3：Commit** `docs: describe the taste loop`
+- [x] **Step 3：Commit** `docs: describe the taste loop`
 
 ## 自我檢查紀錄
 
@@ -611,3 +611,32 @@ diff 標記表單只有三件事：引用片段、一句意見、好／壞。送
 | D10–D12 共存 | T4、T5、T6 |
 
 **刻意不做（spec 列為非目標）：** 觸發器、自動升級、跨機器同步、串接錯誤收集服務、品味頁（D15）。
+
+## 實作紀錄（2026-12-16）
+
+分支 `feat/taste-loop`。已做：Task 1–6、Task 8 的晨報 `## 品味` 段與回溯卡入口、Task 9。
+未做：Task 7 全部、Task 8 的「等你」空狀態，兩者等 attention-queue（它又排在 Agent 頁預設隱藏那張卡之後）。
+
+**和計畫不同的地方：**
+
+- `taste:mark` 改成 async：它自己解析專案的帳本位置，不依賴先跑過驗收。
+- 打分材料的「使用者訊息」略過第一則（卡片的 prompt 本身）和 VibeFlow 自己送的驗收發現，只留真正的修正訊號；
+  否則幾乎每張卡都會被排進打分。
+- 驗收的拒絕順序：流程卡（`TASTE_PIPELINE_CARD`）與 master／造型卡先擋，再看卡片是否在進行中。
+- 晨報的 `## 品味` 放在程式寫的事實部分最後、`## 敘述` 之前；帳本讀不到時省略這段，不讓晨報失敗。
+- 流程卡完成時照樣擷取材料、打分（D11），cleanup 因此對每張卡都讀一次 transcript。
+- `test/agent-crew-service.test.mjs` 的假 runner 對品味打分的 prompt 直接回空結果，讓覆盤次數的斷言只算覆盤。
+- `taste:refresh` 除了手動呼叫，也在每次 cleanup 後執行一次。
+
+**驗證（實際執行）：**
+
+- `npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json`：通過。
+- `npm test`：1028 項全過。
+- `npm run build:web`：成功。
+- `npm run test:e2e`：11 項全過，含新的 `Web UI: open a retro card from the new-task menu`。
+- Runtime：臨時 store 的 host 上打開頁首 ⌄ 選單與「開回溯卡」對話框；`vibeflow taste metrics|add|approve` 對 host 實際執行，
+  `approve` 在 `VIBEFLOW_TASK_ID` 下回 `TASTE_HUMAN_ONLY`。
+
+**沒驗證：** 真的 Claude／Codex 跑驗收與打分（測試都用假 runner）；`gh api` 抓 PR review 留言；
+「標記 → 完成 → 提案進等你 → 核准」整條在 UI 上走一遍（沒有佇列 UI）。
+

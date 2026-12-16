@@ -20,10 +20,10 @@
 
 | 頁面 | 右側按鈕 |
 |---|---|
-| 看板 | 下班派工 (N)、晨報、設定、新增任務 |
-| 任務詳情 | 設定、新增任務 |
-| 收件匣 | 設定、新增任務 |
-| 終端機 | 新增 Terminal、設定、新增任務 |
+| 看板 | 下班派工 (N)、晨報、設定、新增任務（旁邊的 ⌄ 選單：開回溯卡…） |
+| 任務詳情 | 設定、新增任務（⌄ 選單） |
+| 收件匣 | 設定、新增任務（⌄ 選單） |
+| 終端機 | 新增 Terminal、設定、新增任務（⌄ 選單） |
 
 元件：`renderer/components/ui/view-tabs.tsx`、`app-header-actions.tsx`、`pages/home.tsx`。
 
@@ -44,6 +44,7 @@
 - **01.6｜在專案目錄開 Terminal** ✅（按鈕）：點卡片上的「>_」。**預期：** 在卡片的專案目錄開一個獨立的 Terminal（到終端機頁可以看到）。元件：`board-columns.tsx`、`terminal-grid.tsx`。
 - **01.7｜已完成卡**：點擊已完成卡 → sheet 有「描述／成果」兩個頁籤，還有位置、所屬 Master、用量，以及按 commit 分組的 Git diff。**預期：** 卡片唯讀；diff 先讀本機的 base，讀不到時改用 PR（`gh`），再讀不到就顯示原因。規格：[commit-diff](features/commit-diff/spec.md)。元件：`done-task-sheet.tsx`、`commit-diff.tsx`。
 - **01.8｜Master 卡**：Master 卡在看板上會列出它的 Slave 卡片；它的所有卡片都完成後，把 Master 拖到已完成，會依序清理每張卡片。規格：[master-cards](features/master-cards/spec.md)。
+- **01.9｜開回溯卡**：按「新增任務」旁的 ⌄ →「開回溯卡…」→ 選專案資料夾、填錯誤描述 →「建立回溯卡」。**預期：** 待辦欄最上方出現「回溯：<錯誤第一行>」，描述要 agent 找出原因並修正，再用 `vibeflow taste add --moment production` 記下能更早抓到它的品味。2026-12-16 在臨時 store 實測。規格：[taste-loop](features/taste-loop/spec.md)。元件：`app-header-actions.tsx`、`retro-card-dialog.tsx`。
 
 ## 02｜任務詳情（工作區）
 
@@ -77,7 +78,7 @@
 
 - **05.1｜排進今晚** ✅：卡片選單 →「排進今晚」。**預期：** 卡片加上「準備開工」標籤，頂列的 N 加一。
 - **05.2｜下班派工／停止派工**：按「下班派工」。**預期：** 在並行上限內依序派出卡片，按鈕顯示「執行中名額／並行上限」；按「停止派工」後不再派出新卡片，並產生晨報。沒有準備開工的卡片時，會提示怎麼排卡片。⚠️ 會真的啟動 agent，只在臨時 store 上測試。
-- **05.3｜晨報** ✅（空狀態）：按「晨報」。**預期：** 顯示報告列表和內容（需要你處理／等你驗收／已完成／沒有派出）；還沒有報告時說明停止派工後才會產生。
+- **05.3｜晨報** ✅（空狀態）：按「晨報」。**預期：** 顯示報告列表和內容（需要你處理／等你驗收／已完成／沒有派出）；品味帳本有紀錄時，事實部分最後多一段「品味」，是一行程式算出的品味摘要；還沒有報告時說明停止派工後才會產生。
 - **05.4｜改方向重派**：在派工中的進行中卡片選「改方向重派…」→ 填寫修正方向。**預期：** 卡片帶著這段修正開一個新 session 繼續工作。
 - 規格：[night-shift](features/night-shift/spec.md)、[autonomous-run](features/autonomous-run/spec.md)。元件：`autonomous.tsx`。
 
@@ -130,7 +131,7 @@
 
 ## 09｜CLI
 
-沒有畫面的入口。完整說明在 [AGENTS.md](../AGENTS.md) 的 Commands 各節和 `vibeflow --help`：`task create|update|start|list|show|send|fork|tag|move|status|artifact`、`tag …`、`dispatch`、`report …`、`skin …`、`status|stop|shutdown|open|doctor|update|tui`。驗證 CLI 時，確認看板（01）上看到的結果和 CLI 印出的一致。
+沒有畫面的入口。完整說明在 [AGENTS.md](../AGENTS.md) 的 Commands 各節和 `vibeflow --help`：`task create|update|start|list|show|send|fork|tag|move|status|artifact|verify`、`tag …`、`dispatch`、`report …`、`skin …`、`taste list|show|metrics|add|approve|reject|retire|enforce|retro`（品味循環：[cli-reference](cli-reference.md#cli-taste-taste-loop)）、`status|stop|shutdown|open|doctor|update|tui`。驗證 CLI 時，確認看板（01）上看到的結果和 CLI 印出的一致。
 
 ## 維護方式
 
