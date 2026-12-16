@@ -581,7 +581,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       mailbox.poke(taskId)
       quotaFromActivity(taskId, value.activity)
       settleIdleDispatched(taskId, value.activity)
-      pipelines.onActivity(taskId, value.activity)
+      if (agentCrewOn()) pipelines.onActivity(taskId, value.activity)
     },
     onNotify: (taskId, list) => {
       const prefs = resolveNotificationSettings(getSettings())

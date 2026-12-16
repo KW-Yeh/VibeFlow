@@ -680,3 +680,26 @@ test('agent-crew-off: a pipeline card closed in Done while the page is off is no
   assert.equal(retro.calls.length, 0)
   assert.ok(pipe(core, task.id).history.every((run) => run.retro === undefined))
 })
+
+test('agent-crew-off: a stage that ends its turn with a report while the page is off hands on only once it is switched on', async (t) => {
+  const { core, sessions } = setup(t)
+  t.after(() => setCrew(true))
+  const projectPath = await repo(t)
+  const ids = await crew(core, ['P', 'V', 'I'])
+  const { task } = await createTaskFromInput({ projectPath, title: 'Fix bug' })
+  await flowStarted(core, { taskId: task.id, stages: ['implement', 'verify'], config: config(ids), confirmPlan: false, maxRounds: 1 })
+  const id = task.id
+  await until(() => ready(core, id, 'implement'), 'implement')
+  const starts = sessions.starts.length
+
+  setCrew(false)
+  await commit(find(core, id), 'src/fix.js', 'fix\n')
+  await core.handlers['pipeline:report']({ taskId: id })
+  endTurn(core, id, '改好了')
+  await new Promise((r) => setTimeout(r, 600))
+  assert.equal(pipe(core, id).stage, 'implement', 'the stage does not hand on while the page is off')
+  assert.equal(sessions.starts.length, starts, 'no next stage session starts')
+
+  core.handlers['vibeflow:setSettings']({ agentCrew: { enabled: true } })
+  await until(() => ready(core, id, 'verify'), 'verify once the page is on')
+})

@@ -35,7 +35,7 @@
   2. `queueRetro`：關閉就直接 return，不寫 `running`、不排隊。自動覆盤和流程階段覆盤都經過這裡。
   3. 卡片完成的 `learns`：加上 `agentCrewEnabled(getState())`，關閉時不讀 transcripts、不寫 `retro`。
   4. `dispatchCard`：卡有 `pipeline` 或 `agentId` 而且關閉，丟 `AGENT_CREW_OFF`，放在寫 `dispatch` 欄位之前。
-  5. 流程引擎：`schedulePipelines`（每次 `state:changed` 的 tick）與主機啟動時的 `pipelines.resume()` 在關閉時跳過；`vibeflow:setSettings` 從關到開時呼叫 `pipelines.resume()` 並發出 `state:changed`，引擎隨即追上。（pre-PR review F1-1：舊版留下的 `enabled: false` 加流程卡的 store，守門不保證沒有流程卡。）
+  5. 流程引擎：`schedulePipelines`（每次 `state:changed` 的 tick）、進度追蹤的 `pipelines.onActivity`（階段回合結束時交接）與主機啟動時的 `pipelines.resume()` 在關閉時跳過；`vibeflow:setSettings` 從關到開時呼叫 `pipelines.resume()` 並發出 `state:changed`，引擎隨即追上。（pre-PR review F1-1：舊版留下的 `enabled: false` 加流程卡的 store，守門不保證沒有流程卡。）
   6. `vibeflow:setSettings`：收到 `agentCrew.enabled === false`、目前是開啟、而且有進行中的卡，丟 `AGENT_CREW_BUSY`。目前已經是關閉時重複寫 `false` 不檢查。
 - 遷移 `inheritAgentCrew(store)`（`store.ts`，在 `retireCaptains` 之後、`syncWorkspaceGrid` 之前）：`settings.agentCrew.enabled` 是 `undefined` 時，若有成員、有 `agentId` 的卡或有 `pipeline` 的卡，寫 `enabled: true`，否則寫 `enabled: false`。寫入後欄位已定義，同一個 store 不會再遷移。
 - renderer：`home.tsx` 與 `view-tabs.tsx` 改用 `agentCrewEnabled`；`AgentPageEnabledContext` 預設改 `false`；`changeAgentPage` 被拒絕時還原開關並把訊息交給 `setSettingsError`。
@@ -163,3 +163,7 @@
 - F1-2 🟢 手動開始殘留 `agentId` 的待辦卡仍以成員啟動：不處理，理由見風險段。
 - F1-3 🟢 已排進佇列的覆盤照跑：不處理，理由見風險段，並寫進 spec D3。
 - F1-4 🟢 測試缺口：接受，已補夜班流程卡、流程卡 Done 收尾不覆盤、引擎關閉時不推進三個案例。
+
+第 2 輪（reviewer 判定 NOT_READY：0 個 🔴、1 個 🟡、0 個 🟢；F1-2、F1-3 的不處理被接受，F1-4 已解決，F1-1 部分解決）：
+
+- F2-1 🟡 `pipelines.onActivity` 沒有守門，關閉時執行中的階段回合結束仍會交接並啟動下一階段：接受，已修（`service.ts` 進度追蹤的 `onUpdate`），並補 `pipeline-engine` 測試（關閉時回報並結束回合不交接、打開後才交接）；拿掉守門確認測試會失敗。
