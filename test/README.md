@@ -127,7 +127,7 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 | `tmux-setup.test.mjs` | `packages/cli/src/tmux-setup.ts` | when a pty host suggests tmux, finding Homebrew, the install terminal command |
 | `ui-consistency.test.mjs` | `renderer/**` (source grep) | design-system rules: radius ladder, focus rings, `DialogShell` headers, terminal inset, inert mermaid |
 | `web-server.test.mjs` | `packages/core/src/web-server.ts`, `ws-transport.ts` | loopback only, token → cookie, Host / Origin checks |
-| `portable-paths.test.mjs` | `test/`, `scripts/`, `e2e/`, `packages/` | static guard — a file URL becomes a path through `fileURLToPath`, never `URL.pathname` (wrong on Windows) |
+| `windows-portability.test.mjs` | `test/`, `scripts/`, `e2e/`, `packages/` | static guards for Windows — a file URL becomes a path through `fileURLToPath`, never `URL.pathname`; no top-level `await` after a test file's first `test()` |
 | `run-tests-guard.test.mjs` | `scripts/run-tests.mjs` | the temp-folder check: a run that leaves a directory fails and names it (also when a test fails), a clean run passes, and the run's temp folder is always removed |
 
 `test/support/` holds the harness: the resolve hook, its registrar,
@@ -136,7 +136,7 @@ tests never touch the user's git config or network), and `store.mjs`
 (`makeStore()`: a throwaway store whose `workstationPath` sits inside it, so
 creating a card never makes folders under the real `~/Desktop` default), and
 `tmp.mjs` (`makeTmpDir()` / `makeTmpDirSync()`: a temp directory removed when
-the test file ends; `removeSync(...dirs)`: removes directories in a file-level `after`).
+the test file ends; `removeSync(...dirs)`: removes directories in a hook, with retries).
 
 ## Temp files
 
@@ -148,11 +148,13 @@ directory under `os.tmpdir()` takes it from `makeTmpDir()` / `makeTmpDirSync()`
 bare `mkdtemp`. The check sees only this run's folder, so other programs writing to
 the system temp folder cannot fail it.
 
-A file-level `after` removes its directories with `removeSync()`, not an async
-`fs.rm`: on Windows the runner force-exits each test file (`--test-force-exit`),
-which can end the process while an async removal is still retrying. `removeSync`
-prints `CLEANUP-FAILED <dir> <code>` and fails the file when a directory cannot be
-removed.
+A file that needs a temp directory for all its tests creates it with
+`makeTmpDirSync()`, never a top-level `await fs.mkdtemp(...)` after its first
+`test()`: on Windows the runner force-exits each test file (`--test-force-exit`)
+once the tests it knows of are done, so the tests and `after` hooks registered
+after that `await` never run and nothing reports it. `windows-portability.test.mjs`
+refuses such an `await`. `removeSync(...dirs)` removes directories in a hook,
+with retries, and fails the file with `CLEANUP-FAILED <dir> <code>` when one stays.
 
 When Windows CI fails, the run's `test-output-<os>` artifact holds the full
 `npm test` and e2e output. To look around on the runner itself, start the

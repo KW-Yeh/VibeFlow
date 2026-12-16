@@ -13,7 +13,7 @@ import { executorSessionId } from '../packages/core/src/launch.ts'
 import { setTaskStatus } from '../packages/core/src/status-tags.ts'
 import { taskStatus } from '../packages/core/src/status-keys.ts'
 import { makeRepo } from './support/repo.mjs'
-import { removeSync } from './support/tmp.mjs'
+import { makeTmpDirSync } from './support/tmp.mjs'
 
 const card = (id, extra = {}) => ({ id, title: id, branch: '', ...extra })
 const board = (b) => ({ backlog: [], in_progress: [], done: [], ...b })
@@ -45,11 +45,10 @@ test('ready cards are released in 待辦 order, up to the free slots', () => {
 
 // --- through the host ---
 
-const storeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-release-'))
-const workstation = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-release-ws-'))
+const storeDir = makeTmpDirSync('vf-release-')
+const workstation = makeTmpDirSync('vf-release-ws-')
 setPlatform(createNodePlatform({ userDataDir: storeDir }))
 getStore().set('settings', { autoMode: true, workstationPath: workstation })
-test.after(() => removeSync(storeDir, workstation))
 
 const fakeSessions = () => ({
   kind: 'pty', starts: [], alive: new Set(),

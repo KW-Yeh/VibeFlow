@@ -30,3 +30,15 @@ test('file URLs become paths through fileURLToPath, never URL.pathname', () => {
   }
   assert.deepEqual(offenders, [], 'URL.pathname keeps a leading slash before the drive letter on Windows; use fileURLToPath')
 })
+
+test('no top-level await follows a registered test', () => {
+  const offenders = []
+  for (const file of sources(path.join(root, 'test')).filter((f) => f.endsWith('.test.mjs'))) {
+    let registered = false
+    fs.readFileSync(file, 'utf8').split('\n').forEach((line, i) => {
+      if (/^(test|describe|it)\(/.test(line)) registered = true
+      else if (registered && /^(?:(?:const|let|var)\s+[^=]+=\s*)?await\s/.test(line)) offenders.push(`${path.relative(root, file)}:${i + 1}`)
+    })
+  }
+  assert.deepEqual(offenders, [], 'with --test-force-exit (Windows) the file exits before tests or hooks registered after the await exist')
+})

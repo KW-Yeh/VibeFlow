@@ -14,7 +14,7 @@ import { findTask, getStore, getStoreAtPath } from '../packages/core/src/store.t
 import { createTaskFromInput } from '../packages/core/src/tasks.ts'
 import { setTaskStatus } from '../packages/core/src/status-tags.ts'
 import { makeRepo } from './support/repo.mjs'
-import { removeSync } from './support/tmp.mjs'
+import { makeTmpDirSync } from './support/tmp.mjs'
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..')
 const card = (id, extra = {}) => ({ id, title: `Card ${id}`, branch: '', ...extra })
@@ -155,11 +155,10 @@ test('a host restart picks pending reports up again', async (t) => {
 
 // --- through the host ---
 
-const storeDir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-report-host-'))
-const workstation = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-report-ws-'))
+const storeDir = makeTmpDirSync('vf-report-host-')
+const workstation = makeTmpDirSync('vf-report-ws-')
 setPlatform(createNodePlatform({ userDataDir: storeDir }))
 getStore().set('settings', { autoMode: true, workstationPath: workstation })
-test.after(() => removeSync(storeDir, workstation))
 
 const fakeSessions = () => ({
   kind: 'pty', starts: [], alive: new Set(),
