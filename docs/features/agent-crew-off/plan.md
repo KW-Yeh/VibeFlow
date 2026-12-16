@@ -139,9 +139,9 @@
 | --- | --- | --- |
 | 型別（core） | `npx tsc --noEmit -p tsconfig.json` | 通過 |
 | 型別（renderer） | `rm -rf renderer/.next && npx tsc --noEmit -p renderer/tsconfig.json` | 通過 |
-| 單元與 handler 測試 | `npm test` | 963 個全過（含新 suite `agent-crew-off` 9 個、遷移 2 個） |
-| 建置 | `npm run build:web` | 成功（Turbopack，未用 `--webpack`） |
-| E2E | `npm run test:e2e` | 10 個全過（第一次有 1 個失敗，是我把成員數寫死成 1，已修正） |
+| 單元與 handler 測試 | `npm test` | 967 個全過（含新 suite `agent-crew-off` 10 個、遷移 2 個、`pipeline-engine` 新增 3 個） |
+| 建置 | `npm run build:web` | 成功（Turbopack，未用 `--webpack`；pre-PR review 修正後重跑一次） |
+| E2E | `npm run test:e2e` | 10 個全過（第一次有 1 個失敗，是我把成員數寫死成 1，已修正；pre-PR review 修正後重跑一次） |
 | 臨時 store 實測 | `npm start -- --store-path <tmp> --no-open --port 47831`，瀏覽器操作 | 頂列沒有 Agent 頁籤；設定 › 實驗功能開關為關、說明文字已更新；打開後 Agent 頁籤出現；沒有進行中的卡時再關掉，頁籤消失；store 檔寫入 `agentCrew.enabled: false` |
 
 臨時 store 實測沒有在畫面上重現 `AGENT_CREW_BUSY`：那需要派一張卡給成員，會真的啟動 agent。這個情境由 e2e（fake session）與 `agent-crew-off` suite 涵蓋。
@@ -167,3 +167,5 @@
 第 2 輪（reviewer 判定 NOT_READY：0 個 🔴、1 個 🟡、0 個 🟢；F1-2、F1-3 的不處理被接受，F1-4 已解決，F1-1 部分解決）：
 
 - F2-1 🟡 `pipelines.onActivity` 沒有守門，關閉時執行中的階段回合結束仍會交接並啟動下一階段：接受，已修（`service.ts` 進度追蹤的 `onUpdate`），並補 `pipeline-engine` 測試（關閉時回報並結束回合不交接、打開後才交接）；拿掉守門確認測試會失敗。
+
+第 3 輪（reviewer 判定 READY：0 個 🔴、0 個 🟡、0 個 🟢）。reviewer 確認 engine 內部沒有其他入口：PR watcher 只能經 `resume`、`tick`、`onActivity` 或人的關卡決定建立，`pipeline-engine.ts` 沒有計時器，`releaseDeferred` 的覆盤走已守門的 `queueRetro`，heartbeat 不呼叫 `pipelines.*`。
