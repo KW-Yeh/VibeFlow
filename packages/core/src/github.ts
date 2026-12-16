@@ -328,14 +328,16 @@ function hasRealBranch(task: Task): boolean {
 
 /**
  * Which Issue and PR each card belongs to. A card's own `github` source wins;
- * otherwise its PR is the newest one whose head is the card's branch, or the PR
+ * otherwise its PR is the newest one whose head is the card's branch (the one its
+ * worktree has checked out, when `liveBranches` knows it), or the PR
  * captured at completion, and its Issue is the one that PR closes. An Issue's
  * state is only known through its PR, so it reads as closed once that PR merged.
  */
 export function resolveTaskLinks(
   tasks: Task[],
   repoOfProject: Map<string, string>,
-  prIndex: Map<string, PrIndexEntry[]>
+  prIndex: Map<string, PrIndexEntry[]>,
+  liveBranches: Map<string, string> = new Map()
 ): Record<string, GithubTaskLinks> {
   const links: Record<string, GithubTaskLinks> = {}
   for (const task of tasks) {
@@ -350,8 +352,9 @@ export function resolveTaskLinks(
       pr = linkFromRef(source, prEntry?.state ?? 'open')
     } else {
       if (hasRealBranch(task)) {
+        const branch = liveBranches.get(task.id) ?? task.branch
         prEntry = index
-          .filter((e) => e.headRefName === task.branch)
+          .filter((e) => e.headRefName === branch)
           .sort((a, b) => b.number - a.number)[0]
       }
       if (prEntry) {
@@ -396,6 +399,8 @@ export interface GithubServiceOptions {
   authStatus: () => Promise<GitHubCliAuthStatus>
   /** `owner/name` of a project's origin, or null when it is not on github.com. */
   repoOf: (projectPath: string) => Promise<string | null>
+  /** The branch a card's worktree has checked out now; an agent may have moved it off `task.branch`. */
+  branchOf?: (task: Task) => Promise<string | null>
   now?: () => number
 }
 
@@ -436,6 +441,8 @@ export function createGithubService(options: GithubServiceOptions): GithubServic
   const run = options.run ?? defaultGhRunner
   const authStatus = options.authStatus
   const now = options.now ?? Date.now
+  const branchOf = async (task: Task): Promise<string | null> =>
+    options.branchOf ? options.branchOf(task).catch(() => null) : null
   const items = new Map<string, CacheEntry<{ issues: GithubIssue[]; prs: GithubPr[] }>>()
   const indexes = new Map<string, CacheEntry<PrIndexEntry[]>>()
   const repos = new Map<string, CacheEntry<string | null>>()
@@ -478,7 +485,8 @@ export function createGithubService(options: GithubServiceOptions): GithubServic
   async function loadPanel(task: Task): Promise<PrPanelResult> {
     const repo = await taskRepo(task)
     if (!repo) return { status: 'not-applicable' }
-    const target = task.github?.kind === 'pr' ? { number: task.github.number } : { branch: task.branch }
+    const target =
+      task.github?.kind === 'pr' ? { number: task.github.number } : { branch: (await branchOf(task)) || task.branch }
     try {
       const pr = await fetchPrPanel(run, repo, target)
       return pr ? { status: 'ok', fetchedAt: now(), pr } : { status: 'no-pr', fetchedAt: now() }
@@ -557,7 +565,14 @@ export function createGithubService(options: GithubServiceOptions): GithubServic
           }
         })
       )
-      return resolveTaskLinks(tasks, byProject, prIndex)
+      const liveBranches = new Map<string, string>()
+      await Promise.all(
+        tasks.filter((t) => !t.github && hasRealBranch(t)).map(async (t) => {
+          const branch = await branchOf(t)
+          if (branch) liveBranches.set(t.id, branch)
+        })
+      )
+      return resolveTaskLinks(tasks, byProject, prIndex, liveBranches)
     },
   }
 }

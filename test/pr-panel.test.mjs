@@ -187,6 +187,30 @@ test('prPanel: no PR, a repo off github.com, and a failing gh', async () => {
   assert.equal((await missing.prPanel(task('a'))).status, 'gh-missing')
 })
 
+test('prPanel: asks by the branch the worktree has checked out, else the card branch', async () => {
+  const calls = []
+  const run = async (args) => {
+    calls.push(args)
+    return answer(rawPr())
+  }
+  const live = { a: 'fix/follow-up', b: null }
+  const svc = createGithubService({
+    run,
+    authStatus: authed,
+    repoOf: async () => 'acme/demo',
+    branchOf: async (t) => {
+      if (t.id === 'c') throw new Error('git failed')
+      return live[t.id]
+    },
+  })
+  await svc.prPanel(task('a'))
+  await svc.prPanel(task('b'))
+  await svc.prPanel(task('c'))
+  assert.ok(calls[0].includes('branch=fix/follow-up'))
+  assert.ok(calls[1].includes('branch=vf-b'))
+  assert.ok(calls[2].includes('branch=vf-c'))
+})
+
 test('markPrReady runs gh pr ready on the card PR and drops the cached answer', async () => {
   const calls = []
   const run = async (args) => {
