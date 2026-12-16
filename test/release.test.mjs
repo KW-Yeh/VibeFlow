@@ -49,7 +49,7 @@ const workstation = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-release-ws-'))
 setPlatform(createNodePlatform({ userDataDir: storeDir }))
 getStore().set('settings', { autoMode: true, workstationPath: workstation })
 test.after(() => Promise.all([
-  fs.rm(storeDir, { recursive: true, force: true, maxRetries: 10 }),
+  fs.rm(storeDir, { recursive: true, force: true, maxRetries: 10 }).catch((err) => { console.error(`CLEANUP-FAILED ${storeDir} ${err.code} ${err.message}`); throw err }),
   fs.rm(workstation, { recursive: true, force: true, maxRetries: 10 }),
 ]))
 

@@ -77,7 +77,7 @@ const workstation = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-night-ws-'))
 const home = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-night-home-'))
 setPlatform(createNodePlatform({ userDataDir: storeDir }))
 getStore().set('settings', { autoMode: true, workstationPath: workstation })
-test.after(() => Promise.all([storeDir, workstation, home].map((d) => fs.rm(d, { recursive: true, force: true, maxRetries: 10 }))))
+test.after(() => Promise.all([storeDir, workstation, home].map((d) => fs.rm(d, { recursive: true, force: true, maxRetries: 10 }).catch((err) => { console.error(`CLEANUP-FAILED ${d} ${err.code} ${err.message}`); throw err }))))
 
 const fakeSessions = () => ({
   kind: 'pty', starts: [], alive: new Set(),
