@@ -16,6 +16,7 @@ export function removeSync(...dirs) {
   for (const dir of dirs) {
     try {
       fs.rmSync(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
+      if (process.env.CI) traceRemoval(dir)
     } catch (err) {
       console.error(`CLEANUP-FAILED ${dir} ${err.code} ${err.message}`)
       failed.push(err)
@@ -33,4 +34,12 @@ export function makeTmpDirSync(prefix = 'vf-tmp-') {
 
 export async function makeTmpDir(prefix) {
   return makeTmpDirSync(prefix)
+}
+
+function traceRemoval(dir) {
+  console.error(`CLEANUP-TRACE removed=${!fs.existsSync(dir)} ${dir}`)
+  process.once('exit', () => {
+    if (!fs.existsSync(dir)) return
+    console.error(`CLEANUP-TRACE recreated ${dir}: ${fs.readdirSync(dir, { recursive: true }).join(', ')}`)
+  })
 }
