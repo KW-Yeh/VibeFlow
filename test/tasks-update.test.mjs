@@ -1,10 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import os from 'node:os'
 import path from 'node:path'
-import fs from 'node:fs/promises'
 import { updateTaskFromInput } from '../packages/core/src/tasks.ts'
 import { getStoreAtPath } from '../packages/core/src/store.ts'
+import { makeTmpDir } from './support/tmp.mjs'
 
 const CARD = {
   id: 'abc12345',
@@ -22,7 +21,7 @@ const CARD = {
 
 /** A throwaway store seeded with one backlog card, plus its directory. */
 async function seedStore(board) {
-  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-tasks-update-'))
+  const dir = await makeTmpDir('vf-tasks-update-')
   const store = getStoreAtPath(dir)
   store.set('board', board ?? { backlog: [{ ...CARD }], in_progress: [], done: [] })
   return dir
