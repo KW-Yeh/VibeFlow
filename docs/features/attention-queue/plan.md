@@ -204,7 +204,7 @@ Modify `view-tabs.tsx`、`view-persistence.ts`、`home.tsx`、`app-header-action
 **和計畫不同的地方：**
 
 - `attention.ts` 直接 import `card-state` 與已讀紀錄：測試的 resolver 認得 `@/` 別名，計畫裡「不 import 別名」的顧慮不成立。
-- master 卡不產生「卡住」「已停下」項目，沿用原本 `kanban-board` 與任務清單的規則；spec 寫「master 卡照常參與」，這點偏離，待使用者確認。
+- master 卡一開始被排除（沿用原本看板的規則），使用者 2026-12-16 確認照 spec 讓它參與卡住與已停下；已改回，任務清單也一併標示。
 - 決定列的「還有 n 件」直接打開那張卡最前面的項目，沒有做「篩到這張卡」的篩選。
 - 「看留言」對已完成的卡只會打開卡片的面板，不會展開 PR chip（PR chip 在進行中卡的接續摘要裡）。
 - Task 2 的成本：core 的 `prPanel` 本來就有每張卡 30 秒快取與同時請求去重，所以看板層輪詢對選中的卡不會重複打 `gh`；
