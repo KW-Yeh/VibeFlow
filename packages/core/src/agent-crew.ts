@@ -13,6 +13,31 @@ export const SEAT_NAME_MAX = 24
 export const SEAT_LIMIT_MIN = 1
 export const SEAT_LIMIT_MAX = 8
 
+export const AGENT_CREW_OFF = 'AGENT_CREW_OFF'
+export const AGENT_CREW_BUSY = 'AGENT_CREW_BUSY'
+export const AGENT_CREW_OFF_MESSAGE = 'Agent 頁已關閉，請先到設定 › 實驗功能開啟'
+
+/** The one place that reads `settings.agentCrew.enabled`: absent means off (agent-crew-off D1). */
+export function agentCrewEnabled(state: { settings?: { agentCrew?: { enabled?: boolean } } }): boolean {
+  return state.settings?.agentCrew?.enabled === true
+}
+
+/** Cards that would be stranded by switching the Agent page off: pipeline cards still handing over (not Done, not ended), and members' running cards. */
+export function agentCrewBusyCards(board: BoardState): Task[] {
+  const busy = new Map<string, Task>()
+  for (const t of [...board.backlog, ...board.in_progress]) if (t.pipeline && t.pipeline.phase !== 'ended') busy.set(t.id, t)
+  for (const t of board.in_progress) if (t.agentId && t.role !== 'skin') busy.set(t.id, t)
+  return [...busy.values()]
+}
+
+const BUSY_TITLES_SHOWN = 5
+
+export function agentCrewBusyMessage(cards: readonly Pick<Task, 'title'>[]): string {
+  const shown = cards.slice(0, BUSY_TITLES_SHOWN).map((t) => t.title).join('、')
+  const rest = cards.length > BUSY_TITLES_SHOWN ? `，等 ${cards.length - BUSY_TITLES_SHOWN} 張` : ''
+  return `還有 ${cards.length} 張卡在進行：${shown}${rest}。先完成或停止流程再關閉`
+}
+
 export type SeatStatusKind = 'idle' | 'working' | 'waiting' | 'stopped' | 'error'
 export type SeatWaitingFor = 'input' | 'permission' | 'quota'
 

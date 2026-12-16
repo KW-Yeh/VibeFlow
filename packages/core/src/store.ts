@@ -273,8 +273,9 @@ export interface TaskRetro {
   version?: number
 }
 
-/** The Agent page's settings. Absent = on, built-in skin. */
+/** The Agent page's settings. Absent = off (read it through `agentCrewEnabled`), built-in skin. */
 export interface AgentCrewSettings {
+  /** Only `true` turns the page on. Spec: docs/features/agent-crew-off/. */
   enabled?: boolean
   /** Active skin name under `<storeDir>/skins/`; absent = the built-in default. */
   skin?: string
