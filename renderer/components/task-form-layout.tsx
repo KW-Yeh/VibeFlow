@@ -197,6 +197,9 @@ export function RunSettingsGroup({
   effortLevels,
   autoMode,
   onAutoModeChange,
+  tasteScoring,
+  onTasteScoringChange,
+  tasteScoringDisabled,
   disabled,
 }: {
   agents: AgentCli[] | null
@@ -213,6 +216,11 @@ export function RunSettingsGroup({
   effortLevels: readonly ManualEffort[]
   autoMode: boolean
   onAutoModeChange: (autoMode: boolean) => void
+  /** Absent = the card has no repo, so there is nothing to score. */
+  tasteScoring?: boolean
+  onTasteScoringChange?: (enabled: boolean) => void
+  /** The switch works in every column, so it is not locked with the rest of the form. */
+  tasteScoringDisabled?: boolean
   disabled: boolean
 }) {
   const [customOpen, setCustomOpen] = useState(false)
@@ -323,6 +331,17 @@ export function RunSettingsGroup({
           <AutoModeSwitch value={autoMode} onChange={onAutoModeChange} disabled={disabled} />
         </span>
       </div>
+      {tasteScoring !== undefined && onTasteScoringChange && (
+        <div className="grid grid-cols-[76px_minmax(0,1fr)] items-center gap-2 px-1">
+          <span className="text-sm text-muted-foreground">品味評分</span>
+          <span className="flex items-center justify-between gap-2">
+            <span className="text-sm text-muted-foreground">
+              {tasteScoring ? '完成後打分' : '不打分'}
+            </span>
+            <AutoModeSwitch value={tasteScoring} onChange={onTasteScoringChange} disabled={tasteScoringDisabled ?? disabled} label="品味評分" />
+          </span>
+        </div>
+      )}
     </PropertyGroup>
   )
 }

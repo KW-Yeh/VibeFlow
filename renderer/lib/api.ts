@@ -337,6 +337,7 @@ export async function createTask(payload: {
   model?: string
   effort?: AgentEffort
   autoMode?: boolean
+  tasteScoringOff?: boolean
   attachments?: AttachmentInput[]
   github?: GithubRef
   jira?: JiraRef
@@ -1019,6 +1020,10 @@ export async function rejectTaste(input: Parameters<TasteApi['reject']>[0]): Pro
 export async function retireTaste(input: Parameters<TasteApi['retire']>[0]): Promise<Awaited<ReturnType<TasteApi['retire']>> | null> {
   const b = bridge()
   return b ? b.taste.retire(input) : null
+}
+export async function setTasteScoring(input: Parameters<TasteApi['setScoring']>[0]): Promise<Awaited<ReturnType<TasteApi['setScoring']>> | null> {
+  const b = bridge()
+  return b ? b.taste.setScoring(input) : null
 }
 export async function createTasteRetro(input: Parameters<TasteApi['createRetro']>[0]): Promise<Awaited<ReturnType<TasteApi['createRetro']>> | null> {
   const b = bridge()

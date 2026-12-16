@@ -285,6 +285,7 @@ export interface CreateTaskPayload {
   model?: string
   effort?: AgentEffort
   autoMode?: boolean
+  tasteScoringOff?: boolean
   attachments?: AttachmentInput[]
   github?: GithubRef
   jira?: JiraRef
@@ -2339,6 +2340,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       if (p.github !== undefined && !isGithubRef(p.github)) invalid('github must be an issue or pr ref on github.com')
       if (p.jira !== undefined && !isJiraRef(p.jira)) invalid('jira must be a Jira ticket ref')
       if (p.createBranch !== undefined && typeof p.createBranch !== 'boolean') invalid('createBranch must be a boolean')
+      if (p.tasteScoringOff !== undefined && typeof p.tasteScoringOff !== 'boolean') invalid('tasteScoringOff must be a boolean')
       const { task } = await createTaskFromInput({
         projectPath: p.projectPath,
         role: p.role,
@@ -2357,6 +2359,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         model: p.model,
         effort: p.effort,
         autoMode: p.autoMode,
+        tasteScoringOff: p.tasteScoringOff,
         attachments: p.attachments,
         github: p.github,
         jira: p.jira,
@@ -3460,6 +3463,14 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     },
 
     'taste:metrics': () => taste.metrics(),
+
+    'taste:setScoring': (payload) => {
+      const p = obj<{ taskId: unknown; enabled: unknown }>(payload, 'payload')
+      if (typeof p.enabled !== 'boolean') throw new Error('enabled must be a boolean')
+      const task = taste.setScoring(requireTask(p.taskId).id, p.enabled)
+      bus.emit('state:changed', getState())
+      return { tasteScoringOff: task.tasteScoringOff === true }
+    },
 
     'taste:retire': async (payload) => {
       const p = obj<{ entryId: unknown; reason: unknown }>(payload, 'payload')

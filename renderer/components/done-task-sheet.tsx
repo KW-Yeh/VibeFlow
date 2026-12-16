@@ -10,6 +10,7 @@ import { DoneCommitDiffContent } from '@/components/commit-diff'
 import { SlavesContent, TaskOutcomeSection } from '@/components/task-workspace-panel'
 import { HoldButton } from '@/components/ui/hold-button'
 import { TabIndicator } from '@/components/ui/tab-indicator'
+import { TasteScoringToggle } from '@/components/taste-scoring-toggle'
 import { cn } from '@/lib/utils'
 import type { Task } from '@/lib/types'
 
@@ -133,6 +134,7 @@ function DoneTaskSheetBody({
               <p className="text-sm text-muted-foreground">沒有描述。</p>
             )}
             {task.outcome && <TaskOutcomeSection outcome={task.outcome} />}
+            <TasteScoringToggle task={task} />
           </div>
         )}
       </div>

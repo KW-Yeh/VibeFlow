@@ -65,6 +65,7 @@ export interface NewTaskDraft {
   model: string
   effort: AgentEffort
   autoMode: boolean
+  tasteScoringOff?: boolean
   attachments: AttachmentInput[]
   /** The inbox item the card was made from. */
   github?: GithubRef
@@ -142,6 +143,7 @@ export function NewTaskDialog({
   const models = useAgentModels(agentCli)
   const effortLevels = useModelEfforts(models, agentCli, model, effort, setEffort)
   const [autoMode, setAutoMode] = useState(defaultAutoMode)
+  const [tasteScoring, setTasteScoring] = useState(true)
   const [attachments, setAttachments] = useState<AttachmentItem[]>([])
   const [attachmentError, setAttachmentError] = useState<string | null>(null)
   const [isDraggingAttachment, setIsDraggingAttachment] = useState(false)
@@ -292,6 +294,7 @@ export function NewTaskDialog({
       model,
       effort,
       autoMode,
+      ...(!isMaster && !tasteScoring ? { tasteScoringOff: true } : {}),
       attachments: attachments.map(({ input }) => input),
       ...(initial?.github ? { github: initial.github } : {}),
       ...(initial?.jira ? { jira: initial.jira } : {}),
@@ -706,6 +709,7 @@ export function NewTaskDialog({
             onEffortChange={setEffort}
             effortLevels={effortLevels}
             autoMode={autoMode}
+            {...(isMaster ? {} : { tasteScoring, onTasteScoringChange: setTasteScoring })}
             onAutoModeChange={setAutoMode}
             disabled={creating}
           />

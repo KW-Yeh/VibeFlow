@@ -307,10 +307,14 @@ being watched.
 `vibeflow task verify [--task <id>]` starts the taste verify-and-fix loop on an In Progress card
 (`taste:verify`; `--task` defaults to `VIBEFLOW_TASK_ID`). Pipeline, master and skin cards are refused.
 
-`vibeflow taste list|show|metrics|add|approve|reject|retire|enforce|retro` reads and changes the
+`vibeflow taste list|show|metrics|add|approve|reject|retire|enforce|scoring|retro` reads and changes the
 taste ledgers in `<store>/taste/`. Every subcommand needs the running host. `taste metrics` prints
 the one-line digest (`--json` for the full metrics). An upgrade card reports where it enforced the
 rule with `taste enforce --layer <layer> --where <…> [--command <cmd>]`.
+
+`vibeflow taste scoring --task <id> --on|--off` turns the AI scoring of one card on or off (`--task`
+defaults to `VIBEFLOW_TASK_ID`; any column; master and skin cards are refused). `task create
+--no-taste-scoring` creates a card with scoring off. Scoring is on by default.
 
 `approve`, `reject` and `retire` answer `TASTE_HUMAN_ONLY` without contacting the host when
 `VIBEFLOW_TASK_ID` is set. This only keeps an agent from calling them by mistake: anyone with a

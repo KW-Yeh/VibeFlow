@@ -70,6 +70,8 @@ task create options:
   --agent <id>           Task agent: ${AGENT_IDS.join(' | ')}  (default: claude)
   --model <id>           Task model (default: the agent's own default)
   --effort <level>       ${AGENT_EFFORTS.join(' | ')}  (default: auto, same as the UI)
+  --no-taste-scoring     Do not score this card for taste after it is Done (on by default;
+                         change later with: vibeflow taste scoring)
   --auto-mode <on|off>   Let the agent act without asking for approval
                          (default: the board-wide setting, same as the UI)
   --attach <path>        Attach a file; repeat the flag for several files
@@ -237,6 +239,7 @@ async function taskCommand(argv: string[]): Promise<Record<string, unknown> | nu
         'base-branch': { type: 'string' },
         branch:        { type: 'string' },
         'no-branch':   { type: 'boolean' },
+        'no-taste-scoring': { type: 'boolean' },
         mode:          { type: 'string' },
         agent:         { type: 'string' },
         model:         { type: 'string' },
@@ -440,6 +443,7 @@ async function taskCommand(argv: string[]): Promise<Record<string, unknown> | nu
     model: values.model,
     effort: values.effort as AgentEffort | undefined,
     autoMode: values['auto-mode'] ? values['auto-mode'] === 'on' : undefined,
+    tasteScoringOff: values['no-taste-scoring'] ? true : undefined,
     attachments,
     storePath,
   }, { translateTitle: claudeTitleTranslator })

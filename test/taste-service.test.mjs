@@ -147,9 +147,38 @@ test('scoring timeout or bad output marks failed and keeps candidates unscored',
   assert.equal(project.entries.find((e) => e.id === entry.id).score, undefined)
 })
 
-test('tasteScoring off skips capture', async (t) => {
-  const { svc, card } = setup(t, { userTurns: ['prompt', 'fix'] })
-  assert.equal(await svc.captureForScoring(card('t1', { tasteScoring: 'off' }), []), false)
+test('tasteScoringOff skips capture and setScoring turns it back on', async (t) => {
+  const { svc, s, card } = setup(t, { userTurns: ['prompt', 'fix'] })
+  assert.equal(await svc.captureForScoring(card('t1', { tasteScoringOff: true }), []), false)
+  svc.setScoring('t1', true)
+  assert.equal(s.tasks.get('t1').tasteScoringOff, undefined)
+  assert.equal(await svc.captureForScoring(s.tasks.get('t1'), []), true)
+})
+
+test('turning scoring off drops material that is queued but not started', async (t) => {
+  const { svc, s, card } = setup(t, { userTurns: ['prompt', 'fix'] })
+  card('t1')
+  assert.equal(await svc.captureForScoring(s.tasks.get('t1'), []), true)
+  const blocker = svc.queueScoring('t1')
+  assert.equal(s.tasks.get('t1').tasteScoring, 'queued')
+  svc.setScoring('t1', false)
+  await blocker
+  assert.equal(s.prompts.length, 0)
+  assert.equal(s.tasks.get('t1').tasteScoringOff, true)
+  assert.equal(s.tasks.get('t1').tasteScoring, undefined)
+  assert.deepEqual(fs.readdirSync(path.join(s.dir, 'taste', 'pending')), [])
+})
+
+test('turning scoring off while a card is being scored keeps the flag and lets the run finish', async (t) => {
+  const { svc, s, card } = setup(t, { userTurns: ['prompt', 'fix'], answers: [fence('items', [scored()])] })
+  card('t1')
+  await svc.captureForScoring(s.tasks.get('t1'), [])
+  const run = svc.queueScoring('t1')
+  await new Promise((r) => setTimeout(r, 1))
+  svc.setScoring('t1', false)
+  await run
+  assert.equal(s.tasks.get('t1').tasteScoring, 'done')
+  assert.equal(s.tasks.get('t1').tasteScoringOff, true)
 })
 
 test('mark records a diff catch with its polarity on a new candidate', async (t) => {

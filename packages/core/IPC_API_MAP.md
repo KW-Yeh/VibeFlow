@@ -233,6 +233,7 @@ Ledgers live in `<userData>/taste/` (`personal.json`, `projects/<key>.json`, `pe
 | `taste:enforce` | core | `taste.enforce({ taskId, layer, where, command? })` | From an upgrade card; promoted when its PR merges (`taste:refresh`, also run after every cleanup) |
 | `taste:refresh` | core | `taste.refresh()` | Upgrade PRs: MERGED → promoted, CLOSED → back to proposed |
 | `taste:createRetro` | core | `taste.createRetro({ projectPath, errorText })` | A Backlog card that traces an error found after release |
+| `taste:setScoring` | core | `taste.setScoring({ taskId, enabled })` | Per-card AI scoring switch (`Task.tasteScoringOff`), any column; off drops queued material, a running score finishes. Returns `{ tasteScoringOff }` |
 | `taste:metrics` | core | `taste.metrics()` | `{ metrics, line }`; `line` is the one-line digest, null while the ledgers are empty |
 | event `taste:changed` | core | `taste.onChanged(cb)` | A ledger was written |
 

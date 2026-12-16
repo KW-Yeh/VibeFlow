@@ -640,3 +640,10 @@ diff 標記表單只有三件事：引用片段、一句意見、好／壞。送
 **沒驗證：** 真的 Claude／Codex 跑驗收與打分（測試都用假 runner）；`gh api` 抓 PR review 留言；
 「標記 → 完成 → 提案進等你 → 核准」整條在 UI 上走一遍（沒有佇列 UI）。
 
+
+## 實作紀錄：卡片上的評分開關（2026-12-16）
+
+分支 `feat/taste-loop-scoring-toggle`。開關與進度拆成 `Task.tasteScoringOff` 與 `Task.tasteScoring`（不再有 `'off'`）；
+`taste:setScoring`、`vibeflow taste scoring`、`task create --no-taste-scoring`；新增與編輯表單的「執行」區、進行中卡的任務頁籤、已完成卡的描述頁籤各有一個開關（`taste-scoring-toggle.tsx`）。
+驗證：兩個 tsc、`npm test`（1054 項）、`npm run build:web -- --webpack`、`npm run test:e2e`（11 項）全過；臨時 store 上用 CLI 與編輯表單實測切換。
+沒驗：進行中卡與已完成卡面板上的開關（只在編輯表單實測）；e2e 沒有新增開關的案例。

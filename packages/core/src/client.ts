@@ -265,6 +265,7 @@ export function createBridge(t: BridgeTransport) {
     model?: string
     effort?: AgentEffort
     autoMode?: boolean
+    tasteScoringOff?: boolean
     attachments?: AttachmentInput[]
     github?: GithubRef
     jira?: JiraRef
@@ -502,6 +503,7 @@ export function createBridge(t: BridgeTransport) {
     createRetro: (input: { projectPath: string; errorText: string }): Promise<{ taskId: string; state: VibeFlowState }> => t.invoke('taste:createRetro', input),
     retire: (input: { entryId: string; reason: string }): Promise<{ entry: TasteEntry; withdrawTaskId?: string }> => t.invoke('taste:retire', input),
     metrics: (): Promise<{ metrics: TasteMetrics; line: string | null }> => t.invoke('taste:metrics'),
+    setScoring: (input: { taskId: string; enabled: boolean }): Promise<{ tasteScoringOff: boolean }> => t.invoke('taste:setScoring', input),
     onChanged: (callback: () => void): (() => void) => t.on('taste:changed', () => callback()),
   },
   usage: {

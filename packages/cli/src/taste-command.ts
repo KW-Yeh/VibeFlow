@@ -5,7 +5,7 @@ import { CATCH_MOMENTS, TASTE_LAYERS } from '../../core/src/taste/types'
 import { connectToHost } from './remote'
 import { CliFailure, fail, requireOneOf, resolveStorePath } from './task-command'
 
-const SUBCOMMANDS = ['list', 'show', 'metrics', 'add', 'approve', 'reject', 'retire', 'enforce', 'retro']
+const SUBCOMMANDS = ['list', 'show', 'metrics', 'add', 'approve', 'reject', 'retire', 'enforce', 'retro', 'scoring']
 /** Only a person decides what becomes a rule (spec D6). */
 const HUMAN_ONLY = ['approve', 'reject', 'retire']
 
@@ -29,6 +29,9 @@ Usage:
   vibeflow taste enforce --layer <layer> --where <file|rule|test> [--command <cmd>] [--task <id>]
                                             From an upgrade card: where the taste is now enforced.
                                             --task defaults to VIBEFLOW_TASK_ID
+  vibeflow taste scoring --task <id> --on|--off
+                                            Turn the AI taste scoring of one card on or off. --task
+                                            defaults to VIBEFLOW_TASK_ID
   vibeflow taste retro --project <path> --text <error>
                                             A Backlog card that traces an error found after release
 
@@ -89,6 +92,8 @@ async function tasteCommand(argv: string[]): Promise<Record<string, unknown> | s
         command:      { type: 'string' },
         text:         { type: 'string' },
         json:         { type: 'boolean' },
+        on:           { type: 'boolean' },
+        off:          { type: 'boolean' },
         'store-path': { type: 'string' },
         profile:      { type: 'string' },
         help:         { type: 'boolean', short: 'h' },
@@ -173,6 +178,12 @@ async function tasteCommand(argv: string[]): Promise<Record<string, unknown> | s
           ...(values.command ? { command: values.command } : {}),
         })
         return { entry: { id: entry.id, status: entry.status, pendingEnforcement: entry.pendingEnforcement ?? null } }
+      }
+      case 'scoring': {
+        if (values.on === values.off) fail('INVALID_ARGUMENT', 'Give exactly one of --on or --off')
+        const taskId = need(values.task ?? process.env.VIBEFLOW_TASK_ID, '--task (or VIBEFLOW_TASK_ID)')
+        const r = await taste.setScoring({ taskId, enabled: values.on === true })
+        return { taskId, scoring: r.tasteScoringOff ? 'off' : 'on' }
       }
       default: {
         const r = await taste.createRetro({ projectPath: path.resolve(need(values.project, '--project')), errorText: need(values.text, '--text') })

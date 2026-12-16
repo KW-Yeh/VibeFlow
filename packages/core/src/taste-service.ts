@@ -78,6 +78,8 @@ export interface TasteService {
   onActivity(taskId: string, a: Activity): void
   captureForScoring(task: Task, transcripts: string[]): Promise<boolean>
   queueScoring(taskId: string): Promise<void>
+  /** Turn the card's AI scoring on or off; off drops material still waiting to be scored. */
+  setScoring(taskId: string, enabled: boolean): Task
   mark(taskId: string, i: { file: string; excerpt: string; note: string; polarity: 'good' | 'bad' }): Promise<TasteEntry>
   add(i: { statement: string; why: string; moment: CatchMoment; taskId?: string; projectPath?: string }): Promise<TasteEntry>
   list(): TasteLedgerView[]
@@ -306,7 +308,7 @@ export function createTasteService(deps: TasteServiceDeps): TasteService {
     onActivity: loop.onActivity,
 
     async captureForScoring(task, transcripts) {
-      if (task.tasteScoring === 'off' || !task.projectPath) return false
+      if (task.tasteScoringOff || !task.projectPath) return false
       const ref = await projectRef(task.projectPath)
       const candidateIds = read(ref).entries
         .filter((e) => e.status === 'candidate' && !e.mergedInto && e.evidence.some((ev) => ev.taskId === task.id))
@@ -331,6 +333,22 @@ export function createTasteService(deps: TasteServiceDeps): TasteService {
       }
       setTaskField(taskId, { tasteScoring: 'queued' })
       return enqueue(material.projectPath, () => score(taskId))
+    },
+
+    setScoring(taskId, enabled) {
+      const task = requireProjectTask(taskId)
+      if (enabled) {
+        setTaskField(taskId, { tasteScoringOff: undefined })
+      } else {
+        const patch: Partial<Task> = { tasteScoringOff: true }
+        if (task.tasteScoring === 'queued') {
+          fs.rmSync(paths().pending(taskId), { force: true })
+          patch.tasteScoring = undefined
+          patch.tasteCandidates = undefined
+        }
+        setTaskField(taskId, patch)
+      }
+      return deps.findTask(taskId)!
     },
 
     async mark(taskId, i) {

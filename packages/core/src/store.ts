@@ -180,8 +180,10 @@ export interface Task {
   pipeline?: TaskPipeline
   /** The taste verify-and-fix loop on this card (taste-loop); absent = never verified. */
   tasteVerify?: TaskTasteVerify
-  /** Background taste scoring after Done; 'off' = the person turned it off for this card. */
-  tasteScoring?: 'queued' | 'running' | 'done' | 'failed' | 'off'
+  /** Progress of the background taste scoring after Done. */
+  tasteScoring?: 'queued' | 'running' | 'done' | 'failed'
+  /** true = the person turned taste scoring off for this card; absent = on. */
+  tasteScoringOff?: boolean
   /** Taste candidates collected from this card. */
   tasteCandidates?: number
 }

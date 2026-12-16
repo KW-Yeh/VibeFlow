@@ -10,6 +10,7 @@ import {
 import type { PointerEvent as ReactPointerEvent } from 'react'
 import { AnimatePresence, LayoutGroup } from 'motion/react'
 import { TabIndicator } from '@/components/ui/tab-indicator'
+import { TasteScoringToggle } from '@/components/taste-scoring-toggle'
 
 import {
   Check,
@@ -563,6 +564,8 @@ function TaskInfo({
       )}
 
       {task.description && <MarkdownContent source={task.description} />}
+
+      <TasteScoringToggle task={task} />
 
       <TaskProgressDetail progress={progress} usage={task.usage} />
 

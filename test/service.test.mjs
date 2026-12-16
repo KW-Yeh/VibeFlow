@@ -1341,6 +1341,14 @@ test('taste:dismissVerify only accepts a verify that is waiting for you', async 
   assert.equal(typeof v.acceptedAt, 'number')
 })
 
+test('taste:setScoring validates its arguments and switches the card', async (t) => {
+  const { core, task } = await coreWithTask(t, { task: { status: 'done' } })
+  await assert.rejects(Promise.resolve().then(() => core.handlers['taste:setScoring']({ taskId: task.id, enabled: 'no' })))
+  await assert.rejects(Promise.resolve().then(() => core.handlers['taste:setScoring']({ taskId: 'nope', enabled: false })))
+  assert.deepEqual(core.handlers['taste:setScoring']({ taskId: task.id, enabled: false }), { tasteScoringOff: true })
+  assert.deepEqual(core.handlers['taste:setScoring']({ taskId: task.id, enabled: true }), { tasteScoringOff: false })
+})
+
 test('taste:mark validates its arguments', async (t) => {
   const { core, task } = await coreWithTask(t)
   await assert.rejects(Promise.resolve().then(() => core.handlers['taste:mark']({ taskId: task.id, file: 'a.ts', excerpt: '', note: 'n', polarity: 'meh' })))
