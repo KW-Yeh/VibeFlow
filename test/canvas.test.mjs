@@ -1,0 +1,144 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import {
+  builtinNodes,
+  defaultCanvasState,
+  judgeOutcome,
+  lockOutcome,
+  makeNode,
+  matchesPattern,
+  parseNodes,
+  parseProposals,
+  researchProblems,
+  startable,
+  validateTemplate,
+  writeViolations,
+} from '../packages/core/src/canvas.ts'
+import { nodeBrief } from '../packages/core/src/canvas-brief.ts'
+
+test('the four built-in loops end in 收工 and send back only to earlier nodes', () => {
+  const state = defaultCanvasState(1)
+  assert.deepEqual(state.templates.map((t) => t.name), ['新功能', 'Bug 修正', '重構', 'PR 照護'])
+  for (const t of state.templates) {
+    assert.equal(t.nodes.at(-1).kind, 'finish')
+    assert.deepEqual(validateTemplate(t.nodes).errors, [])
+  }
+  const feature = builtinNodes('feature')
+  assert.deepEqual(feature.map((n) => n.name), ['實作', '驗收', '審查', '開 PR', '監看 PR review', '復盤', '收工'])
+  assert.deepEqual(feature[1].sendBack, { to: feature[0].id, max: 3 })
+  assert.deepEqual(feature[2].sendBack, { to: feature[0].id, max: 2 })
+  const bug = builtinNodes('bug')
+  assert.equal(bug[0].write, 'tests')
+  assert.equal(bug[0].lock, true)
+  assert.deepEqual(builtinNodes('pr').map((n) => n.kind), ['watch_pr', 'finish'])
+  assert.equal(state.settings.maxRunning, 5)
+})
+
+test('a template that cannot run is refused; a judge that also writes code is only flagged', () => {
+  const implement = makeNode('implement', 'a')
+  const verify = makeNode('verify', 'b', 'claude', { sendBack: { to: 'c', max: 3 } })
+  const later = makeNode('implement', 'c')
+  const finish = makeNode('finish', 'd')
+  const r = validateTemplate([implement, verify, later, finish])
+  assert.ok(r.errors.some((e) => e.includes('退回目標必須在它前面')))
+  assert.ok(validateTemplate([implement]).errors.some((e) => e.includes('收工')))
+  const tooMany = validateTemplate([implement, makeNode('verify', 'b', 'claude', { sendBack: { to: 'a', max: 6 } }), finish])
+  assert.ok(tooMany.errors.some((e) => e.includes('1 到 5')))
+  const writingJudge = validateTemplate([implement, makeNode('verify', 'b', 'claude', { write: 'code' }), finish])
+  assert.deepEqual(writingJudge.errors, [])
+  assert.equal(writingJudge.warnings.length, 1)
+})
+
+test('a fail goes back while rounds last, then stops for the person', () => {
+  const nodes = [makeNode('implement', 'a'), makeNode('verify', 'b', 'claude', { sendBack: { to: 'a', max: 2 } }), makeNode('finish', 'c')]
+  assert.deepEqual(judgeOutcome({ nodes, index: 1, rounds: {} }, 'pass'), { kind: 'next', index: 2 })
+  assert.deepEqual(judgeOutcome({ nodes, index: 1, rounds: {} }, 'fail'), { kind: 'send_back', index: 0, round: 1 })
+  assert.deepEqual(judgeOutcome({ nodes, index: 1, rounds: { b: 1 } }, 'fail'), { kind: 'send_back', index: 0, round: 2 })
+  assert.deepEqual(judgeOutcome({ nodes, index: 1, rounds: { b: 2 } }, 'fail'), { kind: 'exhausted', to: 0 })
+})
+
+test('a locked file changed counts against the rule that sends back to the node, if there is one', () => {
+  const nodes = builtinNodes('bug')
+  assert.deepEqual(lockOutcome({ nodes, index: 1, rounds: {} }), { kind: 'retry', ruleNode: 'b-3', round: 1 })
+  assert.deepEqual(lockOutcome({ nodes, index: 1, rounds: { 'b-3': 3 } }), { kind: 'stop' })
+  assert.deepEqual(lockOutcome({ nodes, index: 4, rounds: {} }), { kind: 'stop' })
+})
+
+test('write access: read-only allows nothing, tests-only allows test files', () => {
+  assert.ok(matchesPattern('src/a.test.ts', '**/*.test.*'))
+  assert.ok(matchesPattern('a.test.ts', '**/*.test.*'))
+  assert.ok(matchesPattern('test/x/y.mjs', 'test/**'))
+  assert.ok(!matchesPattern('src/test.ts', 'test/**'))
+  assert.ok(matchesPattern('deep/dir/x.spec.js', '*.spec.*'))
+  assert.deepEqual(writeViolations({ write: 'none' }, ['a.ts']), ['a.ts'])
+  assert.deepEqual(writeViolations({ write: 'code' }, ['a.ts']), [])
+  assert.deepEqual(writeViolations({ write: 'tests' }, ['src/a.ts', 'src/a.test.ts', 'e2e/flow.mjs']), ['src/a.ts'])
+})
+
+function task(id, extra = {}) {
+  return { id, title: id, projectPath: '/p', projectName: 'p', after: [], status: 'queued', createdAt: 0, runs: [], ...extra }
+}
+function placed(at, extra = {}) {
+  return { placement: { templateId: 't', templateName: 't', version: 1, nodes: [], index: 0, placedAt: at, rounds: {}, locks: [], ...extra } }
+}
+
+test('the running limit queues the sixth task; no limit starts everything; deps hold a task', () => {
+  const running = [1, 2, 3, 4, 5].map((i) => task(`r${i}`, { status: 'running', ...placed(i) }))
+  const sixth = task('six', placed(10))
+  assert.deepEqual(startable({ tasks: [...running, sixth], settings: { maxRunning: 5 } }), { start: [], slot: ['six'], deps: [] })
+  assert.deepEqual(startable({ tasks: [...running, sixth], settings: { maxRunning: null } }).start, ['six'])
+  const dep = task('dep', { status: 'confirmed' })
+  const waiting = task('w', { after: ['dep'], ...placed(1) })
+  assert.deepEqual(startable({ tasks: [dep, waiting], settings: { maxRunning: 5 } }).deps, ['w'])
+  assert.deepEqual(startable({ tasks: [{ ...dep, status: 'done' }, waiting], settings: { maxRunning: 5 } }).start, ['w'])
+})
+
+test('a bug research needs a root cause; changing the kind changes what is checked (AC-15)', () => {
+  const tasks = JSON.stringify({ tasks: [{ title: 'fix it' }] })
+  const spec = '# Bug\n## 重現步驟\n1. open\n## 實際\nx\n## 預期\ny\n## 驗收條件\n- AC-1 重現案例通過\n'
+  const bugMissing = researchProblems('bug', { spec, plan: '# plan', tasks, conclusion: null })
+  assert.ok(bugMissing.includes('spec.md 缺少根因'))
+  const withCause = `${spec}## 根因\nsrc/a.ts:12 在空字串時觸發\n`
+  assert.deepEqual(researchProblems('bug', { spec: withCause, plan: '# plan', tasks, conclusion: null }), [])
+  const asFeature = researchProblems('feature', { spec: withCause, plan: '# plan', tasks, conclusion: null })
+  assert.ok(asFeature.some((p) => p.includes('行為表')))
+  assert.ok(researchProblems(undefined, { spec, plan: null, tasks: null, conclusion: null })[0].includes('研究類型'))
+  const conclusion = '## 結論\nok\n## 證據\nsrc/a.ts:3\n## 排除了哪些可能\n- x\n## 還不確定的部分\n- y\n'
+  assert.deepEqual(researchProblems('investigation', { spec: null, plan: null, tasks: null, conclusion }), [])
+})
+
+test('tasks.json becomes proposals with loops and only known dependencies', () => {
+  const r = parseProposals(JSON.stringify({ tasks: [{ key: 'a', title: 'A', loop: 'bug' }, { key: 'b', title: 'B', after: ['a', 'zz'] }, { title: '' }] }))
+  assert.deepEqual(r.proposals, [
+    { key: 'a', title: 'A', after: [], loop: 'builtin:bug' },
+    { key: 'b', title: 'B', after: ['a'] },
+  ])
+  assert.ok('error' in parseProposals('nope'))
+  assert.ok('error' in parseProposals('{"tasks":[]}'))
+})
+
+test('node input is checked field by field', () => {
+  const good = parseNodes([{ ...makeNode('verify', 'v'), extra: 'dropped' }, makeNode('finish', 'f')])
+  assert.equal(good[0].judge, true)
+  assert.equal('extra' in good[0], false)
+  assert.throws(() => parseNodes([{ ...makeNode('verify', 'v'), kind: 'rm -rf' }]))
+  assert.throws(() => parseNodes([{ ...makeNode('verify', 'v'), id: '../x' }]))
+  assert.throws(() => parseNodes([]))
+})
+
+test('a node brief carries only what the node reads (AC-9)', () => {
+  const base = {
+    taskTitle: 'T', loopName: 'L', position: 2, total: 3,
+    spec: 'SPEC-TEXT\n## 驗收條件\n- AC-1 works', plan: 'PLAN-TEXT', criteria: '- AC-1 works',
+    reports: [{ nodeName: '實作', seq: 1, text: 'REPORT-TEXT' }], baseSha: 'abc', locks: [], lockNames: {}, canWrite: true,
+  }
+  const verify = nodeBrief({ ...base, node: makeNode('verify', 'v') })
+  assert.ok(verify.includes('SPEC-TEXT'))
+  assert.ok(!verify.includes('PLAN-TEXT'))
+  assert.ok(!verify.includes('REPORT-TEXT'))
+  assert.ok(verify.includes('git diff abc..HEAD'))
+  assert.ok(verify.includes('--verdict pass|fail'))
+  const implement = nodeBrief({ ...base, node: makeNode('implement', 'i'), feedback: 'FIX-THIS' })
+  assert.ok(implement.includes('PLAN-TEXT') && implement.includes('REPORT-TEXT') && implement.includes('FIX-THIS'))
+  assert.ok(!implement.includes('--verdict'))
+})

@@ -115,3 +115,27 @@ export type { TerminalFileResult, TerminalFileOpenResult } from '../../packages/
 export type { TaskRole } from '../../packages/core/src/store'
 export type { PlanUsageSnapshot, PlanUsageWindow } from '../../packages/core/src/plan-usage'
 export type { CodexUsageSnapshot } from '../../packages/core/src/codex-usage'
+export type {
+  CanvasLock,
+  CanvasPlacement,
+  CanvasSettings,
+  CanvasState,
+  CanvasTask,
+  CanvasTaskStatus,
+  CanvasWaiting,
+  LoopNode,
+  LoopTemplate,
+  NodeCheck,
+  NodeKind,
+  NodeRead,
+  NodeRun,
+  Research,
+  ResearchKind,
+  ResearchStatus,
+  TaskProposal,
+  TemplateProblems,
+  WaitKind,
+  WriteAccess,
+} from '../../packages/core/src/canvas'
+export type { DecideAction } from '../../packages/core/src/canvas-engine'
+export type { CanvasNotifyPayload, CanvasResearchFiles, CanvasTaskFiles } from '../../packages/core/src/client'

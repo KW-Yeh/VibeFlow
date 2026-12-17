@@ -780,6 +780,32 @@ export async function provisionWorktree(
 }
 
 /**
+ * A worktree on a branch that already exists (a PR taken over from the
+ * canvas). A local branch is checked out as it is; otherwise the remote one
+ * is tracked. A failure never deletes a branch that was there before.
+ */
+export async function provisionExistingBranch(
+  projectPath: string,
+  workspacePath: string,
+  branch: string,
+  base: string
+): Promise<ProvisionResult> {
+  await ensureLocalExclude(projectPath)
+  const worktreePath = path.join(workspacePath, worktreeDirName(branch))
+  const local = await git(projectPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).then(() => true, () => false)
+  if (!local) return adoptRemoteBranch(projectPath, worktreePath, branch, base)
+  try {
+    await git(projectPath, ['worktree', 'add', worktreePath, branch])
+  } catch (err) {
+    await removeWorktree(projectPath, worktreePath)
+    throw err
+  }
+  const ignoredEntries = await copySmallIgnoredFiles(projectPath, worktreePath)
+  copyIgnoredDependenciesInBackground(projectPath, worktreePath, ignoredEntries)
+  return { branch, worktreePath, pushed: false, baseBranch: base }
+}
+
+/**
  * Remove a task's worktree directory and prune stale worktree metadata.
  * `worktreePath` is the absolute path recorded on the task (now a sibling
  * workspace folder; legacy tasks pass their old `.vibeflow/<dir>` path).

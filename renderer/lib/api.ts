@@ -876,3 +876,10 @@ export function onTasteChanged(callback: () => void): () => void {
   const b = bridge()
   return b ? b.taste.onChanged(callback) : () => {}
 }
+
+type CanvasApi = NonNullable<ReturnType<typeof bridge>>['canvas']
+
+/** The canvas API; null without a bridge, so every caller has a no-op path. */
+export function canvasApi(): CanvasApi | null {
+  return bridge()?.canvas ?? null
+}

@@ -204,6 +204,35 @@ Ledgers live in `<userData>/taste/` (`personal.json`, `projects/<key>.json`, `pe
 | `taste:metrics` | core | `taste.metrics()` | `{ metrics, line }`; `line` is the one-line digest, null while the ledgers are empty |
 | event `taste:changed` | core | `taste.onChanged(cb)` | A ledger was written |
 
+## Canvas (agent-canvas)
+
+The canvas keeps its own `<userData>/canvas-state.json` (`CanvasState`, its own version) and its files under `<userData>/canvas/` (`research/<id>/` is a research session's working folder; `tasks/<id>/` holds the confirmed `spec.md` / `plan.md` and each node run's report `runs/<seq>.md`). The board's store never sees it. Sessions are keyed `canvas_r_<researchId>` and `canvas_n_<taskId>_<seq>`; `pty:input` / `resize` / `scroll-*` / `peek` accept them while the canvas knows the key. Handlers take ids; a `projectPath` only for a new research or a PR to take over. Errors from the engine carry `code` (`UNKNOWN_CANVAS_TASK`, `UNKNOWN_RESEARCH`, `NOT_CONFIRMED`, `NOT_AWAITING`, `HAS_CHANGES`, `INVALID_TEMPLATE`, `TEMPLATE_IN_USE`, `BUILTIN_TEMPLATE`, `NOT_WAITING`, `INVALID_ACTION`, `MISSING_VERDICT`, `NOT_CURRENT`, …).
+
+| Channel | Where | Replacement | Notes |
+|---|---|---|---|
+| `canvas:state` | core | `canvas.state()` | Researches, tasks, templates, settings |
+| event `canvas:changed` | core | `canvas.onChanged(cb)` | The whole `CanvasState` after every change |
+| event `canvas:notify` | core | `canvas.onNotify(cb)` | `{ taskId, kind: 'waiting' \| 'done', title, reason }`, only while notifications are on |
+| `canvas:research:create` | core | `canvas.createResearch({ title, background?, projectPath, agent?, model?, effort? })` | Starts the research session in its own folder: Claude with `--add-dir <project>` and `permissions.deny` on the project, Codex with `-s workspace-write`. Records the project as recent |
+| `canvas:research:kind` | core | `canvas.setResearchKind({ researchId, kind })` | The person's choice; tells a running session what its outputs now are |
+| `canvas:research:continue` | core | `canvas.continueResearch({ researchId, text? })` | Back to 研究中 (a confirmed research stays confirmed); restarts an ended Claude session with `--resume` |
+| `canvas:research:proposals` / `canvas:research:confirm` | core | `canvas.saveProposals(…)` / `canvas.confirmResearch({ researchId, proposals })` | Only at 等你確認. Confirm creates the tasks and copies spec / plan into each task's folder |
+| `canvas:research:delete` | core | `canvas.deleteResearch(id)` | Ends the session and removes the research folder; its tasks stay |
+| `canvas:research:files` | core | `canvas.researchFiles(id)` | `{ spec, plan, tasks, conclusion, criteria }` |
+| `canvas:research:fromPr` | core | `canvas.adoptPr({ projectPath, pr })` | 接手既有 PR: `gh pr view` → a confirmed task on the PR's branch, suggested loop PR 照護 |
+| `canvas:task:place` / `canvas:task:unplace` | core | `canvas.place({ taskId, templateId })` / `canvas.unplace(taskId)` | Place snapshots the template's latest version. Unplace refuses with `HAS_CHANGES` once the branch has a commit of the task's or the worktree is dirty |
+| `canvas:task:stop` / `canvas:task:rerun` / `canvas:task:goBack` | core | `canvas.stop(id)` / `canvas.rerun(id)` / `canvas.goBack({ taskId, nodeId, note? })` | Stop ends the session and returns the task to planning, keeping branch and worktree |
+| `canvas:task:decide` | core | `canvas.decide({ taskId, action, note?, nodeId? })` | Answers what the task waits on; the allowed actions depend on `waiting.kind` |
+| `canvas:task:edit` / `canvas:task:delete` | core | `canvas.editTask(…)` / `canvas.deleteTask(id)` | Planning only |
+| `canvas:task:files` / `canvas:task:diff` | core | `canvas.taskFiles(id)` / `canvas.taskDiff(id)` | Spec, plan, criteria and reports; the task's diff against the commit its worktree started from |
+| `canvas:template:save` / `canvas:template:validate` | core | `canvas.saveTemplate({ templateId, name?, nodes })` / `canvas.validateTemplate(nodes)` | Every node field is checked (`parseNodes`); save refuses `errors` and bumps the version |
+| `canvas:template:create` / `canvas:template:restore` / `canvas:template:delete` | core | | Built-ins cannot be deleted; a template with running or queued tasks cannot be deleted |
+| `canvas:settings:save` | core | `canvas.saveSettings({ maxRunning })` | 1–50, or `null` = no limit |
+| `canvas:attach` | core | `canvas.attach({ sessionKey, cols?, rows? })` | Joins a running canvas session; never starts an agent. `null` when it is not running |
+| `canvas:progress` | core | `canvas.progress(sessionKey)` | The session's progress snapshot |
+| `canvas:report` | core | `canvas.report({ sessionKey, verdict?, report? })` | `vibeflow canvas node done`. Acted on when the turn ends |
+| `canvas:research:report` | core | `canvas.researchReport({ sessionKey, kind? })` | `vibeflow canvas research kind|done`; done is checked at once and answers what is missing |
+
 ## Host-specific
 
 | Channel | Where | Replacement | Notes |

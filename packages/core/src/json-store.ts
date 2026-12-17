@@ -64,6 +64,11 @@ export class JsonStore<T extends object> {
     this.write(data)
   }
 
+  /** Set several keys in one write. */
+  merge(patch: Partial<T>): void {
+    this.write({ ...this.read(), ...patch })
+  }
+
   has(key: keyof T): boolean {
     return Object.prototype.hasOwnProperty.call(this.read(), key)
   }

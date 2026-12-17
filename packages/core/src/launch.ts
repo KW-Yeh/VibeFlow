@@ -232,7 +232,7 @@ const TODO_TOOLS = 'TodoWrite|TaskCreate|TaskUpdate'
  * this session, so the host never leaves a message for a session that has no
  * such hook.
  */
-function buildClaudeSettings(worktreePath?: string, fullscreen = false): string {
+function buildClaudeSettings(worktreePath?: string, fullscreen = false, denyWrite: readonly string[] = []): string {
   // Card progress is read from the todo tools, which Claude Code withholds from
   // newer models unless this undocumented switch is on (checked in 2.1.305).
   // Fullscreen is opt-in because it draws on the alternate screen and leaves no
@@ -240,6 +240,14 @@ function buildClaudeSettings(worktreePath?: string, fullscreen = false): string 
   const settings: Record<string, unknown> = fullscreen
     ? { theme: 'dark', tui: 'fullscreen', env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' } }
     : { theme: 'dark', env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN: '1' } }
+  if (denyWrite.length) {
+    // Claude reads `//` as an absolute filesystem path in permission rules.
+    const rules = denyWrite.flatMap((dir) => {
+      const abs = `/${toShellPath(dir).replace(/\/+$/, '')}/**`
+      return [`Edit(${abs})`, `Write(${abs})`, `NotebookEdit(${abs})`]
+    })
+    settings.permissions = { deny: rules }
+  }
   if (worktreePath) {
     const dir = `${toShellPath(worktreePath)}/${SUBAGENTS_DIR}`
     const command = `mkdir -p "${dir}" && cat > "${dir}/$(date +%s)-$$-$RANDOM.json"`
@@ -551,14 +559,17 @@ function assembleCommand(
   worktreePath?: string,
   sessionId?: string,
   workspacePath?: string,
-  readDirs: readonly string[] = []
+  readDirs: readonly string[] = [],
+  limits: LaunchLimits = {}
 ): string {
   let cmd: string
   const readDirFlags = readDirs.map((dir) => `--add-dir ${shellQuote(toShellPath(dir))}`)
   if (agent === 'claude') {
     // Inline --settings: dark theme always, sub-agent recording hooks only
     // when the worktree path is known (session-only, never touches the repo).
-    const settings = ` --settings ${shellQuote(buildClaudeSettings(opts?.forkSessionId ? undefined : worktreePath, opts?.claudeFullscreen === true))}`
+    const settings = ` --settings ${shellQuote(buildClaudeSettings(opts?.forkSessionId ? undefined : worktreePath, opts?.claudeFullscreen === true, limits.denyWrite))}`
+    const toolFlags = (limits.allowedTools?.length ? ` --allowedTools ${shellQuote(limits.allowedTools.join(','))}` : '') +
+      (limits.disallowedTools?.length ? ` --disallowedTools ${shellQuote(limits.disallowedTools.join(','))}` : '')
     // Grant access to the workspace folder so the agent can write artifacts
     // outside the worktree.
     const addDir = (workspacePath
@@ -573,7 +584,7 @@ function assembleCommand(
       ? ` --plugin-dir ${shellQuote(toShellPath(library.pluginDir))}` +
         ` --add-dir ${shellQuote(toShellPath(library.libraryDir))}`
       : '')
-    const flags = `--chrome${claudePermissionFlag(opts?.autoMode)}${modelFlag}${effortFlag}${settings}${addDir}${libraryFlags}`
+    const flags = `--chrome${claudePermissionFlag(opts?.autoMode)}${modelFlag}${effortFlag}${settings}${toolFlags}${addDir}${libraryFlags}`
     const sysFlag = systemPrompt
       ? ` --append-system-prompt ${shellQuote(systemPrompt)}`
       : ''
@@ -593,8 +604,11 @@ function assembleCommand(
       : ''
     // Auto Mode ON → bypass approvals so Codex runs unattended; OFF → default
     // interactive mode (waits for the user to approve each step).
+    const sandbox = limits.codexSandbox
+      ? `-s ${limits.codexSandbox} -c ${shellQuote('sandbox_workspace_write.network_access=true')}`
+      : codexAutoFlag(opts?.autoMode).trim()
     const args = [
-      codexAutoFlag(opts?.autoMode).trim(),
+      sandbox,
       codexEffortFlag.trim(),
       model ? `--model ${model}` : '',
       ...readDirFlags,
@@ -713,3 +727,56 @@ export function buildAgentCommand(
   )
 }
 
+
+/** Tool limits a canvas launch adds on top of an ordinary one. Cards never set them. */
+export interface LaunchLimits {
+  /** Claude `--allowedTools`. */
+  allowedTools?: string[]
+  /** Claude `--disallowedTools`. */
+  disallowedTools?: string[]
+  /** Folders Claude may not edit (`permissions.deny`). */
+  denyWrite?: string[]
+  /** Codex sandbox instead of the Auto Mode flag; network stays on so the CLI can report. */
+  codexSandbox?: 'workspace-write' | 'read-only'
+}
+
+/** A launch that belongs to no card: a canvas research or node session. */
+export interface LaunchSpec extends LaunchLimits {
+  agent: AgentCliId
+  model?: string
+  effort?: Task['effort']
+  systemPrompt: string
+  prompt: string
+  /** The session's working directory; Claude's hooks and transcript are keyed on it. */
+  cwd: string
+  /** Claude's pinned session id. */
+  sessionId?: string
+  resume?: boolean
+  readDirs?: string[]
+  env?: Record<string, string | undefined>
+  library?: LibraryLaunchInfo
+  autoMode?: boolean
+  claudeFullscreen?: boolean
+}
+
+/** Build the shell command (CR-terminated) for a launch that is not a card's. */
+export function buildLaunchCommand(spec: LaunchSpec): string {
+  const exports = Object.entries(spec.env ?? {})
+    .filter((entry): entry is [string, string] => Boolean(entry[1]))
+    .map(([key, value]) => `${key}=${shellQuote(toShellPath(value))}`)
+  const prefix = exports.length ? `export ${exports.join(' ')}; ` : ''
+  const sys = [spec.library?.promptText?.trim(), spec.systemPrompt].filter(Boolean).join('\n\n')
+  return prefix + assembleCommand(
+    spec.agent,
+    sys,
+    spec.resume ? '' : spec.prompt,
+    spec.model?.trim() || undefined,
+    spec.effort,
+    { resume: spec.resume, library: spec.library, autoMode: spec.autoMode, claudeFullscreen: spec.claudeFullscreen },
+    spec.cwd,
+    spec.agent === 'claude' ? spec.sessionId : undefined,
+    undefined,
+    spec.readDirs ?? [],
+    spec
+  )
+}

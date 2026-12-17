@@ -1,0 +1,216 @@
+/*
+ * What a canvas session is told: the research's instructions, and a node's
+ * first message built from only the outputs the node reads (AC-9).
+ */
+import {
+  CHECK_LABELS,
+  NODE_KIND_LABELS,
+  RESEARCH_KIND_LABELS,
+  type CanvasLock,
+  type LoopNode,
+  type NodeRun,
+  type ResearchKind,
+} from './canvas'
+import { BOARD_CLI_SETUP } from './launch'
+import { CATCH_MOMENTS } from './taste/types'
+
+const VF_NOTE = '（VF 是下面定義的 shell 函式；VibeFlow 會在這一回合結束後才檢查，不會打斷你。）'
+
+/** What each kind of research hands in, in the agent's words. */
+export function researchOutputs(kind: ResearchKind): string[] {
+  switch (kind) {
+    case 'feature':
+      return [
+        '- spec.md：問題與目標、行為表（情境｜預期行為）、範圍「包含／不包含」、驗收條件（AC-1、AC-2…，至少一條）。',
+        '- plan.md：可以重用的既有元件、受影響的使用端、會留存的資料要不要 migration、實作順序。',
+        '- tasks.json：建議拆成的任務（格式見下）。',
+      ]
+    case 'bug':
+      return [
+        '- spec.md：重現步驟、實際行為與預期行為、根因（附 `檔案:行號` 與觸發條件）、驗收條件；第一條驗收條件是「重現案例改為通過」。',
+        '- plan.md：修法、受影響的範圍、要補的測試。',
+        '- tasks.json：建議拆成的任務（格式見下）。',
+      ]
+    case 'refactor':
+      return [
+        '- spec.md：要改善什麼、怎麼判斷改善了、受影響範圍的測試覆蓋盤點，並寫明「所有既有行為不變」；附驗收條件。',
+        '- plan.md：列出所有呼叫端、改動順序。',
+        '- tasks.json：建議拆成的任務（格式見下）。',
+      ]
+    case 'investigation':
+      return [
+        '- conclusion.md：四個段落「## 結論」「## 證據」（附 `檔案:行號`）「## 排除了哪些可能」「## 還不確定的部分」。',
+        '- 調查不拆任務。結論需要改東西時告訴使用者，由使用者決定是否轉成任務。',
+      ]
+  }
+}
+
+const TASKS_FORMAT = [
+  'tasks.json 的格式：',
+  '{ "tasks": [ { "key": "a", "title": "<短標題>", "base": "<base branch，可省略>", "after": ["<要先完成的 key>"], "loop": "feature|bug|refactor", "note": "<給使用者的建議>" } ] }',
+  '一個任務做得完就只列一個；只有能獨立驗收的部分才拆開。',
+]
+
+export interface ResearchBriefInput {
+  title: string
+  background: string
+  projectPath: string
+  kind?: ResearchKind
+  canWrite: boolean
+}
+
+/** The research session's system prompt: read-only in the project, outputs in its own folder. */
+export function researchSystemPrompt(input: ResearchBriefInput): string {
+  const lines = [
+    '你在 VibeFlow 白板的規劃區做研究。研究只讀不寫：',
+    `- 專案資料夾 ${input.projectPath} 唯讀，不能修改、不能建立 branch、不能 commit。`,
+    '- 產出只寫在目前的工作目錄（研究資料夾）。',
+    '- 不確定的地方可以直接問使用者。',
+  ]
+  if (!input.canWrite) {
+    lines.push('', '這次啟動無法使用 VibeFlow CLI；寫完產出後告訴使用者，由使用者在白板上處理。')
+    return lines.join('\n')
+  }
+  lines.push(
+    '',
+    ...BOARD_CLI_SETUP,
+    '',
+    '回報研究類型：VF canvas research kind <feature|bug|refactor|investigation>',
+    `寫完產出：VF canvas research done ${VF_NOTE}`,
+    '檢查沒過時 VibeFlow 會告訴你缺什麼，補齊後再回報一次。'
+  )
+  return lines.join('\n')
+}
+
+export function researchPrompt(input: ResearchBriefInput): string {
+  const lines = [`想做的事：${input.title}`]
+  if (input.background.trim()) lines.push('', '背景與限制：', input.background.trim())
+  lines.push('', `專案：${input.projectPath}`, '')
+  if (input.kind) {
+    lines.push(`類型：${RESEARCH_KIND_LABELS[input.kind]}（使用者指定）。先用自己的話重述任務，再開始研究。`)
+  } else {
+    lines.push(
+      '1. 先用自己的話重述任務，判斷它是哪一類：新功能（feature）、Bug 修正（bug）、重構（refactor）、調查（investigation），並回報類型。',
+      '2. 研究專案、需要時發問，然後依類型寫出產出：'
+    )
+  }
+  lines.push('', '各類型要寫出的檔案：')
+  for (const kind of ['feature', 'bug', 'refactor', 'investigation'] as const) {
+    lines.push(`${RESEARCH_KIND_LABELS[kind]}（${kind}）：`, ...researchOutputs(kind))
+  }
+  lines.push('', ...TASKS_FORMAT)
+  return lines.join('\n')
+}
+
+/** Sent into a running research when the person changes its kind. */
+export function kindChangedMessage(kind: ResearchKind): string {
+  return [`使用者把這個研究的類型改成「${RESEARCH_KIND_LABELS[kind]}」。依這個類型補齊產出：`, ...researchOutputs(kind), ...(kind === 'investigation' ? [] : ['', ...TASKS_FORMAT])].join('\n')
+}
+
+export interface PriorReport {
+  nodeName: string
+  seq: number
+  verdict?: 'pass' | 'fail'
+  text: string
+}
+
+export interface NodeBriefInput {
+  taskTitle: string
+  loopName: string
+  node: LoopNode
+  /** Index of the node among the loop's nodes, from 1. */
+  position: number
+  total: number
+  spec: string | null
+  plan: string | null
+  criteria: string
+  reports: PriorReport[]
+  baseSha?: string
+  branch?: string
+  /** The report this node was sent back with. */
+  feedback?: string
+  /** Locked files and the node that locked them. */
+  locks: CanvasLock[]
+  lockNames: Record<string, string>
+  pr?: { number: number; url: string }
+  /** watch_pr: what the PR watcher saw. */
+  prEvent?: string
+  /** retro: one line per earlier run. */
+  history?: string[]
+  canWrite: boolean
+}
+
+function writeRule(node: LoopNode): string {
+  if (node.write === 'none') return '寫入權限：唯讀。不能修改任何檔案（可以執行指令、跑測試）。'
+  if (node.write === 'tests') {
+    return `寫入權限：只改測試。只能改符合這些樣式的檔案：${(node.testPatterns ?? []).join('、') || '測試檔'}。`
+  }
+  return '寫入權限：可改程式碼。'
+}
+
+const CLIP = 12000
+function clip(text: string): string {
+  return text.length > CLIP ? `${text.slice(0, CLIP)}\n…（以下省略）` : text
+}
+
+/** The first message of a node's session: only what the node reads, plus how to finish. */
+export function nodeBrief(input: NodeBriefInput): string {
+  const { node } = input
+  const lines = [
+    `任務：${input.taskTitle}`,
+    `你在 VibeFlow 白板「${input.loopName}」閉環的第 ${input.position}/${input.total} 個節點「${node.name}」（${NODE_KIND_LABELS[node.kind]}）。這是一個新的 session，只做這個節點的事。`,
+  ]
+  if (node.prompt.trim()) lines.push('', '## 基本限制', node.prompt.trim())
+  lines.push('', writeRule(node))
+  if (input.locks.length) {
+    lines.push('', '## 鎖定的檔案（不能修改）')
+    for (const lock of input.locks) lines.push(`- 「${input.lockNames[lock.nodeId] ?? lock.nodeId}」節點：${lock.files.join('、')}`)
+  }
+  if (node.skills?.length) lines.push('', `這個節點使用的 skill：${node.skills.join('、')}`)
+  if (input.feedback?.trim()) lines.push('', '## 退回的原因（最優先）', clip(input.feedback.trim()))
+  if (input.prEvent) lines.push('', '## PR 狀況', input.prEvent)
+  if (input.pr) lines.push('', `PR：#${input.pr.number} ${input.pr.url}`)
+  if (node.reads.includes('spec') && input.spec?.trim()) lines.push('', '## spec.md', clip(input.spec.trim()))
+  if (node.reads.includes('criteria') && input.criteria.trim()) lines.push('', '## 驗收條件', input.criteria.trim())
+  if (node.reads.includes('plan') && input.plan?.trim()) lines.push('', '## plan.md', clip(input.plan.trim()))
+  if (node.reads.includes('reports') && input.reports.length) {
+    lines.push('', '## 前面節點的報告')
+    for (const r of input.reports) {
+      lines.push('', `### ${r.nodeName}（第 ${r.seq} 次執行${r.verdict ? `，判定 ${r.verdict}` : ''}）`, clip(r.text.trim()))
+    }
+  }
+  if (node.reads.includes('diff') && input.baseSha) {
+    lines.push('', '## 這個任務的 diff', `用 git diff ${input.baseSha}..HEAD 看這個任務到目前為止的改動${input.branch ? `（branch ${input.branch}）` : ''}。`)
+  }
+  if (input.history?.length) lines.push('', '## 這次的節點歷程', ...input.history.map((h) => `- ${h}`))
+  if (node.kind === 'retro') {
+    lines.push('', `寫品味候選：VF taste add --store-path "$VIBEFLOW_STORE_DIR" --project "$VIBEFLOW_PROJECT_PATH" --moment <${CATCH_MOMENTS.join('|')}> --statement "<做法>" --why "<為什麼>"`)
+  }
+  const checks = node.checks.map((c) => CHECK_LABELS[c])
+  lines.push('', '## 完成條件', ...(checks.length ? checks.map((c) => `- ${c}`) : ['- 做完這個節點的事']))
+  if (!input.canWrite) {
+    lines.push('', '這次啟動無法使用 VibeFlow CLI；做完時在最後的回覆說明結果，使用者會在白板上處理。')
+    return lines.join('\n')
+  }
+  const needsReport = node.judge || node.checks.includes('report')
+  const verdict = node.judge ? ' --verdict pass|fail' : ''
+  lines.push(
+    '',
+    '## 結束時',
+    ...BOARD_CLI_SETUP,
+    needsReport
+      ? `  VF canvas node done${verdict} --report - <<'REPORT'\n<報告內容>\nREPORT`
+      : '  VF canvas node done',
+    VF_NOTE
+  )
+  if (node.judge) lines.push('判定 fail 時，報告要寫清楚哪一條沒過、怎麼重現，讓退回的節點照著改。')
+  return lines.join('\n')
+}
+
+/** A one-line summary of a finished run for the retro and the history tab. */
+export function runLine(run: NodeRun, rounds?: number): string {
+  const bits = [run.nodeName, run.result ?? '進行中']
+  if (run.verdict) bits.push(`判定 ${run.verdict}`)
+  if (rounds) bits.push(`退回 ${rounds} 次`)
+  return bits.join(' · ')
+}

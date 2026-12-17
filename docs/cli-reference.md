@@ -290,6 +290,17 @@ defaults to `VIBEFLOW_TASK_ID`; any column; master cards are refused). `task cre
 `VIBEFLOW_TASK_ID` is set. This only keeps an agent from calling them by mistake: anyone with a
 shell can unset the variable, so it is not a security boundary.
 
+## CLI canvas (agent-canvas)
+
+`vibeflow canvas research kind <feature|bug|refactor|investigation>`, `vibeflow canvas research done`
+and `vibeflow canvas node done [--verdict pass|fail] [--report <file>|-]` are what a canvas session
+reports. They find their session through `VIBEFLOW_CANVAS_KEY`, which every canvas launch exports
+(with `VIBEFLOW_PROJECT_PATH`, `VIBEFLOW_STORE_DIR`, `VIBEFLOW_CLI`, `VIBEFLOW_CLI_LOADER`; no
+`VIBEFLOW_TASK_ID`, since a canvas task is not a card). They need the running host. `research done` is
+checked at once and prints what is missing (exit 1); `node done` is recorded and checked once the
+agent's turn ends. A judging node must pass `--verdict`; `--report -` reads the report from stdin,
+which is how a read-only node hands one in.
+
 ## What a launch sends
 
 A launch's prompt is the enabled Library prompt snippets and script listing, then

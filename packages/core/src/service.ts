@@ -67,6 +67,8 @@ import {
   getWorktreeDiffFile,
   assertBranchAvailable,
   initRepository,
+  provisionExistingBranch,
+  provisionWorktree,
   removeWorktree,
   resetWorktreeToBase,
   runGit,
@@ -118,6 +120,12 @@ import { claudeProjectDir, createProgressTracker, type ProgressTarget } from './
 import { MAX_REPLY_CHARS, buildContinuationPrompt, readLastClaudeReply, type ContinuationFacts } from './continuation'
 import { createMailbox, frameMessage, isBlocked } from './mailbox'
 import { createTasteService } from './taste-service'
+import { createCanvasEngine, CanvasError, type DecideAction } from './canvas-engine'
+import { mutateCanvas, readCanvas, readText, researchDir, taskDir } from './canvas-store'
+import { pendingToolCall } from './canvas-checks'
+import { extractCriteria, isCanvasKey, parseCanvasKey, parseNodes, parseProposalInput, RESEARCH_KINDS, validateTemplate, type ResearchKind } from './canvas'
+import { buildLaunchCommand } from './launch'
+import { builtinPrScripts, createPrWatcher } from './pr-watcher'
 import { headlessArgs, readHeadlessOutput, readTurns } from './headless-answer'
 import type { CatchMoment, TasteLayer } from './taste/types'
 import { inboxDir, inboxReady, pendingMessages, prepareInbox } from './inbox'
@@ -444,6 +452,11 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     ],
     onUpdate: (taskId, value) => {
       bus.emit('progress:update', { taskId, progress: value })
+      if (isCanvasKey(taskId)) {
+        mailbox.poke(taskId)
+        canvas.onActivity(taskId, value.activity)
+        return
+      }
       notifier.retry(taskId)
       mailbox.poke(taskId)
       quotaFromActivity(taskId, value.activity)
@@ -1017,6 +1030,94 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     now: () => Date.now(),
   })
 
+  const canvasWatcher = createPrWatcher(builtinPrScripts(builtinSkillsDir))
+  const canvas = createCanvasEngine({
+    now: () => Date.now(),
+    read: readCanvas,
+    mutate: mutateCanvas,
+    changed: () => bus.emit('canvas:changed', readCanvas()),
+    notify: (kind, task) => {
+      const prefs = resolveNotificationSettings(getSettings())
+      if (!prefs.enabled) return
+      bus.emit('canvas:notify', { taskId: task.id, kind, title: task.title, reason: task.waiting?.reason ?? null })
+    },
+    researchDir,
+    taskDir,
+    readText,
+    command: async ({ key, projectPath, ...spec }) => {
+      const settings = getSettings()
+      const [library, board] = await Promise.all([libraryLaunchInfo(spec.cwd), boardCliLaunchInfo()])
+      return buildLaunchCommand({
+        ...spec,
+        library: library ?? undefined,
+        autoMode: settings.autoMode,
+        claudeFullscreen: settings.claudeFullscreen === true,
+        env: {
+          VIBEFLOW_CANVAS_KEY: key,
+          VIBEFLOW_PROJECT_PATH: projectPath,
+          VIBEFLOW_STORE_DIR: board.storeDir,
+          VIBEFLOW_CLI: board.cliPath,
+          VIBEFLOW_CLI_LOADER: board.loaderPath,
+        },
+      }).replace(/\r$/, '')
+    },
+    canWrite: async () => Boolean((await boardCliLaunchInfo()).cliPath),
+    startSession: async (key, cwd, command) => {
+      bus.emit('pty:reset', { sessionKey: key })
+      await sessions.start(key, { cwd, command, fresh: true })
+      terminalDirectories.set(key, cwd)
+    },
+    killSession: async (key) => {
+      await sessions.kill(key)
+      terminalDirectories.delete(key)
+      mailbox.forget(key)
+    },
+    sessionAlive: (key) => sessions.isAlive(key),
+    deliver: async (key, text) => {
+      if (sessions.isAttached?.(key) === false) await sessions.start(key, { cwd: canvas.sessionCwd(key) ?? os.homedir() })
+      await mailbox.deliver(key, text)
+    },
+    keys: (key, data) => sessions.write(key, data),
+    track: (target) => progress.track(target),
+    untrack: (key) => progress.untrack(key),
+    activity: (key) => agentActivity(key),
+    transcripts: (key) => {
+      if (!progress.isTracking(key)) return []
+      progress.snapshot(key)
+      return progress.transcripts(key)
+    },
+    usage: (key) => (progress.isTracking(key) ? progress.snapshot(key)?.runUsage : undefined),
+    pendingTool: (key) => pendingToolCall(progress.isTracking(key) ? progress.transcripts(key) : []),
+    provision: async (task) => {
+      const workspacePath = projectWorkstationPath(resolveWorkstationPath(getSettings()), task.projectName)
+      fs.mkdirSync(workspacePath, { recursive: true })
+      const made = await inProjectTurn(task.projectPath, () => task.adoptedBranch
+        ? provisionExistingBranch(task.projectPath, workspacePath, task.adoptedBranch, task.baseBranch ?? 'main')
+        : provisionWorktree(task.projectPath, workspacePath, task.id, task.baseBranch ?? null))
+      return { branch: made.branch, worktreePath: made.worktreePath, workspacePath, baseBranch: made.baseBranch }
+    },
+    removeWorktree,
+    deleteBranch,
+    git: runGit,
+    prStatus: (worktree) => prStatus(worktree),
+    lookUpPr: async (projectPath, number) => {
+      const repo = parseGithubRepo((await getGitInfo(projectPath)).remoteUrl)
+      if (!repo) throw new CanvasError('NOT_GITHUB', '這個專案沒有 GitHub remote')
+      const raw = await (ghRunner ?? defaultGhRunner)(['pr', 'view', String(number), '--repo', repo, '--json', 'number,url,title,headRefName,baseRefName,state'])
+      const pr = JSON.parse(raw) as { number: number; url: string; title: string; headRefName: string; baseRefName: string; state: string }
+      if (pr.state !== 'OPEN') throw new CanvasError('PR_NOT_OPEN', `PR #${number} 不是開著的`)
+      return { number: pr.number, url: pr.url, title: pr.title, branch: pr.headRefName, base: pr.baseRefName }
+    },
+    watcher: canvasWatcher,
+    watchStateFile: (taskId) => path.join(taskDir(taskId), 'pr-watch.json'),
+    scoreTaste: async ({ diff, ...input }, transcripts) => {
+      if (await taste.captureMaterial({ ...input, diff: async () => diff }, transcripts)) void taste.queueScoring(input.id)
+    },
+  })
+  queueMicrotask(() => {
+    void canvas.resume().catch(() => {})
+  })
+
   // Cards already running when the host starts (tmux kept them alive, or an
   // agent finished while nothing watched) are followed without a frontend.
   try {
@@ -1070,10 +1171,40 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     return key
   }
 
+  /** A canvas research's project: an existing git checkout. */
+  function canvasProject(value: unknown): string {
+    const dir = str(value, 'projectPath')
+    if (!path.isAbsolute(dir) || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) invalid('projectPath must be an existing absolute directory')
+    return dir
+  }
+
+  function researchKind(value: unknown): ResearchKind {
+    const kind = str(value, 'kind') as ResearchKind
+    if (!RESEARCH_KINDS.includes(kind)) invalid('kind must be feature, bug, refactor or investigation')
+    return kind
+  }
+
+  function checked<T>(fn: () => T): T {
+    try {
+      return fn()
+    } catch (err) {
+      invalid((err as Error).message)
+    }
+  }
+
+  function parseIdList(value: unknown): string[] {
+    if (!Array.isArray(value) || value.some((v) => typeof v !== 'string')) throw new Error('after must be a list of ids')
+    return value as string[]
+  }
+
   /** Session keys belong to known tasks or a standalone terminal opened here. */
   function requireSessionKey(sessionKey: unknown): string {
     const key = str(sessionKey, 'sessionKey')
     if (isStandaloneKey(key)) return key
+    if (isCanvasKey(key)) {
+      if (!canvas.knowsKey(key)) invalid(`unknown canvas session ${key}`)
+      return key
+    }
     requireTask(key.split(':')[0])
     return key
   }
@@ -1082,6 +1213,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     const key = requireSessionKey(sessionKey)
     const known = standaloneTerminals.get(key) ?? terminalDirectories.get(key)
     if (known) return known
+    if (isCanvasKey(key)) return str(canvas.sessionCwd(key), 'directory')
     if (isStandaloneKey(key)) {
       const saved = listTerminals().find((item) => item.sessionKey === key)
       if (saved?.taskId) {
@@ -1298,8 +1430,11 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   const projectQueue = new Map<string, Promise<unknown>>()
 
   function provisionInTurn(task: Task): ReturnType<typeof provisionTaskWorktree> {
-    const key = task.projectPath || task.id
-    const mine = (projectQueue.get(key) ?? Promise.resolve()).catch(() => {}).then(() => provisionTaskWorktree(task))
+    return inProjectTurn(task.projectPath || task.id, () => provisionTaskWorktree(task))
+  }
+
+  function inProjectTurn<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const mine = (projectQueue.get(key) ?? Promise.resolve()).catch(() => {}).then(fn)
     const tail = mine.catch(() => {})
     projectQueue.set(key, tail)
     void tail.then(() => { if (projectQueue.get(key) === tail) projectQueue.delete(key) })
@@ -2507,6 +2642,161 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return taste.retire(str(p.entryId, 'entryId'), str(p.reason, 'reason'))
     },
 
+    // The canvas (docs/features/agent-canvas): its own state file, its own
+    // sessions. Ids and checked fields only; a path only where no research or
+    // task exists yet (the project of a new research or a PR to take over).
+    'canvas:state': () => readCanvas(),
+    'canvas:progress': (sessionKey) => {
+      const key = requireSessionKey(sessionKey)
+      return progress.isTracking(key) ? progress.snapshot(key) : null
+    },
+    'canvas:research:create': async (payload) => {
+      const p = obj<{ title: unknown; background?: unknown; projectPath: unknown; agent?: unknown; model?: unknown; effort?: unknown }>(payload, 'payload')
+      const title = str(p.title, 'title').trim()
+      if (!title || title.length > 200) invalid('title must be 1 to 200 characters')
+      const background = p.background === undefined ? '' : str(p.background, 'background')
+      if (background.length > 20000) invalid('background must be at most 20000 characters')
+      const projectPath = canvasProject(p.projectPath)
+      const agent = p.agent === undefined ? 'claude' : str(p.agent, 'agent')
+      if (agent !== 'claude' && agent !== 'codex') invalid('agent must be claude or codex')
+      const model = p.model === undefined || p.model === null || p.model === '' ? undefined : str(p.model, 'model').slice(0, 100)
+      const effort = p.effort === undefined || p.effort === null || p.effort === '' ? undefined : str(p.effort, 'effort')
+      if (effort && !['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(effort)) invalid('invalid effort')
+      recordRecentProject(getStore(), projectPath)
+      return canvas.createResearch({ title, background, projectPath, agent, model, effort: effort as Task['effort'] })
+    },
+    'canvas:research:kind': (payload) => {
+      const p = obj<{ researchId: unknown; kind: unknown }>(payload, 'payload')
+      return canvas.setResearchKind(str(p.researchId, 'researchId'), researchKind(p.kind))
+    },
+    'canvas:research:continue': (payload) => {
+      const p = obj<{ researchId: unknown; text?: unknown }>(payload, 'payload')
+      const text = p.text === undefined ? undefined : str(p.text, 'text')
+      if (text && text.length > MAX_MESSAGE_LENGTH) invalid(`text must be at most ${MAX_MESSAGE_LENGTH} characters`)
+      return canvas.continueResearch(str(p.researchId, 'researchId'), text)
+    },
+    'canvas:research:proposals': (payload) => {
+      const p = obj<{ researchId: unknown; proposals: unknown }>(payload, 'payload')
+      return canvas.saveProposals(str(p.researchId, 'researchId'), checked(() => parseProposalInput(p.proposals)))
+    },
+    'canvas:research:confirm': (payload) => {
+      const p = obj<{ researchId: unknown; proposals: unknown }>(payload, 'payload')
+      return canvas.confirmResearch(str(p.researchId, 'researchId'), checked(() => parseProposalInput(p.proposals)))
+    },
+    'canvas:research:delete': (researchId) => canvas.deleteResearch(str(researchId, 'researchId')),
+    'canvas:research:files': (researchId) => {
+      const id = str(researchId, 'researchId')
+      if (!readCanvas().researches.some((r) => r.id === id)) invalid(`unknown research ${id}`)
+      const dir = researchDir(id)
+      const spec = readText(path.join(dir, 'spec.md'))
+      return {
+        spec,
+        plan: readText(path.join(dir, 'plan.md')),
+        tasks: readText(path.join(dir, 'tasks.json')),
+        conclusion: readText(path.join(dir, 'conclusion.md')),
+        criteria: extractCriteria(spec),
+      }
+    },
+    'canvas:research:fromPr': async (payload) => {
+      const p = obj<{ projectPath: unknown; pr: unknown }>(payload, 'payload')
+      if (typeof p.pr !== 'number' || !Number.isInteger(p.pr) || p.pr < 1) invalid('pr must be a PR number')
+      return canvas.adoptPr(canvasProject(p.projectPath), p.pr)
+    },
+    'canvas:task:place': (payload) => {
+      const p = obj<{ taskId: unknown; templateId: unknown }>(payload, 'payload')
+      return canvas.place(str(p.taskId, 'taskId'), str(p.templateId, 'templateId'))
+    },
+    'canvas:task:unplace': (taskId) => canvas.unplace(str(taskId, 'taskId')),
+    'canvas:task:stop': (taskId) => canvas.stopLoop(str(taskId, 'taskId')),
+    'canvas:task:rerun': (taskId) => canvas.rerun(str(taskId, 'taskId')),
+    'canvas:task:goBack': (payload) => {
+      const p = obj<{ taskId: unknown; nodeId: unknown; note?: unknown }>(payload, 'payload')
+      const note = p.note === undefined ? undefined : str(p.note, 'note').slice(0, MAX_MESSAGE_LENGTH)
+      return canvas.goBack(str(p.taskId, 'taskId'), str(p.nodeId, 'nodeId'), note)
+    },
+    'canvas:task:decide': (payload) => {
+      const p = obj<{ taskId: unknown; action: unknown; note?: unknown; nodeId?: unknown }>(payload, 'payload')
+      const note = p.note === undefined ? undefined : str(p.note, 'note').slice(0, MAX_MESSAGE_LENGTH)
+      const nodeId = p.nodeId === undefined ? undefined : str(p.nodeId, 'nodeId')
+      return canvas.decide(str(p.taskId, 'taskId'), str(p.action, 'action') as DecideAction, { note, nodeId })
+    },
+    'canvas:task:edit': (payload) => {
+      const p = obj<{ taskId: unknown; title?: unknown; baseBranch?: unknown; after?: unknown }>(payload, 'payload')
+      return canvas.editTask(str(p.taskId, 'taskId'), {
+        ...(p.title === undefined ? {} : { title: str(p.title, 'title').slice(0, 200) }),
+        ...(p.baseBranch === undefined ? {} : { baseBranch: str(p.baseBranch, 'baseBranch').slice(0, 200) }),
+        ...(p.after === undefined ? {} : { after: checked(() => parseIdList(p.after)) }),
+      })
+    },
+    'canvas:task:delete': (taskId) => canvas.deleteTask(str(taskId, 'taskId')),
+    'canvas:task:files': (taskId) => {
+      const task = readCanvas().tasks.find((t) => t.id === str(taskId, 'taskId'))
+      if (!task) invalid(`unknown canvas task ${String(taskId)}`)
+      const dir = taskDir(task.id)
+      const spec = readText(path.join(dir, 'spec.md'))
+      return {
+        spec,
+        plan: readText(path.join(dir, 'plan.md')),
+        criteria: extractCriteria(spec),
+        reports: task.runs.filter((r) => r.hasReport).map((r) => ({ seq: r.seq, text: readText(path.join(dir, 'runs', `${r.seq}.md`)) ?? '' })),
+      }
+    },
+    'canvas:task:diff': async (taskId) => {
+      const task = readCanvas().tasks.find((t) => t.id === str(taskId, 'taskId'))
+      if (!task) invalid(`unknown canvas task ${String(taskId)}`)
+      if (!task.worktreePath || !task.baseSha || !fs.existsSync(task.worktreePath)) return null
+      const text = await runGit(task.worktreePath, ['diff', task.baseSha]).catch(() => '')
+      return text.length > 400_000 ? `${text.slice(0, 400_000)}\n…` : text
+    },
+    'canvas:template:save': (payload) => {
+      const p = obj<{ templateId: unknown; name?: unknown; nodes: unknown }>(payload, 'payload')
+      const name = p.name === undefined ? undefined : str(p.name, 'name').slice(0, 60)
+      return canvas.saveTemplate(str(p.templateId, 'templateId'), { name, nodes: checked(() => parseNodes(p.nodes)) })
+    },
+    'canvas:template:validate': (nodes) => validateTemplate(checked(() => parseNodes(nodes))),
+    'canvas:template:restore': (templateId) => canvas.restoreTemplate(str(templateId, 'templateId')),
+    'canvas:template:create': (payload) => {
+      const p = obj<{ name?: unknown }>(payload ?? {}, 'payload')
+      return canvas.createTemplate(p.name === undefined ? '' : str(p.name, 'name').slice(0, 60))
+    },
+    'canvas:template:delete': (templateId) => canvas.deleteTemplate(str(templateId, 'templateId')),
+    'canvas:settings:save': (payload) => {
+      const p = obj<{ maxRunning: unknown }>(payload, 'payload')
+      if (p.maxRunning !== null && typeof p.maxRunning !== 'number') invalid('maxRunning must be a number or null')
+      canvas.setMaxRunning(p.maxRunning as number | null)
+      return readCanvas().settings
+    },
+    // Attach to a canvas session core started; never starts an agent itself.
+    'canvas:attach': async (payload) => {
+      const p = obj<{ sessionKey: unknown; cols?: unknown; rows?: unknown }>(payload, 'payload')
+      const key = requireSessionKey(p.sessionKey)
+      if (!isCanvasKey(key)) invalid('not a canvas session')
+      const cwd = canvas.sessionCwd(key)
+      if (!cwd || !(await sessions.isAlive(key))) return null
+      const cols = typeof p.cols === 'number' ? p.cols : undefined
+      const rows = typeof p.rows === 'number' ? p.rows : undefined
+      if (sessions.kind === 'pty') {
+        if (cols && rows) sessions.resize(key, cols, rows)
+        return { pid: 0, scrollback: sessions.scrollback(key), attached: true }
+      }
+      return sessions.start(key, { cwd, cols, rows })
+    },
+    // From the CLI inside a canvas session: VIBEFLOW_CANVAS_KEY says which one.
+    'canvas:report': (payload) => {
+      const p = obj<{ sessionKey: unknown; verdict?: unknown; report?: unknown }>(payload, 'payload')
+      const key = str(p.sessionKey, 'sessionKey')
+      if (p.verdict !== undefined && p.verdict !== 'pass' && p.verdict !== 'fail') invalid('verdict must be pass or fail')
+      const report = p.report === undefined ? undefined : str(p.report, 'report')
+      return canvas.report(key, { verdict: p.verdict as 'pass' | 'fail' | undefined, report })
+    },
+    'canvas:research:report': (payload) => {
+      const p = obj<{ sessionKey: unknown; kind?: unknown; done?: unknown }>(payload, 'payload')
+      const parsed = parseCanvasKey(str(p.sessionKey, 'sessionKey'))
+      if (!parsed || parsed.kind !== 'research') throw new CanvasError('NOT_A_RESEARCH', '這不是白板研究的 session')
+      if (p.kind !== undefined) return canvas.reportKind(parsed.id, researchKind(p.kind))
+      return canvas.researchDone(parsed.id)
+    },
+
     // --- plan usage ---
 
     'usage:planSnapshot': () => readPlanUsage(),
@@ -2547,6 +2837,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       reporter.stop()
       heartbeat.stop()
       taste.stop()
+      canvas.stopAll()
       cancelJiraLogin()
       sessions.shutdown()
       cancelAllChatSends()

@@ -157,3 +157,16 @@
 - 舊網址 `view=agents` 打開看板。
 - 驗證：`npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json` 無錯誤；`npm test` 958 通過；`npm run build:web` 成功；`npm run test:e2e` 9 通過。實機：以含成員、流程卡、造型卡與 `agents/`、`skins/`、`pipeline/` 的 v6 臨時 store 啟動 host，確認 store 升到 v7、流程卡加上說明、造型卡與資料夾已移除、「更多」沒有 Agent、`view=agents&task=p1` 打開看板。
 - 發現：方案用量原本只顯示在 Agent 頁，目前沒有畫面。
+
+### 階段 2：白板 core（2026-12-17）
+
+- 新增 `canvas.ts`（型別、內建閉環、節點範本、樣板驗證、判定與退回、鎖定、寫入權限、排隊規則、研究產出檢查、輸入驗證）、`canvas-store.ts`（`<store>/canvas-state.json`、`<store>/canvas/`）、`canvas-brief.ts`、`canvas-checks.ts`、`canvas-engine.ts`，`launch.ts` 抽出 `buildLaunchCommand`（卡片的 `buildAgentCommand` 輸出不變），`taste-service.ts` 加 `captureMaterial`。
+- handler `canvas:*`、client 的 `canvas` API、renderer `canvasApi()`、CLI `vibeflow canvas research kind|done`、`vibeflow canvas node done`。
+- 跟 plan 不同的地方：
+  - 系統通知走 bus 事件 `canvas:notify`，沒有改 `notifier.ts`（那是 master 卡收訊息用的，跟前端通知無關）。
+  - 研究的 session 在研究資料夾裡跑（Claude 加 `--add-dir <專案>` 唯讀），不是在專案資料夾裡：hook 與對話檔都留在研究資料夾，專案不會多出任何檔案。
+  - 研究回報完成時當場檢查並把缺的項目回給 CLI，不等回合結束；節點仍然等回合結束才檢查。
+  - 接手既有 PR 用新的 `provisionExistingBranch`：本機已有那個 branch 時直接 checkout，失敗也不刪它（`adoptRemoteBranch` 失敗時會 `branch -D`）。
+  - 判定節點與唯讀節點的報告用 `--report -` 從 stdin 交（唯讀節點的 Claude 沒有 Write 工具）。
+- 還沒做：白板 session 的額度用盡自動繼續（spec「額度用盡」那列）。白板 session 停在額度時，現有的 heartbeat 不會處理它，要人在 terminal 裡繼續。
+- 驗證：`npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json` 無錯誤；`npm test` 982 通過（新增 `canvas*.test.mjs` 24 個），連跑兩次。
