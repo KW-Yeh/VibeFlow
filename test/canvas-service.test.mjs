@@ -62,7 +62,7 @@ test('a new research runs read-only in its own folder: no card, no branch (AC-1)
   assert.match(start.command, new RegExp(`VIBEFLOW_CANVAS_KEY='canvas_r_${research.id}'`))
   const rulePath = projectPath.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d) => `/${d.toLowerCase()}`)
   assert.ok(start.command.includes(`Edit(/${rulePath}/**)`), 'the project is denied in the POSIX form Claude matches against')
-  assert.ok(start.command.includes(`--add-dir '${projectPath}'`))
+  assert.ok(start.command.includes(`--add-dir '${projectPath.replace(/\\/g, '/')}'`), 'launch commands carry forward-slash paths')
   assert.ok(events.some((e) => e.channel === 'canvas:changed'))
   assert.equal(core.handlers['canvas:state']().researches.length, 1)
 
