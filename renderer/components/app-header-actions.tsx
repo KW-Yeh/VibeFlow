@@ -2,6 +2,7 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { ChevronDown, Settings } from 'lucide-react'
 
 import { NewTaskButton } from '@/components/new-task-button'
+import { UsageGlance } from '@/components/usage-glance'
 import { IconButton } from '@/components/ui/icon-button'
 import { cn } from '@/lib/utils'
 
@@ -62,12 +63,13 @@ function NewTaskMenu({ onOpenRetro }: { onOpenRetro: () => void }) {
   )
 }
 
-/** The right end of every view's tab row: settings, then the new-task button and its menu. */
+/** The right end of every view's tab row: plan usage, settings, then the new-task button and its menu. */
 export function AppHeaderActions({ onNewTask, className }: { onNewTask: () => void; className?: string }) {
   const { onOpenSettings, onOpenRetro, nightShift } = useContext(AppHeaderContext)
   return (
     <div className={cn('ml-auto flex shrink-0 items-center gap-1.5', className)}>
       {nightShift}
+      <UsageGlance />
       {onOpenSettings && (
         <IconButton aria-label="設定" title="設定（System Prompt）" className="size-8" onClick={onOpenSettings}>
           <Settings className="size-4" />

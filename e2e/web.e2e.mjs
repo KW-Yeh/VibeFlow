@@ -309,6 +309,14 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
   assert.equal(await page.getByRole('tab', { name: '收件匣' }).last().getAttribute('aria-selected'), 'true')
   await page.getByRole('tab', { name: '看板' }).last().click()
   await page.locator('section[data-column="backlog"]').waitFor()
+  // Every header carries the plan usage glance; its panel has both CLIs.
+  const usage = page.getByRole('button', { name: /^方案額度/ }).filter({ visible: true })
+  await usage.click()
+  const usagePanel = page.getByRole('dialog', { name: '方案額度' })
+  await usagePanel.getByRole('region', { name: 'Claude Code' }).waitFor()
+  await usagePanel.getByRole('region', { name: 'Codex' }).waitFor()
+  await page.keyboard.press('Escape')
+  await usagePanel.waitFor({ state: 'detached' })
   const sidebar = { getByRole: (role, { name }) => page.getByRole('tab', { name, exact: true }).filter({ visible: true }) }
 
   if (canFakeGh) {
