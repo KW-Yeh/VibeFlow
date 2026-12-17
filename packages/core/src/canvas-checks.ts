@@ -11,6 +11,8 @@ export interface NodeCheckInput {
   worktree: string
   node: LoopNode
   startSha?: string
+  /** Where locked files are judged from: the last hand-off; changes before it were accepted. */
+  lockBase?: string
   locks: readonly CanvasLock[]
   hasReport: boolean
   pr: () => Promise<PrStatus | null>
@@ -40,7 +42,7 @@ export async function checkNode(input: NodeCheckInput): Promise<NodeCheckResult>
   const lockedChanged: string[] = []
   for (const lock of input.locks) {
     if (lock.nodeId === node.id) continue
-    lockedChanged.push(...(await lockedDrift(worktree, lock.sha, lock.files)))
+    lockedChanged.push(...(await lockedDrift(worktree, input.lockBase ?? lock.sha, lock.files)))
   }
   if (lockedChanged.length) {
     problems.push('改到了鎖定的檔案')

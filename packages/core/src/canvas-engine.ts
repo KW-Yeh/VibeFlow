@@ -108,6 +108,8 @@ export interface CanvasDeps {
   usage(key: string): TokenUsage | undefined
   /** What the agent asks permission to run, out of its transcript. */
   pendingTool(key: string): string | undefined
+  /** The agent's last reply in the session, out of its transcript. */
+  lastReply(key: string): string | undefined
 
   provision(task: CanvasTask): Promise<ProvisionedTask>
   removeWorktree(projectPath: string, worktreePath: string): Promise<void>
@@ -134,13 +136,14 @@ export interface CreateResearchInput {
 
 export type DecideAction =
   | 'allow' | 'deny' | 'retry' | 'force' | 'stop' | 'more' | 'back'
-  | 'remind' | 'treat_done' | 'pass' | 'start'
+  | 'remind' | 'treat_done' | 'pass' | 'start' | 'reply'
 
 const ACTIONS: Record<WaitKind, readonly DecideAction[]> = {
   permission: ['allow', 'deny', 'stop'],
   check_failed: ['retry', 'force', 'back', 'stop'],
   rounds_exhausted: ['more', 'back', 'stop'],
-  no_report: ['remind', 'treat_done', 'stop'],
+  no_report: ['reply', 'remind', 'treat_done', 'stop'],
+  question: ['reply', 'remind', 'treat_done', 'stop'],
   confirm: ['pass', 'back', 'stop'],
   deps_stopped: ['start', 'stop'],
   launch_failed: ['retry', 'stop'],
@@ -148,7 +151,7 @@ const ACTIONS: Record<WaitKind, readonly DecideAction[]> = {
   pr_watch_failed: ['retry', 'stop'],
 }
 
-export const REMIND_MESSAGE = '這個節點還沒回報結果。做完了請執行 VF canvas node done（判定節點加 --verdict 與 --report）；還沒做完就繼續。'
+export const REMIND_MESSAGE = '這個節點還沒回報結果。做完了請執行 VF canvas node done（判定節點加 --verdict 與 --report）；還沒做完就繼續。如果你在等使用者回答，就把問題寫在最後的回覆裡停下，不要回報完成。'
 
 const REPORT_MAX = 64 * 1024
 const DIFF_MAX = 60_000
@@ -660,10 +663,12 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const node = task && currentNode(task)
     if (!task?.placement || !run || !node || !task.worktreePath) return
     const p = task.placement
+    const lockBase = p.handoffSha ?? run.startSha
     const result = await checkNode({
       worktree: task.worktreePath,
       node,
       startSha: run.startSha,
+      lockBase,
       locks: p.locks,
       hasReport: Boolean(run.hasReport),
       pr: () => deps.prStatus(task.worktreePath!),
@@ -673,7 +678,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       if (onlyLock) {
         const outcome = lockOutcome(p)
         if (outcome.kind === 'retry') {
-          const feedback = `換手前的檢查發現你改到了鎖定的檔案，這些檔案不能改：\n${result.lockedChanged.map((f) => `- ${f}`).join('\n')}\n請還原這些檔案（git checkout <鎖定時的 commit> -- <檔案>），用別的方式完成這個節點。`
+          const feedback = `換手前的檢查發現你改到了鎖定的檔案，這些檔案不能改：\n${result.lockedChanged.map((f) => `- ${f}`).join('\n')}\n請把這些檔案還原成上一次換手時的內容（git checkout ${lockBase ?? '<上一次換手時的 commit>'} -- <檔案>），用別的方式完成這個節點。`
           await endRun(taskId, 'sent_back')
           patchTask(taskId, (t) => ({ ...t, placement: { ...t.placement!, rounds: { ...t.placement!.rounds, [outcome.ruleNode]: outcome.round } } }))
           await enterNode(taskId, p.index, feedback)
@@ -683,16 +688,15 @@ export function createCanvasEngine(deps: CanvasDeps) {
       wait(taskId, { kind: 'check_failed', reason: `換手前的檢查沒過：${result.problems.join('；')}`, files: result.files })
       return
     }
+    const handoff = (await deps.git(task.worktreePath, ['rev-parse', 'HEAD']).catch(() => '')).trim()
+    if (handoff) patchTask(taskId, (t) => ({ ...t, placement: { ...t.placement!, handoffSha: handoff } }))
     const pr = result.pr ?? (node.kind === 'open_pr' ? await deps.prStatus(task.worktreePath).catch(() => null) : null)
     if (pr && pr.state === 'OPEN') patchTask(taskId, (t) => ({ ...t, pr: { number: pr.number, url: pr.url } }))
-    if (node.lock && result.facts.changed.length) {
-      const sha = (await deps.git(task.worktreePath, ['rev-parse', 'HEAD']).catch(() => '')).trim()
-      if (sha) {
-        patchTask(taskId, (t) => ({
-          ...t,
-          placement: { ...t.placement!, locks: [...t.placement!.locks.filter((l) => l.nodeId !== node.id), { nodeId: node.id, sha, files: result.facts.changed }] },
-        }))
-      }
+    if (node.lock && result.facts.changed.length && handoff) {
+      patchTask(taskId, (t) => ({
+        ...t,
+        placement: { ...t.placement!, locks: [...t.placement!.locks.filter((l) => l.nodeId !== node.id), { nodeId: node.id, sha: handoff, files: result.facts.changed }] },
+      }))
     }
     if (node.kind === 'watch_pr') {
       // A watch run handled one round of review; the node waits for the next event.
@@ -743,6 +747,14 @@ export function createCanvasEngine(deps: CanvasDeps) {
     })
   }
 
+  /** The person refreshed the PR: a watch waiting between rounds checks now instead of at its next poll. */
+  function checkPrNow(taskId: string): boolean {
+    const task = requireTask(taskId)
+    if (task.status !== 'running' || currentNode(task)?.kind !== 'watch_pr' || currentRun(task)) return false
+    startWatch(taskId)
+    return true
+  }
+
   async function onPrEvent(taskId: string, event: PrWatchEvent): Promise<void> {
     const task = findTask(taskId)
     const node = task && currentNode(task)
@@ -761,7 +773,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       return
     }
     const what = event.event === 'comments'
-      ? `PR #${event.pr ?? task.pr?.number} 有 ${event.count ?? ''} 則新的 review comment。用 address-review skill 讀取並處理。`
+      ? `PR #${event.pr ?? task.pr?.number} 有 ${event.count ?? ''} 則新的 review comment。用 address-review skill 讀取並處理。skill 要你確認時，把問題和回覆草稿完整寫在最後的回覆裡停下，不要回報完成；使用者會在白板上回答，回答後照答覆發出回覆再回報。`
       : event.event === 'checks'
         ? `PR 的 CI 沒過${event.reason ? `：${event.reason}` : ''}。找出原因並修正。`
         : `PR 跟 base 有衝突${event.reason ? `：${event.reason}` : ''}。合併 base 並解決衝突。`
@@ -859,6 +871,14 @@ export function createCanvasEngine(deps: CanvasDeps) {
             if (opts.note?.trim()) await deps.deliver(key, opts.note.trim())
           }
           return
+        case 'reply': {
+          const text = opts.note?.trim()
+          if (!text) fail('MISSING_NOTE', '回覆不能是空的')
+          if (!key || !(await deps.sessionAlive(key))) fail('SESSION_LOST', '這個節點的 session 已經結束，改用重跑或停止')
+          clear()
+          await deps.deliver(key, text)
+          return
+        }
         case 'remind':
           clear()
           if (key) await deps.deliver(key, REMIND_MESSAGE)
@@ -983,7 +1003,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       wait(task.id, { kind: 'permission', reason: 'agent 等你確認權限', command: deps.pendingTool(key) })
       return
     }
-    if (w && (w.kind === 'permission' || w.kind === 'no_report' || w.kind === 'check_failed') && activity.state === 'working' && at > w.at) {
+    if (w && (w.kind === 'permission' || w.kind === 'no_report' || w.kind === 'question' || w.kind === 'check_failed') && activity.state === 'working' && at > w.at) {
       patchTask(task.id, (t) => ({ ...t, status: 'running', waiting: undefined }))
       deps.changed()
       return
@@ -995,8 +1015,10 @@ export function createCanvasEngine(deps: CanvasDeps) {
       const fresh = findTask(task.id)
       const r = fresh && currentRun(fresh)
       if (!fresh || fresh.status !== 'running' || !r || r.seq !== run.seq) return
-      if (!r.reportedAt) wait(task.id, { kind: 'no_report', reason: '沒有回報節點結果' })
-      else await complete(task.id)
+      if (r.reportedAt) return complete(task.id)
+      const message = deps.lastReply(nodeSessionKey(task.id, r.seq))?.trim()
+      if (message) wait(task.id, { kind: 'question', reason: `「${currentNode(fresh)?.name ?? '節點'}」停下來等你回覆，還沒回報結果`, message })
+      else wait(task.id, { kind: 'no_report', reason: '沒有回報節點結果' })
     })
   }
 
@@ -1119,6 +1141,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     decide,
     deleteTask,
     editTask,
+    checkPrNow,
     report,
     onActivity,
     saveTemplate,

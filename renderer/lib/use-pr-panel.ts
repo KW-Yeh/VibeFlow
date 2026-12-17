@@ -26,7 +26,13 @@ function polls(state: PrPanelState): boolean {
   return state.status === 'error'
 }
 
-export function usePrPanel(taskId: string): PrPanelHandle {
+export type PrPanelLoader = (force: boolean) => Promise<PrPanelResult | null>
+
+/** `key` names whose PR this is; `loader` fetches it (default: the board card `key`). */
+export function usePrPanel(key: string, loader?: PrPanelLoader): PrPanelHandle {
+  const taskId = key
+  const loaderRef = useRef(loader)
+  loaderRef.current = loader
   const [state, setState] = useState<PrPanelState>(INITIAL)
   const stateRef = useRef(state)
   stateRef.current = state
@@ -40,7 +46,7 @@ export function usePrPanel(taskId: string): PrPanelHandle {
       lastAttempt.current = Date.now()
       setState((s) => ({ ...s, loading: true }))
       try {
-        const result = await getPrPanel(taskId, { force })
+        const result = loaderRef.current ? await loaderRef.current(force) : await getPrPanel(taskId, { force })
         setState((s): PrPanelState => {
           if (!result) return { ...s, loading: false }
           switch (result.status) {

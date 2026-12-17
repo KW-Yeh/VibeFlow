@@ -22,6 +22,7 @@ async function harness(t, { templates } = {}) {
   const log = { starts: [], killed: [], delivered: [], keys: [], notes: [], tracked: [], scored: [], watching: [] }
   const alive = new Set()
   const activity = new Map()
+  const replies = new Map()
   const deps = {
     now: () => (now += 10),
     read: () => structuredClone(state),
@@ -44,6 +45,7 @@ async function harness(t, { templates } = {}) {
     transcripts: (key) => [`/transcripts/${key}.jsonl`],
     usage: () => undefined,
     pendingTool: () => 'Bash: rm -rf build',
+    lastReply: (key) => replies.get(key),
     provision: async (task) => {
       const workspacePath = path.join(root, 'ws')
       const made = task.adoptedBranch
@@ -90,7 +92,7 @@ async function harness(t, { templates } = {}) {
     fs.mkdirSync(deps.taskDir(id), { recursive: true })
     fs.writeFileSync(path.join(deps.taskDir(id), 'spec.md'), '# spec\n## 驗收條件\n- AC-1 works\n')
   }
-  return { engine, deps, log, state: () => state, task, turnEnds, settle, currentKey, addTask, projectPath, root, alive, activity, setState: (s) => (state = s) }
+  return { engine, deps, log, state: () => state, task, turnEnds, settle, currentKey, addTask, projectPath, root, alive, activity, replies, setState: (s) => (state = s) }
 }
 
 function loop(id, nodes) {
@@ -253,6 +255,48 @@ test('the fix node changing the reproducing test is sent back with the files (AC
   assert.equal(task.placement.rounds.v, 1)
   assert.equal(task.runs.at(-2).result, 'sent_back')
   assert.match(h.log.starts.at(-1).command, /test\/bug\.test\.mjs/)
+  const handoff = task.placement.handoffSha
+  assert.ok(handoff)
+  assert.ok(h.log.starts.at(-1).command.includes(`git checkout ${handoff} -- `), 'the revert hint names the last hand-off, not the lock')
+
+  // The retry starts from a HEAD that already holds the weakened test: not reverting still fails.
+  await commitIn(wt, 'src/fix2.ts', 'fix again')
+  h.engine.report(h.currentKey('t3'), {})
+  await h.turnEnds(h.currentKey('t3'))
+  assert.equal(h.task('t3').placement.rounds.v, 2)
+  assert.equal(h.task('t3').runs.at(-2).result, 'sent_back')
+})
+
+test('a locked file accepted at an earlier hand-off does not fail later nodes (AC-25)', async (t) => {
+  const nodes = [
+    makeNode('reproduce', 'r', 'claude', { checks: ['commit'] }),
+    makeNode('implement', 'x'),
+    makeNode('implement', 'y', 'claude', { name: '再實作' }),
+    makeNode('finish', 'f'),
+  ]
+  const h = await harness(t, { templates: [loop('lockflow', nodes)] })
+  h.addTask('t9')
+  h.engine.place('t9', 'lockflow')
+  await h.settle()
+  const wt = h.task('t9').worktreePath
+  await commitIn(wt, 'test/sig.test.mjs', 'old signature')
+  h.engine.report(h.currentKey('t9'), {})
+  await h.turnEnds(h.currentKey('t9'))
+  assert.equal(h.task('t9').placement.locks[0].files[0], 'test/sig.test.mjs')
+
+  await commitIn(wt, 'test/sig.test.mjs', 'new signature')
+  await commitIn(wt, 'src/sig.ts', 'new signature')
+  h.engine.report(h.currentKey('t9'), {})
+  await h.turnEnds(h.currentKey('t9'))
+  assert.equal(h.task('t9').waiting.kind, 'check_failed')
+  await h.engine.decide('t9', 'force')
+  await h.settle()
+  assert.equal(h.task('t9').placement.index, 2)
+
+  await commitIn(wt, 'src/more.ts', 'more')
+  h.engine.report(h.currentKey('t9'), {})
+  await h.turnEnds(h.currentKey('t9'))
+  assert.equal(h.task('t9').status, 'done', JSON.stringify(h.task('t9').waiting))
 })
 
 test('a turn that ends without a report, a permission prompt, and the person answering them', async (t) => {
@@ -274,6 +318,100 @@ test('a turn that ends without a report, a permission prompt, and the person ans
   await h.engine.decide('t4', 'allow')
   assert.deepEqual(h.log.keys.at(-1), { key, data: '\r' })
   await assert.rejects(h.engine.decide('t4', 'allow'), /沒有在等你/)
+})
+
+test('a turn that ends on a question waits with the agent\'s message, and the reply goes into the same session (AC-22)', async (t) => {
+  const nodes = [makeNode('implement', 'i'), makeNode('finish', 'f')]
+  const h = await harness(t, { templates: [loop('one', nodes)] })
+  h.addTask('tq')
+  h.engine.place('tq', 'one')
+  await h.settle()
+  const key = h.currentKey('tq')
+  h.replies.set(key, '草稿：Thanks, fixed in abc123.\n\n要送出這則回覆嗎？')
+  await h.turnEnds(key)
+  const w = h.task('tq').waiting
+  assert.equal(w.kind, 'question')
+  assert.equal(w.message, '草稿：Thanks, fixed in abc123.\n\n要送出這則回覆嗎？')
+  assert.deepEqual(h.log.notes.at(-1), { kind: 'waiting', id: 'tq', waiting: 'question' })
+  assert.equal(h.log.killed.includes(key), false)
+
+  await assert.rejects(h.engine.decide('tq', 'reply', { note: '  ' }), /不能是空的/)
+  assert.equal(h.task('tq').waiting.kind, 'question')
+  await assert.rejects(h.engine.decide('tq', 'pass'), /不適用/)
+
+  await h.engine.decide('tq', 'reply', { note: ' 送出，但把 abc123 換成完整連結 ' })
+  assert.deepEqual(h.log.delivered.at(-1), { key, text: '送出，但把 abc123 換成完整連結' })
+  assert.equal(h.task('tq').status, 'running')
+  assert.equal(h.task('tq').waiting, undefined)
+  assert.equal(h.task('tq').runs.at(-1).endedAt, undefined)
+
+  await commitIn(h.task('tq').worktreePath, 'src/a.ts', 'a')
+  h.engine.report(key, {})
+  await h.turnEnds(key)
+  assert.equal(h.task('tq').status, 'done', JSON.stringify(h.task('tq').waiting))
+})
+
+test('a question clears itself when the agent is answered in the terminal, and a reply needs a live session', async (t) => {
+  const nodes = [makeNode('implement', 'i'), makeNode('finish', 'f')]
+  const h = await harness(t, { templates: [loop('one', nodes)] })
+  h.addTask('tr')
+  h.engine.place('tr', 'one')
+  await h.settle()
+  const key = h.currentKey('tr')
+  h.replies.set(key, '要用哪個 API？')
+  await h.turnEnds(key)
+  assert.equal(h.task('tr').waiting.kind, 'question')
+  h.engine.onActivity(key, { state: 'working', at: h.task('tr').waiting.at + 5 })
+  assert.equal(h.task('tr').status, 'running')
+  assert.equal(h.task('tr').waiting, undefined)
+
+  await h.turnEnds(key)
+  assert.equal(h.task('tr').waiting.kind, 'question')
+  h.alive.delete(key)
+  await assert.rejects(h.engine.decide('tr', 'reply', { note: 'v2' }), /session 已經結束/)
+  assert.equal(h.task('tr').waiting.kind, 'question')
+})
+
+test('a watch_pr event tells the agent to stop with its draft instead of reporting (AC-23)', async (t) => {
+  const h = await harness(t)
+  await git(h.projectPath, 'branch', 'fix-it')
+  const task = await h.engine.adoptPr(h.projectPath, 7)
+  h.engine.place(task.id, 'builtin:pr')
+  await h.settle()
+  await h.settle()
+  const watch = h.log.watching.at(-1)
+  watch.onEvent({ event: 'comments', pr: 7, count: 1 })
+  await h.settle()
+  const start = h.log.starts.at(-1)
+  assert.match(start.command, /回覆草稿完整寫在最後的回覆裡停下，不要回報完成/)
+  const key = h.currentKey(task.id)
+  h.replies.set(key, '擬好的回覆：已改成 useMemo。要送出嗎？')
+  await h.turnEnds(key)
+  assert.equal(h.task(task.id).waiting.kind, 'question')
+  assert.equal(h.task(task.id).runs.at(-1).endedAt, undefined)
+})
+
+test('refreshing the PR makes a watch between rounds check now, never while a node runs (AC-24)', async (t) => {
+  const h = await harness(t)
+  await git(h.projectPath, 'branch', 'fix-it')
+  const task = await h.engine.adoptPr(h.projectPath, 7)
+  assert.throws(() => h.engine.checkPrNow('nope'), /找不到白板任務/)
+  assert.equal(h.engine.checkPrNow(task.id), false, 'not placed yet')
+  h.engine.place(task.id, 'builtin:pr')
+  await h.settle()
+  await h.settle()
+  assert.equal(h.log.watching.length, 1)
+
+  assert.equal(h.engine.checkPrNow(task.id), true)
+  await h.settle()
+  assert.equal(h.log.watching.length, 2, 'the watcher restarts, which polls at once')
+
+  h.log.watching.at(-1).onEvent({ event: 'comments', pr: 7, count: 1 })
+  await h.settle()
+  assert.ok(h.task(task.id).runs.at(-1) && !h.task(task.id).runs.at(-1).endedAt)
+  assert.equal(h.engine.checkPrNow(task.id), false, 'a node session is handling the PR')
+  await h.settle()
+  assert.equal(h.log.watching.length, 2)
 })
 
 test('drag back only while the branch holds no work (AC-5)', async (t) => {

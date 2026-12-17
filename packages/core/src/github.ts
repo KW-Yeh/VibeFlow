@@ -2,7 +2,7 @@ import { execFile } from 'child_process'
 import { promisify } from 'util'
 import { execEnv } from './env'
 import type { GitHubCliAuthStatus } from './github-auth'
-import { canHavePr, fetchPrPanel, markPrReady, type PrPanelResult } from './pr-panel'
+import { canHavePr, fetchPrPanel, markPrReady, type PrPanelResult, type PrTarget } from './pr-panel'
 import type { BoardState, Task } from './store'
 
 const pexec = promisify(execFile)
@@ -410,6 +410,20 @@ export interface GithubService {
   prPanel(task: Task, opts?: { force?: boolean }): Promise<PrPanelResult>
   /** `gh pr ready` on the card's PR; throws when the card has none. */
   markPrReady(task: Task): Promise<void>
+  /** The same panel for something that is not a board card (a canvas task). */
+  prPanelFor(source: PrSource, opts?: { force?: boolean }): Promise<PrPanelResult>
+  markPrReadyFor(source: PrSource): Promise<void>
+}
+
+/** Where a PR panel comes from: a repo or a project, and the PR's number or its head branch. */
+export interface PrSource {
+  /** Cache key; distinct per card or canvas task. */
+  key: string
+  /** Known up front for a card made from a GitHub PR; otherwise the project's origin. */
+  repo?: string
+  projectPath?: string
+  number?: number
+  branch?: () => Promise<string | null | undefined>
 }
 
 function boardTasks(board: BoardState): Task[] {
@@ -471,9 +485,9 @@ export function createGithubService(options: GithubServiceOptions): GithubServic
     return out
   }
 
-  async function taskRepo(task: Task): Promise<string | null> {
-    if (task.github?.kind === 'pr') return task.github.repo
-    const path = task.projectPath
+  async function sourceRepo(source: PrSource): Promise<string | null> {
+    if (source.repo) return source.repo
+    const path = source.projectPath
     if (!path) return null
     const entry = cached(repos, path, false, () => options.repoOf(path))
     const repo = await entry.value.catch(() => null)
@@ -482,11 +496,16 @@ export function createGithubService(options: GithubServiceOptions): GithubServic
     return repo
   }
 
-  async function loadPanel(task: Task): Promise<PrPanelResult> {
-    const repo = await taskRepo(task)
+  async function loadPanel(source: PrSource): Promise<PrPanelResult> {
+    const repo = await sourceRepo(source)
     if (!repo) return { status: 'not-applicable' }
-    const target =
-      task.github?.kind === 'pr' ? { number: task.github.number } : { branch: (await branchOf(task)) || task.branch }
+    let target: PrTarget
+    if (source.number) target = { number: source.number }
+    else {
+      const branch = await source.branch?.().catch(() => null)
+      if (!branch) return { status: 'not-applicable' }
+      target = { branch }
+    }
     try {
       const pr = await fetchPrPanel(run, repo, target)
       return pr ? { status: 'ok', fetchedAt: now(), pr } : { status: 'no-pr', fetchedAt: now() }
@@ -498,24 +517,45 @@ export function createGithubService(options: GithubServiceOptions): GithubServic
     }
   }
 
+  function prPanelFor(source: PrSource, opts: { force?: boolean } = {}): Promise<PrPanelResult> {
+    const hit = panels.get(source.key)
+    if (hit && (!hit.settled || (!opts.force && now() - hit.at < PR_PANEL_TTL_MS))) return hit.value
+    const entry = { at: now(), value: loadPanel(source), settled: false }
+    entry.value.finally(() => { entry.settled = true }).catch(() => {})
+    panels.set(source.key, entry)
+    return entry.value
+  }
+
+  async function markPrReadyFor(source: PrSource, missing = '沒有可用的 PR'): Promise<void> {
+    const result = await prPanelFor(source)
+    if (result.status !== 'ok') throw new Error(missing)
+    await markPrReady(run, result.pr.repo, result.pr.number)
+    panels.delete(source.key)
+  }
+
+  function cardSource(task: Task): PrSource {
+    const linked = task.github?.kind === 'pr' ? task.github : null
+    return {
+      key: task.id,
+      ...(linked ? { repo: linked.repo, number: linked.number } : {}),
+      projectPath: task.projectPath,
+      branch: async () => (await branchOf(task)) || task.branch,
+    }
+  }
+
   function prPanel(task: Task, opts: { force?: boolean } = {}): Promise<PrPanelResult> {
     if (!canHavePr(task)) return Promise.resolve({ status: 'not-applicable' })
-    const hit = panels.get(task.id)
-    if (hit && (!hit.settled || (!opts.force && now() - hit.at < PR_PANEL_TTL_MS))) return hit.value
-    const entry = { at: now(), value: loadPanel(task), settled: false }
-    entry.value.finally(() => { entry.settled = true }).catch(() => {})
-    panels.set(task.id, entry)
-    return entry.value
+    return prPanelFor(cardSource(task), opts)
   }
 
   return {
     prPanel,
+    prPanelFor,
+    markPrReadyFor: (source) => markPrReadyFor(source),
 
     async markPrReady(task) {
-      const result = await prPanel(task)
-      if (result.status !== 'ok') throw new Error('這張卡沒有可用的 PR')
-      await markPrReady(run, result.pr.repo, result.pr.number)
-      panels.delete(task.id)
+      if (!canHavePr(task)) throw new Error('這張卡沒有可用的 PR')
+      await markPrReadyFor(cardSource(task), '這張卡沒有可用的 PR')
     },
 
     async inbox(board, opts = {}) {

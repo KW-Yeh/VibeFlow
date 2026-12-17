@@ -16,6 +16,7 @@ const WAIT_SHORT: Record<WaitKind, string> = {
   check_failed: '檢查沒過',
   rounds_exhausted: '退回次數用完',
   no_report: '沒有回報',
+  question: '等你回覆',
   confirm: '等你確認',
   deps_stopped: '相依被停止',
   launch_failed: '啟動失敗',
@@ -96,13 +97,15 @@ const ACTION_LABELS: Record<DecideAction, string> = {
   treat_done: '視為完成',
   pass: '通過',
   start: '照樣開始',
+  reply: '回覆…',
 }
 
 const ACTIONS: Record<WaitKind, DecideAction[]> = {
   permission: ['allow', 'deny', 'stop'],
   check_failed: ['retry', 'force', 'back', 'stop'],
   rounds_exhausted: ['more', 'back', 'stop'],
-  no_report: ['remind', 'treat_done', 'stop'],
+  no_report: ['reply', 'remind', 'treat_done', 'stop'],
+  question: ['reply', 'remind', 'treat_done', 'stop'],
   confirm: ['pass', 'back', 'stop'],
   deps_stopped: ['start', 'stop'],
   launch_failed: ['retry', 'stop'],
@@ -115,6 +118,7 @@ const PRIMARY: Partial<Record<WaitKind, DecideAction>> = {
   check_failed: 'retry',
   rounds_exhausted: 'more',
   no_report: 'remind',
+  question: 'reply',
   confirm: 'pass',
   deps_stopped: 'start',
   launch_failed: 'retry',
@@ -144,6 +148,13 @@ export function canvasAttentionItem(task: CanvasTask, decisions: CanvasDecisions
           run: (_actions, value) => decisions.decide(task.id, 'deny', { note: value }),
         }
       }
+      if (id === 'reply') {
+        return {
+          ...base,
+          input: { kind: 'text', placeholder: '回答 agent，文字會送進這個節點的 session', submitLabel: '送出' },
+          run: (_actions, value) => decisions.decide(task.id, 'reply', { note: value }),
+        }
+      }
       if (id === 'back') {
         return {
           ...base,
@@ -155,6 +166,9 @@ export function canvasAttentionItem(task: CanvasTask, decisions: CanvasDecisions
     })
   if (w.kind === 'permission') {
     actions.splice(2, 0, { id: 'open-terminal', label: '在終端機裡處理', run: () => undefined })
+  }
+  if (w.kind === 'question') {
+    actions.splice(actions.length - 1, 0, { id: 'open-terminal', label: '在終端機裡處理', run: () => undefined })
   }
   return {
     key: `canvas_${w.kind}:${task.id}`,

@@ -16,7 +16,7 @@ const NO_PAGE_ACTIONS: AttentionActions = {
  * The decision bar of a waiting canvas task: the card's bar (#142) fed from the
  * canvas. A task waits on one thing at a time, so there is no 下一件 here.
  */
-export function CanvasDecisionBar({ item, onOpenTerminal }: { item: AttentionItem; onOpenTerminal: () => void }) {
+export function CanvasDecisionBar({ item, message, onOpenTerminal }: { item: AttentionItem; message?: string; onOpenTerminal: () => void }) {
   const [sending, setSending] = useState<string | null>(null)
   const [failure, setFailure] = useState<{ key: string; message: string; retry: () => void } | null>(null)
 
@@ -37,7 +37,16 @@ export function CanvasDecisionBar({ item, onOpenTerminal }: { item: AttentionIte
 
   return (
     <section aria-label="等你" className="flex shrink-0 flex-col gap-1 border-b border-warning/40 bg-warning/10 px-4 py-2">
-      <AttentionItemView item={item} compact locked={sending === item.key} onPerform={perform} className="min-w-0" />
+      <AttentionItemView
+        item={item}
+        compact
+        locked={sending === item.key}
+        onPerform={perform}
+        className="min-w-0"
+        body={message ? (
+          <div role="region" aria-label="agent 最後的回覆" className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/60 bg-background/60 px-3 py-2 text-sm">{message}</div>
+        ) : undefined}
+      />
       {failure?.key === item.key && (
         <div role="alert" className="flex items-center gap-2 text-xs text-destructive">
           <span className="min-w-0 flex-1">{failure.message}</span>
