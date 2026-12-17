@@ -16,11 +16,11 @@
 
 ## 頂列（每個頁面都有）
 
-頁籤：**看板**／**任務詳情**／**更多 ▾**。等你的事不另開頁面，在卡片上處理（看板置頂、決定列）。「更多」的選單是：收件匣、終端機、下班派工 (N)、晨報，有沒有卡片可放的品味提案時多一項「品味提案 (n)」；目前在收件匣或終端機時，「更多」顯示該頁名稱。網址會記錄 `?view=board|workspace|github|terminals&task=<id>`，重新整理後仍停在同一個畫面；舊的 `view=queue` 打開看板（[view-persistence](features/view-persistence/spec.md)、[attention-queue](features/attention-queue/spec.md)）。右側按鈕：
+頁籤：**看板**／**任務詳情**／**白板**／**更多 ▾**。等你的事不另開頁面，在卡片上處理（看板置頂、決定列）。「更多」的選單是：收件匣、終端機、下班派工 (N)、晨報，有沒有卡片可放的品味提案時多一項「品味提案 (n)」；目前在收件匣或終端機時，「更多」顯示該頁名稱。網址會記錄 `?view=board|workspace|canvas|github|terminals&task=<id>`（白板的 `task` 是打開側邊欄的研究或白板任務），重新整理後仍停在同一個畫面；舊的 `view=queue` 打開看板（[view-persistence](features/view-persistence/spec.md)、[attention-queue](features/attention-queue/spec.md)）。右側按鈕：
 
 | 頁面 | 右側按鈕 |
 |---|---|
-| 所有頁面 | 夜班進行中時的狀態膠囊與「停止派工」（夜班沒開時不出現）、設定、新增任務（旁邊的 ⌄ 選單：開回溯卡…）；終端機頁另有「新增 Terminal」 |
+| 所有頁面 | 夜班進行中時的狀態膠囊與「停止派工」（夜班沒開時不出現）、設定、新增任務（旁邊的 ⌄ 選單：開回溯卡…）；終端機頁另有「新增 Terminal」；白板頁另有操作提示與「新增研究」 |
 
 元件：`renderer/components/ui/view-tabs.tsx`、`app-header-actions.tsx`、`pages/home.tsx`。
 
@@ -71,6 +71,23 @@
 - **02a.2｜通知** ✅：點系統通知 → 打開那張卡。
 
 規格：[attention-queue](features/attention-queue/spec.md)。元件：`attention-item-view.tsx`、`decision-bar.tsx`、`more-menu.tsx`；項目與排序在 `lib/attention.ts`，PR 留言每 60 秒由 `lib/use-pr-comments.ts` 輪詢。
+
+## 02b｜白板
+
+**入口：** 頂列「白板」。左邊是規劃區（研究與已確認的任務），右邊是執行區（每個閉環樣板一條泳道）。白板的任務不是看板的卡片：看板、任務詳情與看板的等你都不會出現它們。資料在 `<store>/canvas-state.json` 與 `<store>/canvas/`。
+
+- **02b.1｜新增研究** ✅：「新增研究」→ 選專案、寫想做什麼 →「開始研究」。**預期：** 規劃區多一張研究卡，打開寬版研究側邊欄；研究 session 在研究資料夾裡跑，對專案唯讀，不建 branch。agent 判斷類型並交出 spec、plan、tasks.json（調查交 conclusion.md）後，研究變「等你確認」。
+- **02b.2｜確認研究** ✅：研究側邊欄底部改任務標題、base、相依、建議的閉環 →「確認，產出 N 張任務」。**預期：** 規劃區出現「已確認 · 可拖曳」的任務。「繼續研究」把研究送回研究中；調查以結論收尾，可「轉成任務」。
+- **02b.3｜接手既有 PR**：新增研究對話框的「接手既有 PR」→ 選 PR →「產生任務」。**預期：** 不做研究，直接產生一張綁那個 PR branch 的已確認任務。
+- **02b.4｜拖到起點** ✅：把已確認的任務拖到閉環第一個節點的「起點」（只有起點接受）。**預期：** 這時才建 branch 與 worktree，節點依序各開一個新 session；超過同時執行上限時排「等空位」；相依沒收工時等著。進行中、還沒改程式的任務可以拖回規劃區。
+- **02b.5｜退回與等你** ✅：判定節點沒過時照樣板退回前面的節點，泳道上的虛線標出退回規則與次數；次數用完、檢查沒過、權限、沒回報、等我確認時任務停下來。**預期：** 左下角出現「N 張在等你 · 跳過去」，點了平移到那張任務並打開節點側邊欄，最上方是決定列。
+- **02b.6｜節點側邊欄** ✅：點節點上的任務。**預期：** Terminal（關掉側邊欄、切分頁、平移都不重開）、節點設定（這張任務用的樣板版本）、前面節點的產出、歷程；按鈕有重跑這個節點、退回到…、按住停止閉環、按住刪除、回到研究追問。
+- **02b.7｜收工** ✅：通過最後一個節點。**預期：** 任務停在收工節點（「今天 N」可展開），worktree 移除、branch 保留。
+- **02b.8｜樣板編輯** ✅：泳道「編輯」或「＋ 新增閉環樣板」。**預期：** 插入（點 ＋ 或拖節點範本）與移除節點、改節點設定、設退回規則與鎖定；「儲存為 vN」存新版本，跑中的任務繼續用開始時的版本；內建閉環可按住「恢復內建」；同時執行上限在這裡改。自訂閉環可按住刪除。
+- **02b.9｜畫板與網址** ✅：拖曳空白處平移、Ctrl／⌘＋滾輪縮放（40%～160%）、右下角縮放與「符合畫面」。**預期：** 重新整理後視角（`localStorage` 的 `vibeflow:canvas-viewport`）、`view=canvas` 與打開的側邊欄都還在；第一次打開時符合畫面。
+- **02b.10｜通知**：白板任務停下來等你或收工時跳通知（尊重通知設定；正在看那張任務時不跳）。**預期：** 點 toast 或系統通知打開白板與那張任務的側邊欄。
+
+規格：[agent-canvas](features/agent-canvas/spec.md)。元件：`renderer/components/canvas/*`、`lib/canvas-view.ts`、`lib/use-canvas.ts`；CLI 回報見 [cli-reference › CLI canvas](cli-reference.md#cli-canvas-agent-canvas)。
 
 ## 03｜收件匣
 

@@ -170,3 +170,17 @@
   - 判定節點與唯讀節點的報告用 `--report -` 從 stdin 交（唯讀節點的 Claude 沒有 Write 工具）。
 - 還沒做：白板 session 的額度用盡自動繼續（spec「額度用盡」那列）。白板 session 停在額度時，現有的 heartbeat 不會處理它，要人在 terminal 裡繼續。
 - 驗證：`npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json` 無錯誤；`npm test` 982 通過（新增 `canvas*.test.mjs` 24 個），連跑兩次。
+
+### 階段 3：白板 UI（2026-12-17）
+
+- 新增 `renderer/components/canvas/`（畫板、規劃區、研究卡與研究側邊欄、新增研究對話框、泳道與節點、任務標記、節點側邊欄、決定列、terminal 池、樣板編輯器）、`lib/canvas-view.ts`（標記與色調、等你清單、決定列項目、視角存取與符合畫面）、`lib/use-canvas.ts`。頂列加「白板」頁籤，網址 `view=canvas&task=<研究或任務 id>`。
+- `TaskTerminal` 加 `attach` 模式：呼叫 `canvas:attach`，不送 launch；卸載時不呼叫 `pty:kill`（那會拆掉 core 的 session）；session 結束時不重開 shell；不接受檔案拖放。白板的 terminal 由 `CanvasTerminals` 保管，開過就一直掛著、用 `hidden` 切換。
+- `canvas.ts` 加進 `test/core-boundary` 的 renderer-safe 清單（只有 type import），renderer 直接用它的標籤、`validateTemplate`、`makeNode` 與 session key。
+- 跟 plan 不同的地方：
+  - 沒有把白板接進看板的 `AttentionProvider`／`attention-context.tsx`。D4 要求白板的任務不出現在看板的等你；白板的決定列由 `canvas-view.ts` 的 `canvasAttentionItem` 產生同形狀的項目，交給同一個 `AttentionItemView` 畫，外觀與看板一致。`attention.ts` 只把白板的等待種類標籤併進 `KIND_LABELS`。
+  - 節點側邊欄沒有「繼續閉環」按鈕：等你時決定列的主要選項做的是同一件事；停止之後任務回到規劃區，要再拖一次到起點。
+  - 不可逆的操作（停止閉環、刪除任務、刪除研究、刪除樣板、恢復內建）都用按住才執行的按鈕。
+  - toast 加 `canvas` 旗標，點了打開白板而不是看板；系統通知也一樣（AC-20）。
+- 實作時修掉的問題：畫板的平移會吃掉從 portal 冒泡上來的 pointer 事件（下拉選單點不到），改成只處理 DOM 上真的在畫板裡的目標；視角延遲 200ms 寫入，重新整理前沒寫到，加上 `pagehide` 時立即寫入。
+- 還沒做：白板 session 額度用盡自動繼續（同階段 2）。
+- 驗證：`npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json` 無錯誤；`npm test` 982 通過；`npm run build:web` 成功；`npm run test:e2e` 10 通過（新增白板流程：研究 → 確認 → 自訂閉環（執行 → 驗收退回執行 → 等我確認）→ 拖到起點 → 退回一次 → 跳過去 → 重新整理 → 通過收工，worktree 移除、branch 保留）。實機：1440 寬，以假 agent 跑完內建新功能閉環（驗收、審查各退回一次）到開 PR 的檢查失敗，與設計稿的畫板總覽、樣板編輯對照。
