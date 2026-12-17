@@ -147,6 +147,30 @@ test('prPanel: not applicable cards never reach gh; others are cached, forced, a
   assert.equal(calls.length, 4)
 })
 
+test('prPanelFor: a source that is not a card reads its PR by number or branch and marks it ready', async () => {
+  const calls = []
+  const run = async (args) => {
+    calls.push(args)
+    if (args[0] === 'pr') return ''
+    return args.some((a) => a.startsWith('number='))
+      ? JSON.stringify({ data: { viewer: { login: 'me' }, repository: { pullRequest: rawPr() } } })
+      : answer(rawPr())
+  }
+  const svc = createGithubService({ run, authStatus: authed, repoOf: async (p) => (p === '/proj' ? 'acme/demo' : null) })
+  const byNumber = await svc.prPanelFor({ key: 'canvas:a', projectPath: '/proj', number: 7 })
+  assert.equal(byNumber.status, 'ok')
+  assert.ok(calls[0].includes('number=7'))
+  const byBranch = await svc.prPanelFor({ key: 'canvas:b', projectPath: '/proj', branch: async () => 'vf-b' })
+  assert.equal(byBranch.status, 'ok')
+  assert.ok(calls[1].includes('branch=vf-b'))
+  assert.equal((await svc.prPanelFor({ key: 'canvas:c', projectPath: '/proj', branch: async () => null })).status, 'not-applicable')
+  assert.equal((await svc.prPanelFor({ key: 'canvas:d', projectPath: '/elsewhere', number: 7 })).status, 'not-applicable')
+
+  await svc.markPrReadyFor({ key: 'canvas:a', projectPath: '/proj', number: 7 })
+  assert.deepEqual(calls.at(-1), ['pr', 'ready', '7', '-R', 'acme/demo'])
+  await assert.rejects(svc.markPrReadyFor({ key: 'canvas:d', projectPath: '/elsewhere', number: 7 }), /沒有可用的 PR/)
+})
+
 test('prPanel: a project whose remote was not found is looked up again, not cached as not-applicable', async () => {
   let clock = 1000
   const remotes = [null, 'acme/demo']

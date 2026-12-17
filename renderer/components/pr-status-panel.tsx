@@ -173,7 +173,19 @@ function commentLabel(c: PrComment): string {
 }
 
 /** What the chip expands into: actions, checks and comments. */
-export function PrDetails({ taskId, panel, seen }: { taskId: string; panel: PrPanelHandle; seen: SeenPr | undefined }) {
+export function PrDetails({
+  taskId,
+  panel,
+  seen,
+  onMarkReady,
+}: {
+  /** Also the key read-marks are kept under. */
+  taskId: string
+  panel: PrPanelHandle
+  seen: SeenPr | undefined
+  /** Default: the board card's `gh pr ready`. */
+  onMarkReady?: () => Promise<void>
+}) {
   const [readyBusy, setReadyBusy] = useState(false)
   const [readyError, setReadyError] = useState<string | null>(null)
   const pr = panel.pr
@@ -184,7 +196,7 @@ export function PrDetails({ taskId, panel, seen }: { taskId: string; panel: PrPa
     setReadyBusy(true)
     setReadyError(null)
     try {
-      await markPrReady(taskId)
+      await (onMarkReady ? onMarkReady() : markPrReady(taskId))
       panel.refresh()
     } catch (err) {
       setReadyError(err instanceof Error ? err.message : String(err))

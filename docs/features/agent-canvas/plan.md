@@ -3,7 +3,7 @@
 - 狀態：已確認
 - 對應 Spec：[spec.md](./spec.md)
 - Spec 確認依據：spec.md 2026-12-16 版本；使用者 2026-12-16 確認整份 Spec（「確認 spec，開始寫 plan」）
-- 更新日期：2026-12-16
+- 更新日期：2026-12-17
 - 確認紀錄：2026-12-16 實作中加入 D21／AC-21（白板任務收工時跑品味評分，使用者說「我認為需要有品味的部分」）。2026-12-16 使用者確認 Plan 與三個待確認事項（造型卡移除、依序做、不加新套件），並改為單一 PR、分 commit（「確認 plan，全部依序做，分 commit 就好最終只要有一個 PR」）
 - 設計稿：[VibeFlow 白板閉環設計稿](https://claude.ai/artifact/9GW4nDcFeGSMSyT8fh9pNb)（畫板 1 白板總覽，可互動；畫板 2 閉環樣板編輯）
 
@@ -184,3 +184,90 @@
 - 實作時修掉的問題：畫板的平移會吃掉從 portal 冒泡上來的 pointer 事件（下拉選單點不到），改成只處理 DOM 上真的在畫板裡的目標；視角延遲 200ms 寫入，重新整理前沒寫到，加上 `pagehide` 時立即寫入。
 - 還沒做：白板 session 額度用盡自動繼續（同階段 2）。
 - 驗證：`npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json` 無錯誤；`npm test` 982 通過；`npm run build:web` 成功；`npm run test:e2e` 10 通過（新增白板流程：研究 → 確認 → 自訂閉環（執行 → 驗收退回執行 → 等我確認）→ 拖到起點 → 退回一次 → 跳過去 → 重新整理 → 通過收工，worktree 移除、branch 保留）。實機：1440 寬，以假 agent 跑完內建新功能閉環（驗收、審查各退回一次）到開 PR 的檢查失敗，與設計稿的畫板總覽、樣板編輯對照。
+
+## 追加：節點停下來問人（D22，2026-12-17）
+
+### 調查
+
+| 位置 | 現況 |
+|---|---|
+| `canvas-engine.ts` `onActivity` | 回合結束（`waiting`／`input`、沒有背景工作）且沒有 `reportedAt` 時一律 `wait({ kind: 'no_report' })`，不看 agent 說了什麼。 |
+| `canvas-engine.ts` `ACTIONS`、`decide` | `no_report` 只有 `remind`／`treat_done`／`stop`。`decide` 已經接受 `note`（`deny` 用它送文字進 session）。 |
+| `progress.ts`、`progress-tracker.ts` | 追蹤中的 session 的 `snapshot(key).lastReply` 已經是 agent 最後一則回覆（Claude 排除 sidechain，Codex 取 `agent_message`／`last_agent_message`），截在 2000 字。 |
+| `service.ts` 的 canvas deps | `deliver(key, text)` 走 `mailbox.deliver`；`usage`／`pendingTool` 都從 `progress` 取。 |
+| `renderer/components/canvas/canvas-decision-bar.tsx` | 用 compact 的 `AttentionItemView`，compact 時不顯示 `details`，所以連 `report` 都看不到。`open-terminal` 只在權限等待時出現。 |
+| `canvas.ts` `STOCK.watch_pr`、`canvas-engine.ts` `onPrEvent` | 提示只說「處理 comment，commit 並 push 後回報」，加上「用 address-review skill」。skill 會停下來問，提示沒說問了之後怎麼辦。 |
+
+### 做法
+
+1. `canvas.ts`：`WaitKind` 加 `question`；`CanvasWaiting` 加 `message?`（agent 最後一則回覆）。白板狀態檔多一個可選欄位與一個值，舊資料照讀，不需要 migration。
+2. `canvas-engine.ts`：
+   - `CanvasDeps` 加 `lastReply(key)`。回合結束沒回報時，有回覆內容 → `question`（帶 `message`），沒有 → `no_report`。
+   - `DecideAction` 加 `reply`，`question` 與 `no_report` 都可用。`reply` 要有文字；session 已經結束時拒絕（`SESSION_LOST`），不把文字送進一個空的 shell。送出前先清掉等待，跟 `remind` 一樣。
+   - agent 又開始動（使用者在 terminal 裡直接回答）時，`question` 跟 `no_report` 一樣自動解除。
+   - `REMIND_MESSAGE` 加一句：在等使用者回答就把問題寫在最後的回覆停下，不要回報完成。
+3. `canvas.ts` `STOCK.watch_pr` 與 `onPrEvent` 的提示：要使用者確認的事（PR 回覆草稿）完整寫在最後的回覆停下，不先回報；回答後照答覆發出再回報。只改新放進閉環的任務（樣板節點是建立時複製的），內建閉環「恢復內建」後也會拿到。`onPrEvent` 的事件說明每次都會帶上，所以已經在跑的 PR 照護任務下一個事件就會生效。
+4. `service.ts`：`lastReply: (key) => progress.isTracking(key) ? progress.snapshot(key)?.lastReply : undefined`。handler 不變：`canvas:task:decide` 已經驗證並截斷 `note`。
+5. renderer：`canvas-view.ts` 加 `question` 的標籤、動作、主要動作（`reply`），`reply` 用文字輸入；`question` 也提供「在終端機裡處理」。`CanvasDecisionBar` 加 `message`，在原因下面顯示 agent 的回覆全文（保留換行、最高約 12 行可捲動）。
+6. 測試：`test/canvas-engine.test.mjs` 加：有回覆時等 `question` 並帶 `message`；沒有回覆時仍是 `no_report`；`reply` 把文字送進同一個 session 並清掉等待；`reply` 沒文字、session 已結束時拒絕；agent 再動起來時 `question` 自動解除。
+7. 文件：`IPC_API_MAP.md` 的 `canvas:task:decide` 列出 `reply`；`feature-map.md` 02b.5 寫等你回覆與回覆。
+
+### 不做
+
+- 不判斷回覆「是不是問句」。只要回合結束沒回報又有話，就給人看，讓人決定是回答、提醒還是視為完成。
+- 不處理 `pr-watch.json` 的 `seen`。comment 在事件送出時就標成看過；這次的修正讓節點在使用者回答前不會結束，所以不會再發生「沒回覆就略過」。
+
+### 實作與驗證紀錄（2026-12-17）
+
+- 照上面的做法實作。跟做法不同的地方：決定列的 agent 回覆用 `AttentionItemView` 新的 `body`（可選）顯示，看板的決定列不受影響；e2e 的假 agent 加了「標題含 問問題 的任務第一回合只問問題不回報，收到回答才做事並回報」。
+- 驗證：`npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json` 無錯誤；`npm test` 985 通過（`canvas-engine.test.mjs` 新增 3 個）；`npm run build:web` 成功；`npm run test:e2e` 11 通過（新增 AC-22：等你回覆 → 決定列顯示問題全文 → 回覆… 送出 → 同一個 session 做完並收工）。實機：拋棄式 `--store-path` host、假 agent，決定列顯示「等你回覆」、agent 的問題、「回覆…」（主要）與「在終端機裡處理」，送出後任務走到收工。
+- 沒驗到：真的 Claude 跑 address-review skill 的整段流程（需要真的 PR 與 review comment）。
+
+## 追加：白板的 PR 膠囊（D23，2026-12-17）
+
+### 調查
+
+| 位置 | 現況 |
+|---|---|
+| `renderer/components/pr-status-panel.tsx`（`PrChip`、`PrDetails`）、`lib/use-pr-panel.ts` | 任務詳情的 PR 膠囊。`usePrPanel(taskId)` 固定呼叫 `github:prPanel`（看板卡片），60 秒輪詢；`PrDetails` 的 Ready for review 固定呼叫 `github:markPrReady(taskId)`。 |
+| `packages/core/src/github.ts`（`prPanel`、`markPrReady`、`loadPanel`） | 吃看板的 `Task`：repo 從 `task.github` 或專案路徑來，PR 依編號或 branch 找，快取 30 秒。 |
+| `canvas-engine.ts` `startWatch` | `watcher.start` 會先停掉舊的 pr-watch 再重開；`pr-watch.mjs` 開始時先查一次 PR，所以重開等於立刻檢查。 |
+
+### 做法
+
+1. `github.ts`：把「找 repo、依編號或 branch 抓 PR、快取」抽成吃 `{ key, projectPath, number?, branch? }` 的 `prPanelFor` / `markPrReadyFor`，看板卡片的 `prPanel` / `markPrReady` 改成呼叫它們，行為不變。
+2. `canvas-engine.ts`：`checkPrNow(taskId)`。任務停在 `watch_pr`、狀態是執行中、沒有節點 run 時重開監看，回傳有沒有重開。
+3. handler：`canvas:task:prPanel`（`{ taskId, force? }`）、`canvas:task:markPrReady`、`canvas:task:checkPr`；client 的 `canvas` 與 `canvasApi()` 各加三個方法。
+4. renderer：`usePrPanel` 加可選的 loader（預設照舊走 `github:prPanel`）；`PrDetails` 加可選的 `onMarkReady`。節點側邊欄標題區放 `PrChip` + `PrDetails`，刷新同時呼叫 `checkPr`。
+5. 測試：`test/canvas-engine.test.mjs` 加 `checkPrNow`（停在監看時重開，跑節點時不動）；`test/github.test.mjs` 或新測試確認 `prPanelFor` 依編號抓 PR。e2e 用 fake gh 看膠囊與 Ready for review。
+6. 文件：`IPC_API_MAP.md`、`feature-map.md` 02b.6。
+
+
+### 實作與驗證紀錄（2026-12-17）
+
+- 照上面的做法實作，新元件 `renderer/components/canvas/canvas-pr.tsx`（`CanvasPrChip`），只在側邊欄打開時掛載，所以關著時不輪詢。跟做法不同的地方：已讀紀錄用 `canvas:<id>` 當 key，`pruneSeenPrComments` 保留這個前綴（看板不認得白板任務，原本會把它們清掉）。
+- 驗證：兩個 `tsc` 無錯誤；`npm test` 988 通過（`canvas-engine` 加 `checkPrNow`、`pr-panel` 加 `prPanelFor`、`canvas-service` 加 handler 拒絕與沒 PR 的情況）；`npm run build:web` 成功；`npm run test:e2e` 11 通過（AC-22 那個案例加上 AC-24：側邊欄出現 PR #105、展開看到 CI、Ready for review 後按鈕消失）。實機：拋棄式 host 加假 gh，側邊欄標題下方出現 PR 膠囊，展開後有 CI、留言、已讀、Ready for review，按下後變成「Ready for review」。
+- 沒驗到：真的 PR 監看在實機按刷新後立刻開 session（`checkPrNow` 有單元測試，實機需要真的 PR 與 review comment）。
+
+## 追加：鎖定檢查只看上一次換手之後（D24，2026-12-17）
+
+### 調查
+
+| 位置 | 現況 |
+|---|---|
+| `pipeline-checks.ts` `lockedDrift` | `git diff --name-only <鎖定時的 commit> -- <鎖定檔案>`，比的是工作目錄跟鎖定時的差異，鎖定之後任何一次執行改過都算。 |
+| `canvas-checks.ts` `checkNode` | 每個鎖（自己節點的除外）都呼叫 `lockedDrift(worktree, lock.sha, lock.files)`；`startSha` 已經傳進來，只用在 `stageGitFacts`。 |
+| `canvas-engine.ts` `complete` | 只有鎖定問題、而且有退回規則時退回同一個節點，訊息要它 `git checkout <鎖定時的 commit> -- <檔案>`；沒有退回規則（例如監看 PR）時停在 `check_failed`。退回與重試的新 run 從目前的 HEAD 開始，HEAD 已經含有被拒絕的改動。 |
+
+### 做法
+
+1. `placement.handoffSha`（可選）：`complete` 在檢查通過或使用者「略過檢查，繼續」時記下當下的 HEAD。白板狀態檔多一個可選欄位；舊任務沒有它時退回用這次 run 的 `startSha`，不需要 migration。
+2. `checkNode` 多一個 `lockBase`（`handoffSha ?? run.startSha`），`lockedDrift(worktree, lockBase ?? lock.sha, files)`。`git diff <base> -- <檔案>` 比的是工作目錄，所以 commit 了、還沒 commit 的都會抓到，改了又還原的不算。不用 run 的 `startSha` 當主要基準：被退回或重試的 run 從含有違規改動的 HEAD 開始，用它當基準重試不還原也會過。
+3. 退回訊息改成 `git checkout <lockBase> -- <檔案>`。
+4. 測試：新檔 `test/canvas-checks.test.mjs`（`makeRepo`）測 `checkNode`：基準之前的改動不算、基準之後 commit 或沒 commit 的改動算、改了又還原不算。`canvas-engine` 測：AC-16 退回的訊息帶換手時的 commit，退回後沒還原的重試再次被抓；「略過檢查，繼續」接受的鎖定改動，之後的節點換手照常通過。
+
+### 實作與驗證紀錄（2026-12-17）
+
+- 照上面的做法實作。換手時記下的 HEAD 也直接當新鎖的 commit，不再多跑一次 `rev-parse`。
+- 驗證：兩個 `tsc` 無錯誤；`npm test` 992 通過（新檔 `canvas-checks.test.mjs` 3 個；`canvas-engine` 的 AC-16 加上「退回訊息帶換手時的 commit」「沒還原的重試再被退回」，新增「略過檢查接受的鎖定改動不影響之後的節點」）。把 `lockBase` 拿掉時這 3 個新案例都失敗。`npm run build:web` 成功；白板 e2e 2 個通過。
+- 沒驗到：在實機上重現 1e6509b2 的情境（需要那張任務的 worktree）。已經在跑的任務沒有 `handoffSha`，下一次換手前用這次 run 的 `startSha` 當基準。

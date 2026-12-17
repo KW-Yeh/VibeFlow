@@ -58,10 +58,13 @@ export function markPrCommentsSeen(taskId: string, pr: number, comments: PrComme
   write({ ...read(), [taskId]: { pr, at: newest } })
 }
 
+/** Marks of canvas tasks are kept under this prefix; the board does not know them, so it never prunes them. */
+export const CANVAS_SEEN_PREFIX = 'canvas:'
+
 /** Forget cards that are no longer on the board. */
 export function pruneSeenPrComments(liveIds: ReadonlySet<string>): void {
   const seen = read()
-  const kept = Object.fromEntries(Object.entries(seen).filter(([id]) => liveIds.has(id)))
+  const kept = Object.fromEntries(Object.entries(seen).filter(([id]) => liveIds.has(id) || id.startsWith(CANVAS_SEEN_PREFIX)))
   if (Object.keys(kept).length !== Object.keys(seen).length) write(kept)
 }
 

@@ -446,6 +446,11 @@ export function createBridge(t: BridgeTransport) {
     deleteTask: (taskId: string): Promise<void> => t.invoke('canvas:task:delete', taskId),
     taskFiles: (taskId: string): Promise<CanvasTaskFiles> => t.invoke('canvas:task:files', taskId),
     taskDiff: (taskId: string): Promise<string | null> => t.invoke('canvas:task:diff', taskId),
+    /** The task's PR, as the card's PR chip shows it; `force` skips the 30-second cache. */
+    prPanel: (input: { taskId: string; force?: boolean }): Promise<PrPanelResult> => t.invoke('canvas:task:prPanel', input),
+    markPrReady: (taskId: string): Promise<void> => t.invoke('canvas:task:markPrReady', taskId),
+    /** A task watching its PR checks it now; false when it is not between watch rounds. */
+    checkPr: (taskId: string): Promise<boolean> => t.invoke('canvas:task:checkPr', taskId),
     saveTemplate: (input: { templateId: string; name?: string; nodes: LoopNode[] }): Promise<LoopTemplate> => t.invoke('canvas:template:save', input),
     validateTemplate: (nodes: LoopNode[]): Promise<TemplateProblems> => t.invoke('canvas:template:validate', nodes),
     restoreTemplate: (templateId: string): Promise<LoopTemplate> => t.invoke('canvas:template:restore', templateId),
