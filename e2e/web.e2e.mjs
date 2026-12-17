@@ -1842,8 +1842,9 @@ test('Web UI: canvas — a node that stops on a question shows it and takes the 
     fs.writeFileSync(path.join(fakeBin, 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(root, 'e2e', 'fake-gh.mjs')}" "$@"\n`, { mode: 0o755 })
   }
   const { projectPath, cleanup } = await makeRepo({ withRemote: false })
-  // The fake gh answers PR #105 for any branch of a repo named VibeFlow.
-  await git(projectPath, 'remote', 'add', 'origin', 'https://github.com/e2e/VibeFlow.git')
+  // The fake gh answers PR #105 for any branch of a repo named VibeFlow. Without it (Windows)
+  // a github.com origin would send git to the real host through the credential manager.
+  if (canFakeGh) await git(projectPath, 'remote', 'add', 'origin', 'https://github.com/e2e/VibeFlow.git')
   fs.writeFileSync(
     path.join(storeDir, 'vibeflow-state.json'),
     JSON.stringify({ version: 7, board: { backlog: [], in_progress: [], done: [] }, settings: { autoMode: true, workstationPath: path.join(tmp, 'ws') } })
