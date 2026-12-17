@@ -40,8 +40,8 @@ export interface TerminalForkedPayload {
   inWorkspace: boolean
 }
 import type { SubAgentRun } from './subagents'
-import type { ChildTemplate, PersonChoice, PipelineSettings, PipelineStageId, PipelineStagesConfig, PipelineVerdict, PipelineStep } from './pipeline'
-import type { GateAction } from './pipeline-engine'
+import type { CanvasSettings, CanvasState, CanvasTask, LoopNode, LoopTemplate, Research, ResearchKind, TaskProposal, TemplateProblems } from './canvas'
+import type { DecideAction } from './canvas-engine'
 import type { DeliveryVia } from './mailbox'
 import type { ProgressNotification, TaskProgress } from './progress'
 import type { ChatAttachment, Conversation } from './chat-store'
@@ -63,45 +63,12 @@ import type { JiraAuthEvent, JiraAuthStatus } from './jira-auth'
 import type { LaunchIntent, TaskSummary } from './service'
 import type { JevKeyStatus } from './jev-credentials'
 import type { ScrollState, StartResult } from './session-backend'
-import type { AgentSeat } from './store'
-import type { MemberProfile, MemberVersion } from './agent-members'
-import type { GuardSpec } from './agent-guards'
-import type { ImportPick, MemberPreview } from './agent-bundle'
-import type { ActiveSkin, SkinListEntry, SkinState, SkinValidation } from './skins'
 import type { PlanUsageSnapshot } from './plan-usage'
 import type { CodexUsageSnapshot } from './codex-usage'
 import type { TaskTasteVerify } from './store'
 import type { TasteLedgerView } from './taste-service'
 import type { TasteMetrics } from './taste/metrics'
 import type { CatchMoment, TasteEntry, TasteLayer } from './taste/types'
-
-/** What a member is created or edited with; null clears an optional field. */
-export interface SeatInput {
-  name?: string
-  avatar?: string | null
-  maxConcurrent?: number
-  /** Library skills the member carries; [] clears. */
-  librarySkills?: string[]
-  instructions?: string
-}
-
-export interface DispatchInput {
-  agentId: string
-  taskId: string
-}
-
-export interface SkinEditResult {
-  /** The skin that was edited: 「我的造型」 when the default had to be copied first. */
-  skin: string
-  /** True when this edit copied the built-in default (D10). */
-  forked: boolean
-  avatarId?: string
-}
-
-export interface SkinSlots {
-  avatars: Array<{ id: string; label: string; sprites: Partial<Record<SkinState, string>> }>
-  background?: string
-}
 
 export interface ProgressUpdatePayload {
   taskId: string
@@ -438,56 +405,6 @@ export function createBridge(t: BridgeTransport) {
   /** Fork a running Claude card's conversation into a new terminal. */
   forkTask: (taskId: string): Promise<ForkResult> =>
     t.invoke('terminal:fork', taskId),
-  // --- Agent page (agent-crew) ---
-  agents: {
-    runningIds: (): Promise<string[]> => t.invoke('agents:runningIds'),
-    create: (input: SeatInput & { name: string }): Promise<{ state: VibeFlowState; agent: AgentSeat }> =>
-      t.invoke('agents:create', input),
-    update: (input: SeatInput & { agentId: string }): Promise<VibeFlowState> => t.invoke('agents:update', input),
-    remove: (agentId: string): Promise<VibeFlowState> => t.invoke('agents:remove', agentId),
-    dispatch: (input: DispatchInput): Promise<{ state: VibeFlowState; task: Task }> =>
-      t.invoke('agents:dispatch', input),
-    dismissNotice: (): Promise<VibeFlowState> => t.invoke('agents:dismissNotice'),
-    /** A member's own session on the 終端機 page; `SESSION_OPEN` when it already has one. */
-    openSession: (input: { agentId: string; projectPath: string; agentCli: AgentCliId; model?: string }): Promise<{ sessionKey: string }> =>
-      t.invoke('agents:openSession', input),
-    /** `runId` = one stage of a pipeline card whose retro failed. */
-    retro: (input: { agentId: string; taskId: string; runId?: string }): Promise<VibeFlowState> => t.invoke('agents:retro', input),
-    profile: (agentId: string): Promise<MemberProfile> => t.invoke('agents:profile', agentId),
-    version: (input: { agentId: string; n: number }): Promise<MemberVersion> => t.invoke('agents:version', input),
-    setExperience: (input: { agentId: string; experience: string }): Promise<MemberProfile> => t.invoke('agents:setExperience', input),
-    rollback: (input: { agentId: string; n: number }): Promise<MemberProfile> => t.invoke('agents:rollback', input),
-    saveSkill: (input: { agentId: string; name: string; content: string }): Promise<MemberProfile> => t.invoke('agents:saveSkill', input),
-    deleteSkill: (input: { agentId: string; name: string }): Promise<MemberProfile> => t.invoke('agents:deleteSkill', input),
-    markSeen: (agentId: string): Promise<VibeFlowState> => t.invoke('agents:markSeen', agentId),
-    /** Run a retro on the member's own content, without a card (agent-team D19). */
-    tidy: (agentId: string): Promise<VibeFlowState> => t.invoke('agents:tidy', agentId),
-    /** No `guard.id` = a new guard. */
-    saveGuard: (input: { agentId: string; guard: GuardSpec & { id?: string } }): Promise<MemberProfile> => t.invoke('agents:saveGuard', input),
-    deleteGuard: (input: { agentId: string; id: string }): Promise<MemberProfile> => t.invoke('agents:deleteGuard', input),
-    /** `guard` / `text` = what the person changed before accepting; `dropInstructionLine` removes the line the guard replaces. */
-    resolveProposal: (input: { agentId: string; id: string; accept: boolean; guard?: GuardSpec; text?: string; dropInstructionLine?: boolean }): Promise<MemberProfile> =>
-      t.invoke('agents:resolveProposal', input),
-    exportMembers: (input: { agentIds: string[] } | { all: true }): Promise<{ text: string; names: string[] }> => t.invoke('agents:export', input),
-    importPreview: (text: string): Promise<MemberPreview[]> => t.invoke('agents:importPreview', text),
-    importMembers: (input: { text: string; picks: ImportPick[] }): Promise<{ state: VibeFlowState; imported: string[] }> => t.invoke('agents:import', input),
-    restyle: (input: { description: string; skin: string | { new: string }; attachments?: AttachmentInput[] }): Promise<{ state: VibeFlowState; task: Task }> =>
-      t.invoke('agents:restyle', input),
-  },
-  // --- stage pipeline (agent-pipeline) ---
-  pipeline: {
-    saveSettings: (input: PipelineSettings): Promise<VibeFlowState> => t.invoke('pipeline:saveSettings', input),
-    /** A master card sends `child` (what its cards run with) and no stages; `tonight` waits for 下班派工. */
-    start: (input: { taskId: string; stages?: PipelineStageId[]; config: PipelineStagesConfig; confirmPlan: boolean; maxRounds?: number; child?: { config: PipelineStagesConfig; confirmPlan: boolean }; tonight?: boolean }): Promise<{ state: VibeFlowState; task: Task }> =>
-      t.invoke('pipeline:start', input),
-    /** `vibeflow task stage done`. */
-    report: (input: { taskId: string; verdict?: PipelineVerdict }): Promise<{ taskId: string; stage: PipelineStageId; step?: PipelineStep; verdict?: PipelineVerdict }> =>
-      t.invoke('pipeline:report', input),
-    decide: (input: { taskId: string; gateAt: number; action: GateAction; note?: string; memberId?: string; templates?: Record<string, ChildTemplate> }): Promise<VibeFlowState> =>
-      t.invoke('pipeline:decide', input),
-    replies: (input: { taskId: string; gateAt: number; replies: { id: number; body: string; send: boolean }[]; decisions: Record<number, PersonChoice> }): Promise<VibeFlowState> =>
-      t.invoke('pipeline:replies', input),
-  },
   taste: {
     verify: (taskId: string): Promise<TaskTasteVerify | null> => t.invoke('taste:verify', taskId),
     /** 接受現況: only while the verify waits for the person (needs_you / stalled / failed). */
@@ -506,27 +423,47 @@ export function createBridge(t: BridgeTransport) {
     setScoring: (input: { taskId: string; enabled: boolean }): Promise<{ tasteScoringOff: boolean }> => t.invoke('taste:setScoring', input),
     onChanged: (callback: () => void): (() => void) => t.on('taste:changed', () => callback()),
   },
+  /** The canvas (docs/features/agent-canvas): researches, tasks and loop templates. */
+  canvas: {
+    state: (): Promise<CanvasState> => t.invoke('canvas:state'),
+    onChanged: (callback: (state: CanvasState) => void): (() => void) => t.on('canvas:changed', (s) => callback(s as CanvasState)),
+    onNotify: (callback: (payload: CanvasNotifyPayload) => void): (() => void) => t.on('canvas:notify', (p) => callback(p as CanvasNotifyPayload)),
+    createResearch: (input: { title: string; background?: string; projectPath: string; agent?: AgentCliId; model?: string; effort?: AgentEffort }): Promise<Research> => t.invoke('canvas:research:create', input),
+    setResearchKind: (input: { researchId: string; kind: ResearchKind }): Promise<Research> => t.invoke('canvas:research:kind', input),
+    continueResearch: (input: { researchId: string; text?: string }): Promise<Research> => t.invoke('canvas:research:continue', input),
+    saveProposals: (input: { researchId: string; proposals: TaskProposal[] }): Promise<Research> => t.invoke('canvas:research:proposals', input),
+    confirmResearch: (input: { researchId: string; proposals: TaskProposal[] }): Promise<CanvasTask[]> => t.invoke('canvas:research:confirm', input),
+    deleteResearch: (researchId: string): Promise<void> => t.invoke('canvas:research:delete', researchId),
+    researchFiles: (researchId: string): Promise<CanvasResearchFiles> => t.invoke('canvas:research:files', researchId),
+    adoptPr: (input: { projectPath: string; pr: number }): Promise<CanvasTask> => t.invoke('canvas:research:fromPr', input),
+    place: (input: { taskId: string; templateId: string }): Promise<CanvasTask> => t.invoke('canvas:task:place', input),
+    unplace: (taskId: string): Promise<CanvasTask> => t.invoke('canvas:task:unplace', taskId),
+    stop: (taskId: string): Promise<void> => t.invoke('canvas:task:stop', taskId),
+    rerun: (taskId: string): Promise<void> => t.invoke('canvas:task:rerun', taskId),
+    goBack: (input: { taskId: string; nodeId: string; note?: string }): Promise<void> => t.invoke('canvas:task:goBack', input),
+    decide: (input: { taskId: string; action: DecideAction; note?: string; nodeId?: string }): Promise<void> => t.invoke('canvas:task:decide', input),
+    editTask: (input: { taskId: string; title?: string; baseBranch?: string; after?: string[] }): Promise<CanvasTask> => t.invoke('canvas:task:edit', input),
+    deleteTask: (taskId: string): Promise<void> => t.invoke('canvas:task:delete', taskId),
+    taskFiles: (taskId: string): Promise<CanvasTaskFiles> => t.invoke('canvas:task:files', taskId),
+    taskDiff: (taskId: string): Promise<string | null> => t.invoke('canvas:task:diff', taskId),
+    saveTemplate: (input: { templateId: string; name?: string; nodes: LoopNode[] }): Promise<LoopTemplate> => t.invoke('canvas:template:save', input),
+    validateTemplate: (nodes: LoopNode[]): Promise<TemplateProblems> => t.invoke('canvas:template:validate', nodes),
+    restoreTemplate: (templateId: string): Promise<LoopTemplate> => t.invoke('canvas:template:restore', templateId),
+    createTemplate: (input: { name?: string }): Promise<LoopTemplate> => t.invoke('canvas:template:create', input),
+    deleteTemplate: (templateId: string): Promise<void> => t.invoke('canvas:template:delete', templateId),
+    saveSettings: (input: { maxRunning: number | null }): Promise<CanvasSettings> => t.invoke('canvas:settings:save', input),
+    /** Join a session core started; null when it is not running. */
+    attach: (input: { sessionKey: string; cols?: number; rows?: number }): Promise<{ pid: number; scrollback: string | null; attached?: boolean } | null> => t.invoke('canvas:attach', input),
+    progress: (sessionKey: string): Promise<TaskProgress | null> => t.invoke('canvas:progress', sessionKey),
+    /** The CLI inside a node session. */
+    report: (input: { sessionKey: string; verdict?: 'pass' | 'fail'; report?: string }): Promise<{ taskId: string; node: string }> => t.invoke('canvas:report', input),
+    /** The CLI inside a research session: its kind, or that it is done. */
+    researchReport: (input: { sessionKey: string; kind?: ResearchKind }): Promise<Research | { ok: boolean; problems: string[]; files?: string[] }> => t.invoke('canvas:research:report', input),
+  },
   usage: {
     /** The Claude plan limits the user's status line last wrote (docs/features/plan-usage). */
     planSnapshot: (): Promise<PlanUsageSnapshot> => t.invoke('usage:planSnapshot'),
     codexSnapshot: (): Promise<CodexUsageSnapshot> => t.invoke('usage:codexSnapshot'),
-  },
-  skins: {
-    list: (): Promise<SkinListEntry[]> => t.invoke('skins:list'),
-    getActive: (): Promise<ActiveSkin> => t.invoke('skins:getActive'),
-    validate: (name: string): Promise<SkinValidation> => t.invoke('skins:validate', name),
-    /** null = back to the built-in default. */
-    apply: (name: string | null): Promise<VibeFlowState> => t.invoke('skins:apply', name),
-    fork: (input: { from?: string | null; name?: string }): Promise<{ name: string }> => t.invoke('skins:fork', input),
-    rename: (input: { from: string; to: string }): Promise<{ name: string }> => t.invoke('skins:rename', input),
-    slots: (name: string | null): Promise<SkinSlots | null> => t.invoke('skins:slots', name),
-    /** `skin` absent = the active one (the default is copied into 「我的造型」 first). */
-    uploadAsset: (input: { skin?: string; slot: string; fileName: string; dataBase64: string; label?: string }): Promise<SkinEditResult> =>
-      t.invoke('skins:uploadAsset', input),
-    clearSlot: (input: { skin?: string; slot: string }): Promise<SkinEditResult> => t.invoke('skins:clearSlot', input),
-    removeAvatar: (input: { skin?: string; avatarId: string }): Promise<SkinEditResult> => t.invoke('skins:removeAvatar', input),
-    /** A skin file changed on disk (CLI, a skin card, an upload): fetch the active skin again. */
-    onChanged: (callback: () => void): (() => void) => t.on('skins:changed', () => callback()),
   },
 
   onTerminalForked: (callback: (payload: TerminalForkedPayload) => void): (() => void) => {
@@ -677,3 +614,25 @@ export function createBridge(t: BridgeTransport) {
 }
 
 export type VibeFlowApi = ReturnType<typeof createBridge>
+
+export interface CanvasNotifyPayload {
+  taskId: string
+  kind: 'waiting' | 'done'
+  title: string
+  reason: string | null
+}
+
+export interface CanvasResearchFiles {
+  spec: string | null
+  plan: string | null
+  tasks: string | null
+  conclusion: string | null
+  criteria: string
+}
+
+export interface CanvasTaskFiles {
+  spec: string | null
+  plan: string | null
+  criteria: string
+  reports: { seq: number; text: string }[]
+}

@@ -112,28 +112,31 @@ export type {
   AgentModelSource,
 } from '../../packages/core/src/agent-models'
 export type { TerminalFileResult, TerminalFileOpenResult } from '../../packages/core/src/terminal-files'
-export type { AgentSeat, AgentCrewSettings, MemberRetroState, TaskRetro, TaskRole } from '../../packages/core/src/store'
-export type { MemberProfile, MemberSkill, MemberVersion, MemberVersionMeta, MemberVersionSource, RetroChangeRecord, SkillFiles } from '../../packages/core/src/agent-members'
-export type { Guard, GuardSpec, GuardType, Proposal } from '../../packages/core/src/agent-guards'
-export type { ImportPick, MemberPreview } from '../../packages/core/src/agent-bundle'
-export type {
-  SeatStatus,
-  SeatStatusKind,
-  SeatWaitingFor,
-  CrewDashboard,
-  SeatUsageRow,
-  UsageTotals,
-} from '../../packages/core/src/agent-crew'
-export type {
-  ActiveSkin,
-  ResolvedSkin,
-  SkinListEntry,
-  SkinProblem,
-  SkinState,
-  SkinAnimation,
-  SkinWidget,
-  PaletteKey,
-} from '../../packages/core/src/skins'
-export type { SeatInput, DispatchInput, SkinEditResult, SkinSlots } from '../../packages/core/src/client'
+export type { TaskRole } from '../../packages/core/src/store'
 export type { PlanUsageSnapshot, PlanUsageWindow } from '../../packages/core/src/plan-usage'
 export type { CodexUsageSnapshot } from '../../packages/core/src/codex-usage'
+export type {
+  CanvasLock,
+  CanvasPlacement,
+  CanvasSettings,
+  CanvasState,
+  CanvasTask,
+  CanvasTaskStatus,
+  CanvasWaiting,
+  LoopNode,
+  LoopTemplate,
+  NodeCheck,
+  NodeKind,
+  NodeRead,
+  NodeRun,
+  Research,
+  ResearchKind,
+  ResearchStatus,
+  RunResult,
+  TaskProposal,
+  TemplateProblems,
+  WaitKind,
+  WriteAccess,
+} from '../../packages/core/src/canvas'
+export type { DecideAction } from '../../packages/core/src/canvas-engine'
+export type { CanvasNotifyPayload, CanvasResearchFiles, CanvasTaskFiles } from '../../packages/core/src/client'

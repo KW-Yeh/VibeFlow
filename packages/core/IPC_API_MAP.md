@@ -175,47 +175,14 @@ are.
 | `github:markPrReady` | core | `markPrReady(taskId)` | | `gh pr ready` on the card's PR (resolved by core), then drops that card's cached panel |
 | `github:taskLinks` | core | `getGithubTaskLinks({ force? })` | | Task id → linked Issue/PR (card's `github` source, PR by branch, `outcome.pr`, closing issues) |
 
-## Agent page (agent-crew)
+## Plan usage (plan-usage)
 
-Spec: [docs/features/agent-crew](../../docs/features/agent-crew/spec.md). Seats live in `VibeFlowState.agents`;
-seat states are derived in `agent-crew.ts`, which the renderer bundles too.
+The Agent page that drew these is gone (agent-canvas); the channels stay for the canvas.
 
 | Channel | Where | `VibeFlowApi` | Path in | Notes |
 |---|---|---|---|---|
-| `agents:runningIds` | core | `agents.runningIds()` | | Task ids whose session is alive (feeds the member states) |
-| `agents:create` | core | `agents.create(input)` | | Name, avatar, limit, Library skills, instruction (to `<store>/agents/<id>/`); `SEATS_FULL` past 12, `INVALID_NAME` |
-| `agents:update` | core | `agents.update(input)` | | Same fields; only the person writes the instruction |
-| `agents:remove` | core | `agents.remove(agentId)` | | Cards keep running and lose `agentId`; its session terminal stays and loses `memberId`; the member's folder is deleted |
-| `agents:openSession` | core | `agents.openSession({ agentId, projectPath, agentCli, model? })` | | A standalone terminal (`memberId` set) running the agent in that folder with the member's prompt and skills; no card, worktree or board CLI. One per member (`SESSION_OPEN`); stores the pick as `sessionDefaults`. Returns `{ sessionKey }` |
-| `agents:dismissNotice` | core | `agents.dismissNotice()` | | Clears `agentCrewNotice` (captains retired by the migration) |
-| `agents:dispatch` | core | `agents.dispatch({ agentId, taskId })` | | A Backlog card gets `agentId`, moves to In Progress and answers; its launch (worktree, Jev routing, agent) runs in the background with the card's own settings, and a failed one returns the card to Backlog with `launchError`; `AGENT_CREW_OFF`, `SEAT_FULL`, `NOT_DISPATCHABLE` (`dispatchProblem`) |
-| `agents:retro` | core | `agents.retro({ agentId, taskId, runId? })` | | Retro of one of its Done cards by hand (retry); with `runId`, of one pipeline stage run (result written to `pipeline.history[i].retro`); `AGENT_CREW_OFF`, `NOT_MEMBER_CARD`, `NOT_DONE`, `ALREADY_REVIEWED`, `RETRO_RUNNING` |
-| `pipeline:saveSettings` | core | `pipeline.saveSettings({ stages?, maxRounds? })` | | Writes `settings.agentCrew.pipeline` (dispatch defaults); validated members, CLI, effort, rounds 1–5 |
-| `pipeline:start` | core | `pipeline.start({ taskId, stages?, config, confirmPlan, maxRounds?, child?, tonight? })` | | A Backlog card enters the stage pipeline (agent-pipeline); answers before its first stage launches (in the background; a failed launch opens the `launch_failed` gate) or parks it in Backlog (`waiting_slot`). A master card takes `child` (its cards' config) instead of `stages`; `tonight` waits for 下班派工 (`scheduled`); `AGENT_CREW_OFF`, `NOT_DISPATCHABLE`, `INVALID_PIPELINE`, `NO_BOARD_CLI` |
-| `pipeline:report` | core | `pipeline.report({ taskId, verdict? })` | | `vibeflow task stage done`: records the report; the host checks and hands on when the turn ends; `NOT_PIPELINE`, `VERDICT_REQUIRED` |
-| `pipeline:decide` | core | `pipeline.decide({ taskId, gateAt, action, note?, memberId?, templates? })` | | Decides an open gate (`templates`: a template per split key at `confirm_split`) (or `stop` at any time); `GATE_GONE` when the gate changed, `INVALID_ACTION`, `BUSY` |
-| `pipeline:replies` | core | `pipeline.replies({ taskId, gateAt, replies, decisions })` | | 確認 PR 回覆: posts the ticked, edited replies via `review.mjs reply`, or starts a fix round; `UNDECIDED` while 需要你決定 items remain |
-| `agents:profile` | core | `agents.profile(agentId)` | | Instruction, experience, version, skills, version list, guards, pending proposals and `codexEnforced` |
-| `agents:tidy` | core | `agents.tidy(agentId)` | | Headless tidy of the member's own experience and skills (no card), with its newest card's CLI and model; the result is a change list checked by `applyRetro` and saved as a `tidy` version; `AGENT_CREW_OFF`, `RETRO_RUNNING` |
-| `agents:saveGuard` / `agents:deleteGuard` | core | `agents.saveGuard({ agentId, guard })` / `deleteGuard({ agentId, id })` | | A guard (`command` text or `skill` name, reason) the member plugin's PreToolUse hook stops on Claude; Codex only reads it in the prompt. Checked by `guardSpecProblem`; `NOT_FOUND` |
-| `agents:resolveProposal` | core | `agents.resolveProposal({ agentId, id, accept, guard?, text?, dropInstructionLine? })` | | Approve (optionally edited) or reject a retro's proposal; a rejected one is remembered by key and not proposed again; `RETRO_RUNNING`, `NOT_FOUND` |
-| `agents:version` | core | `agents.version({ agentId, n })` | | One version in full; `NOT_FOUND` |
-| `agents:setExperience` / `agents:saveSkill` / `agents:deleteSkill` / `agents:rollback` | core | `agents.setExperience` / `saveSkill` / `deleteSkill` / `rollback` | | Each a new version (`source` user / rollback), counted as seen; refused while a retro runs (`RETRO_RUNNING`) |
-| `agents:markSeen` | core | `agents.markSeen(agentId)` | | `seenVersion = version`: the page stops showing 新 |
-| `agents:export` | core | `agents.exportMembers({ agentIds } \| { all })` | | Member pack JSON text (`agent-bundle.ts`) |
-| `agents:importPreview` | core | `agents.importPreview(text)` | | Checks the whole pack (`INVALID_BUNDLE`, `BUNDLE_TOO_NEW`) and lists what each member holds |
-| `agents:import` | core | `agents.importMembers({ text, picks })` | | Adds or replaces the picked members; `SEATS_FULL`, `INVALID_NAME` |
-| `agents:restyle` | core | `agents.restyle(input)` | | Skin card (`role: 'skin'`, repoless) on a skin folder, by a temporary agent; `NO_BOARD_CLI`, `LAUNCH_FAILED` |
 | `usage:planSnapshot` | core | `usage.planSnapshot()` | | Reads `~/.claude/usage-snapshot.json` (written by the user's status line): `missing` / `invalid` / `ok` with 5h and 7d windows; no arguments |
 | `usage:codexSnapshot` | core | `usage.codexSnapshot()` | | Codex App Server rate limits, cached for 30 seconds. No arguments. Returns `ok` or `unavailable`. |
-| `skins:list` / `skins:getActive` / `skins:validate` | core | `skins.*` | | A broken active skin comes back as the default plus its error |
-| `skins:apply` | core | `skins.apply(name \| null)` | | Validates, then writes `settings.agentCrew.skin`; null = default |
-| `skins:fork` / `skins:rename` | core | `skins.fork` / `skins.rename` | | `SKIN_IN_USE` while a running skin card edits it |
-| `skins:slots` / `skins:uploadAsset` / `skins:clearSlot` / `skins:removeAvatar` | core | `skins.*` | | Uploads are sniffed and size-checked; editing the default first copies it into 「我的造型」 and applies it |
-| event `skins:changed` | core | `skins.onChanged(cb)` | | A file under `<store>/skins` changed (300 ms debounce): fetch the active skin again |
-
-`vibeflow:setSettings` accepts `agentCrew: { enabled }` only; the skin is set through `skins:apply`.
-`settings.agentCrew.enabled` is read only through `agentCrewEnabled` (`agent-crew.ts`): absent = off, and `migrateStore` writes it once per store (on for a store that already has members, member cards or pipeline cards). While it is off, no new retro is queued (card Done, pipeline stage, `agents:retro`, `agents:tidy`), and the pipeline engine neither ticks nor resumes PR watchers (it catches up when `vibeflow:setSettings` switches the page on).
 
 ## Taste loop (taste-loop)
 
@@ -236,6 +203,35 @@ Ledgers live in `<userData>/taste/` (`personal.json`, `projects/<key>.json`, `pe
 | `taste:setScoring` | core | `taste.setScoring({ taskId, enabled })` | Per-card AI scoring switch (`Task.tasteScoringOff`), any column; off drops queued material, a running score finishes. Returns `{ tasteScoringOff }` |
 | `taste:metrics` | core | `taste.metrics()` | `{ metrics, line }`; `line` is the one-line digest, null while the ledgers are empty |
 | event `taste:changed` | core | `taste.onChanged(cb)` | A ledger was written |
+
+## Canvas (agent-canvas)
+
+The canvas keeps its own `<userData>/canvas-state.json` (`CanvasState`, its own version) and its files under `<userData>/canvas/` (`research/<id>/` is a research session's working folder; `tasks/<id>/` holds the confirmed `spec.md` / `plan.md` and each node run's report `runs/<seq>.md`). The board's store never sees it. Sessions are keyed `canvas_r_<researchId>` and `canvas_n_<taskId>_<seq>`; `pty:input` / `resize` / `scroll-*` / `peek` accept them while the canvas knows the key. Handlers take ids; a `projectPath` only for a new research or a PR to take over. Errors from the engine carry `code` (`UNKNOWN_CANVAS_TASK`, `UNKNOWN_RESEARCH`, `NOT_CONFIRMED`, `NOT_AWAITING`, `HAS_CHANGES`, `INVALID_TEMPLATE`, `TEMPLATE_IN_USE`, `BUILTIN_TEMPLATE`, `NOT_WAITING`, `INVALID_ACTION`, `MISSING_VERDICT`, `NOT_CURRENT`, …).
+
+| Channel | Where | Replacement | Notes |
+|---|---|---|---|
+| `canvas:state` | core | `canvas.state()` | Researches, tasks, templates, settings |
+| event `canvas:changed` | core | `canvas.onChanged(cb)` | The whole `CanvasState` after every change |
+| event `canvas:notify` | core | `canvas.onNotify(cb)` | `{ taskId, kind: 'waiting' \| 'done', title, reason }`, only while notifications are on |
+| `canvas:research:create` | core | `canvas.createResearch({ title, background?, projectPath, agent?, model?, effort? })` | Starts the research session in its own folder: Claude with `--add-dir <project>` and `permissions.deny` on the project, Codex with `-s workspace-write`. Records the project as recent |
+| `canvas:research:kind` | core | `canvas.setResearchKind({ researchId, kind })` | The person's choice; tells a running session what its outputs now are |
+| `canvas:research:continue` | core | `canvas.continueResearch({ researchId, text? })` | Back to 研究中 (a confirmed research stays confirmed); restarts an ended Claude session with `--resume` |
+| `canvas:research:proposals` / `canvas:research:confirm` | core | `canvas.saveProposals(…)` / `canvas.confirmResearch({ researchId, proposals })` | Only at 等你確認. Confirm creates the tasks and copies spec / plan into each task's folder |
+| `canvas:research:delete` | core | `canvas.deleteResearch(id)` | Ends the session and removes the research folder; its tasks stay |
+| `canvas:research:files` | core | `canvas.researchFiles(id)` | `{ spec, plan, tasks, conclusion, criteria }` |
+| `canvas:research:fromPr` | core | `canvas.adoptPr({ projectPath, pr })` | 接手既有 PR: `gh pr view` → a confirmed task on the PR's branch, suggested loop PR 照護 |
+| `canvas:task:place` / `canvas:task:unplace` | core | `canvas.place({ taskId, templateId })` / `canvas.unplace(taskId)` | Place snapshots the template's latest version. Unplace refuses with `HAS_CHANGES` once the branch has a commit of the task's or the worktree is dirty |
+| `canvas:task:stop` / `canvas:task:rerun` / `canvas:task:goBack` | core | `canvas.stop(id)` / `canvas.rerun(id)` / `canvas.goBack({ taskId, nodeId, note? })` | Stop ends the session and returns the task to planning, keeping branch and worktree |
+| `canvas:task:decide` | core | `canvas.decide({ taskId, action, note?, nodeId? })` | Answers what the task waits on; the allowed actions depend on `waiting.kind` |
+| `canvas:task:edit` / `canvas:task:delete` | core | `canvas.editTask(…)` / `canvas.deleteTask(id)` | Planning only |
+| `canvas:task:files` / `canvas:task:diff` | core | `canvas.taskFiles(id)` / `canvas.taskDiff(id)` | Spec, plan, criteria and reports; the task's diff against the commit its worktree started from |
+| `canvas:template:save` / `canvas:template:validate` | core | `canvas.saveTemplate({ templateId, name?, nodes })` / `canvas.validateTemplate(nodes)` | Every node field is checked (`parseNodes`); save refuses `errors` and bumps the version |
+| `canvas:template:create` / `canvas:template:restore` / `canvas:template:delete` | core | | Built-ins cannot be deleted; a template with running or queued tasks cannot be deleted |
+| `canvas:settings:save` | core | `canvas.saveSettings({ maxRunning })` | 1–50, or `null` = no limit |
+| `canvas:attach` | core | `canvas.attach({ sessionKey, cols?, rows? })` | Joins a running canvas session; never starts an agent. `null` when it is not running |
+| `canvas:progress` | core | `canvas.progress(sessionKey)` | The session's progress snapshot |
+| `canvas:report` | core | `canvas.report({ sessionKey, verdict?, report? })` | `vibeflow canvas node done`. Acted on when the turn ends |
+| `canvas:research:report` | core | `canvas.researchReport({ sessionKey, kind? })` | `vibeflow canvas research kind|done`; done is checked at once and answers what is missing |
 
 ## Host-specific
 

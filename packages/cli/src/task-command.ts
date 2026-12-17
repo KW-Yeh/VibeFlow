@@ -15,7 +15,7 @@ import { TAG_COLORS } from '../../core/src/tag-colors'
 
 const AGENT_IDS: string[] = AGENT_CLIS.map((agent) => agent.id)
 const STATUSES = ['backlog', 'in_progress', 'done']
-const SUBCOMMANDS = ['create', 'update', 'tag', 'status', 'move', 'start', 'list', 'show', 'send', 'fork', 'artifact', 'stage', 'verify']
+const SUBCOMMANDS = ['create', 'update', 'tag', 'status', 'move', 'start', 'list', 'show', 'send', 'fork', 'artifact', 'verify']
 /** Write the store directly, so they work without a host — and default to the calling card's store. */
 const SHELL_COMMANDS = ['artifact', 'tag', 'status', 'move']
 const ROLES = ['slave', 'master']
@@ -37,7 +37,6 @@ Usage:
   vibeflow task send --task <id> --text <text> [options]
   vibeflow task fork [--task <id>] [options]
   vibeflow task artifact add --file <path> [options]
-  vibeflow task stage done [--verdict pass|fail] [--task <id>] [options]
   vibeflow task verify [--task <id>] [options]
 
 task create options:
@@ -102,13 +101,6 @@ task tag options (no host needed; see also \`vibeflow tag --help\`):
                          (default: the least used one)
   Names match ignoring case. A Done card carries no tags: they are cleared when it
   reaches Done, and --add on it fails.
-
-task stage options (needs the running host; agent-pipeline):
-  done                   The card's current pipeline stage is finished. The host acts
-                         once the agent's turn ends: it checks the stage and hands the
-                         card to the next member, or stops for the person.
-  --verdict <pass|fail>  Required in a verify or integration stage, refused elsewhere
-  --task <id>            Card (defaults to VIBEFLOW_TASK_ID in a task shell)
 
 task status options (no host needed):
   --task <id>            Card to set (defaults to VIBEFLOW_TASK_ID in a task shell)
@@ -260,7 +252,6 @@ async function taskCommand(argv: string[]): Promise<Record<string, unknown> | nu
         from:          { type: 'string' },
         force:         { type: 'boolean' },
         'new-session': { type: 'boolean' },
-        verdict:       { type: 'string' },
         'store-path':  { type: 'string' },
         profile:       { type: 'string' },
         help:          { type: 'boolean', short: 'h' },
@@ -346,13 +337,6 @@ async function taskCommand(argv: string[]): Promise<Record<string, unknown> | nu
 
   if (values['new-session'] && sub !== 'start') fail('INVALID_ARGUMENT', '--new-session only goes with task start')
   if (sub === 'start' && values.force && !values['new-session']) fail('INVALID_ARGUMENT', '--force goes with task start --new-session')
-
-  if (sub === 'stage') {
-    if (action !== 'done') fail('UNKNOWN_COMMAND', 'Use: task stage done [--verdict pass|fail]')
-    if (values.verdict !== undefined) requireOneOf('--verdict', values.verdict, ['pass', 'fail'])
-  } else if (values.verdict !== undefined) {
-    fail('INVALID_ARGUMENT', '--verdict only goes with task stage done')
-  }
 
   if (HOST_COMMANDS.includes(sub)) return hostCommand(sub, values, storePath)
 
@@ -474,7 +458,7 @@ async function taskCommand(argv: string[]): Promise<Record<string, unknown> | nu
   }
 }
 
-const HOST_COMMANDS = ['start', 'list', 'show', 'send', 'fork', 'stage', 'verify']
+const HOST_COMMANDS = ['start', 'list', 'show', 'send', 'fork', 'verify']
 
 /**
  * Starting a card runs its agent, and only the host owns sessions; summaries
@@ -483,10 +467,10 @@ const HOST_COMMANDS = ['start', 'list', 'show', 'send', 'fork', 'stage', 'verify
  */
 async function hostCommand(
   sub: string,
-  values: { task?: string; master?: string; text?: string; from?: string; force?: boolean; 'new-session'?: boolean; verdict?: string },
+  values: { task?: string; master?: string; text?: string; from?: string; force?: boolean; 'new-session'?: boolean },
   storePath: string
 ): Promise<Record<string, unknown>> {
-  if (sub === 'fork' || sub === 'stage' || sub === 'verify') values = { ...values, task: values.task ?? process.env.VIBEFLOW_TASK_ID }
+  if (sub === 'fork' || sub === 'verify') values = { ...values, task: values.task ?? process.env.VIBEFLOW_TASK_ID }
   if (sub !== 'list' && !values.task) fail('MISSING_ARGUMENT', 'Missing required arguments: --task')
   const from = values.from ?? process.env.VIBEFLOW_TASK_ID
   if (sub === 'send' && (!values.text || !from)) {
@@ -515,15 +499,6 @@ async function hostCommand(
         return await remote.api.sendMessage({ from: from!, to: values.task!, text: values.text!, force: values.force === true })
       } catch (err) {
         // The agent acts on why it was refused (blocked, not running, …).
-        const e = err as { code?: string; message?: string }
-        fail(e.code ?? 'HOST_ERROR', e.message ?? String(err))
-      }
-    }
-    if (sub === 'stage') {
-      try {
-        return await remote.api.pipeline.report({ taskId: values.task!, ...(values.verdict ? { verdict: values.verdict as 'pass' | 'fail' } : {}) })
-      } catch (err) {
-        // The agent acts on why it was refused (no pipeline, verdict missing, …).
         const e = err as { code?: string; message?: string }
         fail(e.code ?? 'HOST_ERROR', e.message ?? String(err))
       }

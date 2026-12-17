@@ -1,0 +1,801 @@
+/*
+ * The canvas (docs/features/agent-canvas/spec.md): researches that turn into
+ * tasks, and loop templates the tasks run through node by node. Types, the
+ * built-in loops and node templates, and the pure rules of moving a task
+ * along. No fs, no sessions: canvas-engine.ts does the work.
+ */
+import type { AgentCliId } from './agents'
+import type { AgentEffort as EffortLevel } from './effort'
+import type { TokenUsage } from './progress'
+
+export const CANVAS_STATE_VERSION = 1
+
+export type ResearchKind = 'feature' | 'bug' | 'refactor' | 'investigation'
+export const RESEARCH_KINDS: readonly ResearchKind[] = ['feature', 'bug', 'refactor', 'investigation']
+export const RESEARCH_KIND_LABELS: Record<ResearchKind, string> = {
+  feature: '新功能',
+  bug: 'Bug 修正',
+  refactor: '重構',
+  investigation: '調查',
+}
+
+/** researching → awaiting_confirm → confirmed; waiting = stopped for the person. */
+export type ResearchStatus = 'researching' | 'awaiting_confirm' | 'waiting' | 'confirmed' | 'concluded'
+
+/** One task the research suggests splitting off, as the person may still edit it. */
+export interface TaskProposal {
+  key: string
+  title: string
+  baseBranch?: string
+  /** Keys of proposals this one waits on. */
+  after: string[]
+  /** Template id the research suggests (`builtin:feature`, …). */
+  loop?: string
+  note?: string
+}
+
+export interface Research {
+  id: string
+  title: string
+  background: string
+  projectPath: string
+  projectName: string
+  agent: AgentCliId
+  model?: string
+  effort?: EffortLevel
+  kind?: ResearchKind
+  /** The person chose the kind; the agent's own guess no longer replaces it. */
+  kindByUser?: boolean
+  status: ResearchStatus
+  createdAt: number
+  /** Claude's pinned conversation; the session survives confirmation for follow-ups. */
+  sessionId: string
+  /** Project files already dirty when the research began: not the agent's doing. */
+  baseline: string[]
+  /** What the last report was missing. */
+  problems?: string[]
+  /** Why the research stopped for the person (Codex changed project files). */
+  waiting?: { reason: string; files?: string[]; at: number }
+  reportedAt?: number
+  /** The first turn end after the report: talking to it after that reopens the research. */
+  settledAt?: number
+  proposals?: TaskProposal[]
+  taskIds?: string[]
+  confirmedAt?: number
+}
+
+export type WriteAccess = 'code' | 'tests' | 'none'
+export const WRITE_LABELS: Record<WriteAccess, string> = { code: '可改程式碼', tests: '只改測試', none: '唯讀' }
+
+/** What a node's first message may carry from earlier work. */
+export type NodeRead = 'spec' | 'plan' | 'criteria' | 'reports' | 'diff'
+export const NODE_READS: readonly NodeRead[] = ['spec', 'plan', 'criteria', 'reports', 'diff']
+export const READ_LABELS: Record<NodeRead, string> = {
+  spec: 'spec.md',
+  plan: 'plan.md',
+  criteria: '驗收條件',
+  reports: '前面節點的報告',
+  diff: '這個任務的 diff',
+}
+
+/** Checked before the hand-off, on top of the write access and locks every node gets. */
+export type NodeCheck = 'commit' | 'clean' | 'report' | 'pushed' | 'pr_open'
+export const NODE_CHECKS: readonly NodeCheck[] = ['commit', 'clean', 'report', 'pushed', 'pr_open']
+export const CHECK_LABELS: Record<NodeCheck, string> = {
+  commit: '這個節點至少有一個 commit',
+  clean: 'worktree 沒有沒 commit 的變更',
+  report: '交了報告',
+  pushed: 'commit 都已 push',
+  pr_open: 'branch 有開著的 PR',
+}
+
+export type NodeKind =
+  | 'blank' | 'implement' | 'reproduce' | 'characterize' | 'verify'
+  | 'review' | 'open_pr' | 'watch_pr' | 'retro' | 'confirm' | 'finish'
+
+/** Nodes VibeFlow runs itself or that wait for the person: no agent session of their own. */
+export const SESSIONLESS: readonly NodeKind[] = ['confirm', 'finish']
+
+export interface SendBack {
+  /** Id of an earlier node. */
+  to: string
+  /** 1 to 5 rounds before the task stops for the person. */
+  max: number
+}
+
+export interface LoopNode {
+  id: string
+  kind: NodeKind
+  name: string
+  agent: AgentCliId
+  model?: string
+  effort?: EffortLevel
+  /** The node's basic limits, in a few lines. */
+  prompt: string
+  write: WriteAccess
+  /** Files this node commits may not change in later nodes. */
+  lock?: boolean
+  reads: NodeRead[]
+  /** Skills the node should use, by name. */
+  skills?: string[]
+  /** Claude `--allowedTools`; empty = the CLI's own default. */
+  tools?: string[]
+  /** What counts as a test for `write: 'tests'`. */
+  testPatterns?: string[]
+  checks: NodeCheck[]
+  /** Reports pass or fail. */
+  judge?: boolean
+  sendBack?: SendBack
+}
+
+export interface LoopTemplate {
+  id: string
+  name: string
+  /** Set on a built-in loop: which one, so it can be restored. */
+  builtin?: BuiltinLoopId
+  version: number
+  /** A built-in loop someone changed. */
+  modified?: boolean
+  nodes: LoopNode[]
+  updatedAt: number
+}
+
+export type CanvasTaskStatus = 'confirmed' | 'queued' | 'running' | 'waiting' | 'done'
+
+export type WaitKind =
+  | 'permission' | 'check_failed' | 'rounds_exhausted' | 'no_report' | 'confirm'
+  | 'deps_stopped' | 'launch_failed' | 'session_lost' | 'pr_watch_failed'
+
+export interface CanvasWaiting {
+  kind: WaitKind
+  reason: string
+  files?: string[]
+  /** What the agent asks to run (permission). */
+  command?: string
+  /** The report that led here (rounds_exhausted, confirm). */
+  report?: string
+  at: number
+}
+
+export type RunResult = 'pass' | 'fail' | 'done' | 'sent_back' | 'stopped' | 'skipped'
+
+export interface NodeRun {
+  seq: number
+  nodeId: string
+  nodeName: string
+  startedAt: number
+  endedAt?: number
+  result?: RunResult
+  verdict?: 'pass' | 'fail'
+  /** Report the agent handed in, kept in the task's folder (runs/<seq>.md). */
+  hasReport?: boolean
+  /** The report an earlier node sent back with, given to this run's first message. */
+  feedback?: string
+  sessionId?: string
+  startSha?: string
+  reportedAt?: number
+  usage?: TokenUsage
+  transcripts?: string[]
+}
+
+export interface CanvasLock {
+  nodeId: string
+  sha: string
+  files: string[]
+}
+
+export interface CanvasPlacement {
+  templateId: string
+  templateName: string
+  version: number
+  /** The template as it was when the task went in: later edits do not reach it. */
+  nodes: LoopNode[]
+  index: number
+  placedAt: number
+  /** Why it waits at the start node. */
+  queued?: 'deps' | 'slot'
+  /** Rounds used per judging node. */
+  rounds: Record<string, number>
+  locks: CanvasLock[]
+}
+
+export interface CanvasTask {
+  id: string
+  title: string
+  researchId?: string
+  projectPath: string
+  projectName: string
+  baseBranch?: string
+  /** Ids of tasks that must finish first. */
+  after: string[]
+  suggestedLoop?: string
+  status: CanvasTaskStatus
+  createdAt: number
+  placement?: CanvasPlacement
+  branch?: string
+  worktreePath?: string
+  workspacePath?: string
+  provisionedAt?: number
+  /** HEAD when the worktree was made: what the task's diff is taken against. */
+  baseSha?: string
+  /** A task that took over an existing PR keeps its branch. */
+  adoptedBranch?: string
+  pr?: { number: number; url: string }
+  runs: NodeRun[]
+  waiting?: CanvasWaiting
+  launchError?: string
+  doneAt?: number
+}
+
+export interface CanvasSettings {
+  /** How many tasks run at once; null = no limit. */
+  maxRunning: number | null
+}
+
+export interface CanvasState {
+  version: number
+  researches: Research[]
+  tasks: CanvasTask[]
+  templates: LoopTemplate[]
+  settings: CanvasSettings
+}
+
+export const DEFAULT_MAX_RUNNING = 5
+
+export const DEFAULT_TEST_PATTERNS = ['**/*.test.*', '**/*.spec.*', 'test/**', 'tests/**', '__tests__/**', 'e2e/**']
+
+export const NODE_KIND_LABELS: Record<NodeKind, string> = {
+  blank: '空白節點',
+  implement: '實作',
+  reproduce: '重現',
+  characterize: '補特徵測試',
+  verify: '驗收',
+  review: '審查',
+  open_pr: '開 PR',
+  watch_pr: '監看 PR review',
+  retro: '復盤',
+  confirm: '等我確認',
+  finish: '收工',
+}
+
+/** Node kinds offered in the editor's template row (收工 is always last and never added). */
+export const NODE_TEMPLATE_KINDS: readonly Exclude<NodeKind, 'finish'>[] = [
+  'blank', 'implement', 'reproduce', 'characterize', 'verify', 'review', 'open_pr', 'watch_pr', 'retro', 'confirm',
+]
+
+type NodeDefaults = Omit<LoopNode, 'id' | 'agent' | 'name' | 'kind'>
+
+const NODE_DEFAULTS: Record<NodeKind, NodeDefaults> = {
+  blank: { prompt: '', write: 'code', reads: ['spec', 'plan'], checks: [] },
+  implement: {
+    prompt: '照 spec 與 plan 實作，跑專案的檢查，commit 你的改動。',
+    write: 'code',
+    reads: ['spec', 'plan', 'criteria', 'reports'],
+    checks: ['commit', 'clean'],
+  },
+  reproduce: {
+    prompt: '寫一個因為這個 bug 而失敗的測試，先跑一次確認它失敗，然後 commit。不要修 bug。',
+    write: 'tests',
+    lock: true,
+    reads: ['spec', 'criteria'],
+    testPatterns: DEFAULT_TEST_PATTERNS,
+    checks: ['commit', 'clean', 'report'],
+  },
+  characterize: {
+    prompt: '為要重構的範圍補特徵測試，記錄目前的輸出，先跑過再 commit。不要改產品程式碼。',
+    write: 'tests',
+    lock: true,
+    reads: ['spec', 'plan'],
+    testPatterns: DEFAULT_TEST_PATTERNS,
+    checks: ['commit', 'clean'],
+  },
+  verify: {
+    prompt: '跑專案的檢查，逐條對照驗收條件；有 UI 時在實際頁面驗收。不改程式碼，只寫報告。',
+    write: 'none',
+    reads: ['spec', 'criteria', 'diff'],
+    checks: ['report'],
+    judge: true,
+  },
+  review: {
+    prompt: '以沒看過這段 code 的人審查這個任務的 diff：正確性、遺漏、副作用。不改程式碼，只寫報告。',
+    write: 'none',
+    reads: ['spec', 'diff'],
+    checks: ['report'],
+    judge: true,
+  },
+  open_pr: {
+    prompt: 'push 這個 branch 並開 Draft PR，內文對應 spec 與驗收結果。不改程式碼。',
+    write: 'none',
+    reads: ['spec', 'reports'],
+    checks: ['pushed', 'pr_open'],
+  },
+  watch_pr: {
+    prompt: '處理這個 PR 新的 review comment、CI 失敗或 base 衝突，commit 並 push 後回報。',
+    write: 'code',
+    reads: ['spec'],
+    checks: ['clean', 'pushed'],
+  },
+  retro: {
+    prompt: '讀這次各節點的歷程與報告，把值得以後照做的做法寫成品味候選（vibeflow taste add）。不改程式碼。',
+    write: 'none',
+    reads: ['reports'],
+    checks: [],
+  },
+  confirm: { prompt: '', write: 'none', reads: ['reports'], checks: [] },
+  finish: { prompt: '', write: 'none', reads: [], checks: [] },
+}
+
+export type BuiltinLoopId = 'feature' | 'bug' | 'refactor' | 'pr'
+export const BUILTIN_LOOP_IDS: readonly BuiltinLoopId[] = ['feature', 'bug', 'refactor', 'pr']
+export const BUILTIN_LOOP_NAMES: Record<BuiltinLoopId, string> = {
+  feature: '新功能',
+  bug: 'Bug 修正',
+  refactor: '重構',
+  pr: 'PR 照護',
+}
+
+export function builtinTemplateId(id: BuiltinLoopId): string {
+  return `builtin:${id}`
+}
+
+/** Which loop a research kind suggests; an investigation enters none. */
+export const LOOP_FOR_KIND: Record<ResearchKind, string | null> = {
+  feature: builtinTemplateId('feature'),
+  bug: builtinTemplateId('bug'),
+  refactor: builtinTemplateId('refactor'),
+  investigation: null,
+}
+
+export function makeNode(kind: NodeKind, id: string, agent: AgentCliId = 'claude', overrides: Partial<LoopNode> = {}): LoopNode {
+  const d = NODE_DEFAULTS[kind]
+  return {
+    id,
+    kind,
+    name: NODE_KIND_LABELS[kind],
+    agent,
+    ...structuredClone(d),
+    ...overrides,
+  }
+}
+
+function chain(prefix: string, specs: Array<[NodeKind, Partial<LoopNode>?]>): LoopNode[] {
+  return specs.map(([kind, o], i) => makeNode(kind, `${prefix}-${i + 1}`, 'claude', o ?? {}))
+}
+
+/** The nodes VibeFlow ships for a built-in loop. */
+export function builtinNodes(id: BuiltinLoopId): LoopNode[] {
+  switch (id) {
+    case 'feature':
+      return chain('f', [
+        ['implement'],
+        ['verify', { sendBack: { to: 'f-1', max: 3 } }],
+        ['review', { sendBack: { to: 'f-1', max: 2 } }],
+        ['open_pr'],
+        ['watch_pr'],
+        ['retro'],
+        ['finish'],
+      ])
+    case 'bug':
+      return chain('b', [
+        ['reproduce'],
+        ['implement', { name: '修正', prompt: '修正 bug，讓重現的測試通過。不能改重現節點留下的測試。commit 你的改動。' }],
+        ['verify', {
+          sendBack: { to: 'b-2', max: 3 },
+          prompt: '確認重現的測試通過、專案的檢查通過，並搜尋同一個根因的其他觸發點。不改程式碼，只寫報告。',
+        }],
+        ['review', { sendBack: { to: 'b-2', max: 2 } }],
+        ['open_pr'],
+        ['watch_pr'],
+        ['retro'],
+        ['finish'],
+      ])
+    case 'refactor':
+      return chain('r', [
+        ['characterize'],
+        ['implement', { name: '重構', prompt: '照 plan 重構，所有既有行為不變。途中發現的 bug 記進報告，不在這裡修。commit 你的改動。', checks: ['commit', 'clean'] }],
+        ['verify', {
+          sendBack: { to: 'r-2', max: 3 },
+          prompt: '確認所有測試通過；有 UI 時比對改動前後的畫面。不改程式碼，只寫報告。',
+        }],
+        ['review', { sendBack: { to: 'r-2', max: 2 } }],
+        ['open_pr'],
+        ['watch_pr'],
+        ['finish'],
+      ])
+    case 'pr':
+      return chain('p', [['watch_pr'], ['finish']])
+  }
+}
+
+export function builtinTemplate(id: BuiltinLoopId, now: number): LoopTemplate {
+  return { id: builtinTemplateId(id), name: BUILTIN_LOOP_NAMES[id], builtin: id, version: 1, nodes: builtinNodes(id), updatedAt: now }
+}
+
+export function defaultCanvasState(now: number): CanvasState {
+  return {
+    version: CANVAS_STATE_VERSION,
+    researches: [],
+    tasks: [],
+    templates: BUILTIN_LOOP_IDS.map((id) => builtinTemplate(id, now)),
+    settings: { maxRunning: DEFAULT_MAX_RUNNING },
+  }
+}
+
+/** A fresh template: just 執行 and 收工. */
+export function newTemplateNodes(prefix: string): LoopNode[] {
+  return [
+    makeNode('implement', `${prefix}-1`, 'claude', { name: '執行' }),
+    makeNode('finish', `${prefix}-2`),
+  ]
+}
+
+export interface TemplateProblems {
+  /** Saving is refused. */
+  errors: string[]
+  /** Shown, but the template still saves. */
+  warnings: string[]
+}
+
+/** The checks run before a template is saved (spec: 樣板設定不合理). */
+export function validateTemplate(nodes: readonly LoopNode[]): TemplateProblems {
+  const errors: string[] = []
+  const warnings: string[] = []
+  if (!nodes.length || nodes[nodes.length - 1].kind !== 'finish') errors.push('最後一個節點必須是「收工」')
+  if (nodes.filter((n) => n.kind === 'finish').length > 1) errors.push('只能有一個「收工」節點')
+  const ids = new Set<string>()
+  nodes.forEach((node, i) => {
+    if (ids.has(node.id)) errors.push(`節點 id 重複：${node.id}`)
+    ids.add(node.id)
+    if (!node.name.trim()) errors.push(`第 ${i + 1} 個節點沒有名稱`)
+    if (!SESSIONLESS.includes(node.kind) && !node.agent) errors.push(`「${node.name}」沒有設定 CLI`)
+    if (node.sendBack) {
+      const target = nodes.findIndex((n) => n.id === node.sendBack!.to)
+      if (!node.judge) errors.push(`「${node.name}」不會下判定，不能設退回規則`)
+      else if (target === -1 || target >= i) errors.push(`「${node.name}」的退回目標必須在它前面`)
+      if (!Number.isInteger(node.sendBack.max) || node.sendBack.max < 1 || node.sendBack.max > 5) {
+        errors.push(`「${node.name}」的退回次數要在 1 到 5 之間`)
+      }
+    }
+  })
+  const writers = nodes.filter((n) => n.write === 'code' && !SESSIONLESS.includes(n.kind))
+  for (const node of nodes.filter((n) => n.judge && n.write === 'code')) {
+    if (writers.some((w) => w !== node)) warnings.push(`「${node.name}」會下判定又能改程式碼，就失去獨立檢查`)
+  }
+  return { errors, warnings }
+}
+
+/** The node the task stands at, or null when it is not in a loop. */
+export function currentNode(task: Pick<CanvasTask, 'placement'>): LoopNode | null {
+  const p = task.placement
+  return p ? p.nodes[p.index] ?? null : null
+}
+
+export function currentRun(task: Pick<CanvasTask, 'runs'>): NodeRun | undefined {
+  const last = task.runs[task.runs.length - 1]
+  return last && !last.endedAt ? last : undefined
+}
+
+/** A task counts against the running limit once it holds a worktree in a loop and is not finished. */
+export function holdsSlot(task: Pick<CanvasTask, 'status' | 'placement'>): boolean {
+  return Boolean(task.placement) && !task.placement!.queued && (task.status === 'running' || task.status === 'waiting')
+}
+
+export type JudgeOutcome =
+  | { kind: 'next'; index: number }
+  | { kind: 'send_back'; index: number; round: number }
+  | { kind: 'exhausted'; to: number }
+
+/** Where a node's verdict sends the task: the next node, back to an earlier one, or to the person. */
+export function judgeOutcome(placement: Pick<CanvasPlacement, 'nodes' | 'index' | 'rounds'>, verdict: 'pass' | 'fail' | undefined): JudgeOutcome {
+  const node = placement.nodes[placement.index]
+  if (verdict !== 'fail' || !node?.sendBack) return { kind: 'next', index: placement.index + 1 }
+  const to = placement.nodes.findIndex((n) => n.id === node.sendBack!.to)
+  const used = placement.rounds[node.id] ?? 0
+  if (to === -1 || to >= placement.index) return { kind: 'exhausted', to: Math.max(0, to) }
+  if (used >= node.sendBack.max) return { kind: 'exhausted', to }
+  return { kind: 'send_back', index: to, round: used + 1 }
+}
+
+/**
+ * A later node changed a locked file: the judging node whose send-back rule
+ * points at this node takes one round, and the node runs again; without such
+ * a rule (or rounds) the task stops for the person.
+ */
+export function lockOutcome(placement: Pick<CanvasPlacement, 'nodes' | 'index' | 'rounds'>): { kind: 'retry'; ruleNode: string; round: number } | { kind: 'stop' } {
+  const here = placement.nodes[placement.index]
+  const rule = placement.nodes.find((n, i) => i > placement.index && n.sendBack?.to === here?.id)
+  if (!here || !rule?.sendBack) return { kind: 'stop' }
+  const used = placement.rounds[rule.id] ?? 0
+  return used < rule.sendBack.max ? { kind: 'retry', ruleNode: rule.id, round: used + 1 } : { kind: 'stop' }
+}
+
+/** Glob match for the `tests` write access: `**` spans folders, `*` stays inside one. */
+export function matchesPattern(file: string, pattern: string): boolean {
+  const norm = file.replace(/\\/g, '/')
+  let re = ''
+  for (let i = 0; i < pattern.length; i += 1) {
+    const c = pattern[i]
+    if (c === '*' && pattern[i + 1] === '*') {
+      re += pattern[i + 2] === '/' ? '(?:.*/)?' : '.*'
+      i += pattern[i + 2] === '/' ? 2 : 1
+    } else if (c === '*') re += '[^/]*'
+    else if (c === '?') re += '[^/]'
+    else re += c.replace(/[.+^${}()|[\]\\]/g, '\\$&')
+  }
+  if (new RegExp(`^${re}$`).test(norm)) return true
+  // A pattern without a folder (`*.test.*`) matches at any depth, like .gitignore.
+  return !pattern.includes('/') && new RegExp(`^${re}$`).test(norm.split('/').pop() ?? norm)
+}
+
+/** Files a node changed that its write access does not allow. */
+export function writeViolations(node: Pick<LoopNode, 'write' | 'testPatterns'>, changed: readonly string[]): string[] {
+  if (node.write === 'code') return []
+  if (node.write === 'none') return [...changed]
+  const patterns = node.testPatterns?.length ? node.testPatterns : DEFAULT_TEST_PATTERNS
+  return changed.filter((f) => !patterns.some((p) => matchesPattern(f, p)))
+}
+
+/** Unfinished tasks a task still waits on; a task that is gone does not hold it. */
+export function pendingDeps(task: Pick<CanvasTask, 'after'>, tasks: readonly CanvasTask[]): CanvasTask[] {
+  return task.after.flatMap((id) => tasks.find((t) => t.id === id) ?? []).filter((t) => t.status !== 'done')
+}
+
+/** A dependency that was stopped (back to planning) or deleted while this task waited on it. */
+export function stoppedDeps(task: Pick<CanvasTask, 'after'>, tasks: readonly CanvasTask[]): string[] {
+  return task.after.filter((id) => {
+    const dep = tasks.find((t) => t.id === id)
+    return !dep || (dep.status === 'confirmed' && !dep.placement)
+  })
+}
+
+/** Tasks to start now, in the order they were placed, within the running limit. */
+export function startable(state: Pick<CanvasState, 'tasks' | 'settings'>): { start: string[]; slot: string[]; deps: string[] } {
+  const queued = state.tasks
+    .filter((t) => t.status === 'queued' && t.placement)
+    .sort((a, b) => a.placement!.placedAt - b.placement!.placedAt)
+  let running = state.tasks.filter(holdsSlot).length
+  const limit = state.settings.maxRunning
+  const out = { start: [] as string[], slot: [] as string[], deps: [] as string[] }
+  for (const task of queued) {
+    if (pendingDeps(task, state.tasks).length) {
+      out.deps.push(task.id)
+      continue
+    }
+    if (limit !== null && running >= limit) {
+      out.slot.push(task.id)
+      continue
+    }
+    running += 1
+    out.start.push(task.id)
+  }
+  return out
+}
+
+const KEY_PREFIX = 'canvas_'
+
+export function researchSessionKey(researchId: string): string {
+  return `${KEY_PREFIX}r_${researchId}`
+}
+
+export function nodeSessionKey(taskId: string, seq: number): string {
+  return `${KEY_PREFIX}n_${taskId}_${seq}`
+}
+
+export function isCanvasKey(key: string): boolean {
+  return /^canvas_(r_[A-Za-z0-9-]+|n_[A-Za-z0-9-]+_\d+)$/.test(key)
+}
+
+export function parseCanvasKey(key: string): { kind: 'research'; id: string } | { kind: 'node'; taskId: string; seq: number } | null {
+  if (!isCanvasKey(key)) return null
+  const research = /^canvas_r_(.+)$/.exec(key)
+  if (research) return { kind: 'research', id: research[1] }
+  const node = /^canvas_n_(.+)_(\d+)$/.exec(key)!
+  return { kind: 'node', taskId: node[1], seq: Number(node[2]) }
+}
+
+/** The task as a template id: `builtin:<id>` for the built-ins. */
+export function templateById(state: Pick<CanvasState, 'templates'>, id: string): LoopTemplate | undefined {
+  return state.templates.find((t) => t.id === id)
+}
+
+/** Pull a task list out of the research's tasks.json; null with the reason when it does not parse. */
+export function parseProposals(text: string): { proposals: TaskProposal[] } | { error: string } {
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch (err) {
+    return { error: `tasks.json 不是合法的 JSON：${(err as Error).message}` }
+  }
+  const list = Array.isArray(raw) ? raw : (raw as { tasks?: unknown })?.tasks
+  if (!Array.isArray(list)) return { error: 'tasks.json 要是 { "tasks": [...] }' }
+  const proposals: TaskProposal[] = []
+  list.forEach((item, i) => {
+    if (!item || typeof item !== 'object') return
+    const o = item as Record<string, unknown>
+    const title = typeof o.title === 'string' ? o.title.trim() : ''
+    if (!title) return
+    const key = typeof o.key === 'string' && o.key.trim() ? o.key.trim() : `t${i + 1}`
+    const after = Array.isArray(o.after) ? o.after.filter((a): a is string => typeof a === 'string') : []
+    const loopRaw = typeof o.loop === 'string' ? o.loop.trim() : ''
+    const loop = (BUILTIN_LOOP_IDS as readonly string[]).includes(loopRaw) ? builtinTemplateId(loopRaw as BuiltinLoopId) : loopRaw || undefined
+    proposals.push({
+      key,
+      title,
+      after,
+      ...(typeof o.base === 'string' && o.base.trim() ? { baseBranch: o.base.trim() } : {}),
+      ...(loop ? { loop } : {}),
+      ...(typeof o.note === 'string' && o.note.trim() ? { note: o.note.trim() } : {}),
+    })
+  })
+  const keys = new Set(proposals.map((p) => p.key))
+  for (const p of proposals) p.after = p.after.filter((a) => keys.has(a) && a !== p.key)
+  if (!proposals.length) return { error: 'tasks.json 沒有任何任務（每個任務至少要有 title）' }
+  return { proposals }
+}
+
+const FILE_LINE = /[\w./-]+\.[A-Za-z0-9]+:\d+/
+
+function section(text: string, heading: RegExp): string | null {
+  const lines = text.split('\n')
+  const start = lines.findIndex((l) => /^#{1,6}\s/.test(l) && heading.test(l))
+  if (start === -1) return null
+  const level = /^(#+)/.exec(lines[start])![1].length
+  const body: string[] = []
+  for (const line of lines.slice(start + 1)) {
+    const m = /^(#+)\s/.exec(line)
+    if (m && m[1].length <= level) break
+    body.push(line)
+  }
+  return body.join('\n').trim()
+}
+
+function hasCriteria(spec: string): boolean {
+  if (/\bAC-\d+/.test(spec)) return true
+  const body = section(spec, /驗收條件/)
+  return Boolean(body && /^\s*([-*]|\d+\.)\s+\S/m.test(body))
+}
+
+export interface ResearchFiles {
+  spec: string | null
+  plan: string | null
+  tasks: string | null
+  conclusion: string | null
+}
+
+/** What the research's outputs still lack for its kind; empty = ready to confirm. */
+export function researchProblems(kind: ResearchKind | undefined, files: ResearchFiles): string[] {
+  if (!kind) return ['還沒有判斷研究類型（vibeflow canvas research kind <類型>）']
+  const out: string[] = []
+  if (kind === 'investigation') {
+    const c = files.conclusion
+    if (c === null) return ['缺少 conclusion.md']
+    if (!section(c, /結論/)) out.push('conclusion.md 缺少「結論」段落')
+    const evidence = section(c, /證據/)
+    if (!evidence) out.push('conclusion.md 缺少「證據」段落')
+    else if (!FILE_LINE.test(evidence)) out.push('「證據」要附上 `檔案:行號`')
+    if (!section(c, /排除/)) out.push('conclusion.md 缺少「排除了哪些可能」段落')
+    if (!section(c, /不確定/)) out.push('conclusion.md 缺少「還不確定的部分」段落')
+    return out
+  }
+  const spec = files.spec
+  if (spec === null) out.push('缺少 spec.md')
+  if (files.plan === null) out.push('缺少 plan.md')
+  if (spec !== null) {
+    if (!hasCriteria(spec)) out.push('spec.md 沒有驗收條件（AC-1 或「驗收條件」清單）')
+    if (kind === 'feature') {
+      if (!/\|.*\|/.test(spec)) out.push('spec.md 缺少行為表')
+      if (!/不包含/.test(spec) || !/包含/.test(spec.replace(/不包含/g, ''))) out.push('spec.md 缺少「包含／不包含」範圍')
+    }
+    if (kind === 'bug') {
+      if (!section(spec, /重現/)) out.push('spec.md 缺少重現步驟')
+      if (!/實際/.test(spec) || !/預期/.test(spec)) out.push('spec.md 缺少實際行為與預期行為')
+      const cause = section(spec, /根因/)
+      if (!cause) out.push('spec.md 缺少根因')
+      else if (!FILE_LINE.test(cause)) out.push('根因要附上 `檔案:行號` 與觸發條件')
+    }
+    if (kind === 'refactor') {
+      if (!/既有行為不變/.test(spec)) out.push('spec.md 要寫明「所有既有行為不變」')
+      if (!/覆蓋/.test(spec + (files.plan ?? ''))) out.push('缺少受影響範圍的測試覆蓋盤點')
+    }
+  }
+  if (files.plan !== null && kind === 'refactor' && !/呼叫端/.test(files.plan)) out.push('plan.md 要列出所有呼叫端')
+  if (files.tasks === null) out.push('缺少 tasks.json（建議拆分的任務）')
+  else {
+    const parsed = parseProposals(files.tasks)
+    if ('error' in parsed) out.push(parsed.error)
+  }
+  return out
+}
+
+/** Acceptance criteria lines out of a spec, for the 驗收條件 tab and node briefs. */
+export function extractCriteria(spec: string | null): string {
+  if (!spec) return ''
+  const body = section(spec, /驗收條件/)
+  if (body) return body
+  return spec.split('\n').filter((l) => /\bAC-\d+/.test(l)).join('\n')
+}
+
+const NODE_KINDS: readonly NodeKind[] = [...NODE_TEMPLATE_KINDS, 'finish']
+const EFFORTS: readonly string[] = ['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra']
+
+function asStringList(value: unknown, name: string, max = 50): string[] {
+  if (value === undefined) return []
+  if (!Array.isArray(value) || value.length > max || value.some((v) => typeof v !== 'string' || v.length > 200)) {
+    throw new Error(`${name} must be a list of strings`)
+  }
+  return (value as string[]).map((v) => v.trim()).filter(Boolean)
+}
+
+/** A template's nodes as a client sent them: every field checked, unknown ones dropped. */
+export function parseNodes(value: unknown): LoopNode[] {
+  if (!Array.isArray(value) || !value.length || value.length > 30) throw new Error('nodes must be a list of 1 to 30 nodes')
+  return value.map((raw, i) => {
+    if (!raw || typeof raw !== 'object') throw new Error(`node ${i + 1} must be an object`)
+    const o = raw as Record<string, unknown>
+    const kind = o.kind as NodeKind
+    if (!NODE_KINDS.includes(kind)) throw new Error(`node ${i + 1}: unknown kind`)
+    const str = (v: unknown, name: string, max: number) => {
+      if (typeof v !== 'string' || v.length > max) throw new Error(`node ${i + 1}: ${name} must be a string of at most ${max} characters`)
+      return v
+    }
+    const id = str(o.id, 'id', 60)
+    if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error(`node ${i + 1}: invalid id`)
+    const agent = o.agent === 'codex' ? 'codex' : o.agent === 'claude' ? 'claude' : null
+    if (!agent) throw new Error(`node ${i + 1}: agent must be claude or codex`)
+    const write = o.write as WriteAccess
+    if (!['code', 'tests', 'none'].includes(write)) throw new Error(`node ${i + 1}: invalid write access`)
+    const reads = asStringList(o.reads, 'reads').filter((r): r is NodeRead => (NODE_READS as readonly string[]).includes(r))
+    const checks = asStringList(o.checks, 'checks').filter((c): c is NodeCheck => (NODE_CHECKS as readonly string[]).includes(c))
+    let sendBack: SendBack | undefined
+    if (o.sendBack !== undefined && o.sendBack !== null) {
+      const sb = o.sendBack as Record<string, unknown>
+      if (typeof sb.to !== 'string' || typeof sb.max !== 'number') throw new Error(`node ${i + 1}: invalid sendBack`)
+      sendBack = { to: sb.to, max: sb.max }
+    }
+    const model = typeof o.model === 'string' && o.model.trim() ? str(o.model, 'model', 100).trim() : undefined
+    const effort = typeof o.effort === 'string' && EFFORTS.includes(o.effort) ? (o.effort as EffortLevel) : undefined
+    const tools = asStringList(o.tools, 'tools')
+    const skills = asStringList(o.skills, 'skills')
+    const testPatterns = asStringList(o.testPatterns, 'testPatterns')
+    return {
+      id,
+      kind,
+      name: str(o.name, 'name', 60).trim(),
+      agent,
+      ...(model ? { model } : {}),
+      ...(effort ? { effort } : {}),
+      prompt: o.prompt === undefined ? '' : str(o.prompt, 'prompt', 4000),
+      write,
+      ...(o.lock === true ? { lock: true } : {}),
+      reads,
+      ...(skills.length ? { skills } : {}),
+      ...(tools.length ? { tools } : {}),
+      ...(testPatterns.length ? { testPatterns } : {}),
+      checks,
+      ...(o.judge === true ? { judge: true } : {}),
+      ...(sendBack ? { sendBack } : {}),
+    }
+  })
+}
+
+/** The split as the person edited it. */
+export function parseProposalInput(value: unknown): TaskProposal[] {
+  if (!Array.isArray(value) || value.length > 30) throw new Error('proposals must be a list of at most 30 tasks')
+  return value.map((raw, i) => {
+    const o = (raw ?? {}) as Record<string, unknown>
+    if (typeof o.key !== 'string' || !o.key.trim() || typeof o.title !== 'string' || !o.title.trim() || o.title.length > 200) {
+      throw new Error(`proposal ${i + 1} needs a key and a title`)
+    }
+    const base = typeof o.baseBranch === 'string' && o.baseBranch.trim() ? o.baseBranch.trim().slice(0, 200) : undefined
+    const loop = typeof o.loop === 'string' && o.loop.trim() ? o.loop.trim().slice(0, 100) : undefined
+    const note = typeof o.note === 'string' && o.note.trim() ? o.note.trim().slice(0, 2000) : undefined
+    return {
+      key: o.key.trim(),
+      title: o.title.trim(),
+      after: asStringList(o.after, 'after'),
+      ...(base ? { baseBranch: base } : {}),
+      ...(loop ? { loop } : {}),
+      ...(note ? { note } : {}),
+    }
+  })
+}

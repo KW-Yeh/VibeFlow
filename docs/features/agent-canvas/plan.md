@@ -1,0 +1,186 @@
+# Plan：白板（規劃區與閉環執行）
+
+- 狀態：已確認
+- 對應 Spec：[spec.md](./spec.md)
+- Spec 確認依據：spec.md 2026-12-16 版本；使用者 2026-12-16 確認整份 Spec（「確認 spec，開始寫 plan」）
+- 更新日期：2026-12-16
+- 確認紀錄：2026-12-16 實作中加入 D21／AC-21（白板任務收工時跑品味評分，使用者說「我認為需要有品味的部分」）。2026-12-16 使用者確認 Plan 與三個待確認事項（造型卡移除、依序做、不加新套件），並改為單一 PR、分 commit（「確認 plan，全部依序做，分 commit 就好最終只要有一個 PR」）
+- 設計稿：[VibeFlow 白板閉環設計稿](https://claude.ai/artifact/9GW4nDcFeGSMSyT8fh9pNb)（畫板 1 白板總覽，可互動；畫板 2 閉環樣板編輯）
+
+## 現有程式碼調查
+
+| 檔案 | 現有行為、可重用模式與調查依據 |
+|---|---|
+| `packages/core/src/session-backend.ts`、`sessions.ts` | `SessionBackend.start(key, { cwd, command })` 以任意字串 key 開 session，tmux 與 pty 都一樣。白板的 session 不需要是卡片，只要有自己的 key。 |
+| `packages/core/src/service.ts:2588`（`pty:start`）、`:2640`（`terminal:start`）、`requireSessionKey` | `pty:start` 只接受卡片；`terminal:start` 接受 `terminal_<uuid>` 的獨立 terminal，`pty:input`／`resize`／`scroll-*` 用 `requireSessionKey` 檢查 key 屬於已知卡片或獨立 terminal。白板的 key 要加進這個檢查。`agents:openSession`（`:3602`）是「不是卡片的 agent session」的前例。 |
+| `renderer/components/task-terminal.tsx` | 以 `taskId` 和 `sessionKey` 掛載；`termStart` 走 `pty:start`。白板需要一個只 attach、不由前端啟動的模式。 |
+| `packages/core/src/launch.ts`（`assembleCommand`、`buildAgentCommand`、`buildClaudeSettings`） | 組 Claude／Codex 指令、模型、effort、`--settings`、`--plugin-dir`、`CODEX_HOME`、session id 固定。`assembleCommand` 是內部函式，`buildAgentCommand` 綁定 `Task`。需要抽出一個不依賴 `Task` 的入口給白板用。 |
+| `packages/core/src/progress-tracker.ts` | `ProgressTarget` 只要 `taskId`、`agent`、`worktreePath`、`sessionId`，可以拿白板的 session key 當 `taskId` 追蹤 transcript、用量、活動與回合結束。 |
+| `packages/core/src/pipeline-engine.ts`、`pipeline.ts`、`pipeline-checks.ts`、`pipeline-brief.ts`、`pr-watcher.ts` | 現行階段流程：回報後等回合結束才檢查、換手開新 session、輪數、鎖定檔案（`lockedDrift`）、這段的 git 事實（`stageGitFacts`）、PR 監看（`createPrWatcher`）。依賴全部經過 `PipelineDeps` 注入，可以照同樣的結構寫白板引擎。`pipeline-checks.ts` 與 `pr-watcher.ts` 跟卡片無關，保留並重用；其他三個隨 Agent 頁移除。 |
+| `packages/core/src/git.ts` | `provisionWorktree`、`removeWorktree`、`deleteBranch`、`getPrStatus`、`collectDiffEntries` 都以路徑為參數，白板任務可以直接用。 |
+| `packages/core/src/taste-service.ts`、`taste/ledger.ts` | `addCandidate` 寫品味候選；復盤節點透過 `vibeflow taste add` 寫入（D17）。收工評分（`captureForScoring`／`queueScoring`）目前吃 `Task`，要改成吃「標題、專案、diff、對話檔」這組材料，讓白板任務收工時也能評分（D21）。 |
+| `packages/core/src/notifier.ts` | `NoteKind` 目前是 `launch_failed`、`all_done`；要加白板的等你與收工。 |
+| `renderer/lib/attention.ts`、`attention-context.tsx`、`components/decision-bar.tsx`（#142） | `AttentionItem` 以 `taskId` 字串為鍵，`registerAttentionSource` 可以加新來源。`DecisionBar` 依 `taskId` 過濾，可以直接給白板任務 id。`AttentionActions.openTerminal` 等動作要能導到白板側邊欄。 |
+| `packages/core/src/store.ts`（`STATE_VERSION = 6`、`migrateStore`、`agents`、`pipeline`、`settings.agentCrew`） | Agent 頁的資料都在主 store。白板改存獨立檔案，主 store 只做移除用的 migration。 |
+| Agent 頁現況 | core 約 5,000 行（`agent-crew`、`agent-members`、`agent-retro`、`agent-bundle`、`agent-guards`、`agent-print`、`skins`、`skin-template`、`pipeline*`、`pr-panel`）；renderer `components/agent-crew/`（26 個檔案）、`handoff-overlay.tsx`、`lib/agent-crew.ts`、`lib/use-agent-skin.ts`，以及 `home.tsx`、`done-task-sheet.tsx`、`task-workspace-panel.tsx`、`lib/api.ts`、`lib/types.ts` 的引用；CLI `agent-command.ts`、`skin-command.ts`、`task stage done`；測試 15 個檔案。`isRepolessTask` 在 core 有 19 處、`role: 'skin'` 有 13 處。 |
+| `e2e/web.e2e.mjs` | 用假的 claude CLI 跑真的 host，可以加白板流程。 |
+| `package.json` | 沒有 canvas 或 graph 套件；`@hello-pangea/dnd` 是沒在用的舊依賴。 |
+
+## 方案與取捨
+
+### 1. 白板任務不是卡片，但走同一套 session 與 git 底層
+
+白板任務、研究、閉環樣板存在獨立的 `<store>/canvas-state.json`（`JsonStore`，自己的版本號），研究與節點的產出放在 `<store>/canvas/`。看板的 `vibeflow-state.json` 不知道白板存在（D4）。
+
+- session key：研究用 `canvas_r_<id>`，節點用 `canvas_n_<taskId>_<runSeq>`。`requireSessionKey` 接受白板正在使用的 key。
+- 啟動：從 `launch.ts` 抽出 `buildLaunchCommand({ agent, model, effort, systemPrompt, prompt, cwd, sessionId, library, settings, allowedTools, disallowedTools })`，`buildAgentCommand` 改成呼叫它，卡片行為不變。白板引擎只用這個入口。
+- 追蹤：每個節點 run 用 `progressTracker.track({ taskId: <session key>, ... })`，回合結束、等權限、額度用盡都從既有的 `Activity` 與通知取得。
+
+替代方案是把白板任務存成隱藏的卡片，重用 `ensureProvisioned`、`continueTask`。這樣寫得比較少，但每一處讀看板的程式（看板、任務詳情、下班派工、晨報、CLI `task list`）都要加過濾，違反 D4，也容易漏。不採用。
+
+### 2. 引擎照 pipeline-engine 的結構重寫
+
+- `canvas.ts`：型別、內建閉環、節點範本、樣板驗證、`nextStep(state, event)` 這類純函式。所有前進、退回、停下的規則都在這裡，方便單元測試。
+- `canvas-engine.ts`：依賴注入（`CanvasDeps`），處理 session 開關、回合結束、完成檢查、PR 監看、排隊與同時執行上限、相依。
+- `canvas-brief.ts`：組節點第一則訊息，只放節點勾選的產出（AC-9）。
+- `canvas-checks.ts`：完成檢查。重用 `pipeline-checks.ts` 的 `stageGitFacts`、`lockedDrift`，加上寫入權限（唯讀、只改測試）的 diff 檢查。
+
+### 3. 工具與權限
+
+- Claude：唯讀節點用 `--disallowedTools Edit,Write,NotebookEdit`；節點設定的工具清單轉成 `--allowedTools`；研究用 `--settings` 的 `permissions.deny` 擋掉專案資料夾的寫入，只允許寫研究目錄。
+- Codex：研究以研究目錄為 cwd、`--sandbox workspace-write` 執行，只能寫研究目錄。節點的寫入限制只靠 prompt，加上換手時的 diff 檢查（spec 限制與依賴已寫明）。
+- 「只改測試」的判斷用節點設定的路徑樣式，預設 `**/*.test.*`、`**/*.spec.*`、`test/**`、`tests/**`、`__tests__/**`、`e2e/**`，可以在節點設定裡改。
+
+### 4. 畫板不加新套件
+
+閉環是一列一列的節點，不是自由連線的圖，用 CSS `transform: translate() scale()` 做平移縮放、原生 HTML5 拖曳就夠，設計稿畫板 1 已經用這個做法跑起來。這樣不用加 `@xyflow/react`，也不動 lock 檔。
+
+### 5. 分三個階段，單一 PR
+
+三個階段依序做，每個階段分成幾個 commit，最後開一個 PR（2026-12-16 使用者決定）。
+
+1. 移除 Agent 頁與 store migration（v6 → v7）。這是單向的：migration 會刪檔案。單獨一個 PR 比較好檢查。
+2. 白板 core：資料、引擎、CLI、handler、client 與 api 包裝，加單元與 service 測試。沒有 UI，不影響使用者。
+3. 白板 UI：頁面、側邊欄、編輯器、通知，加 e2e。
+
+## 預計修改
+
+### PR 1：移除 Agent 頁
+
+| 檔案 | 修改內容 | 對應驗收條件 |
+|---|---|---|
+| `packages/core/src/agent-crew.ts`、`agent-members.ts`、`agent-retro.ts`、`agent-bundle.ts`、`agent-guards.ts`、`agent-print.ts`、`skins.ts`、`skin-template.ts`、`pipeline.ts`、`pipeline-engine.ts`、`pipeline-brief.ts`、`pr-panel.ts`（刪除） | 移除 Agent 頁、造型、階段流程。`pipeline-checks.ts`、`pr-watcher.ts` 保留給白板。`pr-panel.ts` 先確認是否只服務 Agent 頁，若看板也在用就保留。 | AC-14 |
+| `packages/core/src/service.ts` | 移除 `agents:*`、`skins:*`、`pipeline:*` handler、成員 session、覆盤佇列、night shift 對成員與流程卡的分支、`agentCrewEnabled` 相關檢查。 | AC-14 |
+| `packages/core/src/store.ts` | `STATE_VERSION = 7`。`migrateStore`：移除 `agents`、`pipeline`、`settings.agentCrew`、`settings.agentCrew.skin`；卡片拿掉 `pipeline`、`agentId`，有流程或成員的進行中卡片在描述最後加一行「原本的 Agent 流程已移除」；`role: 'skin'` 的卡片從看板移除。刪除 `<store>/agents/`、`<store>/skins/`。 | AC-14 |
+| `packages/core/src/launch.ts`、`client.ts`、`tasks.ts`、`board-cli.ts` 等引用處 | 拿掉 `memberSystemPrompt`、`skinSystemPrompt`、`masterPipelineSystemPrompt`、`member` 啟動選項、`isRepolessTask` 裡的 skin 分支。 | AC-14 |
+| `packages/cli/src/agent-command.ts`、`skin-command.ts`（刪除）、`main.ts`、`task-command.ts` | 移除 `vibeflow agent`、`vibeflow skin`、`vibeflow task stage done`。 | AC-14 |
+| `renderer/components/agent-crew/`、`handoff-overlay.tsx`、`lib/agent-crew.ts`、`lib/use-agent-skin.ts`（刪除）、`pages/home.tsx`、`done-task-sheet.tsx`、`task-workspace-panel.tsx`、`more-menu.tsx`、設定頁實驗功能、`lib/api.ts`、`lib/types.ts` | 移除 Agent 頁入口、開關、流程卡標示與交接畫面。 | AC-14 |
+| `test/agent-*.test.mjs`、`pipeline*.test.mjs`、`skin*.test.mjs`、`skins.test.mjs`（刪除）；`test/store.test.mjs`（或既有 migration 測試） | 刪除對應測試；新增 v6 → v7 migration 測試：成員、流程卡、造型卡、檔案目錄。`agents.test.mjs`、`agent-models.test.mjs`、`agent-command.test.mjs` 先確認測的是否為 CLI 清單或模型目錄，是的話保留。 | AC-14 |
+| `docs/feature-map.md`（06 節）、`AGENTS.md`（Agent page、Stage pipeline 兩段）、`docs/cli-reference.md`、`packages/core/IPC_API_MAP.md`、`docs/README.md`、`test/README.md` | 移除或標註已移除。舊 spec 目錄保留當歷史，在 README 標「已由 agent-canvas 取代」。 | AC-14 |
+
+### PR 2：白板 core
+
+| 檔案 | 修改內容 | 對應驗收條件 |
+|---|---|---|
+| `packages/core/src/canvas.ts`（新增） | 型別（`CanvasState`、`Research`、`CanvasTask`、`LoopTemplate`、`LoopNode`、`NodeRun`）、4 個內建閉環、10 種節點範本、樣板驗證、版本、恢復內建、前進／退回／停下規則、相依與排隊、同時執行上限（預設 5，`null` = 不限）。 | AC-4、AC-6、AC-7、AC-17、AC-19 |
+| `packages/core/src/canvas-store.ts`（新增） | `<store>/canvas-state.json` 的讀寫（延遲建構，同 `getStore()` 的規則）、版本與 migration 入口、研究與任務的檔案目錄。 | AC-12 |
+| `packages/core/src/canvas-research.ts`（新增） | 研究的開始、類型判斷、依類型的產出檢查（新功能、Bug、重構、調查）、確認與拆任務、轉成任務、接手既有 PR。 | AC-1、AC-2、AC-15、AC-18 |
+| `packages/core/src/canvas-engine.ts`（新增） | 放進起點、建 worktree、開節點 session、回報、回合結束後檢查、退回、停下等你、拖回規劃區、停止、收工（移除 worktree，保留 branch）、PR 監看到 merge、復盤寫品味候選。 | AC-3、AC-5、AC-7、AC-8、AC-13、AC-16 |
+| `packages/core/src/canvas-brief.ts`、`canvas-checks.ts`（新增） | 節點第一則訊息；完成檢查與寫入權限檢查。 | AC-8、AC-9、AC-16 |
+| `packages/core/src/launch.ts` | 抽出 `buildLaunchCommand`；`buildAgentCommand` 改用它，卡片指令不變（以既有 `agent-command`、`launch` 測試確認）。加入 `--allowedTools`／`--disallowedTools`、研究用的 `permissions.deny`。 | AC-9 |
+| `packages/core/src/service.ts` | `canvas:*` handler：`state`、`research:create|confirm|continue|setType|toTasks|end`、`research:fromPr`、`task:place|unplace|stop|continue|rerun|goBack`、`template:save|restore|create|delete`、`settings:save`、`node:attach`。全部只收 id 與驗證過的欄位，路徑只出現在建立研究時的專案資料夾（同 AGENTS.md 規則）。`requireSessionKey` 接受白板的 key。事件 `canvas:changed`。 | 全部 |
+| `packages/core/src/taste-service.ts` | 收工評分改吃材料而不是 `Task`；看板卡片照舊傳入，白板收工時傳任務的 diff 與所有節點的對話檔。 | AC-21 |
+| `packages/core/src/notifier.ts` | 加 `canvas_waiting`、`canvas_done`，payload 帶白板任務 id。 | AC-20 |
+| `packages/cli/src/canvas-command.ts`（新增）、`main.ts` | `vibeflow canvas research done`、`vibeflow canvas node done [--verdict pass\|fail] [--report <檔案>]`。靠啟動時匯出的 `VIBEFLOW_CANVAS_KEY` 找到研究或節點。需要 host 在執行。 | AC-2、AC-7 |
+| `packages/core/src/client.ts`、`renderer/lib/api.ts`、`renderer/lib/types.ts` | 型別化的 `canvas` API 與 no-op 包裝。 | 全部 |
+| `packages/core/IPC_API_MAP.md` | 列出新 handler。 | — |
+| `test/canvas.test.mjs`、`test/canvas-engine.test.mjs`、`test/canvas-research.test.mjs`、`test/canvas-service.test.mjs`（新增） | 純函式規則、引擎（假的 deps）、研究產出檢查、handler 驗證與 `createCore` 搭配假的 `SessionBackend`。 | AC-2 至 AC-9、AC-13、AC-15 至 AC-19 |
+
+### PR 3：白板 UI
+
+| 檔案 | 修改內容 | 對應驗收條件 |
+|---|---|---|
+| `renderer/components/canvas/canvas-page.tsx`（新增） | 畫板：平移、縮放（40% 到 160%）、符合畫面、規劃區與執行區兩個區塊、「N 張在等你 · 跳過去」。 | AC-10、AC-12 |
+| `renderer/components/canvas/planning-region.tsx`、`research-card.tsx`、`research-drawer.tsx`、`new-research-dialog.tsx`（新增） | 研究卡、寬版研究側邊欄（對話 terminal、spec／plan／驗收條件分頁、確認區）、新增研究與接手既有 PR。 | AC-1、AC-2、AC-15、AC-18 |
+| `renderer/components/canvas/loop-lane.tsx`、`loop-node.tsx`、`task-token.tsx`（新增） | 閉環泳道、節點區塊、退回虛線、任務標記、拖放到起點與拖回規劃區。 | AC-3、AC-4、AC-5 |
+| `renderer/components/canvas/node-drawer.tsx`（新增） | 節點側邊欄：進度、`DecisionBar`、terminal（attach 模式）、節點設定、前面節點的產出、歷程、操作。 | AC-7、AC-8、AC-10、AC-11 |
+| `renderer/components/canvas/loop-editor.tsx`（新增） | 樣板編輯：插入與移除節點、節點範本、節點設定、退回規則、鎖定、恢復內建、同時執行上限。 | AC-6、AC-17、AC-19 |
+| `renderer/components/task-terminal.tsx` | 加 attach 模式：不帶 launch，session 由 core 啟動；切換分頁與關掉側邊欄不卸載。 | AC-11 |
+| `renderer/lib/attention.ts`、`attention-context.tsx` | 加白板的 `AttentionSource`；`openTerminal` 等動作導到白板側邊欄。 | AC-10 |
+| `renderer/pages/home.tsx`、`components/ui/view-tabs.tsx`、`lib/view-persistence.ts` | 頂列「白板」頁籤；`view=canvas`、`task=<id>`；視角存在 `localStorage`（只是畫面狀態，不需要 migration）。通知點擊打開白板與側邊欄。 | AC-12、AC-20 |
+| `e2e/web.e2e.mjs` | 新增白板流程：新增研究（假 agent 回報）→ 確認 → 拖到起點 → 節點跑完 → 退回 → 等你 → 決定列 → 收工。 | AC-1 至 AC-5、AC-7、AC-10 至 AC-13 |
+| `docs/feature-map.md`、`AGENTS.md`、`docs/cli-reference.md`、`test/README.md` | 新增白板的路徑、規則與 CLI。 | — |
+
+## 實作順序
+
+1. PR 1 移除 Agent 頁：先寫 v6 → v7 migration 測試（含刪除目錄），再刪 core、CLI、renderer、測試、文件。每刪一層跑 typecheck 與 `npm test`。
+2. PR 2 core：`canvas.ts` 純函式與測試 → `canvas-store.ts` → 抽出 `buildLaunchCommand`（跑既有 launch 測試確認卡片指令不變）→ `canvas-research.ts` → `canvas-checks.ts`、`canvas-brief.ts` → `canvas-engine.ts` → handler、CLI、client、api → service 測試。
+3. PR 3 UI：畫板與區塊 → 規劃區、研究側邊欄、新增研究 → 泳道、節點、拖放 → 節點側邊欄與 terminal attach → 樣板編輯器 → attention 與通知 → URL 與視角 → e2e → 文件。
+
+每個階段結束時跑完整的 DoD（見驗證計畫）。
+
+## 風險與依賴
+
+- **migration 刪檔案無法還原**（D16）。只在 v6 → v7 跑一次，刪之前確認路徑在 store 目錄內。PR 1 的描述要寫清楚。
+- **`isRepolessTask` 與 skin 牽涉 19 處**：移除 skin 分支時要逐一確認 master 卡的行為不變（master 也是 repoless）。以 master 相關測試確認。
+- **`buildAgentCommand` 重構**會影響所有卡片的啟動指令。先抽出、跑既有測試，確認輸出字串完全相同，再加白板用的選項。
+- **回合結束的判斷**沿用 progress tracker；Codex 沒有 hook，只靠 transcript 輪詢，換手會比 Claude 慢幾秒。這跟現行 pipeline 一樣。
+- **Codex 的節點權限只靠 prompt 與 diff 檢查**，唯讀節點改了檔案要到換手時才抓到（AC-8 的行為）。
+- **tmux session 比 host 活得久**：host 重啟後，白板引擎要從 `canvas-state.json` 與 `sessions.list()` 重新接上正在跑的節點。plan 的引擎測試要包含這個情況。
+- **「只改測試」的路徑樣式**猜錯時會誤判。預設樣式寫在節點範本，可以在節點設定裡改。
+
+## 驗證計畫
+
+| 檢查 | 命令或操作 | 對應驗收條件 |
+|---|---|---|
+| core 型別 | `npx tsc --noEmit -p tsconfig.json` | 工程品質 |
+| renderer 型別 | `npx tsc --noEmit -p renderer/tsconfig.json` | 工程品質 |
+| 單元與 service 測試 | `npm test`（含新的 `canvas*.test.mjs` 與 v7 migration 測試） | AC-2 至 AC-9、AC-13 至 AC-19 |
+| Web UI build | `npm run build:web` | 工程品質 |
+| e2e | `npm run test:e2e`（新增白板流程） | AC-1 至 AC-5、AC-7、AC-10 至 AC-13 |
+| 舊 store 升級 | 複製一份含成員、流程卡、造型的 v6 store 到暫存目錄，`npm start -- --store-path <tmp> --no-open --port 47831`，確認頂列沒有 Agent、卡片變回一般卡片、`agents/`、`skins/` 已刪除 | AC-14 |
+| 白板實際操作 | 同上的暫存 store，`workstationPath` 指到暫存資料夾，用真的 Claude 跑一個小專案的 Bug 閉環；用 `visual-parity` 比對設計稿畫板 1、2，並檢查 1440 寬度 | AC-1 至 AC-13、AC-16、AC-20 |
+| 清理 | 刪除暫存 store、暫存 repo、worktree、branch、`tmux -L vibeflow` 的 `canvas_*` session、截圖 | — |
+
+## 待確認事項
+
+- 無（造型卡在 migration 時從看板移除；不加 `@xyflow/react`；2026-12-16 使用者確認）
+
+## 實作與驗證紀錄
+
+### 階段 1：移除 Agent 頁（2026-12-16）
+
+- 刪除 core 的 Agent 頁、成員、覆盤、守則、成員包、造型與階段流程模組，CLI 的 `vibeflow agent`、`vibeflow skin`、`vibeflow task stage done`，renderer 的 `agent-crew/`、交接畫面與設定開關，以及對應測試與 e2e。
+- 保留給白板：`pipeline-checks.ts`（拿掉 `planProblem`）、`pr-watcher.ts`、`agent-print.ts`、`usage:*`。品味服務用到的一次性 agent 輸出讀取搬到 `headless-answer.ts`。
+- store v6 → v7（`retireAgentCrew`）：以欄位判斷，舊版 binary 寫回的 store 也會再清一次。刪除 `<store>/agents|skins|skin-cards|pipeline/`；成員 session 的 terminal 紀錄一併移除，但對應的 tmux session 不會被關掉。
+- 內建 skill `agent-skin` 從 repo 移除；`retireBuiltinSkills` 在 host 啟動時收回使用者 Library 裡沒改過的副本。
+- 舊網址 `view=agents` 打開看板。
+- 驗證：`npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json` 無錯誤；`npm test` 958 通過；`npm run build:web` 成功；`npm run test:e2e` 9 通過。實機：以含成員、流程卡、造型卡與 `agents/`、`skins/`、`pipeline/` 的 v6 臨時 store 啟動 host，確認 store 升到 v7、流程卡加上說明、造型卡與資料夾已移除、「更多」沒有 Agent、`view=agents&task=p1` 打開看板。
+- 發現：方案用量原本只顯示在 Agent 頁，目前沒有畫面。
+
+### 階段 2：白板 core（2026-12-17）
+
+- 新增 `canvas.ts`（型別、內建閉環、節點範本、樣板驗證、判定與退回、鎖定、寫入權限、排隊規則、研究產出檢查、輸入驗證）、`canvas-store.ts`（`<store>/canvas-state.json`、`<store>/canvas/`）、`canvas-brief.ts`、`canvas-checks.ts`、`canvas-engine.ts`，`launch.ts` 抽出 `buildLaunchCommand`（卡片的 `buildAgentCommand` 輸出不變），`taste-service.ts` 加 `captureMaterial`。
+- handler `canvas:*`、client 的 `canvas` API、renderer `canvasApi()`、CLI `vibeflow canvas research kind|done`、`vibeflow canvas node done`。
+- 跟 plan 不同的地方：
+  - 系統通知走 bus 事件 `canvas:notify`，沒有改 `notifier.ts`（那是 master 卡收訊息用的，跟前端通知無關）。
+  - 研究的 session 在研究資料夾裡跑（Claude 加 `--add-dir <專案>` 唯讀），不是在專案資料夾裡：hook 與對話檔都留在研究資料夾，專案不會多出任何檔案。
+  - 研究回報完成時當場檢查並把缺的項目回給 CLI，不等回合結束；節點仍然等回合結束才檢查。
+  - 接手既有 PR 用新的 `provisionExistingBranch`：本機已有那個 branch 時直接 checkout，失敗也不刪它（`adoptRemoteBranch` 失敗時會 `branch -D`）。
+  - 判定節點與唯讀節點的報告用 `--report -` 從 stdin 交（唯讀節點的 Claude 沒有 Write 工具）。
+- 還沒做：白板 session 的額度用盡自動繼續（spec「額度用盡」那列）。白板 session 停在額度時，現有的 heartbeat 不會處理它，要人在 terminal 裡繼續。
+- 驗證：`npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json` 無錯誤；`npm test` 982 通過（新增 `canvas*.test.mjs` 24 個），連跑兩次。
+
+### 階段 3：白板 UI（2026-12-17）
+
+- 新增 `renderer/components/canvas/`（畫板、規劃區、研究卡與研究側邊欄、新增研究對話框、泳道與節點、任務標記、節點側邊欄、決定列、terminal 池、樣板編輯器）、`lib/canvas-view.ts`（標記與色調、等你清單、決定列項目、視角存取與符合畫面）、`lib/use-canvas.ts`。頂列加「白板」頁籤，網址 `view=canvas&task=<研究或任務 id>`。
+- `TaskTerminal` 加 `attach` 模式：呼叫 `canvas:attach`，不送 launch；卸載時不呼叫 `pty:kill`（那會拆掉 core 的 session）；session 結束時不重開 shell；不接受檔案拖放。白板的 terminal 由 `CanvasTerminals` 保管，開過就一直掛著、用 `hidden` 切換。
+- `canvas.ts` 加進 `test/core-boundary` 的 renderer-safe 清單（只有 type import），renderer 直接用它的標籤、`validateTemplate`、`makeNode` 與 session key。
+- 跟 plan 不同的地方：
+  - 沒有把白板接進看板的 `AttentionProvider`／`attention-context.tsx`。D4 要求白板的任務不出現在看板的等你；白板的決定列由 `canvas-view.ts` 的 `canvasAttentionItem` 產生同形狀的項目，交給同一個 `AttentionItemView` 畫，外觀與看板一致。`attention.ts` 只把白板的等待種類標籤併進 `KIND_LABELS`。
+  - 節點側邊欄沒有「繼續閉環」按鈕：等你時決定列的主要選項做的是同一件事；停止之後任務回到規劃區，要再拖一次到起點。
+  - 不可逆的操作（停止閉環、刪除任務、刪除研究、刪除樣板、恢復內建）都用按住才執行的按鈕。
+  - toast 加 `canvas` 旗標，點了打開白板而不是看板；系統通知也一樣（AC-20）。
+- 實作時修掉的問題：畫板的平移會吃掉從 portal 冒泡上來的 pointer 事件（下拉選單點不到），改成只處理 DOM 上真的在畫板裡的目標；視角延遲 200ms 寫入，重新整理前沒寫到，加上 `pagehide` 時立即寫入。
+- 還沒做：白板 session 額度用盡自動繼續（同階段 2）。
+- 驗證：`npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json` 無錯誤；`npm test` 982 通過；`npm run build:web` 成功；`npm run test:e2e` 10 通過（新增白板流程：研究 → 確認 → 自訂閉環（執行 → 驗收退回執行 → 等我確認）→ 拖到起點 → 退回一次 → 跳過去 → 重新整理 → 通過收工，worktree 移除、branch 保留）。實機：1440 寬，以假 agent 跑完內建新功能閉環（驗收、審查各退回一次）到開 PR 的檢查失敗，與設計稿的畫板總覽、樣板編輯對照。

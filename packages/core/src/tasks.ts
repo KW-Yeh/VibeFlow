@@ -33,14 +33,10 @@ import type { JiraRef } from './jira'
 export interface CreateTaskInput {
   /** Required for an ordinary card; a master has no project. */
   projectPath?: string
-  /** `master` creates an orchestrator card, `skin` a skin card — see Task.role. */
+  /** `master` creates an orchestrator card — see Task.role. */
   role?: TaskRole
-  /** A master's own folder (any existing directory, git or not), or a skin card's skin folder. Absent = one VibeFlow owns. */
+  /** A master's own folder (any existing directory, git or not). Absent = one VibeFlow owns. */
   workDir?: string
-  /** Skin card only: the skin it edits. */
-  skinName?: string
-  /** The Agent page seat dispatching this card. */
-  agentId?: string
   /** Master only: see Task.nightPrep. */
   nightPrep?: boolean
   /** The master card dispatching this one. */
@@ -167,7 +163,7 @@ export async function createTaskFromInput(
   input: CreateTaskInput,
   options: CreateTaskOptions = {}
 ): Promise<CreateTaskResult> {
-  if (input.role === 'master' || input.role === 'skin') return createMasterTask(input)
+  if (input.role === 'master') return createMasterTask(input)
   if (input.projects?.length) throw taskError('相關專案只能設定在 master 卡片', 'INVALID_ARGUMENT')
   const projectPath = input.projectPath
   if (!projectPath) throw taskError('尚未選擇專案資料夾', 'PROJECT_NOT_FOUND')
@@ -264,7 +260,6 @@ export async function createTaskFromInput(
     autoMode: input.autoMode,
     ...(input.tasteScoringOff ? { tasteScoringOff: true } : {}),
     ...(input.masterId ? { masterId: input.masterId } : {}),
-    ...(input.agentId ? { agentId: input.agentId } : {}),
     ...(after.length ? { after } : {}),
     ...(input.github ? { github: input.github } : {}),
     ...(input.jira ? { jira: input.jira } : {}),
@@ -285,38 +280,28 @@ export async function createTaskFromInput(
   return { task, storePath: store.path }
 }
 
-/** Where a store keeps its skin cards' own folders (artifacts, notes) — never the skin itself. */
-export function skinCardsRoot(storeFile: string): string {
-  return path.join(path.dirname(storeFile), 'skin-cards')
-}
-
 /**
  * A master is a card without a repo: no git checks, no branch name, no
  * worktree. It gets a folder of its own under the store unless the user named
- * one, and that folder is only created when the card first runs. A skin card
- * is built the same way; its `workDir` is the skin's folder.
+ * one, and that folder is only created when the card first runs.
  */
 async function createMasterTask(input: CreateTaskInput): Promise<CreateTaskResult> {
-  const skin = input.role === 'skin'
-  if (input.masterId) throw taskError(skin ? '造型卡不能隸屬 master' : 'master 卡片不能再隸屬其他 master', 'NOT_A_MASTER')
+  if (input.masterId) throw taskError('master 卡片不能再隸屬其他 master', 'NOT_A_MASTER')
   if (input.after?.length) throw taskError('master 卡片不能設定 --after', 'INVALID_DEPENDENCY')
-  if (skin && (!input.skinName || !input.workDir)) throw taskError('造型卡需要造型名稱與資料夾', 'INVALID_ARGUMENT')
-  if (skin && (input.projects?.length || input.nightPrep)) throw taskError('造型卡沒有相關專案或今晚派工', 'INVALID_ARGUMENT')
   const workDir = input.workDir?.trim() || undefined
   if (workDir) await assertDirectory(workDir)
   const projects = await resolveProjects(input.projects)
   const store = input.storePath ? getStoreAtPath(input.storePath) : getStore()
   const taskId = randomUUID().slice(0, 8)
-  const workspacePath = path.join(skin ? skinCardsRoot(store.path) : mastersRoot(store.path), taskId)
+  const workspacePath = path.join(mastersRoot(store.path), taskId)
 
   const draft: Task = {
     id: taskId,
-    title: input.title.trim() || `${skin ? 'Skin' : 'Master'} ${taskId}`,
+    title: input.title.trim() || `Master ${taskId}`,
     branch: '',
-    role: skin ? 'skin' : 'master',
+    role: 'master',
     workspacePath,
     ...(workDir ? { workDir } : {}),
-    ...(skin ? { skinName: input.skinName } : {}),
     ...(input.nightPrep ? { nightPrep: true } : {}),
     ...(projects.length ? { projects } : {}),
   }
@@ -340,7 +325,6 @@ async function createMasterTask(input: CreateTaskInput): Promise<CreateTaskResul
     model: input.model || undefined,
     effort: input.effort ?? DEFAULT_TASK_EFFORT,
     autoMode: input.autoMode,
-    ...(input.agentId ? { agentId: input.agentId } : {}),
     ...(input.github ? { github: input.github } : {}),
     ...(input.jira ? { jira: input.jira } : {}),
   }

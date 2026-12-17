@@ -28,8 +28,6 @@ import { EventBus } from '../packages/core/src/events.ts'
 import { createNodePlatform, setPlatform } from '../packages/core/src/platform.ts'
 import { getStore, getStorePath, setBoard } from '../packages/core/src/store.ts'
 import { applyScore, readLedger, tastePaths, writeLedger } from '../packages/core/src/taste/ledger.ts'
-import { initSkin, skinDir } from '../packages/core/src/skins.ts'
-import { frameDocument } from '../packages/core/src/skin-template.ts'
 import { startWebServer } from '../packages/core/src/web-server.ts'
 import { executorSessionId } from '../packages/core/src/launch.ts'
 import { agentArtifactsPath } from '../packages/core/src/artifacts.ts'
@@ -66,6 +64,7 @@ async function readOptions(trigger) {
  */
 const FAKE_AGENT = `#!/bin/sh
 if [ "$1" = "-p" ]; then NODE_OPTIONS= exec "${process.execPath}" "${path.join(root, 'e2e', 'fake-claude-models.mjs')}"; fi
+if [ -n "$VIBEFLOW_CANVAS_KEY" ]; then NODE_OPTIONS= exec "${process.execPath}" "${path.join(root, 'e2e', 'fake-canvas-agent.mjs')}" "$@"; fi
 if [ -n "$FAKE_AGENT_ARGV_LOG" ]; then { echo '=== launch'; printf '%s\\n' "$@"; echo '=== end'; } >> "$FAKE_AGENT_ARGV_LOG"; fi
 echo "fake-claude ready"
 echo 'cjk-row:你「你」你「你」你「你」你「你」你「你」你「你」'
@@ -1432,455 +1431,6 @@ test('Web UI: multi-card workspace groups running cards, moves one to a half and
   assert.deepEqual(await groups(), ['第 1 組3 張左一右二', '第 2 組3 張自動'])
 })
 
-test('Web UI: Agent page adds a member, dispatches a Backlog card to it, follows a skin and hides when switched off', { skip: !hasWeb && 'run npm run build:web first', timeout: 90_000 }, async (t) => {
-  const browser = await launchBrowser()
-  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
-  t.after(() => browser.close())
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-crew-e2e-'))
-  const { projectPath, cleanup } = await makeRepo({ withRemote: false })
-  setPlatform(createNodePlatform({ userDataDir: tmp }))
-  getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws'), agentCrew: { enabled: true } })
-  getStore().set('agents', [])
-  const bus = new EventBus()
-  const sessions = {
-    kind: 'pty', start: async () => ({ pid: 1, scrollback: null }), write() {}, resize() {},
-    kill: async () => {}, isAlive: async () => true, scrollback: () => null,
-    list: async () => [], shutdown() {},
-  }
-  const core = createCore({ sessions, bus, version: '9.9.9' })
-  core.handlers['vibeflow:setBoard']({ backlog: [], in_progress: [], done: [] })
-  core.handlers['usage:planSnapshot'] = () => ({ status: 'missing', path: '~/.claude/usage-snapshot.json' })
-  const readCodex = t.mock.fn(() => ({
-    status: 'ok', capturedAt: Date.now(),
-    fiveHour: { usedPercent: 23, resetsAt: Date.now() + 3600000, reset: false },
-    sevenDay: { usedPercent: 8, resetsAt: Date.now() + 86400000, reset: false },
-  }))
-  core.handlers['usage:codexSnapshot'] = readCodex
-  const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'crew-e2e' })
-  t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
-  const page = await openPage(browser, { viewport: { width: 1440, height: 900 } })
-  await page.goto(server.loginUrl())
-  const state = () => core.handlers['vibeflow:getState']()
-  const agentTab = () => ({
-    waitFor: () => eventually(async () => (await moreEntries(page)).some((entry) => entry.startsWith('Agent')), 'the Agent entry in 更多'),
-    click: () => goMore(page, 'Agent'),
-  })
-
-  await agentTab().waitFor()
-  assert.equal(readCodex.mock.callCount(), 0)
-  await agentTab().click()
-  await page.getByRole('button', { name: '匯入成員' }).first().waitFor()
-  const usage = page.getByRole('region', { name: '方案用量' })
-  const codexUsage = usage.getByRole('region', { name: 'Codex' })
-  await usage.getByText(/還沒有用量快照/).waitFor()
-  await codexUsage.getByText('剩 77%').waitFor()
-  await codexUsage.getByText('剩 92%').waitFor()
-  assert.equal(await codexUsage.getByRole('meter', { name: '5 小時已用' }).getAttribute('aria-valuenow'), '23')
-  const evidence = process.env.VIBEFLOW_E2E_ARTIFACTS
-  if (evidence) {
-    fs.mkdirSync(evidence, { recursive: true })
-    await usage.screenshot({ path: path.join(evidence, 'plan-usage.png') })
-  }
-  await page.getByRole('tab', { name: '看板', exact: true }).filter({ visible: true }).click()
-  await usage.waitFor({ state: 'detached' })
-  assert.equal(readCodex.mock.callCount(), 1)
-  core.handlers['usage:planSnapshot'] = () => ({
-    status: 'ok', capturedAt: Date.now(), path: '~/.claude/usage-snapshot.json',
-    fiveHour: { usedPercent: 37, resetsAt: null, reset: false }, sevenDay: null,
-  })
-  readCodex.mock.mockImplementation(() => ({ status: 'unavailable' }))
-  await agentTab().click()
-  await codexUsage.getByText(/暫時無法取得用量/).waitFor()
-  await usage.getByText('剩 63%').waitFor()
-  assert.equal(readCodex.mock.callCount(), 2)
-
-  // A member added from the page starts idle, with the instruction the person wrote.
-  await page.getByRole('button', { name: '新增成員' }).first().click()
-  const seatDialog = page.getByRole('dialog', { name: '新增成員' })
-  await seatDialog.getByRole('textbox', { name: '名稱' }).fill('阿明')
-  await seatDialog.getByRole('textbox', { name: '指示' }).fill('只寫文件')
-  await page.evaluate(() => {
-    const w = /** @type {any} */ (window)
-    w.__nameTakenSeen = false
-    w.__nameTakenObserver = new MutationObserver(() => {
-      if (document.body.textContent?.includes('已經有叫這個名字的成員')) w.__nameTakenSeen = true
-    })
-    w.__nameTakenObserver.observe(document.body, { childList: true, subtree: true, characterData: true })
-  })
-  const createSeat = core.handlers['agents:create']
-  core.handlers['agents:create'] = async (payload) => {
-    const result = await createSeat(payload)
-    await new Promise((resolve) => setTimeout(resolve, 300))
-    return result
-  }
-  await seatDialog.getByRole('button', { name: '新增', exact: true }).click()
-  await page.getByRole('article', { name: '阿明' }).waitFor()
-  await seatDialog.waitFor({ state: 'detached' })
-  core.handlers['agents:create'] = createSeat
-  assert.equal(
-    await page.evaluate(() => { const w = /** @type {any} */ (window); w.__nameTakenObserver.disconnect(); return w.__nameTakenSeen }),
-    false,
-    'the new member never counts as a name clash with itself while it is being saved'
-  )
-  assert.equal(state().agents.length, 1)
-  assert.equal(core.handlers['agents:profile'](state().agents[0].id).instructions, '只寫文件')
-  await page.getByRole('article', { name: '阿明' }).getByText('閒置').waitFor()
-
-  // A second member takes a Backlog card: it moves to In Progress and starts (AC-1).
-  await core.handlers['vibeflow:createTask']({ title: 'Add a README', projectPath, baseBranch: null, model: 'haiku' })
-  await core.handlers['agents:create']({ name: '小美' })
-  const seat = page.getByRole('article', { name: '小美' })
-  await seat.waitFor()
-  await seat.getByRole('button', { name: '派工', exact: true }).click()
-  const dispatch = page.getByRole('dialog', { name: '派工給「小美」' })
-  await dispatch.getByRole('radio', { name: /Add a README/ }).click()
-  await dispatch.getByRole('button', { name: '派工並開始' }).click()
-  await dispatch.waitFor({ state: 'detached' })
-  const card = state().board.in_progress.find((task) => task.title === 'Add a README')
-  assert.ok(card, 'the dispatch put the card in In Progress')
-  assert.equal(card.agentId, state().agents.find((a) => a.name === '小美').id)
-  assert.equal(card.model, 'haiku', 'the card keeps its own model')
-  // 派工 answers once the card is In Progress; its worktree comes with the launch behind it.
-  await eventually(() => state().board.in_progress.find((task) => task.id === card.id)?.worktreePath, 'the card has its worktree')
-  await seat.getByText('1 / 1', { exact: true }).waitFor()
-  await seat.getByText('已達同時任務上限 1 / 1', { exact: false }).waitFor()
-  assert.equal(await seat.getByRole('button', { name: '派工', exact: true }).isDisabled(), true, 'a full seat takes no more work')
-
-  // A member's own session opens on the 終端機 page; the member card then links to it (agent-team AC-14, AC-15).
-  core.handlers['env:detectAgents'] = async () => [{ id: 'claude', bin: 'claude', name: 'Claude Code' }]
-  core.handlers['agents:listModels'] = async () => ({ models: [] })
-  const ming = page.getByRole('article', { name: '阿明' })
-  await ming.getByRole('button', { name: '開啟 阿明 的 session' }).click()
-  const sessionDialog = page.getByRole('dialog', { name: '開啟「阿明」的 session' })
-  await chooseOption(sessionDialog.getByRole('combobox', { name: '專案資料夾' }), projectPath)
-  await sessionDialog.getByRole('button', { name: '開始' }).click()
-  await sessionDialog.waitFor({ state: 'detached' })
-  const sessionTitle = `阿明 · ${path.basename(projectPath)}`
-  await page.getByRole('region', { name: `Terminal：${sessionTitle}` }).waitFor()
-  assert.equal(await page.getByRole('tab', { name: '終端機' }).getAttribute('aria-selected'), 'true')
-  const memberSession = state().terminals.find((x) => x.memberId === state().agents.find((a) => a.name === '阿明').id)
-  assert.equal(memberSession?.title, sessionTitle)
-  await agentTab().click()
-  await ming.getByRole('button', { name: `前往 阿明 的 session：${sessionTitle}` }).click()
-  await page.waitForFunction((label) => document.activeElement?.getAttribute('aria-label') === label, `Terminal：${sessionTitle}`)
-  assert.equal(state().terminals.filter((x) => x.memberId).length, 1)
-  await agentTab().click()
-
-  // A skin applied from outside the page shows without a reload.
-  const name = 'sheep'
-  const storeDir = path.dirname(getStorePath())
-  if (fs.existsSync(skinDir(storeDir, name))) fs.rmSync(skinDir(storeDir, name), { recursive: true, force: true })
-  initSkin(storeDir, name)
-  t.after(() => fs.rmSync(skinDir(storeDir, name), { recursive: true, force: true }))
-  const file = path.join(skinDir(storeDir, name), 'skin.json')
-  const skin = JSON.parse(fs.readFileSync(file, 'utf8'))
-  fs.writeFileSync(file, JSON.stringify({ ...skin, title: '綿羊牧場', unit: '綿羊', states: { idle: { label: '吃草中' } } }, null, 2))
-  core.handlers['skins:apply'](name)
-  await page.getByRole('heading', { name: '綿羊牧場' }).waitFor()
-  await page.getByRole('article', { name: '阿明' }).getByText('吃草中').waitFor()
-  assert.ok(await page.getByRole('button', { name: '新增成員' }).first().isVisible(), 'a skin never renames a button (AC-10)')
-
-  // Layout card: the built-in trading card, filled with the seat's data.
-  const rest = { ...skin, title: '綿羊牧場', unit: '綿羊', states: { idle: { label: '吃草中' } } }
-  // This host has no file watcher: applying again is what tells the page.
-  const writeSkinFile = (extra) => {
-    fs.writeFileSync(file, JSON.stringify({ ...rest, ...extra }, null, 2))
-    core.handlers['skins:apply'](name)
-  }
-  writeSkinFile({ scene: { layout: 'card' } })
-  const face = page.getByRole('article', { name: '阿明' }).frameLocator('iframe')
-  await face.locator('[data-bind="name"]').getByText('阿明').waitFor()
-  await face.locator('[data-bind="status"]').getByText('吃草中').waitFor()
-  assert.equal(await face.locator('[data-bind="hp"]').textContent(), '100')
-  assert.equal(await seat.getByRole('button', { name: '派工', exact: true }).isDisabled(), true, 'the card layout keeps the buttons')
-  await seat.frameLocator('iframe').locator('[data-bind="task"]').getByText('Add a README').waitFor()
-  await page.getByRole('button', { name: '阿明 詳情' }).click()
-  await page.getByRole('dialog').getByRole('button', { name: /移除/ }).waitFor()
-  await page.keyboard.press('Escape')
-  await page.getByRole('dialog').waitFor({ state: 'detached' })
-
-  // The skin's own card and background; editing the file redraws them.
-  fs.writeFileSync(path.join(skinDir(storeDir, name), 'card.html'), '<style>html[data-status="idle"] b { color: rgb(1, 2, 3) }</style><b data-bind="name"></b><i data-bind="status"></i>')
-  fs.writeFileSync(path.join(skinDir(storeDir, name), 'scene.html'), '<h1 data-bind="title"></h1>')
-  writeSkinFile({ scene: { layout: 'card', html: 'scene.html' }, card: { html: 'card.html', width: 240, height: 300 } })
-  await face.locator('b').getByText('阿明').waitFor()
-  assert.equal(await face.locator('b').evaluate((el) => getComputedStyle(el).color), 'rgb(1, 2, 3)')
-  await page.frameLocator('iframe:has(~ main)').locator('h1').getByText('綿羊牧場').waitFor()
-
-  // AC-4: what a template frame is given can neither run scripts nor reach out.
-  // A real listener, because the browser also reports requests its CSP stopped.
-  const outside = []
-  const listener = http.createServer((req, res) => { outside.push(req.url); res.end() })
-  await new Promise((resolve) => listener.listen(0, '127.0.0.1', resolve))
-  t.after(() => listener.close())
-  const remote = `http://127.0.0.1:${listener.address().port}`
-  const ran = await page.evaluate(async (html) => {
-    const frame = document.createElement('iframe')
-    frame.setAttribute('sandbox', 'allow-same-origin')
-    frame.srcdoc = html
-    await new Promise((resolve) => { frame.onload = resolve; document.body.append(frame) })
-    await new Promise((resolve) => setTimeout(resolve, 500))
-    const ran = Boolean(window.__pwned) || Boolean(frame.contentWindow.__pwned)
-    frame.remove()
-    return ran
-  }, frameDocument(`<script>window.__pwned = 1; parent.__pwned = 1</script><img src="x" onerror="parent.__pwned = 1"><img src="${remote}/img"><style>@import "${remote}/css"; b { background: url(${remote}/bg) }</style><b>b</b>`))
-  assert.equal(ran, false, 'no script runs in a template frame')
-  assert.deepEqual(outside, [], 'nothing leaves the frame')
-  writeSkinFile({ scene: { layout: 'grid' } })
-  await page.getByRole('article', { name: '阿明' }).locator('iframe').waitFor({ state: 'detached' })
-
-  // A member's card is still running: the switch refuses to go off and says which card.
-  await page.getByRole('button', { name: '設定', exact: true }).filter({ visible: true }).click()
-  await page.getByRole('button', { name: /^實驗功能/ }).click()
-  const agentSwitch = page.getByRole('switch', { name: 'Agent 協作頁（實驗）' })
-  const memberCount = state().agents.length
-  await agentSwitch.click()
-  await page.getByText(/還有 1 張卡在進行：Add a README/).waitFor()
-  assert.equal(await agentSwitch.getAttribute('aria-checked'), 'true')
-  assert.equal(state().settings.agentCrew.enabled, true)
-
-  // Once the card is Done, switching off hides the tab and the board stays.
-  const board = state().board
-  core.handlers['vibeflow:setBoard']({ ...board, in_progress: [], done: [...board.in_progress, ...board.done] })
-  await agentSwitch.click()
-  await page.keyboard.press('Escape')
-  await page.getByRole('tab', { name: '看板', exact: true }).filter({ visible: true }).waitFor()
-  assert.equal(state().settings.agentCrew.enabled, false)
-  await page.waitForFunction(() => ![...document.querySelectorAll('[role="tab"]')].some((tab) => tab.textContent.startsWith('Agent')))
-  assert.ok(state().board.done.some((task) => task.title === 'Add a README'))
-  assert.equal(state().agents.length, memberCount, 'switching off keeps the members')
-})
-
-test('Web UI: a pipeline dispatch stops at 確認規劃, the plan reads in the panel and approving it hands the card on', { skip: !hasWeb && 'run npm run build:web first', timeout: 90_000 }, async (t) => {
-  const browser = await launchBrowser()
-  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
-  t.after(() => browser.close())
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-pipe-e2e-'))
-  const home = path.join(tmp, 'home')
-  const { projectPath, cleanup } = await makeRepo({ withRemote: false })
-  setPlatform(createNodePlatform({ userDataDir: tmp, sourceRoot: root }))
-  getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws'), agentCrew: { enabled: true } })
-  getStore().set('agents', [])
-  const bus = new EventBus()
-  const starts = []
-  const sessions = {
-    kind: 'pty', start: async (opts) => { starts.push(opts); return { pid: 1, scrollback: null } }, write() {}, resize() {},
-    kill: async () => {}, isAlive: async () => true, scrollback: () => null,
-    list: async () => [], shutdown() {},
-  }
-  const core = createCore({ sessions, bus, version: '9.9.9', homeDir: home, agentRunner: async () => ({ stdout: '{}', stderr: '', code: 0 }) })
-  core.handlers['vibeflow:setBoard']({ backlog: [], in_progress: [], done: [] })
-  core.handlers['usage:planSnapshot'] = () => ({ status: 'missing', path: '~/.claude/usage-snapshot.json' })
-  core.handlers['usage:codexSnapshot'] = () => ({ status: 'unavailable' })
-  const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'pipe-e2e' })
-  t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
-  const state = () => core.handlers['vibeflow:getState']()
-  const card = () => [...state().board.backlog, ...state().board.in_progress].find((x) => x.title === 'Remember me')
-
-  await core.handlers['agents:create']({ name: '規劃者' })
-  await core.handlers['agents:create']({ name: '實作者' })
-  await core.handlers['vibeflow:createTask']({ title: 'Remember me', projectPath, baseBranch: null })
-  const page = await openPage(browser, { viewport: { width: 1440, height: 900 } })
-  await page.goto(server.loginUrl())
-  await goMore(page, 'Agent')
-
-  // 流程派工: pick the card, keep only 規劃 and 實作, give each a member.
-  await page.getByRole('button', { name: '流程派工' }).click()
-  const dispatch = page.getByRole('dialog', { name: '流程派工' })
-  await dispatch.getByRole('radio', { name: /Remember me/ }).click()
-  await dispatch.getByRole('button', { name: '下一步' }).click()
-  for (const stage of ['驗收', '開 PR']) await dispatch.getByRole('checkbox', { name: `啟用${stage}`, exact: true }).click()
-  await chooseOption(dispatch.getByRole('combobox', { name: '規劃的成員' }), state().agents.find((a) => a.name === '規劃者').id)
-  await chooseOption(dispatch.getByRole('combobox', { name: '實作的成員' }), state().agents.find((a) => a.name === '實作者').id)
-  await dispatch.getByRole('button', { name: '開始流程' }).click()
-  await dispatch.waitFor({ state: 'detached' })
-  assert.deepEqual(card().pipeline.stages, ['plan', 'implement'])
-  assert.equal(card().pipeline.stage, 'plan')
-  const section = page.getByRole('region', { name: '流程' })
-  await section.getByText('規劃進行中').waitFor()
-
-  // The planner writes spec and plan, reports, and ends its turn: the card waits on the person.
-  await eventually(() => card().worktreePath && card().pipeline.history.at(-1)?.launchedAt, 'the plan stage has launched')
-  const task = card()
-  const artifacts = agentArtifactsPath(task.workspacePath, task.worktreePath)
-  fs.mkdirSync(artifacts, { recursive: true })
-  fs.writeFileSync(path.join(artifacts, 'spec.md'), '# Remember me\n\n## 驗收條件\n\n- AC-1: the login survives a restart\n')
-  fs.writeFileSync(path.join(artifacts, 'plan.md'), '# Plan\n\n1. Add the checkbox\n')
-  fs.writeFileSync(path.join(artifacts, 'tests.md'), '- 沒有自動化測試，手動驗證登入\n')
-  await core.handlers['pipeline:report']({ taskId: task.id })
-  const transcripts = claudeProjectDir(home, task.worktreePath)
-  fs.mkdirSync(transcripts, { recursive: true })
-  fs.writeFileSync(path.join(transcripts, `${executorSessionId(task.id, task.runId)}.jsonl`), [
-    { type: 'user', timestamp: new Date(Date.now() - 1000).toISOString(), message: { role: 'user', content: 'go' } },
-    { type: 'assistant', message: { content: [{ type: 'text', text: 'done' }] } },
-  ].map((l) => JSON.stringify(l)).join('\n') + '\n')
-  const events = path.join(task.worktreePath, '.vibeflow-events')
-  fs.mkdirSync(events, { recursive: true })
-  fs.writeFileSync(path.join(events, `${Date.now()}-stop.json`), JSON.stringify({ hook_event_name: 'Stop' }))
-  await section.getByRole('button', { name: '確認規劃' }).waitFor({ timeout: 20_000 })
-  await eventually(async () => (await moreEntries(page)).some((entry) => entry.startsWith('Agent') && entry.includes('1 在等你')), 'the Agent entry counts one waiting card')
-
-  // 確認規劃 opens the panel on spec.md; approving hands the card to the implementer.
-  await section.getByRole('button', { name: '確認規劃' }).click()
-  const panel = page.getByRole('dialog', { name: 'Remember me' })
-  await panel.getByRole('heading', { name: 'Remember me' }).waitFor()
-  await panel.getByText('AC-1: the login survives a restart').waitFor()
-  assert.match(page.url(), /task=/)
-  await panel.getByRole('button', { name: '確認並繼續' }).click()
-  await panel.waitFor({ state: 'detached' })
-  await section.getByText('實作進行中').waitFor({ timeout: 20_000 })
-  assert.equal(card().agentId, state().agents.find((a) => a.name === '實作者').id)
-})
-
-test('Web UI: a pipeline decision is sent in the background, the panel moves on and can be closed while the host answers', { skip: !hasWeb && 'run npm run build:web first', timeout: 90_000 }, async (t) => {
-  const browser = await launchBrowser()
-  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
-  t.after(() => browser.close())
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-pipe-bg-e2e-'))
-  setPlatform(createNodePlatform({ userDataDir: tmp, sourceRoot: root }))
-  getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws'), agentCrew: { enabled: true } })
-  getStore().set('agents', [])
-  const bus = new EventBus()
-  const sessions = {
-    kind: 'pty', start: async () => ({ pid: 1, scrollback: null }), write() {}, resize() {},
-    kill: async () => {}, isAlive: async () => true, scrollback: () => null,
-    list: async () => [], shutdown() {},
-  }
-  const planner = 'agent_plan0001'
-  getStore().set('agents', [{ id: planner, name: '規劃者', createdAt: Date.now() }])
-  const now = Date.now()
-  const gated = (id, title) => ({
-    id, title, description: '', projectPath: tmp, projectName: 'p', createdAt: now, agentId: planner,
-    pipeline: {
-      stages: ['plan', 'implement'], config: { plan: { memberId: planner }, implement: { memberId: planner } }, confirmPlan: true, maxRounds: 3,
-      stage: 'plan', phase: 'gate', gate: { kind: 'confirm_plan', at: now }, round: 1, stageStartedAt: now - 1000, feedback: 0,
-      cardDefaults: {}, history: [{ id: `r-${id}`, stage: 'plan', round: 1, memberId: planner, startedAt: now - 1000 }], startedAt: now - 2000,
-    },
-  })
-  // A board write cannot invent cards, so the two waiting cards go into the store before the host starts.
-  getStore().set('board', { backlog: [], in_progress: [gated('aaaa1111', 'First card'), gated('bbbb2222', 'Second card')], done: [] })
-  const core = createCore({ sessions, bus, version: '9.9.9', homeDir: path.join(tmp, 'home'), agentRunner: async () => ({ stdout: '{}', stderr: '', code: 0 }) })
-  core.handlers['usage:planSnapshot'] = () => ({ status: 'missing', path: '~/.claude/usage-snapshot.json' })
-  core.handlers['usage:codexSnapshot'] = () => ({ status: 'unavailable' })
-  const state = () => core.handlers['vibeflow:getState']()
-  const asked = []
-  const answers = []
-  core.handlers['pipeline:decide'] = (payload) => {
-    asked.push(payload.taskId)
-    return new Promise((resolve, reject) => answers.push({ resolve: () => resolve(state()), reject }))
-  }
-  const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'pipe-bg-e2e' })
-  t.after(async () => { core.shutdown(); await server.close(); await removeDir(tmp) })
-
-  const page = await openPage(browser, { viewport: { width: 1440, height: 900 } })
-  await page.goto(server.loginUrl())
-  await goMore(page, 'Agent')
-  const section = page.getByRole('region', { name: '流程' })
-  await section.getByRole('button', { name: '確認規劃' }).first().click()
-  const first = page.getByRole('dialog', { name: 'First card' })
-  await first.getByRole('button', { name: '確認並繼續' }).click()
-
-  // The host has not answered, yet the panel is already on the next waiting card and it can be decided too.
-  const second = page.getByRole('dialog', { name: 'Second card' })
-  await second.getByRole('heading', { name: 'Second card' }).waitFor()
-  assert.equal(await second.getByRole('button', { name: '確認並繼續' }).isEnabled(), true)
-  await second.getByRole('button', { name: '確認並繼續' }).click()
-  await eventually(() => asked.length === 2, 'both decisions reached the host')
-  assert.deepEqual(asked, ['aaaa1111', 'bbbb2222'])
-
-  // With every card sent, the panel still closes before the host answers.
-  await page.keyboard.press('Escape')
-  await second.waitFor({ state: 'detached' })
-  await section.waitFor()
-
-  // A decision that fails after the panel closed lands in the page's notice.
-  answers[0].resolve()
-  answers[1].reject(Object.assign(new Error('啟動失敗：boom'), { code: 'LAUNCH_FAILED' }))
-  await page.getByRole('alert').filter({ hasText: '「Second card」' }).waitFor()
-  assert.equal(await page.getByRole('dialog').count(), 0, 'a late answer does not reopen the panel')
-})
-
-test('Web UI: a master card on the pipeline stops at 確認拆分, its cards get the templates picked there', { skip: !hasWeb && 'run npm run build:web first', timeout: 90_000 }, async (t) => {
-  const browser = await launchBrowser()
-  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
-  t.after(() => browser.close())
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-master-e2e-'))
-  const home = path.join(tmp, 'home')
-  const api = await makeRepo({ withRemote: false })
-  setPlatform(createNodePlatform({ userDataDir: tmp, sourceRoot: root }))
-  getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws'), agentCrew: { enabled: true } })
-  getStore().set('agents', [])
-  const bus = new EventBus()
-  const sessions = {
-    kind: 'pty', start: async () => ({ pid: 1, scrollback: null }), write() {}, resize() {},
-    kill: async () => {}, isAlive: async () => true, scrollback: () => null,
-    list: async () => [], shutdown() {},
-  }
-  const core = createCore({ sessions, bus, version: '9.9.9', homeDir: home, agentRunner: async () => ({ stdout: '{}', stderr: '', code: 0 }) })
-  core.handlers['vibeflow:setBoard']({ backlog: [], in_progress: [], done: [] })
-  core.handlers['usage:planSnapshot'] = () => ({ status: 'missing', path: '~/.claude/usage-snapshot.json' })
-  core.handlers['usage:codexSnapshot'] = () => ({ status: 'unavailable' })
-  const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'master-e2e' })
-  t.after(async () => { core.shutdown(); await server.close(); await api.cleanup(); await removeDir(tmp) })
-  const state = () => core.handlers['vibeflow:getState']()
-  const all = () => [...state().board.backlog, ...state().board.in_progress, ...state().board.done]
-  const master = () => all().find((x) => x.title === 'Split me')
-
-  await core.handlers['agents:create']({ name: '拆分者' })
-  await core.handlers['agents:create']({ name: '實作者' })
-  await core.handlers['vibeflow:createTask']({ title: 'Split me', role: 'master', projects: [api.projectPath] })
-  const page = await openPage(browser, { viewport: { width: 1440, height: 900 } })
-  await page.goto(server.loginUrl())
-  await goMore(page, 'Agent')
-
-  // A master card gets its own stages plus what its cards run with.
-  await page.getByRole('button', { name: '流程派工' }).click()
-  const dispatch = page.getByRole('dialog', { name: '流程派工' })
-  await dispatch.getByRole('radio', { name: /Split me/ }).click()
-  await dispatch.getByRole('button', { name: '下一步' }).click()
-  const id = (name) => state().agents.find((a) => a.name === name).id
-  await chooseOption(dispatch.getByRole('combobox', { name: '拆分的成員' }), id('拆分者'))
-  await chooseOption(dispatch.getByRole('combobox', { name: '整合驗收的成員' }), id('拆分者'))
-  for (const stage of ['規劃', '實作', '驗收', '開 PR']) await chooseOption(dispatch.getByRole('combobox', { name: `${stage}的成員`, exact: true }), id('實作者'))
-  await dispatch.getByRole('button', { name: '開始流程' }).click()
-  await dispatch.waitFor({ state: 'detached' })
-  assert.equal(master().pipeline.kind, 'master')
-  const section = page.getByRole('region', { name: '流程' })
-  await section.getByText('拆分進行中').waitFor()
-
-  // The split session writes spec and split.json and ends its turn.
-  const task = master()
-  const artifacts = agentArtifactsPath(task.workspacePath, task.worktreePath)
-  fs.mkdirSync(artifacts, { recursive: true })
-  fs.writeFileSync(path.join(artifacts, 'spec.md'), '# Split me\n\n契約：GET /hello\n')
-  fs.writeFileSync(path.join(artifacts, 'split.json'), JSON.stringify({ cards: [
-    { key: 'api', title: 'Hello API', description: 'add GET /hello', project: api.projectPath, template: 'full' },
-  ] }))
-  await core.handlers['pipeline:report']({ taskId: task.id })
-  const transcripts = claudeProjectDir(home, task.worktreePath)
-  fs.mkdirSync(transcripts, { recursive: true })
-  fs.writeFileSync(path.join(transcripts, `${executorSessionId(task.id, task.runId)}.jsonl`), [
-    { type: 'user', timestamp: new Date(Date.now() - 1000).toISOString(), message: { role: 'user', content: 'go' } },
-    { type: 'assistant', message: { content: [{ type: 'text', text: 'done' }] } },
-  ].map((l) => JSON.stringify(l)).join('\n') + '\n')
-  const events = path.join(task.worktreePath, '.vibeflow-events')
-  fs.mkdirSync(events, { recursive: true })
-  fs.writeFileSync(path.join(events, `${Date.now()}-stop.json`), JSON.stringify({ hook_event_name: 'Stop' }))
-  await section.getByRole('button', { name: '確認拆分' }).waitFor({ timeout: 20_000 })
-
-  // 確認拆分 lists the card; switching it to 直接實作 starts it at implement.
-  await section.getByRole('button', { name: '確認拆分' }).click()
-  const panel = page.getByRole('dialog', { name: 'Split me' })
-  await panel.getByText('契約：GET /hello').waitFor()
-  await chooseOption(panel.getByRole('combobox', { name: 'Hello API的流程範本' }), 'implement')
-  await panel.getByRole('button', { name: '確認並建立子卡' }).click()
-  await panel.waitFor({ state: 'detached' })
-  await section.getByText(/子卡 0 \/ 1 已開 PR/).waitFor({ timeout: 20_000 })
-  const child = all().find((x) => x.title === 'Hello API')
-  assert.equal(child.masterId, task.id)
-  assert.deepEqual(child.pipeline.stages, ['implement', 'verify', 'pr', 'feedback'])
-})
-
 test('Web UI: open a retro card from the new-task menu', { skip: !hasWeb && 'run npm run build:web first', timeout: 60_000 }, async (t) => {
   const browser = await launchBrowser()
   if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
@@ -2143,4 +1693,135 @@ test('Web UI: taste verify waits in the decision bar, a cardless proposal under 
   await proposals.waitFor({ state: 'detached' })
   await page.getByRole('tab', { name: /^更多/ }).filter({ visible: true }).click()
   assert.equal(await page.getByRole('menuitem', { name: /品味提案/ }).count(), 0, 'the entry goes once nothing waits')
+})
+
+test('Web UI: canvas — research, confirm, a custom loop with a send-back and a confirm node, jump to the waiting task, reload', { skip: !hasWeb && 'run npm run build:web first', timeout: 180_000 }, async (t) => {
+  const browser = await launchBrowser()
+  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
+  t.after(() => browser.close())
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-canvas-e2e-'))
+  const storeDir = path.join(tmp, 'store')
+  const fakeBin = path.join(tmp, 'bin')
+  const home = path.join(tmp, 'home')
+  for (const d of [storeDir, fakeBin, home]) fs.mkdirSync(d, { recursive: true })
+  fs.writeFileSync(path.join(fakeBin, 'claude'), FAKE_AGENT, { mode: 0o755 })
+  fs.writeFileSync(path.join(fakeBin, 'codex'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  const { projectPath, cleanup } = await makeRepo({ withRemote: false })
+  fs.writeFileSync(
+    path.join(storeDir, 'vibeflow-state.json'),
+    JSON.stringify({
+      version: 7,
+      board: { backlog: [], in_progress: [], done: [] },
+      settings: { autoMode: true, workstationPath: path.join(tmp, 'ws') },
+      recentProjects: [{ path: projectPath, name: path.basename(projectPath), lastUsedAt: Date.now() }],
+    })
+  )
+  const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') ?? 'PATH'
+  const host = spawn(
+    process.execPath,
+    [
+      '--experimental-strip-types', '--no-warnings',
+      '--import', pathToFileURL(path.join(root, 'test', 'support', 'register.mjs')).href,
+      path.join(root, 'packages', 'cli', 'src', 'bin.ts'),
+      '--store-path', storeDir, '--backend', 'pty', '--no-open',
+    ],
+    {
+      env: { ...process.env, [pathKey]: `${fakeBin}${path.delimiter}${process.env[pathKey]}`, HOME: home, USERPROFILE: home, VIBEFLOW_WEB_DIR: webDir },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }
+  )
+  let hostLog = ''
+  host.stdout.on('data', (d) => (hostLog += d))
+  host.stderr.on('data', (d) => (hostLog += d))
+  t.after(async () => {
+    host.kill()
+    await cleanup()
+    await removeDir(tmp)
+  })
+  const canvas = () => JSON.parse(fs.readFileSync(path.join(storeDir, 'canvas-state.json'), 'utf8'))
+
+  const lock = await waitForLock(storeDir)
+  const page = await openPage(browser, { viewport: { width: 1440, height: 900 } })
+  await page.goto(`http://127.0.0.1:${lock.port}/home/?token=${encodeURIComponent(lock.token)}`)
+  await page.getByRole('tab', { name: '白板' }).filter({ visible: true }).click()
+  await page.locator('[data-canvas-lane]').first().waitFor()
+  assert.equal(await page.locator('[data-canvas-lane]').count(), 4, 'four built-in loops')
+  assert.equal(new URL(page.url()).searchParams.get('view'), 'canvas')
+
+  // AC-1, AC-2: a research from the dialog; the fake agent writes spec, plan and tasks and reports done.
+  await page.getByRole('button', { name: '新增研究' }).filter({ visible: true }).click()
+  const dialog = page.getByRole('dialog', { name: '新增研究' })
+  await dialog.locator('input[name="canvas-research-title"]').fill('匯出月報')
+  await dialog.getByRole('button', { name: '開始研究' }).click()
+  const drawer = page.locator('[data-canvas-drawer="research"]')
+  await drawer.getByText('等你確認', { exact: true }).waitFor({ timeout: 30_000 })
+  const board = await page.evaluate(() => window.vibeflow.getState())
+  assert.equal(board.board.backlog.length + board.board.in_progress.length, 0, 'no board card')
+  assert.deepEqual((await git(projectPath, 'branch', '--format=%(refname:short)')).split('\n'), ['main'], 'no branch')
+  await drawer.getByText('spec.md', { exact: true }).waitFor()
+
+  // AC-11: the research terminal takes input and keeps it across closing the drawer.
+  const researchTerm = drawer.locator('.xterm').first()
+  await researchTerm.click()
+  await page.keyboard.type('hello-research\n')
+  await waitForTerminal(page, 'got:hello-research')
+  await drawer.getByRole('button', { name: '關閉研究' }).click()
+  await page.locator('[data-canvas-research]').first().click()
+  await waitForTerminal(page, 'got:hello-research')
+
+  await drawer.getByRole('button', { name: '確認，產出 1 張任務' }).click()
+  const card = page.locator('[data-canvas-task]').first()
+  await card.waitFor()
+  assert.match(await card.textContent(), /已確認 · 可拖曳/)
+
+  // AC-6: a loop of our own — 執行 → 驗收 (back to 執行) → 等我確認 → 收工.
+  await drawer.getByRole('button', { name: '關閉研究' }).click()
+  await page.getByRole('button', { name: '＋ 新增閉環樣板' }).click()
+  const editor = page.locator('[data-canvas-editor]')
+  await editor.waitFor()
+  await editor.getByRole('button', { name: '驗收', exact: true }).click()
+  const sendBackTo = editor.getByRole('combobox', { name: '退回到' })
+  await chooseOption(sendBackTo, (await readOptions(sendBackTo)).find((o) => o.text.includes('執行')).value)
+  await editor.getByRole('button', { name: '等我確認', exact: true }).click()
+  assert.equal(await editor.locator('ol[aria-label="節點"] > li').count(), 4, '執行 → 驗收 → 等我確認 → 收工')
+  await editor.getByRole('button', { name: '儲存為 v2' }).click()
+  await editor.getByText('已存成 v2').waitFor()
+  await editor.getByRole('button', { name: '白板', exact: true }).click()
+  const lane = page.locator('[data-canvas-lane^="loop-"]')
+  await lane.waitFor()
+  assert.match(await lane.textContent(), /驗收沒過 → 執行 · 3 次/)
+
+  // AC-3: only the start node takes the task; it runs 執行, fails 驗收 once, goes back, passes, then waits at 等我確認.
+  await card.dragTo(lane.locator('[data-entry]'))
+  await eventually(() => canvas().tasks[0]?.provisionedAt, 'the task gets a worktree')
+  const branch = canvas().tasks[0].branch
+  assert.ok((await git(projectPath, 'branch', '--list', branch)).includes(branch))
+  await eventually(() => canvas().tasks[0]?.waiting?.kind === 'confirm', `the task waits at 等我確認\n${hostLog.slice(-2000)}`, 90_000)
+  const runs = canvas().tasks[0].runs
+  assert.deepEqual(runs.map((r) => [r.nodeName, r.verdict ?? null]), [['執行', null], ['驗收', 'fail'], ['執行', null], ['驗收', 'pass'], ['等我確認', null]])
+
+  // AC-10: the jump button opens the waiting task with its decision bar.
+  const jump = page.locator('[data-canvas-jump]')
+  await jump.waitFor()
+  assert.match(await jump.textContent(), /1 張在等你 · 跳過去/)
+  await jump.click()
+  const nodeDrawer = page.locator('[data-canvas-drawer="node"]')
+  await nodeDrawer.getByRole('region', { name: '等你', exact: true }).waitFor()
+  assert.equal(new URL(page.url()).searchParams.get('task'), canvas().tasks[0].id)
+
+  // AC-12: a reload keeps the view and the open drawer.
+  const before = await page.locator('[data-canvas-world]').getAttribute('style')
+  await page.reload()
+  await nodeDrawer.getByRole('region', { name: '等你', exact: true }).waitFor()
+  assert.equal(await page.locator('[data-canvas-world]').getAttribute('style'), before)
+
+  // AC-13: 通過 finishes the task; the worktree goes, the branch stays.
+  const worktree = canvas().tasks[0].worktreePath
+  await nodeDrawer.getByRole('button', { name: '通過' }).click()
+  await eventually(() => canvas().tasks[0].status === 'done', 'the task is done')
+  assert.ok(!fs.existsSync(worktree), 'worktree removed')
+  assert.ok((await git(projectPath, 'branch', '--list', branch)).includes(branch), 'branch kept')
+  await eventually(async () => /今天 1/.test(await lane.textContent()), 'the finish node counts it')
+  assert.equal(await jump.count(), 0)
 })

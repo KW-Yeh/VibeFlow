@@ -161,10 +161,38 @@ export function removedBuiltinSkills(root: string, builtinDir: string | null): s
   )
 }
 
+/** Skills VibeFlow used to ship. `agent-skin` went with the Agent page (agent-canvas D16). */
+export const RETIRED_BUILTIN_SKILLS = ['agent-skin']
+
+/**
+ * Take back the retired skills VibeFlow installed, unless the user has edited
+ * them: an edited copy is the user's now, and stays.
+ */
+export function retireBuiltinSkills(root: string, names: readonly string[] = RETIRED_BUILTIN_SKILLS): string[] {
+  if (indexIsCorrupt(root)) return []
+  const retired: string[] = []
+  for (const name of names) {
+    const key = entryKey('skill', name)
+    const index = readIndex(root)
+    const record = index.entries[key]
+    if (!record?.builtinHash && !record?.builtinDeleted) continue
+    const target = entryPath(root, 'skill', name)
+    if (fs.existsSync(target) && hashSkillDir(target) !== record.builtinHash) continue
+    fs.rmSync(target, { recursive: true, force: true })
+    delete index.entries[key]
+    writeIndex(root, index)
+    retired.push(name)
+  }
+  return retired
+}
+
 /** Host startup hook: never lets a library problem stop the host. */
 export async function syncBuiltinsAtStartup(): Promise<void> {
   try {
-    const { installed, updated } = syncBuiltinSkills(await libraryRoot(), builtinSkillsDir())
+    const root = await libraryRoot()
+    const { installed, updated } = syncBuiltinSkills(root, builtinSkillsDir())
+    const retired = retireBuiltinSkills(root)
+    if (retired.length) console.log(`Built-in skills retired: ${retired.join(', ')}`)
     if (installed.length || updated.length) {
       console.log(`Built-in skills — installed: ${installed.join(', ') || '-'}; updated: ${updated.join(', ') || '-'}`)
     }

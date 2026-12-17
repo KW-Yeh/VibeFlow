@@ -15,22 +15,21 @@ import { NightShiftStatus, ReportsDialog, tonightCount } from '@/components/auto
 import { AppHeaderContext } from '@/components/app-header-actions'
 import { RetroCardDialog } from '@/components/retro-card-dialog'
 import { InboxView, type InboxTab } from '@/components/inbox-view'
+import { CanvasPage } from '@/components/canvas/canvas-page'
 import { MoreMenuContext, type MoreEntry } from '@/components/more-menu'
 import type { BoardView } from '@/components/ui/view-tabs'
 import { AttentionProvider } from '@/lib/attention-context'
 import { CardBusyProvider, useCardBusyState } from '@/lib/card-busy'
-import { pipelineCards, pipelineWaiting } from '@/lib/pipeline'
-import { AgentCrewView } from '@/components/agent-crew/agent-crew-view'
-import { agentCrewEnabled } from '@/lib/agent-crew'
 import { RemoteShareDialog } from '@/components/remote-share-dialog'
 import { NotificationToaster, type Toast } from '@/components/notification-toaster'
 import { withNotificationDefaults } from '@/components/notification-settings'
 import { DialogShell } from '@/components/ui/dialog-shell'
 import { TagsProvider } from '@/components/task-tags'
 import { moveTaskInColumn } from '@/lib/board-order'
-import { Bot, FileText, Inbox, Loader2, Moon, Terminal, X } from 'lucide-react'
+import { FileText, Inbox, Loader2, Moon, Terminal, X } from 'lucide-react'
 import { useRemoteHost } from '@/hooks/use-remote-host'
 import {
+  canvasApi,
   cleanupTask,
   createTask,
   deleteTask,
@@ -78,8 +77,6 @@ import {
   writeViewUrl,
 } from '@/lib/view-persistence'
 import type {
-  AgentSeat,
-  AgentCrewSettings,
   AvailableUpdate,
   LayoutCell,
   TerminalLayouts,
@@ -201,8 +198,6 @@ export default function HomePage() {
   const [remoteShareOpen, setRemoteShareOpen] = useState(false)
 
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
-  /** The pipeline card open in the Agent page's panel; the address's `task` while on that page. */
-  const [pipelineTaskId, setPipelineTaskId] = useState<string | null>(null)
   // The 終端機 page's shells live in core's store. A pane opened here shows at
   // once as pending; core has saved it once its start returns, and only then
   // can a rename reach core.
@@ -212,9 +207,6 @@ export default function HomePage() {
   const [focusedGridTerminal, setFocusedGridTerminal] = useState<string | null>(null)
   const [terminalLayouts, setTerminalLayouts] = useState<TerminalLayouts>({ workspace: {} })
   const [multiCard, setMultiCard] = useState(false)
-  const [seats, setSeats] = useState<AgentSeat[]>([])
-  const [agentCrewNotice, setAgentCrewNotice] = useState<VibeFlowState['agentCrewNotice']>(undefined)
-  const [agentCrew, setAgentCrew] = useState<AgentCrewSettings>({})
   const [workspaceGrid, setWorkspaceGridState] = useState<WorkspaceGrid>({ order: [], groups: [] })
   const [terminalFocus, setTerminalFocus] = useState<{ sessionKey: string; nonce: number } | null>(null)
   const [newTaskOpen, setNewTaskOpen] = useState(false)
@@ -223,6 +215,8 @@ export default function HomePage() {
 
   // Which page is shown, and what the Issues & PRs view is narrowed to.
   const [view, setView] = useState<BoardView>('board')
+  /** The research or canvas task whose drawer is open; apart from the board's selected card (D4). */
+  const [canvasSelected, setCanvasSelected] = useState<string | null>(null)
   const [githubFilters, setGithubFilters] = useState<Record<'issues' | 'prs', GithubFilters>>({
     issues: EMPTY_GITHUB_FILTERS, prs: EMPTY_GITHUB_FILTERS,
   })
@@ -253,14 +247,10 @@ export default function HomePage() {
         if (state.terminalLayouts) setTerminalLayouts(state.terminalLayouts)
         setMultiCard(state.settings.experimental?.multiCardWorkspace === true)
         if (state.workspaceGrid) setWorkspaceGridState(state.workspaceGrid)
-        setSeats(state.agents ?? [])
-        setAgentCrewNotice(state.agentCrewNotice)
-        setAgentCrew(state.settings.agentCrew ?? {})
       }
       const where = readViewUrl()
-      // The Agent page is experimental: an address naming it while it is off opens the board.
-      setView(where.view === 'agents' && !(state && agentCrewEnabled(state)) ? 'board' : where.view)
-      if (where.view === 'agents') setPipelineTaskId(where.taskId)
+      setView(where.view)
+      if (where.view === 'canvas') setCanvasSelected(where.taskId)
       else setSelectedTaskId(where.taskId)
       clearRetiredKeys()
       setInboxTab(readInboxTab())
@@ -292,21 +282,6 @@ export default function HomePage() {
       if (state.terminalLayouts) setTerminalLayouts(state.terminalLayouts)
       setMultiCard(state.settings.experimental?.multiCardWorkspace === true)
       if (state.workspaceGrid) setWorkspaceGridState(state.workspaceGrid)
-      setSeats(state.agents ?? [])
-        setAgentCrewNotice(state.agentCrewNotice)
-      setAgentCrew(state.settings.agentCrew ?? {})
-    })
-  }, [])
-
-  const agentPage = agentCrewEnabled({ settings: { agentCrew } })
-  const agentWaiting = React.useMemo(() => pipelineCards(board).filter(pipelineWaiting).length, [board])
-  useEffect(() => { if (!agentPage && view === 'agents') setView('board') }, [agentPage, view])
-  const changeAgentPage = useCallback((next: boolean) => {
-    setAgentCrew((current) => ({ ...current, enabled: next }))
-    setSettingsError(null)
-    void setSettings({ agentCrew: { enabled: next } }).catch((err) => {
-      setAgentCrew((current) => ({ ...current, enabled: !next }))
-      setSettingsError(err instanceof Error ? err.message : String(err))
     })
   }, [])
 
@@ -340,7 +315,9 @@ export default function HomePage() {
   }, [])
 
   // Written only once restored, so the first render cannot overwrite what a reload should bring back.
-  useEffect(() => { if (loaded) writeViewUrl(view, view === 'agents' ? pipelineTaskId : selectedTaskId) }, [loaded, view, selectedTaskId, pipelineTaskId])
+  useEffect(() => {
+    if (loaded) writeViewUrl(view, view === 'canvas' ? canvasSelected : selectedTaskId)
+  }, [loaded, view, selectedTaskId, canvasSelected])
   useEffect(() => { if (loaded) writeInboxTab(inboxTab) }, [loaded, inboxTab])
   useEffect(() => { if (loaded) writeJiraScope(jiraScope) }, [loaded, jiraScope])
   useEffect(() => { if (loaded) writeGithubFilters(githubFilters) }, [loaded, githubFilters])
@@ -491,16 +468,7 @@ export default function HomePage() {
 
   // Stage notifications. Core already applied the per-kind switches; whether
   // the user is looking at the card is a UI fact, so that check lives here.
-  // A pipeline card waiting on the person opens in the Agent page's panel, where its gate is decided.
-  const openFromNotice = (taskId: string) => {
-    const task = findTask(board, taskId)
-    if (agentPage && task && pipelineWaiting(task)) {
-      setPipelineTaskId(taskId)
-      setView('agents')
-      return
-    }
-    openTask(taskId)
-  }
+  const openFromNotice = (taskId: string) => openTask(taskId)
   const openCardRef = useRef(openTask)
   openCardRef.current = openTask
   const openWaitingCard = useCallback((taskId: string) => openCardRef.current(taskId), [])
@@ -543,6 +511,37 @@ export default function HomePage() {
       }
     })
   }, [])
+
+  const openCanvasTask = useCallback((taskId: string) => {
+    setCanvasSelected(taskId)
+    setView('canvas')
+  }, [])
+  const canvasSelectedRef = useRef(canvasSelected)
+  canvasSelectedRef.current = canvasSelected
+  useEffect(() => {
+    const api = canvasApi()
+    if (!api) return
+    let seq = 0
+    return api.onNotify(({ taskId, kind, title, reason }) => {
+      const prefs = notificationsRef.current
+      if (!prefs.enabled) return
+      const watching = document.visibilityState === 'visible' && document.hasFocus() &&
+        viewRef.current === 'canvas' && canvasSelectedRef.current === taskId
+      if (watching) return
+      const body = kind === 'done' ? '收工' : `在等你：${reason ?? ''}`
+      const toast: Toast = { id: `canvas-${Date.now()}-${seq++}`, taskId, title, body, canvas: true }
+      setToasts((prev) => [...prev, toast].slice(-5))
+      const canDesktop = prefs.desktop && typeof Notification !== 'undefined' && Notification.permission === 'granted'
+      if (canDesktop && !document.hasFocus()) {
+        const n = new Notification(title, { body, tag: `canvas:${taskId}:${kind}` })
+        n.onclick = () => {
+          window.focus()
+          openCanvasTask(taskId)
+          n.close()
+        }
+      }
+    })
+  }, [openCanvasTask])
 
   const openNewTaskSheet = (initial: NewTaskInitial | null) => {
     setCreateError(null)
@@ -723,7 +722,6 @@ export default function HomePage() {
     () => [
       { id: 'inbox', label: '收件匣', icon: Inbox, page: 'github' },
       { id: 'terminals', label: '終端機', icon: Terminal, page: 'terminals' },
-      ...(agentPage ? [{ id: 'agents', label: 'Agent', icon: Bot, page: 'agents' as const, badge: agentWaiting > 0 ? `${agentWaiting} 在等你` : '實驗' }] : []),
       {
         id: 'release',
         label: `下班派工（${tonight}）`,
@@ -741,7 +739,7 @@ export default function HomePage() {
       },
       { id: 'reports', label: '晨報', icon: FileText, onSelect: () => setReportsOpen(true) },
     ],
-    [agentPage, agentWaiting, tonight, release?.enabled, concurrency]
+    [tonight, release?.enabled, concurrency]
   )
 
   const headerActions = React.useMemo(
@@ -829,7 +827,7 @@ export default function HomePage() {
                   onSaveLayout={saveTerminalLayout}
                   onClose={closeGridTerminal}
                 >
-                <div className={view === 'terminals' || view === 'agents' ? 'hidden' : 'h-full'}>
+                <div className={view === 'terminals' || view === 'canvas' ? 'hidden' : 'h-full'}>
                 <KanbanBoard
                   onSelectTask={selectInWorkspace}
                   onOpenTaskSheet={handleOpenEditTask}
@@ -877,6 +875,16 @@ export default function HomePage() {
                   }
                 />
                 </div>
+                <div className={view === 'canvas' ? 'h-full' : 'hidden'}>
+                  <CanvasPage
+                    view={view}
+                    onViewChange={selectView}
+                    onNewTask={handleOpenNewTask}
+                    active={view === 'canvas'}
+                    selected={canvasSelected}
+                    onSelect={setCanvasSelected}
+                  />
+                </div>
                 <div className={view === 'terminals' ? 'h-full' : 'hidden'}>
                   <TerminalGrid
                     view={view}
@@ -891,29 +899,6 @@ export default function HomePage() {
                     onNewTask={handleOpenNewTask}
                   />
                 </div>
-                {loaded && agentPage && (
-                  <div className={view === 'agents' ? 'h-full' : 'hidden'}>
-                    <AgentCrewView
-                      view={view}
-                      onViewChange={selectView}
-                      onNewTask={handleOpenNewTask}
-                      board={board}
-                      progress={progress}
-                      seats={seats}
-                      skinSetting={agentCrew.skin ?? null}
-                      skinAppliedAt={agentCrew.skinAppliedAt ?? null}
-                      notice={agentCrewNotice}
-                      onOpenWorkspace={openTask}
-                      onOpenTaskSheet={handleOpenEditTask}
-                      terminals={gridTerminals}
-                      recentProjects={recentProjects}
-                      onShowTerminal={showGridTerminal}
-                      pipelineSettings={agentCrew.pipeline}
-                      openPipelineId={pipelineTaskId}
-                      onOpenPipeline={setPipelineTaskId}
-                    />
-                  </div>
-                )}
                 </TerminalHostProvider>
                 </div>
               </div>
@@ -1001,8 +986,6 @@ export default function HomePage() {
               appearance={appearance}
               multiCardWorkspace={multiCard}
               onMultiCardWorkspaceChange={changeMultiCard}
-              agentPage={agentPage}
-              onAgentPageChange={changeAgentPage}
               saving={savingSettings}
               error={settingsError}
               onSave={handleSaveSettings}
@@ -1052,7 +1035,7 @@ export default function HomePage() {
             </AnimatePresence>
             <NotificationToaster
               toasts={toasts}
-              onOpen={(taskId) => openTaskRef.current(taskId)}
+              onOpen={(toast) => (toast.canvas ? openCanvasTask(toast.taskId) : openTaskRef.current(toast.taskId))}
               onDismiss={dismissToast}
             />
           </AppHeaderContext.Provider>

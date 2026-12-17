@@ -77,6 +77,8 @@ export interface TasteService {
   verify: VerifyLoop & { start(taskId: string): Promise<void> }
   onActivity(taskId: string, a: Activity): void
   captureForScoring(task: Task, transcripts: string[]): Promise<boolean>
+  /** Material that is not a board card's: a finished canvas task (agent-canvas D21). */
+  captureMaterial(input: ScoringInput, transcripts: string[]): Promise<boolean>
   queueScoring(taskId: string): Promise<void>
   /** Turn the card's AI scoring on or off; off drops material still waiting to be scored. */
   setScoring(taskId: string, enabled: boolean): Task
@@ -95,6 +97,14 @@ export interface TasteService {
   idle(): Promise<void>
   /** After this a running scoring job writes nothing: the store folder may be gone. */
   stop(): void
+}
+
+export interface ScoringInput {
+  id: string
+  title: string
+  projectPath: string
+  prUrl?: string
+  diff: () => Promise<string>
 }
 
 interface PendingMaterial {
@@ -296,6 +306,25 @@ export function createTasteService(deps: TasteServiceDeps): TasteService {
     }
   }
 
+  /** Each group's first user turn is the brief VibeFlow wrote, not the person: a canvas node session is a group of its own. */
+  async function capture(input: ScoringInput, groups: string[][]): Promise<boolean> {
+    const ref = await projectRef(input.projectPath)
+    const candidateIds = read(ref).entries
+      .filter((e) => e.status === 'candidate' && !e.mergedInto && e.evidence.some((ev) => ev.taskId === input.id))
+      .map((e) => e.id)
+    const userMessages = groups
+      .flatMap((files) => deps.readUserTurns(files).slice(1))
+      .filter((t) => !t.startsWith(FINDINGS_PREFIX))
+    const pr = prRef(input.prUrl)
+    if (!candidateIds.length && !userMessages.length && !pr) return false
+    const diffSummary = (await input.diff().catch(() => '')).slice(0, DIFF_SUMMARY_MAX)
+    const material: PendingMaterial = { taskId: input.id, title: input.title, projectPath: input.projectPath, diffSummary, userMessages, pr, candidateIds }
+    const file = paths().pending(input.id)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, `${JSON.stringify(material, null, 2)}\n`)
+    return true
+  }
+
   function requireProjectTask(taskId: string): Task & { projectPath: string } {
     const task = deps.findTask(taskId)
     if (!task) throw tasteError('UNKNOWN_TASK', `unknown task ${taskId}`)
@@ -308,7 +337,7 @@ export function createTasteService(deps: TasteServiceDeps): TasteService {
       ...loop,
       async start(taskId) {
         const task = deps.findTask(taskId)
-        if (task?.projectPath && !task.pipeline) await projectRef(task.projectPath)
+        if (task?.projectPath) await projectRef(task.projectPath)
         await loop.start(taskId)
       },
     },
@@ -317,20 +346,10 @@ export function createTasteService(deps: TasteServiceDeps): TasteService {
 
     async captureForScoring(task, transcripts) {
       if (task.tasteScoringOff || !task.projectPath) return false
-      const ref = await projectRef(task.projectPath)
-      const candidateIds = read(ref).entries
-        .filter((e) => e.status === 'candidate' && !e.mergedInto && e.evidence.some((ev) => ev.taskId === task.id))
-        .map((e) => e.id)
-      const userMessages = deps.readUserTurns(transcripts).slice(1).filter((t) => !t.startsWith(FINDINGS_PREFIX))
-      const pr = prRef(task.outcome?.pr?.url)
-      if (!candidateIds.length && !userMessages.length && !pr) return false
-      const diffSummary = (await deps.diff(task).catch(() => '')).slice(0, DIFF_SUMMARY_MAX)
-      const material: PendingMaterial = { taskId: task.id, title: task.title, projectPath: task.projectPath, diffSummary, userMessages, pr, candidateIds }
-      const file = paths().pending(task.id)
-      fs.mkdirSync(path.dirname(file), { recursive: true })
-      fs.writeFileSync(file, `${JSON.stringify(material, null, 2)}\n`)
-      return true
+      return capture({ id: task.id, title: task.title, projectPath: task.projectPath, prUrl: task.outcome?.pr?.url, diff: () => deps.diff(task) }, [transcripts])
     },
+
+    captureMaterial: (input, transcripts) => capture(input, transcripts.map((file) => [file])),
 
     queueScoring(taskId) {
       let material: PendingMaterial

@@ -416,6 +416,6 @@ test('stored provider API keys are removed when the store is opened', (t) => {
   }))
 
   const store = getStoreAtPath(dir)
-  assert.deepEqual(store.get('settings'), { autoMode: true, systemPrompt: 'keep me', agentCrew: { enabled: false } })
+  assert.deepEqual(store.get('settings'), { autoMode: true, systemPrompt: 'keep me' })
   assert.equal(fs.readFileSync(file, 'utf8').includes('sk-ant-secret'), false)
 })

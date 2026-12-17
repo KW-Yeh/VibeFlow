@@ -1,0 +1,117 @@
+import fs from 'node:fs'
+import { parseArgs } from 'node:util'
+import { RESEARCH_KINDS, type ResearchKind } from '../../core/src/canvas'
+import { liveHost } from '../../core/src/lock'
+import { connectToHost } from './remote'
+import { CliFailure, fail, resolveStorePath } from './task-command'
+
+export const CANVAS_USAGE = `
+VibeFlow canvas — what a research or node session reports
+
+Usage:
+  vibeflow canvas research kind <feature|bug|refactor|investigation>
+                                    The research's kind (ignored once the person chose one)
+  vibeflow canvas research done     The research's outputs are written; prints what is missing
+  vibeflow canvas node done [--verdict pass|fail] [--report <file>|-]
+                                    The node is done. A judging node needs --verdict; - reads
+                                    the report from stdin. Checked once this turn ends.
+
+  The session is found through VIBEFLOW_CANVAS_KEY, which VibeFlow exports in every canvas
+  session. Every command needs the running VibeFlow host.
+
+Options:
+  --key <session key>    Defaults to VIBEFLOW_CANVAS_KEY
+  --store-path <dir>     Defaults to VIBEFLOW_STORE_DIR
+  --profile <name>       dev | prod
+  -h, --help             Show this help
+`.trim()
+
+const REPORT_MAX = 64 * 1024
+
+export async function runCanvasCommand(argv: string[], stdin: () => string = () => fs.readFileSync(0, 'utf8')): Promise<number> {
+  try {
+    const result = await canvasCommand(argv, stdin)
+    if (result === null) {
+      console.log(CANVAS_USAGE)
+      return 0
+    }
+    process.stdout.write(JSON.stringify({ ok: true, ...result }, null, 2) + '\n')
+    return result.problems && Array.isArray(result.problems) && result.problems.length ? 1 : 0
+  } catch (err) {
+    const e = err as { code?: string; message?: string }
+    process.stdout.write(JSON.stringify({ ok: false, error: { code: e.code ?? 'UNKNOWN_ERROR', message: e.message ?? String(err) } }) + '\n')
+    return 1
+  }
+}
+
+async function canvasCommand(argv: string[], stdin: () => string): Promise<Record<string, unknown> | null> {
+  let parsed
+  try {
+    parsed = parseArgs({
+      args: argv,
+      options: {
+        verdict: { type: 'string' },
+        report: { type: 'string' },
+        key: { type: 'string' },
+        'store-path': { type: 'string' },
+        profile: { type: 'string' },
+        help: { type: 'boolean', short: 'h' },
+      },
+      allowPositionals: true,
+      strict: true,
+    })
+  } catch (err) {
+    fail('INVALID_ARGUMENT', (err as Error).message)
+  }
+  const { values, positionals } = parsed
+  const [scope, action, arg] = positionals
+  if (values.help || !scope) return null
+  const command = `${scope} ${action ?? ''}`.trim()
+  if (!['research kind', 'research done', 'node done'].includes(command)) {
+    fail('UNKNOWN_COMMAND', `Unknown command: "canvas ${command}". Use: canvas research kind | canvas research done | canvas node done`)
+  }
+  const sessionKey = values.key ?? process.env.VIBEFLOW_CANVAS_KEY
+  if (!sessionKey) fail('MISSING_ARGUMENT', 'No canvas session: run this inside a canvas session or pass --key')
+  if (command === 'research kind' && !RESEARCH_KINDS.includes(arg as ResearchKind)) {
+    fail('INVALID_ARGUMENT', `kind must be one of ${RESEARCH_KINDS.join(' | ')}`)
+  }
+  if (values.verdict !== undefined && values.verdict !== 'pass' && values.verdict !== 'fail') {
+    fail('INVALID_ARGUMENT', '--verdict must be pass or fail')
+  }
+  let report: string | undefined
+  if (values.report !== undefined) {
+    report = values.report === '-' ? stdin() : readReport(values.report)
+    if (report.length > REPORT_MAX) report = report.slice(0, REPORT_MAX)
+  }
+
+  const storePath = resolveStorePath(values['store-path'] ?? process.env.VIBEFLOW_STORE_DIR, values.profile)
+  const lock = liveHost(storePath)
+  if (!lock) fail('HOST_NOT_RUNNING', `No VibeFlow host is running for ${storePath}. Start it with \`vibeflow\` first.`)
+  const remote = connectToHost(lock)
+  try {
+    if (command === 'node done') {
+      const r = await remote.api.canvas.report({ sessionKey, ...(values.verdict ? { verdict: values.verdict as 'pass' | 'fail' } : {}), ...(report !== undefined ? { report } : {}) })
+      return { ...r, note: '已記下，這一回合結束後 VibeFlow 會檢查並換手。' }
+    }
+    if (command === 'research kind') {
+      const r = await remote.api.canvas.researchReport({ sessionKey, kind: arg as ResearchKind })
+      return { kind: 'kind' in r ? r.kind ?? null : null }
+    }
+    const r = await remote.api.canvas.researchReport({ sessionKey })
+    return r as Record<string, unknown>
+  } catch (err) {
+    if (err instanceof CliFailure) throw err
+    const e = err as { code?: string; message?: string }
+    fail(e.code ?? 'HOST_ERROR', e.message ?? String(err))
+  } finally {
+    remote.close()
+  }
+}
+
+function readReport(file: string): string {
+  try {
+    return fs.readFileSync(file, 'utf8')
+  } catch (err) {
+    fail('INVALID_ARGUMENT', `Cannot read --report ${file}: ${(err as Error).message}`)
+  }
+}

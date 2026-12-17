@@ -20,6 +20,7 @@ import {
 import {
   removedBuiltinSkills,
   restoreBuiltinSkill,
+  retireBuiltinSkills,
   syncBuiltinSkills,
 } from '../packages/core/src/library-builtins.ts'
 
@@ -162,7 +163,7 @@ test('annotate keeps working for built-in records (smoke)', async (t) => {
 
 test('the shipped skills are well-formed and do not depend on a checkout path', () => {
   const dir = path.resolve('packages/core/builtin-skills')
-  assert.deepEqual(skillNamesIn(dir), ['address-review', 'agent-skin', 'night-prep', 'pr', 'pr-watch', 'side-chat', 'visual-parity', 'work-mode'])
+  assert.deepEqual(skillNamesIn(dir), ['address-review', 'night-prep', 'pr', 'pr-watch', 'side-chat', 'visual-parity', 'work-mode'])
   for (const name of skillNamesIn(dir)) {
     const md = fsSync.readFileSync(path.join(dir, name, 'SKILL.md'), 'utf8')
     assert.match(md, new RegExp(`^---\\r?\\nname: ${name}\\r?\\n`), `${name}: frontmatter name`)
@@ -203,7 +204,6 @@ test('the shipped skills use LF, so their hash is the same on every checkout', (
     'address-review/SKILL.md',
     'address-review/scripts/pr-lib.mjs',
     'address-review/scripts/review.mjs',
-    'agent-skin/SKILL.md',
     'night-prep/SKILL.md',
     'night-prep/playbooks/add-tests.md',
     'night-prep/playbooks/bug-fix.md',
@@ -289,4 +289,20 @@ test('restore drops import provenance left on a built-in record', async (t) => {
 test('visual-parity tells macOS users about python3', () => {
   const md = fsSync.readFileSync(path.resolve('packages/core/builtin-skills/visual-parity/SKILL.md'), 'utf8')
   assert.match(md, /python3/)
+})
+
+test('a retired built-in leaves the library unless the user edited it', async (t) => {
+  const { root, shipped } = await setup(t)
+  syncBuiltinSkills(root, shipped)
+  assert.deepEqual(retireBuiltinSkills(root, ['probe']), ['probe'])
+  assert.equal(fsSync.existsSync(path.join(root, 'skills', 'probe')), false)
+  assert.equal(listLibrary(root, shipped).some((e) => e.name === 'probe'), false)
+  assert.deepEqual(retireBuiltinSkills(root, ['probe']), [], 'nothing left to retire')
+
+  await fs.writeFile(path.join(root, 'skills', 'other', 'SKILL.md'), skillMd('other', 'mine'))
+  assert.deepEqual(retireBuiltinSkills(root, ['other']), [], 'an edited copy is the user\'s')
+  assert.equal(fsSync.existsSync(path.join(root, 'skills', 'other', 'SKILL.md')), true)
+
+  createEntry(root, 'skill', 'own', skillMd('own'))
+  assert.deepEqual(retireBuiltinSkills(root, ['own']), [], 'a skill the user made is never taken')
 })

@@ -15,9 +15,8 @@ import { ensurePtySpawnHelper } from '../../core/src/pty-helper'
 import { runTaskCommand, resolveStorePath, TASK_USAGE } from './task-command'
 import { runDispatchCommand, runReleaseCommand, runReportCommand } from './release-command'
 import { runTasteCommand } from './taste-command'
+import { runCanvasCommand } from './canvas-command'
 import { runTagCommand } from './tag-command'
-import { runSkinCommand } from './skin-command'
-import { runAgentCommand } from './agent-command'
 import { isWebDir, loginUrl, startHost, type HostOptions, type RunningHost } from './host'
 import { connectToHost } from './remote'
 import { formatChecks, runDoctor } from './doctor'
@@ -41,12 +40,11 @@ Usage:
   vibeflow update          Install the latest global npm release (a running Web UI host restarts into it)
   vibeflow task …          Create / update / tag / reorder cards; add artifacts (vibeflow task --help)
   vibeflow tag …           List / create / rename / delete the board's tags (vibeflow tag --help)
-  vibeflow skin …          Agent page skins: init / validate / apply / reset / list / schema (vibeflow skin --help)
-  vibeflow agent …         Agent page members: list / export / import a member pack (vibeflow agent --help)
   vibeflow dispatch        下班派工: send tonight's 準備開工 cards out (vibeflow dispatch --help)
   vibeflow release …       The release switch: on | off | status (vibeflow release --help)
   vibeflow report …        Morning reports: list | show --report <id> (vibeflow report --help)
   vibeflow taste …         The taste loop: list | show | metrics | add | approve | reject | retire | enforce | retro
+  vibeflow canvas …        What a canvas research or node session reports: research kind | research done | node done
 
 Options:
   --profile dev|prod       Store profile (dev = the "(development)" store npm run dev uses)
@@ -409,12 +407,11 @@ export async function main(argv: string[]): Promise<number> {
     return runTaskCommand(argv.slice(1))
   }
   if (argv[0] === 'tag') return runTagCommand(argv.slice(1))
-  if (argv[0] === 'skin') return runSkinCommand(argv.slice(1))
-  if (argv[0] === 'agent') return runAgentCommand(argv.slice(1))
   if (argv[0] === 'dispatch') return runDispatchCommand(argv.slice(1))
   if (argv[0] === 'release') return runReleaseCommand(argv.slice(1))
   if (argv[0] === 'report') return runReportCommand(argv.slice(1))
   if (argv[0] === 'taste') return runTasteCommand(argv.slice(1))
+  if (argv[0] === 'canvas') return runCanvasCommand(argv.slice(1))
   let parsed
   try {
     parsed = parse(argv)

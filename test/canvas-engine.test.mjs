@@ -1,0 +1,382 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import os from 'node:os'
+import path from 'node:path'
+import fs from 'node:fs'
+import { createCanvasEngine, REMIND_MESSAGE } from '../packages/core/src/canvas-engine.ts'
+import { defaultCanvasState, makeNode, nodeSessionKey } from '../packages/core/src/canvas.ts'
+import { deleteBranch, provisionExistingBranch, provisionWorktree, removeWorktree, runGit } from '../packages/core/src/git.ts'
+import { exists, git, makeRepo, writeFile } from './support/repo.mjs'
+
+const tick = () => new Promise((r) => setTimeout(r, 0))
+
+/** Every dependency of the engine, faked except git: the checks run on a real worktree. */
+async function harness(t, { templates } = {}) {
+  const { root, projectPath, cleanup } = await makeRepo({ withRemote: false })
+  t.after(cleanup)
+  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-canvas-'))
+  t.after(() => fs.rmSync(store, { recursive: true, force: true }))
+  let now = 1000
+  let state = defaultCanvasState(0)
+  if (templates) state.templates.push(...templates)
+  const log = { starts: [], killed: [], delivered: [], keys: [], notes: [], tracked: [], scored: [], watching: [] }
+  const alive = new Set()
+  const activity = new Map()
+  const deps = {
+    now: () => (now += 10),
+    read: () => structuredClone(state),
+    mutate: (fn) => (state = fn(structuredClone(state))),
+    changed() {},
+    notify: (kind, task) => log.notes.push({ kind, id: task.id, waiting: task.waiting?.kind }),
+    researchDir: (id) => path.join(store, 'research', id),
+    taskDir: (id) => path.join(store, 'tasks', id),
+    readText: (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null),
+    command: async (spec) => `agent ${JSON.stringify(spec)}`,
+    canWrite: async () => true,
+    async startSession(key, cwd, command) { log.starts.push({ key, cwd, command }); alive.add(key) },
+    async killSession(key) { log.killed.push(key); alive.delete(key) },
+    sessionAlive: async (key) => alive.has(key),
+    async deliver(key, text) { log.delivered.push({ key, text }) },
+    keys: (key, data) => log.keys.push({ key, data }),
+    track: (target) => log.tracked.push(target),
+    untrack() {},
+    activity: (key) => activity.get(key) ?? null,
+    transcripts: (key) => [`/transcripts/${key}.jsonl`],
+    usage: () => undefined,
+    pendingTool: () => 'Bash: rm -rf build',
+    provision: async (task) => {
+      const workspacePath = path.join(root, 'ws')
+      const made = task.adoptedBranch
+        ? await provisionExistingBranch(task.projectPath, workspacePath, task.adoptedBranch, task.baseBranch ?? 'main')
+        : await provisionWorktree(task.projectPath, workspacePath, task.id, task.baseBranch ?? null, null)
+      return { branch: made.branch, worktreePath: made.worktreePath, workspacePath, baseBranch: made.baseBranch }
+    },
+    removeWorktree,
+    deleteBranch,
+    git: runGit,
+    prStatus: async () => ({ number: 7, url: 'https://github.com/o/r/pull/7', state: 'OPEN' }),
+    lookUpPr: async (_p, number) => ({ number, url: `https://github.com/o/r/pull/${number}`, title: 'Fix it', branch: 'fix-it', base: 'main' }),
+    watcher: {
+      start: (key, target, onEvent) => log.watching.push({ key, target, onEvent }),
+      stop() {},
+      stopAll() {},
+      isWatching: () => false,
+    },
+    watchStateFile: (id) => path.join(store, 'tasks', id, 'pr-watch.json'),
+    scoreTaste: async (input, transcripts) => { log.scored.push({ input, transcripts }) },
+  }
+  const engine = createCanvasEngine(deps)
+  const task = (id) => state.tasks.find((x) => x.id === id)
+  /** The agent ends its turn; the engine reacts as it would to the tracker. */
+  async function turnEnds(key) {
+    const a = { state: 'waiting', waitingFor: 'input', at: (now += 10) }
+    activity.set(key, a)
+    engine.onActivity(key, a)
+    await settle()
+  }
+  async function settle() {
+    for (let round = 0; round < 3; round += 1) {
+      for (let i = 0; i < 10; i += 1) await tick()
+      await engine.idle()
+    }
+  }
+  function currentKey(id) {
+    const run = task(id).runs.at(-1)
+    return nodeSessionKey(id, run.seq)
+  }
+  /** A confirmed task, as if a research produced it. */
+  function addTask(id, extra = {}) {
+    state.tasks.push({ id, title: `task ${id}`, projectPath, projectName: 'project', after: [], status: 'confirmed', createdAt: 0, runs: [], ...extra })
+    fs.mkdirSync(deps.taskDir(id), { recursive: true })
+    fs.writeFileSync(path.join(deps.taskDir(id), 'spec.md'), '# spec\n## 驗收條件\n- AC-1 works\n')
+  }
+  return { engine, deps, log, state: () => state, task, turnEnds, settle, currentKey, addTask, projectPath, root, alive, activity, setState: (s) => (state = s) }
+}
+
+function loop(id, nodes) {
+  return { id, name: id, version: 1, nodes, updatedAt: 0 }
+}
+
+async function commitIn(worktree, file, content, message = 'work') {
+  await writeFile(worktree, file, content)
+  await git(worktree, 'add', '-A')
+  await git(worktree, '-c', 'user.email=a@b.c', '-c', 'user.name=a', '-c', 'commit.gpgsign=false', 'commit', '-m', message)
+}
+
+test('research: outputs are checked on report, confirmed into tasks, and the project stays untouched (AC-1, AC-2)', async (t) => {
+  const h = await harness(t)
+  const r = await h.engine.createResearch({ title: 'Add export', background: 'csv', projectPath: h.projectPath, agent: 'claude' })
+  assert.equal(r.status, 'researching')
+  const start = h.log.starts[0]
+  assert.equal(start.key, `canvas_r_${r.id}`)
+  assert.equal(start.cwd, h.deps.researchDir(r.id))
+  assert.match(start.command, /"denyWrite":\[/)
+  assert.equal(await git(h.projectPath, 'branch', '--list'), '* main')
+
+  h.engine.reportKind(r.id, 'feature')
+  let result = await h.engine.researchDone(r.id)
+  assert.equal(result.ok, false)
+  assert.ok(result.problems.includes('缺少 spec.md'))
+
+  const dir = h.deps.researchDir(r.id)
+  fs.writeFileSync(path.join(dir, 'spec.md'), '# Export\n| 情境 | 預期 |\n|---|---|\n| a | b |\n## 範圍\n包含：csv\n不包含：xlsx\n## 驗收條件\n- AC-1 csv\n')
+  fs.writeFileSync(path.join(dir, 'plan.md'), '# plan')
+  fs.writeFileSync(path.join(dir, 'tasks.json'), JSON.stringify({ tasks: [{ key: 'a', title: 'backend' }, { key: 'b', title: 'ui', after: ['a'] }] }))
+  result = await h.engine.researchDone(r.id)
+  assert.deepEqual(result, { ok: true, problems: [] })
+  const research = h.state().researches[0]
+  assert.equal(research.status, 'awaiting_confirm')
+  assert.equal(research.proposals[0].loop, 'builtin:feature')
+
+  const tasks = h.engine.confirmResearch(r.id, research.proposals)
+  assert.equal(tasks.length, 2)
+  assert.deepEqual(h.state().tasks.map((x) => x.status), ['confirmed', 'confirmed'])
+  assert.deepEqual(h.state().tasks[1].after, [tasks[0].id])
+  assert.ok(fs.readFileSync(path.join(h.deps.taskDir(tasks[0].id), 'spec.md'), 'utf8').includes('AC-1 csv'))
+  assert.equal(h.state().researches[0].status, 'confirmed')
+  assert.equal(await git(h.projectPath, 'branch', '--list'), '* main')
+})
+
+test('research that changes project files stops for the person with the files', async (t) => {
+  const h = await harness(t)
+  await writeFile(h.projectPath, 'dirty-before.txt', 'x')
+  const r = await h.engine.createResearch({ title: 'x', background: '', projectPath: h.projectPath, agent: 'codex' })
+  assert.match(h.log.starts[0].command, /"codexSandbox":"workspace-write"/)
+  await writeFile(h.projectPath, 'src/new.ts', 'x')
+  const result = await h.engine.researchDone(r.id)
+  assert.deepEqual(result.files, ['src/new.ts'])
+  assert.equal(h.state().researches[0].status, 'waiting')
+})
+
+test('a fail goes back with the report, then stops when rounds run out (AC-3, AC-7, AC-9, AC-13)', async (t) => {
+  const nodes = [makeNode('implement', 'i'), makeNode('verify', 'v', 'claude', { sendBack: { to: 'i', max: 1 } }), makeNode('finish', 'f')]
+  const h = await harness(t, { templates: [loop('mini', nodes)] })
+  h.addTask('t1')
+  h.engine.place('t1', 'mini')
+  await h.settle()
+  let task = h.task('t1')
+  assert.equal(task.status, 'running')
+  assert.ok(task.worktreePath && fs.existsSync(task.worktreePath))
+  assert.equal(task.branch, 'vf-t1')
+  assert.equal(h.log.starts.length, 1)
+  assert.equal(h.log.starts[0].cwd, task.worktreePath)
+
+  // 實作: commit, report, turn ends.
+  await commitIn(task.worktreePath, 'src/a.ts', 'one')
+  h.engine.report(h.currentKey('t1'), {})
+  await h.turnEnds(h.currentKey('t1'))
+  task = h.task('t1')
+  assert.equal(task.placement.index, 1)
+  assert.equal(task.runs[0].result, 'done')
+  const verifyStart = h.log.starts.at(-1)
+  assert.equal(verifyStart.key, nodeSessionKey('t1', 2))
+  assert.match(verifyStart.command, /"disallowedTools":\["Edit","Write","NotebookEdit"\]/)
+
+  // 驗收 fails once: back to 實作 with the report in its first message.
+  assert.throws(() => h.engine.report(h.currentKey('t1'), {}), /verdict/)
+  h.engine.report(h.currentKey('t1'), { verdict: 'fail', report: 'AC-1 does not hold: csv header missing' })
+  await h.turnEnds(h.currentKey('t1'))
+  task = h.task('t1')
+  assert.equal(task.placement.index, 0)
+  assert.equal(task.placement.rounds.v, 1)
+  assert.match(h.log.starts.at(-1).command, /csv header missing/)
+
+  await commitIn(task.worktreePath, 'src/a.ts', 'two')
+  h.engine.report(h.currentKey('t1'), {})
+  await h.turnEnds(h.currentKey('t1'))
+  h.engine.report(h.currentKey('t1'), { verdict: 'fail', report: 'still broken' })
+  await h.turnEnds(h.currentKey('t1'))
+  task = h.task('t1')
+  assert.equal(task.status, 'waiting')
+  assert.equal(task.waiting.kind, 'rounds_exhausted')
+  assert.equal(task.waiting.report, 'still broken')
+  assert.deepEqual(h.log.notes.at(-1), { kind: 'waiting', id: 't1', waiting: 'rounds_exhausted' })
+
+  // 再給一次 → back to 實作; then pass → 收工.
+  await h.engine.decide('t1', 'more')
+  await h.settle()
+  await commitIn(h.task('t1').worktreePath, 'src/a.ts', 'three')
+  h.engine.report(h.currentKey('t1'), {})
+  await h.turnEnds(h.currentKey('t1'))
+  h.engine.report(h.currentKey('t1'), { verdict: 'pass', report: 'ok' })
+  const worktree = h.task('t1').worktreePath
+  await h.turnEnds(h.currentKey('t1'))
+  task = h.task('t1')
+  assert.equal(task.status, 'done')
+  assert.equal(fs.existsSync(worktree), false)
+  assert.ok((await git(h.projectPath, 'branch', '--list', 'vf-t1')).includes('vf-t1'))
+  assert.equal(h.log.notes.at(-1).kind, 'done')
+  // D21: every node's transcript and the task's diff go to taste scoring.
+  assert.equal(h.log.scored.length, 1)
+  assert.equal(h.log.scored[0].transcripts.length, 6)
+  assert.match(h.log.scored[0].input.diff, /three/)
+})
+
+test('a read-only node that changes files stops with the files (AC-8)', async (t) => {
+  const nodes = [makeNode('verify', 'v'), makeNode('finish', 'f')]
+  const h = await harness(t, { templates: [loop('ro', nodes)] })
+  h.addTask('t2')
+  h.engine.place('t2', 'ro')
+  await h.settle()
+  await writeFile(h.task('t2').worktreePath, 'src/sneaky.ts', 'x')
+  h.engine.report(h.currentKey('t2'), { verdict: 'pass', report: 'fine' })
+  await h.turnEnds(h.currentKey('t2'))
+  const task = h.task('t2')
+  assert.equal(task.waiting.kind, 'check_failed')
+  assert.match(task.waiting.reason, /唯讀節點改了檔案/)
+  assert.deepEqual(task.waiting.files, ['src/sneaky.ts'])
+})
+
+test('the fix node changing the reproducing test is sent back with the files (AC-16)', async (t) => {
+  const nodes = [
+    makeNode('reproduce', 'r', 'claude', { checks: ['commit', 'clean'] }),
+    makeNode('implement', 'x'),
+    makeNode('verify', 'v', 'claude', { sendBack: { to: 'x', max: 3 } }),
+    makeNode('finish', 'f'),
+  ]
+  const h = await harness(t, { templates: [loop('bug', nodes)] })
+  h.addTask('t3')
+  h.engine.place('t3', 'bug')
+  await h.settle()
+  const wt = h.task('t3').worktreePath
+  await commitIn(wt, 'test/bug.test.mjs', 'assert fails')
+  h.engine.report(h.currentKey('t3'), {})
+  await h.turnEnds(h.currentKey('t3'))
+  assert.equal(h.task('t3').placement.locks[0].files[0], 'test/bug.test.mjs')
+
+  await commitIn(wt, 'test/bug.test.mjs', 'assert weakened')
+  await commitIn(wt, 'src/fix.ts', 'fix')
+  h.engine.report(h.currentKey('t3'), {})
+  await h.turnEnds(h.currentKey('t3'))
+  const task = h.task('t3')
+  assert.equal(task.placement.index, 1)
+  assert.equal(task.placement.rounds.v, 1)
+  assert.equal(task.runs.at(-2).result, 'sent_back')
+  assert.match(h.log.starts.at(-1).command, /test\/bug\.test\.mjs/)
+})
+
+test('a turn that ends without a report, a permission prompt, and the person answering them', async (t) => {
+  const nodes = [makeNode('implement', 'i'), makeNode('finish', 'f')]
+  const h = await harness(t, { templates: [loop('one', nodes)] })
+  h.addTask('t4')
+  h.engine.place('t4', 'one')
+  await h.settle()
+  const key = h.currentKey('t4')
+  await h.turnEnds(key)
+  assert.equal(h.task('t4').waiting.kind, 'no_report')
+  await h.engine.decide('t4', 'remind')
+  assert.deepEqual(h.log.delivered.at(-1), { key, text: REMIND_MESSAGE })
+  assert.equal(h.task('t4').status, 'running')
+
+  h.engine.onActivity(key, { state: 'waiting', waitingFor: 'permission', at: 99999 })
+  assert.equal(h.task('t4').waiting.kind, 'permission')
+  assert.equal(h.task('t4').waiting.command, 'Bash: rm -rf build')
+  await h.engine.decide('t4', 'allow')
+  assert.deepEqual(h.log.keys.at(-1), { key, data: '\r' })
+  await assert.rejects(h.engine.decide('t4', 'allow'), /沒有在等你/)
+})
+
+test('drag back only while the branch holds no work (AC-5)', async (t) => {
+  const nodes = [makeNode('implement', 'i'), makeNode('finish', 'f')]
+  const h = await harness(t, { templates: [loop('one', nodes)] })
+  h.addTask('t5')
+  h.engine.place('t5', 'one')
+  await h.settle()
+  const wt = h.task('t5').worktreePath
+  await h.engine.unplace('t5')
+  assert.equal(h.task('t5').status, 'confirmed')
+  assert.equal(fs.existsSync(wt), false)
+  assert.equal(await git(h.projectPath, 'branch', '--list', 'vf-t5'), '')
+
+  h.engine.place('t5', 'one')
+  await h.settle()
+  await commitIn(h.task('t5').worktreePath, 'a.txt', 'x')
+  await assert.rejects(h.engine.unplace('t5'), /1 個 commit/)
+  assert.equal(h.task('t5').status, 'running')
+})
+
+test('dependencies and the running limit hold tasks at the start node (AC-4, AC-19)', async (t) => {
+  const nodes = [makeNode('implement', 'i'), makeNode('finish', 'f')]
+  const h = await harness(t, { templates: [loop('one', nodes)] })
+  h.engine.setMaxRunning(1)
+  h.addTask('a')
+  h.addTask('b')
+  h.addTask('c', { after: ['a'] })
+  h.engine.place('a', 'one')
+  h.engine.place('b', 'one')
+  h.engine.place('c', 'one')
+  await h.settle()
+  assert.equal(h.task('a').status, 'running')
+  assert.equal(h.task('b').placement.queued, 'slot')
+  assert.equal(h.task('c').placement.queued, 'deps')
+
+  await commitIn(h.task('a').worktreePath, 'a.txt', 'x')
+  h.engine.report(h.currentKey('a'), {})
+  await h.turnEnds(h.currentKey('a'))
+  assert.equal(h.task('a').status, 'done')
+  assert.equal(h.task('b').status, 'running')
+  assert.equal(h.task('c').placement.queued, 'slot')
+
+  h.engine.setMaxRunning(null)
+  await h.settle()
+  assert.equal(h.task('c').status, 'running')
+})
+
+test('a dependency stopped while a task waits on it stops that task for the person', async (t) => {
+  const nodes = [makeNode('implement', 'i'), makeNode('finish', 'f')]
+  const h = await harness(t, { templates: [loop('one', nodes)] })
+  h.addTask('a')
+  h.addTask('c', { after: ['a'] })
+  h.engine.place('a', 'one')
+  h.engine.place('c', 'one')
+  await h.settle()
+  await h.engine.stopLoop('a')
+  await h.settle()
+  assert.equal(h.task('c').waiting.kind, 'deps_stopped')
+  await h.engine.decide('c', 'start')
+  await h.settle()
+  assert.equal(h.task('c').status, 'running')
+})
+
+test('templates: saving bumps the version, running tasks keep theirs, built-ins restore (AC-6, AC-17)', async (t) => {
+  const h = await harness(t)
+  h.addTask('t6')
+  h.engine.place('t6', 'builtin:feature')
+  await h.settle()
+  const feature = h.state().templates.find((x) => x.id === 'builtin:feature')
+  const nodes = [...feature.nodes]
+  nodes.splice(1, 0, makeNode('blank', 'extra', 'codex', { model: 'gpt-5.5', effort: 'high' }))
+  const saved = h.engine.saveTemplate('builtin:feature', { nodes })
+  assert.equal(saved.version, 2)
+  assert.equal(saved.modified, true)
+  assert.equal(h.task('t6').placement.version, 1)
+  assert.equal(h.task('t6').placement.nodes.length, 7)
+  assert.throws(() => h.engine.deleteTemplate('builtin:feature'), /不能刪除/)
+  const restored = h.engine.restoreTemplate('builtin:feature')
+  assert.equal(restored.version, 3)
+  assert.equal(restored.nodes.length, 7)
+  assert.equal(restored.modified, false)
+  const custom = h.engine.createTemplate('mine')
+  assert.deepEqual(custom.nodes.map((n) => n.kind), ['implement', 'finish'])
+  assert.throws(() => h.engine.saveTemplate(custom.id, { nodes: [makeNode('implement', 'q')] }), /收工/)
+})
+
+test('taking over a PR makes a confirmed task on its branch, and the PR loop watches it (AC-18)', async (t) => {
+  const h = await harness(t)
+  await git(h.projectPath, 'checkout', '-b', 'fix-it')
+  await git(h.projectPath, 'checkout', 'main')
+  const task = await h.engine.adoptPr(h.projectPath, 42)
+  assert.equal(task.status, 'confirmed')
+  assert.equal(task.adoptedBranch, 'fix-it')
+  assert.equal(task.suggestedLoop, 'builtin:pr')
+  h.engine.place(task.id, 'builtin:pr')
+  await h.settle()
+  await h.settle()
+  assert.equal(h.task(task.id).branch, 'fix-it')
+  assert.equal(h.log.watching.length, 1)
+  assert.equal(h.log.watching[0].target.pr, 42)
+  h.log.watching[0].onEvent({ event: 'merged' })
+  await h.settle()
+  assert.equal(h.task(task.id).status, 'done')
+  assert.ok(await exists(h.projectPath, '.git'))
+})

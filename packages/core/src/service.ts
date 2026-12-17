@@ -11,8 +11,6 @@ import {
   getStorePath,
   isMasterTask,
   isRepolessTask,
-  listAgents,
-  setAgents,
   COLUMN_IDS,
   listTerminals,
   forkTerminals,
@@ -27,8 +25,6 @@ import {
   saveTerminal,
   setSettings,
   updateTask,
-  type AgentSeat,
-  type MemberRetroState,
   type AppSettings,
   type BoardState,
   type ColumnId,
@@ -70,8 +66,9 @@ import {
   getWorktreeDiffEntries,
   getWorktreeDiffFile,
   assertBranchAvailable,
-  branchExists,
   initRepository,
+  provisionExistingBranch,
+  provisionWorktree,
   removeWorktree,
   resetWorktreeToBase,
   runGit,
@@ -104,7 +101,6 @@ import {
   deleteEntry as deleteLibraryEntry,
   importEntry as importLibraryEntry,
   libraryLaunchInfo,
-  buildCodexHome,
   libraryPaths,
   libraryRoot,
   listLibrary,
@@ -116,28 +112,7 @@ import {
   type LibraryKind,
 } from './library'
 import { builtinSkillsDir, removedBuiltinSkills, restoreBuiltinSkill } from './library-builtins'
-import { createPipelineEngine, pipelineDir, PipelineError, type GateAction } from './pipeline-engine'
-import { builtinPrScripts, createPrWatcher, fetchPendingReviews, postReviewReplies, type PrWatcher, type ReviewReply } from './pr-watcher'
-import {
-  MASTER_STAGES,
-  PIPELINE_FILES,
-  PIPELINE_STAGES,
-  STAGE_LABELS,
-  clampRounds,
-  isChildTemplate,
-  isPipelineStage,
-  normalizeStages,
-  pipelineConfigProblem,
-  pipelineStartProblem,
-  type ChildTemplate,
-  type SplitItem,
-  type PersonChoice,
-  type PipelineRun,
-  type PipelineSettings,
-  type PipelineStageConfig,
-  type PipelineStagesConfig,
-} from './pipeline'
-import { buildAgentCommand, executorSessionId, nightShiftBrief, taskAgent, taskModel, type MasterContext, type MemberLaunch } from './launch'
+import { buildAgentCommand, executorSessionId, nightShiftBrief, taskAgent, taskModel, type MasterContext } from './launch'
 import { dispatchable, releaseCandidates, waitingOnDependencies } from './release'
 import { columnLabel } from './column-labels'
 import { createReporter, isReportId, readReport } from './report'
@@ -145,12 +120,18 @@ import { claudeProjectDir, createProgressTracker, type ProgressTarget } from './
 import { MAX_REPLY_CHARS, buildContinuationPrompt, readLastClaudeReply, type ContinuationFacts } from './continuation'
 import { createMailbox, frameMessage, isBlocked } from './mailbox'
 import { createTasteService } from './taste-service'
+import { createCanvasEngine, CanvasError, type DecideAction } from './canvas-engine'
+import { mutateCanvas, readCanvas, readText, researchDir, taskDir } from './canvas-store'
+import { pendingToolCall } from './canvas-checks'
+import { extractCriteria, isCanvasKey, parseCanvasKey, parseNodes, parseProposalInput, RESEARCH_KINDS, validateTemplate, type ResearchKind } from './canvas'
+import { buildLaunchCommand } from './launch'
+import { builtinPrScripts, createPrWatcher } from './pr-watcher'
+import { headlessArgs, readHeadlessOutput, readTurns } from './headless-answer'
 import type { CatchMoment, TasteLayer } from './taste/types'
 import { inboxDir, inboxReady, pendingMessages, prepareInbox } from './inbox'
 import { createNotifier } from './notifier'
 import { readyDependents } from './dependencies'
 import type { Activity, ProgressNotification, TaskProgress, TokenUsage } from './progress'
-import { addUsage, emptyUsage } from './progress'
 import { EventBus } from './events'
 import type { SessionBackend } from './session-backend'
 import { getPlatform } from './platform'
@@ -163,71 +144,6 @@ import { createCodexUsageReader } from './codex-usage'
 import { taskStatus, type StatusKey } from './status-keys'
 import { resolveAppearanceSettings, resolveAutonomousSettings, type QuotaWait } from './store'
 import { removeBackground, writeBackground } from './appearance'
-import {
-  AGENT_CREW_BUSY,
-  AGENT_CREW_OFF,
-  AGENT_CREW_OFF_MESSAGE,
-  MAX_SEATS,
-  agentCrewBusyCards,
-  agentCrewBusyMessage,
-  agentCrewEnabled,
-  assignedCards,
-  dispatchProblem,
-  seatLimit,
-  seatLimitProblem,
-  seatNameProblem,
-} from './agent-crew'
-import {
-  buildMemberPlugin,
-  commitVersion,
-  currentVersion,
-  memberDir,
-  memberSkillDirs,
-  memberSkillNameProblem,
-  pruneVersions,
-  readExperience,
-  readInstructions,
-  readProfile,
-  readSkills,
-  readVersion,
-  removeMemberFiles,
-  RETRO_EXPERIENCE_MAX,
-  entryKey,
-  textLength,
-  writeInstructions,
-  type SkillFiles,
-} from './agent-members'
-import { exportMembers, importMembers, parseBundle, previewBundle, type ImportPick } from './agent-bundle'
-import { applyRetro, condenseTurns, readRetroOutput, readTurns, retroArgs, retroPrompt, tidyPrompt } from './agent-retro'
-import {
-  guardPluginFiles,
-  guardSpecProblem,
-  normalizeGuardSpec,
-  proposalKey,
-  readGuards,
-  readProposals,
-  writeGuards,
-  writeProposals,
-  type Guard,
-  type GuardSpec,
-  type ProposalBody,
-} from './agent-guards'
-import {
-  clearSkinSlot,
-  forkSkin,
-  freeSkinName,
-  initSkin,
-  isSkinName,
-  listSkins,
-  loadActiveSkin,
-  removeSkinAvatar,
-  renameSkin,
-  skinDir,
-  skinSlots,
-  skinsRoot,
-  uploadSkinAsset,
-  validateSkinDir,
-} from './skins'
 
 /** What a terminal start asks for. Core turns it into a command. */
 export interface LaunchIntent {
@@ -266,7 +182,6 @@ export interface CreateTaskPayload {
   /** Required unless `role` is master. */
   projectPath?: string
   baseBranch?: string | null
-  /** Only `master` from a client; skin cards come from `agents:restyle`. */
   role?: 'master'
   /** A master's own folder; absent = one VibeFlow owns. */
   workDir?: string
@@ -365,8 +280,6 @@ export class InvalidRequestError extends Error {
 }
 
 const STANDALONE_KEY = /^terminal_[0-9a-f-]{36}$/
-// Model ids go into the launch command unquoted.
-const SESSION_MODEL = /^[A-Za-z0-9._:-]+$/
 
 const MAX_MESSAGE_LENGTH = 20_000
 
@@ -401,32 +314,6 @@ function str(value: unknown, name: string): string {
 function strList(value: unknown, name: string): string[] {
   if (!Array.isArray(value) || !value.every((v) => typeof v === 'string')) invalid(`${name} must be a list of strings`)
   return value
-}
-
-function stageConfigValue(value: unknown, name: string): PipelineStageConfig {
-  const v = obj<Record<string, unknown>>(value, name)
-  const out: PipelineStageConfig = {}
-  if (v.memberId !== undefined && v.memberId !== null && v.memberId !== '') out.memberId = str(v.memberId, `${name}.memberId`)
-  if (v.agentCli !== undefined && v.agentCli !== null && v.agentCli !== '') {
-    if (v.agentCli !== 'claude' && v.agentCli !== 'codex') invalid(`${name}.agentCli must be claude or codex`)
-    out.agentCli = v.agentCli
-  }
-  if (v.model !== undefined && v.model !== null && v.model !== '') out.model = str(v.model, `${name}.model`).trim().slice(0, 200)
-  if (v.effort !== undefined && v.effort !== null && v.effort !== '') {
-    if (!AGENT_EFFORTS.includes(v.effort as AgentEffort)) invalid(`${name}.effort is unknown`)
-    out.effort = v.effort as AgentEffort
-  }
-  return out
-}
-
-function stagesConfigValue(value: unknown, name = 'config', allowMaster = false): PipelineStagesConfig {
-  const v = obj<Record<string, unknown>>(value, name)
-  const out: PipelineStagesConfig = {}
-  for (const [key, entry] of Object.entries(v)) {
-    if (!isPipelineStage(key) && !(allowMaster && (key === 'split' || key === 'integrate'))) invalid(`unknown stage ${key}`)
-    if (entry !== undefined && entry !== null) out[key as keyof PipelineStagesConfig] = stageConfigValue(entry, `${name}.${key}`)
-  }
-  return out
 }
 
 function obj<T>(value: unknown, name: string): T {
@@ -511,13 +398,6 @@ export interface CoreOptions {
   resumeSettleMs?: number
   /** Runs a headless agent (report narratives); tests pass a fake one. */
   agentRunner?: typeof runAgentPrint
-  /** Watches pipeline PRs in the background; tests pass a fake one. */
-  prWatcher?: PrWatcher
-  /** Reads and answers a PR's review items for the pipeline; tests pass a fake one. */
-  prReview?: {
-    fetch(cwd: string, pr: number): Promise<string>
-    reply(cwd: string, pr: number, rows: ReviewReply[]): Promise<void>
-  }
 }
 
 const LIMIT_TEXT = /hit your [\w -]*limit|usage limit reached/i
@@ -546,7 +426,7 @@ export interface Core {
  * take ids; a standalone shell may take a selected folder when no task exists.
  * No channel accepts a client-supplied shell command. Events use one bus.
  */
-export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAuthStatus, acliRunner, jiraAuthStatus, modelCatalog, jevRouter, titleTranslator, prStatus = lookUpPr, quotaProbe = probeAgent, heartbeatClock, resumeSettleMs = 5000, agentRunner = runAgentPrint, prWatcher, prReview }: CoreOptions): Core {
+export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAuthStatus, acliRunner, jiraAuthStatus, modelCatalog, jevRouter, titleTranslator, prStatus = lookUpPr, quotaProbe = probeAgent, heartbeatClock, resumeSettleMs = 5000, agentRunner = runAgentPrint }: CoreOptions): Core {
   const sink = bus.sink()
   const models = modelCatalog ?? createModelCatalog({ version })
   const readCodexUsage = createCodexUsageReader(version)
@@ -563,30 +443,24 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     .catch(() => {})
 
   const home = homeDir ?? os.homedir()
-  /** Codex cards of members with skills write their rollouts under the member's own CODEX_HOME. */
-  function memberCodexHomes(): string[] {
-    try {
-      const storeDir = path.dirname(getStorePath())
-      return listAgents().map((s) => path.join(memberDir(storeDir, s.id), 'codex-home')).filter((dir) => fs.existsSync(dir))
-    } catch {
-      return []
-    }
-  }
   const progress = createProgressTracker({
     homeDir: home,
     ignoredSessions: (taskId) => forkTerminals(taskId).map((t) => t.forkSessionId!),
     codexHomes: () => [
       path.join(home, '.codex'),
       ...(libraryCodexHome ? [libraryCodexHome] : []),
-      ...memberCodexHomes(),
     ],
     onUpdate: (taskId, value) => {
       bus.emit('progress:update', { taskId, progress: value })
+      if (isCanvasKey(taskId)) {
+        mailbox.poke(taskId)
+        canvas.onActivity(taskId, value.activity)
+        return
+      }
       notifier.retry(taskId)
       mailbox.poke(taskId)
       quotaFromActivity(taskId, value.activity)
       settleIdleDispatched(taskId, value.activity)
-      if (agentCrewOn()) pipelines.onActivity(taskId, value.activity)
       taste.onActivity(taskId, value.activity)
     },
     onNotify: (taskId, list) => {
@@ -864,8 +738,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   }
 
   /** Backlog → In Progress, agent started. */
-  /** `brief` replaces the card text as the first message (a pipeline stage). */
-  async function startTask(taskId: string, brief?: string): Promise<{ state: VibeFlowState; task: Task }> {
+  async function startTask(taskId: string): Promise<{ state: VibeFlowState; task: Task }> {
     const task = requireTask(taskId)
     const column = columnOf(task.id)
     if (column !== 'backlog') throw new Error(`只有待辦的卡片可以啟動（目前在${columnLabel(column)}）`)
@@ -874,7 +747,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       launchError: undefined,
     })
     bus.emit('state:changed', getState())
-    await startTaskSession(started, task.id, { taskId: task.id, launch: {} }, brief)
+    await startTaskSession(started, task.id, { taskId: task.id, launch: {} })
     return { state: getState(), task: findTask(task.id) ?? started }
   }
 
@@ -933,16 +806,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
    * with the correction the person wrote on its status first.
    */
   async function dispatchCard(card: Task, batchId: string): Promise<void> {
-    if (card.pipeline || card.agentId) requireAgentCrewOn()
     const redo = columnOf(card.id) === 'in_progress' ? card.statusNote?.reason : undefined
     updateTask(card.id, { dispatch: { batchId, at: Date.now(), ...(redo ? { redo } : {}) } })
-    if (card.pipeline?.phase === 'scheduled') {
-      await pipelineCall(() => pipelines.launchScheduled(card.id))
-      const current = findTask(card.id)
-      if (current?.dispatch) updateTask(card.id, { dispatch: { ...current.dispatch, briefedAt: Date.now() } })
-      bus.emit('state:changed', getState())
-      return
-    }
     if (columnOf(card.id) !== 'in_progress') {
       await startTask(card.id)
       return
@@ -1007,8 +872,6 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     const task = findTask(taskId)
     const briefedAt = task?.dispatch?.briefedAt
     if (!task || !briefedAt || columnOf(taskId) !== 'in_progress') return
-    // A pipeline ends a turn at every hand-off; its gates set the status themselves.
-    if (task.pipeline) return
     if (getStore().get('release')?.batchId !== task.dispatch?.batchId) return
     if ((activity.at ?? 0) <= briefedAt) return
     const status = taskStatus(task)
@@ -1115,82 +978,6 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     // No store yet: the tags are added with the first write that needs them.
   }
 
-  /** Dispatches between their slot check and their card reaching In Progress. */
-  const dispatching = new Map<string, number>()
-
-  function reserveSlot(seatId: string): () => void {
-    dispatching.set(seatId, (dispatching.get(seatId) ?? 0) + 1)
-    let released = false
-    return () => {
-      if (released) return
-      released = true
-      const left = (dispatching.get(seatId) ?? 1) - 1
-      if (left > 0) dispatching.set(seatId, left)
-      else dispatching.delete(seatId)
-    }
-  }
-
-  const prScripts = builtinPrScripts(builtinSkillsDir)
-  const review = prReview ?? {
-    fetch: (cwd: string, pr: number) => fetchPendingReviews(prScripts, cwd, pr),
-    reply: (cwd: string, pr: number, rows: ReviewReply[]) => postReviewReplies(prScripts, cwd, pr, rows),
-  }
-  const pipelines = createPipelineEngine({
-    now: () => Date.now(),
-    findTask: (taskId) => findTask(taskId) ?? undefined,
-    columnOf,
-    board: () => getState().board,
-    seats: () => listAgents(),
-    updateTask,
-    changed: () => bus.emit('state:changed', getState()),
-    slotFree: (seat, taskId) => {
-      const others = assignedCards(seat, getState().board).filter((t) => t.id !== taskId).length
-      return others + (dispatching.get(seat.id) ?? 0) < seatLimit(seat)
-    },
-    reserve: reserveSlot,
-    startFromBacklog: async (taskId, brief) => {
-      await startTask(taskId, brief)
-    },
-    continueWith: async (taskId, brief) => {
-      await continueTask(taskId, true, () => brief)
-    },
-    stopSession: (taskId) => teardownTask(taskId),
-    sessionAlive: (taskId) => sessions.isAlive(taskId),
-    activity: (taskId) => agentActivity(taskId),
-    deliver: async (taskId, text) => {
-      await attachAgent(taskId)
-      await mailbox.deliver(taskId, frameMessage(null, text))
-    },
-    runTranscripts,
-    artifactsDir: (task) => (task.worktreePath && task.workspacePath ? agentArtifactsPath(task.workspacePath, task.worktreePath) : undefined),
-    prStatus: (worktree) => prStatus(worktree),
-    watcher: prWatcher ?? createPrWatcher(prScripts),
-    watchStateFile: (taskId) => {
-      const dir = pipelineDir(path.dirname(getStorePath()), taskId)
-      fs.mkdirSync(dir, { recursive: true })
-      return path.join(dir, 'pr-watch.json')
-    },
-    fetchPending: (worktree, pr) => review.fetch(worktree, pr),
-    postReplies: (worktree, pr, rows) => review.reply(worktree, pr, rows),
-    createCard: async (from, title, description) => {
-      await createTaskFromInput({ projectPath: from.projectPath, title, description, ...(from.baseBranch ? { baseBranch: from.baseBranch } : {}) })
-    },
-    retro: (memberId, taskId, runEntryId) => {
-      void queueRetro(memberId, taskId, runEntryId)
-    },
-    isNight: (taskId) => {
-      const release = getStore().get('release')
-      const batchId = findTask(taskId)?.dispatch?.batchId
-      return Boolean(release?.enabled && batchId && release.batchId === batchId)
-    },
-    nightRunning: () => Boolean(getStore().get('release')?.enabled),
-    markStatus: (taskId, status, reason) => {
-      setTaskStatus(getStore(), { taskId, status, reason, source: 'host' })
-    },
-    checkSplit: (master, items) => checkSplit(master, items),
-    createChild: (master, item, after) => createChild(master, item, after),
-  })
-
   async function diffText(task: Task): Promise<string> {
     const worktree = gitWorktree(task)
     if (!worktree) return ''
@@ -1216,8 +1003,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     runAgent: async (task, prompt, timeoutMs) => {
       const agent: AgentCliId = task ? taskAgent(task) : 'claude'
       const model = task ? launchModel(task, settledRoute(task)) : undefined
-      const stdout = await agentRunner(agent, retroArgs(agent, model), prompt, { cwd: os.tmpdir(), timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024 })
-      return readRetroOutput(agent, stdout).answer
+      const stdout = await agentRunner(agent, headlessArgs(agent, model), prompt, { cwd: os.tmpdir(), timeout: timeoutMs, maxBuffer: 2 * 1024 * 1024 })
+      return readHeadlessOutput(agent, stdout).answer
     },
     gh: (args) => (ghRunner ?? defaultGhRunner)(args),
     origin: async (projectPath) => (await getGitInfo(projectPath)).remoteUrl,
@@ -1243,61 +1030,93 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     now: () => Date.now(),
   })
 
-  /** What a split must hold before the host creates its cards: real repos, and branches no one else uses (D14). */
-  async function checkSplit(master: Task, items: SplitItem[]): Promise<string | null> {
-    const problems: string[] = []
-    const cards = [...getState().board.backlog, ...getState().board.in_progress, ...getState().board.done]
-    for (const item of items) {
-      const isDir = await fs.promises.stat(item.projectPath).then((st) => st.isDirectory(), () => false)
-      if (!isDir) {
-        problems.push(`「${item.key}」的專案不存在：${item.projectPath}`)
-        continue
-      }
-      const repo = await runGit(item.projectPath, ['rev-parse', '--is-inside-work-tree']).then((o) => o.trim() === 'true', () => false)
-      if (!repo) {
-        problems.push(`「${item.key}」的專案不是 git repo：${item.projectPath}`)
-        continue
-      }
-      if (!item.branch) continue
-      const valid = await runGit(item.projectPath, ['check-ref-format', '--branch', item.branch]).then(() => true, () => false)
-      if (!valid) problems.push(`「${item.key}」的 branch 名稱不合法：${item.branch}`)
-      else if (await branchExists(item.projectPath, item.branch)) problems.push(`「${item.key}」的 branch ${item.branch} 已經存在`)
-      else {
-        const other = cards.find((t) => t.id !== master.id && t.projectPath === item.projectPath && t.branch === item.branch)
-        if (other) problems.push(`「${item.key}」的 branch ${item.branch} 已被卡片「${other.title}」使用`)
-      }
-    }
-    return problems.length ? problems.join('\n') : null
-  }
-
-  const MASTER_SPEC_LIMIT = 30_000
-
-  /** One card of a master's split, with the master's spec in its description and a branch no other card of the repo has. */
-  async function createChild(master: Task, item: SplitItem, after: string[]): Promise<string> {
-    const dir = master.worktreePath && master.workspacePath ? agentArtifactsPath(master.workspacePath, master.worktreePath) : undefined
-    const spec = dir ? await fs.promises.readFile(path.join(dir, PIPELINE_FILES.spec), 'utf8').catch(() => '') : ''
-    const description = [
-      item.description.trim(),
-      spec ? `## master 的整體需求（${master.title}）\n\n${spec.length > MASTER_SPEC_LIMIT ? `${spec.slice(0, MASTER_SPEC_LIMIT)}\n\n…（完整內容：${path.join(dir ?? '', PIPELINE_FILES.spec)}）` : spec}` : '',
-    ].filter(Boolean).join('\n\n')
-    const { task } = await createTaskFromInput({
-      projectPath: item.projectPath,
-      title: item.title,
-      description,
-      masterId: master.id,
-      ...(after.length ? { after } : {}),
-      ...(item.baseBranch ? { baseBranch: item.baseBranch } : {}),
-      ...(item.branch ? { branch: item.branch } : {}),
-      ...(master.agentCli ? { agentCli: master.agentCli } : {}),
-    })
-    if (!item.branch && task.branch) {
-      const cards = [...getState().board.backlog, ...getState().board.in_progress, ...getState().board.done]
-      const taken = cards.some((t) => t.id !== task.id && t.projectPath === task.projectPath && t.branch === task.branch)
-      if (taken) updateTask(task.id, { branch: `${task.branch}-${task.id}` })
-    }
-    bus.emit('state:changed', getState())
-    return task.id
-  }
+  const canvasWatcher = createPrWatcher(builtinPrScripts(builtinSkillsDir))
+  const canvas = createCanvasEngine({
+    now: () => Date.now(),
+    read: readCanvas,
+    mutate: mutateCanvas,
+    changed: () => bus.emit('canvas:changed', readCanvas()),
+    notify: (kind, task) => {
+      const prefs = resolveNotificationSettings(getSettings())
+      if (!prefs.enabled) return
+      bus.emit('canvas:notify', { taskId: task.id, kind, title: task.title, reason: task.waiting?.reason ?? null })
+    },
+    researchDir,
+    taskDir,
+    readText,
+    command: async ({ key, projectPath, ...spec }) => {
+      const settings = getSettings()
+      const [library, board] = await Promise.all([libraryLaunchInfo(spec.cwd), boardCliLaunchInfo()])
+      return buildLaunchCommand({
+        ...spec,
+        library: library ?? undefined,
+        autoMode: settings.autoMode,
+        claudeFullscreen: settings.claudeFullscreen === true,
+        env: {
+          VIBEFLOW_CANVAS_KEY: key,
+          VIBEFLOW_PROJECT_PATH: projectPath,
+          VIBEFLOW_STORE_DIR: board.storeDir,
+          VIBEFLOW_CLI: board.cliPath,
+          VIBEFLOW_CLI_LOADER: board.loaderPath,
+        },
+      }).replace(/\r$/, '')
+    },
+    canWrite: async () => Boolean((await boardCliLaunchInfo()).cliPath),
+    startSession: async (key, cwd, command) => {
+      bus.emit('pty:reset', { sessionKey: key })
+      await sessions.start(key, { cwd, command, fresh: true })
+      terminalDirectories.set(key, cwd)
+    },
+    killSession: async (key) => {
+      await sessions.kill(key)
+      terminalDirectories.delete(key)
+      mailbox.forget(key)
+    },
+    sessionAlive: (key) => sessions.isAlive(key),
+    deliver: async (key, text) => {
+      if (sessions.isAttached?.(key) === false) await sessions.start(key, { cwd: canvas.sessionCwd(key) ?? os.homedir() })
+      await mailbox.deliver(key, text)
+    },
+    keys: (key, data) => sessions.write(key, data),
+    track: (target) => progress.track(target),
+    untrack: (key) => progress.untrack(key),
+    activity: (key) => agentActivity(key),
+    transcripts: (key) => {
+      if (!progress.isTracking(key)) return []
+      progress.snapshot(key)
+      return progress.transcripts(key)
+    },
+    usage: (key) => (progress.isTracking(key) ? progress.snapshot(key)?.runUsage : undefined),
+    pendingTool: (key) => pendingToolCall(progress.isTracking(key) ? progress.transcripts(key) : []),
+    provision: async (task) => {
+      const workspacePath = projectWorkstationPath(resolveWorkstationPath(getSettings()), task.projectName)
+      fs.mkdirSync(workspacePath, { recursive: true })
+      const made = await inProjectTurn(task.projectPath, () => task.adoptedBranch
+        ? provisionExistingBranch(task.projectPath, workspacePath, task.adoptedBranch, task.baseBranch ?? 'main')
+        : provisionWorktree(task.projectPath, workspacePath, task.id, task.baseBranch ?? null))
+      return { branch: made.branch, worktreePath: made.worktreePath, workspacePath, baseBranch: made.baseBranch }
+    },
+    removeWorktree,
+    deleteBranch,
+    git: runGit,
+    prStatus: (worktree) => prStatus(worktree),
+    lookUpPr: async (projectPath, number) => {
+      const repo = parseGithubRepo((await getGitInfo(projectPath)).remoteUrl)
+      if (!repo) throw new CanvasError('NOT_GITHUB', '這個專案沒有 GitHub remote')
+      const raw = await (ghRunner ?? defaultGhRunner)(['pr', 'view', String(number), '--repo', repo, '--json', 'number,url,title,headRefName,baseRefName,state'])
+      const pr = JSON.parse(raw) as { number: number; url: string; title: string; headRefName: string; baseRefName: string; state: string }
+      if (pr.state !== 'OPEN') throw new CanvasError('PR_NOT_OPEN', `PR #${number} 不是開著的`)
+      return { number: pr.number, url: pr.url, title: pr.title, branch: pr.headRefName, base: pr.baseRefName }
+    },
+    watcher: canvasWatcher,
+    watchStateFile: (taskId) => path.join(taskDir(taskId), 'pr-watch.json'),
+    scoreTaste: async ({ diff, ...input }, transcripts) => {
+      if (await taste.captureMaterial({ ...input, diff: async () => diff }, transcripts)) void taste.queueScoring(input.id)
+    },
+  })
+  queueMicrotask(() => {
+    void canvas.resume().catch(() => {})
+  })
 
   // Cards already running when the host starts (tmux kept them alive, or an
   // agent finished while nothing watched) are followed without a frontend.
@@ -1311,28 +1130,11 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   // A switch left on keeps releasing; every board change may free a slot or ready a card.
   // Deferred: a tick may start a card, which needs the whole core built first.
   const scheduleRelease = () => queueMicrotask(() => void releaseTick())
-  function agentCrewOn(): boolean {
-    try {
-      return agentCrewEnabled(getState())
-    } catch {
-      return false
-    }
-  }
-  const schedulePipelines = () => queueMicrotask(() => {
-    if (agentCrewOn()) void pipelines.tick().catch(() => {})
-  })
   const stopReleaseWatch = bus.on((channel) => {
     if (channel !== 'state:changed') return
     scheduleRelease()
-    schedulePipelines()
   })
   scheduleRelease()
-  try {
-    if (agentCrewOn()) pipelines.resume()
-  } catch {
-    // No store yet: no pipeline is running.
-  }
-  schedulePipelines()
   try {
     reporter.resumePending()
   } catch {
@@ -1369,10 +1171,40 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     return key
   }
 
+  /** A canvas research's project: an existing git checkout. */
+  function canvasProject(value: unknown): string {
+    const dir = str(value, 'projectPath')
+    if (!path.isAbsolute(dir) || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) invalid('projectPath must be an existing absolute directory')
+    return dir
+  }
+
+  function researchKind(value: unknown): ResearchKind {
+    const kind = str(value, 'kind') as ResearchKind
+    if (!RESEARCH_KINDS.includes(kind)) invalid('kind must be feature, bug, refactor or investigation')
+    return kind
+  }
+
+  function checked<T>(fn: () => T): T {
+    try {
+      return fn()
+    } catch (err) {
+      invalid((err as Error).message)
+    }
+  }
+
+  function parseIdList(value: unknown): string[] {
+    if (!Array.isArray(value) || value.some((v) => typeof v !== 'string')) throw new Error('after must be a list of ids')
+    return value as string[]
+  }
+
   /** Session keys belong to known tasks or a standalone terminal opened here. */
   function requireSessionKey(sessionKey: unknown): string {
     const key = str(sessionKey, 'sessionKey')
     if (isStandaloneKey(key)) return key
+    if (isCanvasKey(key)) {
+      if (!canvas.knowsKey(key)) invalid(`unknown canvas session ${key}`)
+      return key
+    }
     requireTask(key.split(':')[0])
     return key
   }
@@ -1381,6 +1213,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     const key = requireSessionKey(sessionKey)
     const known = standaloneTerminals.get(key) ?? terminalDirectories.get(key)
     if (known) return known
+    if (isCanvasKey(key)) return str(canvas.sessionCwd(key), 'directory')
     if (isStandaloneKey(key)) {
       const saved = listTerminals().find((item) => item.sessionKey === key)
       if (saved?.taskId) {
@@ -1410,53 +1243,13 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     return task.jevRoute?.status === 'routing' ? undefined : task.jevRoute
   }
 
-  /**
-   * The member a card belongs to, as its launch needs it (agent-team): its
-   * instruction and experience, and its skills plus the Library skills it
-   * picked that are not on for every card.
-   */
-  async function memberLaunchInfo(task: Task): Promise<MemberLaunch | undefined> {
-    const seat = task.agentId ? listAgents().find((s) => s.id === task.agentId) : undefined
-    return seat ? memberLaunchFor(seat, taskAgent(task), task.worktreePath) : undefined
-  }
-
-  async function memberLaunchFor(seat: AgentSeat, agent: AgentCliId, cwd: string | undefined): Promise<MemberLaunch> {
-    const storeDir = crewStoreDir()
-    const root = await libraryRoot()
-    const picked = new Set(seat.librarySkills ?? [])
-    const fromLibrary = picked.size
-      ? listLibrary(root).filter((e) => e.kind === 'skill' && !e.enabled && picked.has(e.name)).map((e) => ({ name: e.name, dir: e.path }))
-      : []
-    const own = memberSkillDirs(storeDir, seat.id)
-    const ownNames = new Set(own.map((s) => s.name))
-    const skills = [...own, ...fromLibrary.filter((s) => !ownNames.has(s.name))]
-    const guards = readGuards(memberDir(storeDir, seat.id))
-    const member: MemberLaunch = {
-      name: seat.name,
-      instructions: readInstructions(storeDir, seat.id),
-      experience: readExperience(storeDir, seat.id),
-      ...(guards.length ? { guards } : {}),
-    }
-    if (agent === 'claude') {
-      if (!skills.length && !guards.length) return member
-      return { ...member, pluginDir: buildMemberPlugin(storeDir, seat.id, skills, guardPluginFiles(guards)) }
-    }
-    if (!skills.length) return member
-    const codexHome = path.join(memberDir(storeDir, seat.id), 'codex-home')
-    buildCodexHome(root, cwd, undefined, undefined, { codexHome, skills })
-    return { ...member, codexHome }
-  }
-
   async function launchCommand(task: Task, intent: LaunchIntent, continuation?: string): Promise<string> {
     const settings = getSettings()
     const library = await libraryLaunchInfo(task.worktreePath)
     const boardCli = await boardCliLaunchInfo()
-    if (task.role === 'skin' && !boardCli?.cliPath) {
-      throw coded('NO_BOARD_CLI', '造型卡需要 board CLI（VIBEFLOW_CLI）才能套用造型，這個環境沒有，無法啟動')
-    }
     const isContinuation = Boolean(continuation)
     const firstLaunch = !continuation && !intent.resume && intent.includeTaskPrompt !== false
-    if (firstLaunch && task.dispatch && !task.dispatch.briefedAt && !task.pipeline) {
+    if (firstLaunch && task.dispatch && !task.dispatch.briefedAt) {
       continuation = nightShiftBrief(task, { canWrite: Boolean(boardCli?.cliPath) })
       updateTask(task.id, { dispatch: { ...task.dispatch, briefedAt: Date.now() } })
       if (columnOf(task.id) === 'in_progress') setTaskStatus(getStore(), { taskId: task.id, status: 'running', source: 'host' })
@@ -1511,18 +1304,9 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         preface,
         continuation,
         masterContext: masterContextOf(task),
-        member: await memberLaunchInfo(task),
-        readDirs: integrationReadDirs(task),
       },
       task.workspacePath
     )
-  }
-
-  /** A master's integration check reads each of its cards' worktrees. */
-  function integrationReadDirs(task: Task): string[] | undefined {
-    const p = task.pipeline
-    if (p?.kind !== 'master' || p.stage !== 'integrate') return undefined
-    return Object.values(p.master?.childIds ?? {}).map((id) => findTask(id)?.worktreePath).filter((d): d is string => Boolean(d))
   }
 
   async function forkCommand(task: Task, forkSessionId: string): Promise<string> {
@@ -1539,7 +1323,6 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         autoMode: task.autoMode ?? settings.autoMode,
         claudeFullscreen: settings.claudeFullscreen === true,
         masterContext: masterContextOf(task),
-        member: await memberLaunchInfo(task),
       },
       task.workspacePath
     ).replace(/\r$/, '')
@@ -1647,8 +1430,11 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   const projectQueue = new Map<string, Promise<unknown>>()
 
   function provisionInTurn(task: Task): ReturnType<typeof provisionTaskWorktree> {
-    const key = task.projectPath || task.id
-    const mine = (projectQueue.get(key) ?? Promise.resolve()).catch(() => {}).then(() => provisionTaskWorktree(task))
+    return inProjectTurn(task.projectPath || task.id, () => provisionTaskWorktree(task))
+  }
+
+  function inProjectTurn<T>(key: string, fn: () => Promise<T>): Promise<T> {
+    const mine = (projectQueue.get(key) ?? Promise.resolve()).catch(() => {}).then(fn)
     const tail = mine.catch(() => {})
     projectQueue.set(key, tail)
     void tail.then(() => { if (projectQueue.get(key) === tail) projectQueue.delete(key) })
@@ -1840,85 +1626,6 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     return summaries
   }
 
-  // --- Agent page (agent-crew) ---
-
-  const crewStoreDir = () => path.dirname(getStorePath())
-
-  async function pipelineCall<T>(fn: () => Promise<T>): Promise<T> {
-    try {
-      return await fn()
-    } catch (err) {
-      if (err instanceof PipelineError) throw coded(err.code, err.message)
-      throw err
-    }
-  }
-  const openingSessions = new Set<string>()
-
-  function requireSeat(seatId: unknown): AgentSeat {
-    const seat = listAgents().find((s) => s.id === str(seatId, 'agentId'))
-    if (!seat) throw coded('UNKNOWN_AGENT', `找不到 Agent：${String(seatId)}`)
-    return seat
-  }
-
-  function saveSeat(seat: AgentSeat): void {
-    const seats = listAgents()
-    setAgents(seats.some((s) => s.id === seat.id) ? seats.map((s) => (s.id === seat.id ? seat : s)) : [...seats, seat])
-  }
-
-  interface SeatPayload {
-    name?: unknown
-    avatar?: unknown
-    maxConcurrent?: unknown
-    librarySkills?: unknown
-    instructions?: unknown
-  }
-
-  /** The seat fields a payload sets; absent keeps, '' / null clears an optional one. */
-  function seatPatch(p: SeatPayload, exceptId?: string): Partial<AgentSeat> {
-    const patch: Partial<AgentSeat> = {}
-    if (p.name !== undefined) {
-      const problem = seatNameProblem(str(p.name, 'name'), listAgents(), exceptId)
-      if (problem) throw coded('INVALID_NAME', problem)
-      patch.name = (p.name as string).trim()
-    }
-    if (p.librarySkills !== undefined) {
-      if (!Array.isArray(p.librarySkills) || p.librarySkills.some((n) => typeof n !== 'string' || !/^[A-Za-z0-9._-]{1,64}$/.test(n))) {
-        invalid('librarySkills must be Library skill names')
-      }
-      const names = [...new Set(p.librarySkills as string[])]
-      patch.librarySkills = names.length ? names : undefined
-    }
-    if (p.avatar !== undefined) {
-      if (p.avatar !== null && !/^[a-z0-9-]{1,32}$/.test(str(p.avatar, 'avatar'))) invalid('avatar must be an avatar id')
-      patch.avatar = (p.avatar as string | null) ?? undefined
-    }
-    if (p.maxConcurrent !== undefined) {
-      const problem = seatLimitProblem(p.maxConcurrent)
-      if (problem) invalid(problem)
-      patch.maxConcurrent = p.maxConcurrent as number
-    }
-    return patch
-  }
-
-  /** Drop a seat and every card's link to it; the cards stay and keep running (D1). */
-  function forgetSeat(seatId: string): void {
-    setAgents(listAgents().filter((s) => s.id !== seatId))
-    const board = getState().board
-    if (COLUMNS.some((col) => board[col].some((t) => t.agentId === seatId))) {
-      const next = { ...board }
-      for (const col of COLUMNS) {
-        next[col] = board[col].map((t) => {
-          if (t.agentId !== seatId) return t
-          const { agentId: _gone, ...rest } = t
-          return rest
-        })
-      }
-      setBoard(next)
-    }
-  }
-
-  // On Windows the agent a session just ran keeps its folder open for a few
-  // seconds after the kill; the card goes now and the folder as soon as it is free.
   function removeFolderWhenFree(folder: string, attempt = 0): void {
     try {
       fs.rmSync(folder, { recursive: true, force: true })
@@ -1929,238 +1636,6 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       }
       setTimeout(() => removeFolderWhenFree(folder, attempt + 1), 1000).unref()
     }
-  }
-
-  /** A person's change to a member's experience or skills: a new version, refused while a retro runs. */
-  function commitMemberEdit(seat: AgentSeat, edit: { experience: string; skills: Record<string, SkillFiles>; summary: string; from?: number }) {
-    if (seat.retro?.state === 'running') throw coded('RETRO_RUNNING', '這個成員正在覆盤，等它結束再改')
-    let n: number
-    try {
-      n = commitVersion(crewStoreDir(), seat.id, {
-        experience: edit.experience,
-        skills: edit.skills,
-        source: edit.from ? { kind: 'rollback', from: edit.from } : { kind: 'user' },
-        summary: edit.summary,
-      }).n
-    } catch (err) {
-      throw coded('INVALID_REQUEST', (err as Error).message)
-    }
-    const latest = listAgents().find((s) => s.id === seat.id)
-    if (latest) saveSeat({ ...latest, version: n, seenVersion: n })
-    syncSeatFiles(seat.id)
-    bus.emit('state:changed', getState())
-    return readProfile(crewStoreDir(), seat.id)
-  }
-
-  function setSeatRetro(memberId: string, retro: AgentSeat['retro'], usage?: TokenUsage): void {
-    const seat = listAgents().find((s) => s.id === memberId)
-    if (!seat) return
-    const next: AgentSeat = { ...seat }
-    if (retro) next.retro = retro
-    else delete next.retro
-    if (usage) next.retroUsage = addUsage(seat.retroUsage ?? emptyUsage(), usage)
-    saveSeat(next)
-  }
-
-  function outcomeLine(outcome: TaskOutcome | undefined): string | undefined {
-    if (!outcome) return undefined
-    const commits = outcome.commits.slice(0, 10).map((c) => c.subject).filter(Boolean)
-    return `${outcome.commits.length} 個 commit，${outcome.files.length} 個檔案，+${outcome.additions} −${outcome.deletions}${commits.length ? `：${commits.join('；')}` : ''}`
-  }
-
-  type RetroTarget = { kind: 'card'; taskId: string; runEntryId?: string } | { kind: 'tidy' }
-
-  function requireAgentCrewOn(): void {
-    if (!agentCrewEnabled(getState())) throw coded(AGENT_CREW_OFF, AGENT_CREW_OFF_MESSAGE)
-  }
-
-  /** One retro at a time per member, so two never write over each other's experience. */
-  const retroQueues = new Map<string, Promise<void>>()
-  function queueRetro(memberId: string, taskId: string, runEntryId?: string): Promise<void> {
-    if (!agentCrewEnabled(getState())) return Promise.resolve()
-    if (runEntryId) setRunRetro(taskId, runEntryId, { state: 'running' })
-    return enqueueRetro(memberId, { kind: 'card', taskId, runEntryId })
-  }
-
-  function enqueueRetro(memberId: string, target: RetroTarget): Promise<void> {
-    const run = (retroQueues.get(memberId) ?? Promise.resolve()).then(() => runRetro(memberId, target))
-    retroQueues.set(memberId, run)
-    void run.finally(() => {
-      if (retroQueues.get(memberId) === run) retroQueues.delete(memberId)
-    })
-    return run
-  }
-
-  /** One pipeline run's retro state, kept on the run itself. */
-  function setRunRetro(taskId: string, runEntryId: string, retro: NonNullable<PipelineRun['retro']>): void {
-    const task = findTask(taskId)
-    if (!task?.pipeline) return
-    updateTask(taskId, { pipeline: { ...task.pipeline, history: task.pipeline.history.map((r) => (r.id === runEntryId ? { ...r, retro } : r)) } })
-  }
-
-  /** A tidy has no card of its own: it runs on the CLI and model of the member's newest card (D11). */
-  function latestMemberCard(memberId: string): Task | undefined {
-    const board = getState().board
-    return COLUMNS.flatMap((col) => board[col])
-      .filter((t) => t.agentId === memberId && t.role !== 'skin')
-      .sort((x, y) => (y.launchedAt ?? y.createdAt ?? 0) - (x.launchedAt ?? x.createdAt ?? 0))[0]
-  }
-
-  /** The seat fields read off a member's files, so the page needs no profile to show them. */
-  function syncSeatFiles(memberId: string): void {
-    const seat = listAgents().find((s) => s.id === memberId)
-    if (!seat) return
-    const storeDir = crewStoreDir()
-    const pending = readProposals(memberDir(storeDir, memberId)).pending.length
-    const tidyDue = textLength(readExperience(storeDir, memberId).trim()) > RETRO_EXPERIENCE_MAX
-    const next: AgentSeat = { ...seat }
-    if (pending) next.pendingProposals = pending
-    else delete next.pendingProposals
-    if (tidyDue) next.tidyDue = true
-    else delete next.tidyDue
-    if (next.pendingProposals !== seat.pendingProposals || next.tidyDue !== seat.tidyDue) saveSeat(next)
-  }
-
-  try {
-    // Experience written under the old 4,000-character limit waits for a tidy (agent-team D24).
-    for (const seat of listAgents()) {
-      syncSeatFiles(seat.id)
-      pruneVersions(crewStoreDir(), seat.id)
-    }
-  } catch {
-    // No store yet: no member.
-  }
-
-  /**
-   * A card's retro, a pipeline stage's (only that session's transcripts, plus
-   * what later stages said about it), or a tidy of the member's own content.
-   */
-  async function runRetro(memberId: string, target: RetroTarget): Promise<void> {
-    const seat = listAgents().find((s) => s.id === memberId)
-    if (!seat) return
-    const task = target.kind === 'card' ? findTask(target.taskId) : undefined
-    if (target.kind === 'card' && !task) return
-    const stageRun = target.kind === 'card' && target.runEntryId ? task?.pipeline?.history.find((r) => r.id === target.runEntryId) : undefined
-    if (target.kind === 'card' && target.runEntryId && !stageRun) return
-    const running: MemberRetroState = task ? { state: 'running', taskId: task.id } : { state: 'running', tidy: true }
-    setSeatRetro(memberId, running)
-    bus.emit('state:changed', getState())
-    try {
-      const storeDir = crewStoreDir()
-      const folder = memberDir(storeDir, memberId)
-      fs.mkdirSync(folder, { recursive: true })
-      const proposalFile = readProposals(folder)
-      const pending = proposalFile.pending.map(({ id: _i, at: _a, from: _f, ...body }) => body as ProposalBody)
-      const rejected = proposalFile.rejected.map((r) => r.key)
-      const current = { experience: readExperience(storeDir, memberId), skills: readSkills(storeDir, memberId) }
-      const baseVersion = currentVersion(storeDir, memberId)
-      const member = {
-        memberName: seat.name,
-        instructions: readInstructions(storeDir, memberId),
-        ...current,
-        guards: readGuards(folder),
-        pending,
-        rejected,
-      }
-      const prompt = task
-        ? retroPrompt({
-          ...member,
-          card: { title: task.title, description: task.description, outcome: outcomeLine(task.outcome) },
-          transcript: condenseTurns(readTurns((stageRun ? stageRun.transcripts : task.retro?.transcripts) ?? [])),
-          ...(stageRun ? { stage: STAGE_LABELS[stageRun.stage], signals: stageRun.signals } : {}),
-        })
-        : tidyPrompt(member)
-      const runAs = task ?? latestMemberCard(memberId)
-      const agent: AgentCliId = runAs ? taskAgent(runAs) : 'claude'
-      const model = runAs ? launchModel(runAs, settledRoute(runAs)) : undefined
-      const stdout = await agentRunner(agent, retroArgs(agent, model), prompt, {
-        cwd: folder,
-        timeout: 5 * 60_000,
-        maxBuffer: 2 * 1024 * 1024,
-      })
-      const { answer, usage } = readRetroOutput(agent, stdout)
-      if (usage) setSeatRetro(memberId, running, usage)
-      const result = applyRetro(answer, { ...current, pending, rejected })
-      if (currentVersion(storeDir, memberId) !== baseVersion) throw new Error('覆盤期間經驗被改過，這次結果沒有寫入：請重新覆盤')
-      const version = result.changed
-        ? commitVersion(storeDir, memberId, {
-          experience: result.experience,
-          skills: result.skills,
-          source: task ? { kind: 'retro', taskId: task.id, title: task.title } : { kind: 'tidy' },
-          summary: result.summary,
-          changes: result.changes,
-          droppedProposals: result.droppedProposals,
-        }).n
-        : undefined
-      if (result.proposals.length) {
-        const at = Date.now()
-        const from = task ? { taskId: task.id, title: task.title } : { tidy: true as const }
-        writeProposals(folder, {
-          ...proposalFile,
-          pending: [...proposalFile.pending, ...result.proposals.map((p) => ({ ...p, id: randomUUID().slice(0, 8), at, from }))],
-        })
-      }
-      if (task) {
-        const latest = findTask(task.id)
-        if (stageRun) setRunRetro(task.id, stageRun.id, { state: 'done', ...(version ? { version } : {}) })
-        else if (latest) updateTask(task.id, { retro: { ...latest.retro, at: Date.now(), ...(version ? { version } : {}) } })
-      }
-      const latestSeat = version ? listAgents().find((s) => s.id === memberId) : undefined
-      if (latestSeat) saveSeat({ ...latestSeat, version })
-      setSeatRetro(memberId, undefined)
-      syncSeatFiles(memberId)
-    } catch (err) {
-      const error = (err as Error).message.slice(0, 300)
-      setSeatRetro(memberId, { ...running, state: 'failed', error })
-      if (stageRun && task) setRunRetro(task.id, stageRun.id, { state: 'failed', error })
-    }
-    bus.emit('state:changed', getState())
-  }
-
-  /** Which skin a skin card or the page means: `{ new: name }` makes one first. */
-  function skinTarget(value: unknown): { name: string; created: boolean } {
-    if (typeof value === 'string') {
-      if (!isSkinName(value)) invalid('skin must be a skin name')
-      if (!fs.existsSync(skinDir(crewStoreDir(), value))) throw coded('SKIN_NOT_FOUND', `找不到造型「${value}」`)
-      return { name: value, created: false }
-    }
-    const p = obj<{ new?: unknown }>(value, 'skin')
-    const name = str(p.new, 'skin.new').trim()
-    if (!isSkinName(name)) throw coded('INVALID_SKIN_NAME', '造型名稱只能用 a-z、0-9、-（1–32 字）')
-    initSkin(crewStoreDir(), name)
-    return { name, created: true }
-  }
-
-  /** A skin card still running in this skin's folder: it must not be renamed under it. */
-  function skinInUse(name: string): Task | undefined {
-    return getState().board.in_progress.find((t) => t.role === 'skin' && t.skinName === name)
-  }
-
-  function activeSkinName(): string | undefined {
-    return getSettings().agentCrew?.skin
-  }
-
-  function setActiveSkin(name: string | undefined, applied = false): void {
-    setSettings({ agentCrew: { ...getSettings().agentCrew, skin: name, ...(applied ? { skinAppliedAt: Date.now() } : {}) } })
-    bus.emit('state:changed', getState())
-  }
-
-  /** The built-in default cannot be edited: the first edit copies it into 「我的造型」 (D10). */
-  function editableSkin(name: unknown): { name: string; forked: boolean } {
-    if (name !== undefined && name !== null) {
-      if (!isSkinName(name)) invalid('skin must be a skin name')
-      return { name, forked: false }
-    }
-    const current = activeSkinName()
-    if (current && fs.existsSync(skinDir(crewStoreDir(), current))) return { name: current, forked: false }
-    const forked = freeSkinName(crewStoreDir(), 'my-skin')
-    forkSkin(crewStoreDir(), null, forked)
-    setActiveSkin(forked)
-    return { name: forked, forked: true }
-  }
-
-  function skinsChanged(): void {
-    bus.emit('skins:changed', { at: Date.now() })
   }
 
   const handlers: CoreHandlers = {
@@ -2206,27 +1681,12 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         const flag = obj<{ multiCardWorkspace?: unknown }>(value.experimental, 'experimental').multiCardWorkspace
         if (flag !== undefined && typeof flag !== 'boolean') invalid('experimental.multiCardWorkspace must be a boolean')
       }
-      if (value.agentCrew !== undefined) {
-        // Only the page switch is set here; the skin goes through skins:apply, which validates it.
-        const enabled = obj<{ enabled?: unknown }>(value.agentCrew, 'agentCrew').enabled
-        if (enabled !== undefined && typeof enabled !== 'boolean') invalid('agentCrew.enabled must be a boolean')
-        value.agentCrew = enabled === undefined ? undefined : { enabled }
-        if (enabled === false && agentCrewEnabled(getState())) {
-          const busy = agentCrewBusyCards(getState().board)
-          if (busy.length) throw coded(AGENT_CREW_BUSY, agentCrewBusyMessage(busy))
-        }
-      }
       if (value.jira !== undefined) {
         const fields = obj<{ storyPointsFields?: unknown }>(value.jira, 'jira')?.storyPointsFields
         if (fields !== undefined && (!Array.isArray(fields) || !fields.every((field) => typeof field === 'string' && /^customfield_\d+$/.test(field)))) invalid('jira.storyPointsFields must contain customfield IDs')
         jira.clear()
       }
-      const crewWasOn = agentCrewEnabled(getState())
       setSettings(value)
-      if (!crewWasOn && agentCrewEnabled(getState())) {
-        pipelines.resume()
-        bus.emit('state:changed', getState())
-      }
       return getState()
     },
 
@@ -2673,7 +2133,6 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         ...(projectPath ? { projectPath } : {}),
         ...(p.taskId ? { taskId: p.taskId } : {}),
         ...(saved?.forkSessionId ? { forkSessionId: saved.forkSessionId } : {}),
-        ...(saved?.memberId ? { memberId: saved.memberId } : {}),
       })
       standaloneTerminals.set(key, cwd)
       if (!p.taskId && projectPath) recordRecentProject(getStore(), cwd)
@@ -3011,10 +2470,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       if (worktree) {
         outcome = (await captureTaskOutcome(worktree, task.baseBranch ?? 'main')) ?? undefined
       }
-      // A pipeline card learns per stage: its open session gets its retro here.
-      if (task.pipeline) await pipelines.closeOnDone(task.id)
       // Last read of the run's transcripts while the worktree they are keyed by still exists.
-      const learns = Boolean(task.agentId && task.launchedAt && !task.retro?.at && !task.pipeline && agentCrewEnabled(getState()))
       const transcripts = runTranscripts(task)
       const usage = usageThroughCurrentRun(task)
       taste.verify.stop(task.id)
@@ -3031,13 +2487,9 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         worktreePath: undefined,
         ...(outcome ? { outcome } : {}),
         ...(usage ? { usage } : {}),
-        ...(learns ? { retro: { transcripts } } : {}),
       })
       if (scores) void taste.queueScoring(task.id)
       void taste.refresh().catch(() => undefined)
-      if (learns && columnOf(task.id) === 'done' && listAgents().some((s) => s.id === task.agentId)) {
-        queueRetro(task.agentId!, task.id)
-      }
       await carryOnAfterDone(task.id)
       scheduleRelease()
       return getState()
@@ -3061,8 +2513,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       if (task.workspacePath) {
         fs.rmSync(taskAttachmentStagingPath(task.workspacePath, task.id), { recursive: true, force: true })
       }
-      // The folder VibeFlow made for a master (or a skin card) goes with it; one
-      // the user chose stays, and a skin card's skin is its workDir, never removed.
+      // The folder VibeFlow made for a master goes with it; one the user chose stays.
       if (isRepolessTask(task) && task.workspacePath) removeFolderWhenFree(task.workspacePath)
       clearConversation(task.id)
       removeTask(task.id)
@@ -3109,304 +2560,6 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return { newSessionId }
     },
 
-    // --- Agent page (agent-crew spec) ---
-
-    // Task ids whose session is alive: the page tells working from stopped with it.
-    'agents:runningIds': async () => (await sessions.list()).filter((key) => !key.includes(':')),
-
-    'agents:create': async (payload) => {
-      const p = obj<SeatPayload>(payload, 'payload')
-      if (listAgents().length >= MAX_SEATS) throw coded('SEATS_FULL', `最多 ${MAX_SEATS} 個成員`)
-      if (p.name === undefined) invalid('name is required')
-      const instructions = p.instructions === undefined ? '' : str(p.instructions, 'instructions')
-      const patch = seatPatch(p)
-      const seat: AgentSeat = {
-        id: `agent_${randomUUID().slice(0, 8)}`,
-        name: patch.name!,
-        ...(patch.avatar ? { avatar: patch.avatar } : {}),
-        ...(patch.maxConcurrent ? { maxConcurrent: patch.maxConcurrent } : {}),
-        ...(patch.librarySkills ? { librarySkills: patch.librarySkills } : {}),
-        createdAt: Date.now(),
-      }
-      if (instructions.trim()) writeInstructions(crewStoreDir(), seat.id, instructions)
-      saveSeat(seat)
-      bus.emit('state:changed', getState())
-      return { state: getState(), agent: seat }
-    },
-
-    'agents:update': (payload) => {
-      const p = obj<SeatPayload & { agentId: unknown }>(payload, 'payload')
-      const seat = requireSeat(p.agentId)
-      const next = { ...seat, ...seatPatch(p, seat.id) }
-      if (!next.librarySkills) delete next.librarySkills
-      if (p.instructions !== undefined) writeInstructions(crewStoreDir(), seat.id, str(p.instructions, 'instructions'))
-      saveSeat(next)
-      bus.emit('state:changed', getState())
-      return getState()
-    },
-
-    // Removing a member never stops its cards: they stay on the board, running,
-    // just no longer anyone's. Its instruction, experience and skills go.
-    'agents:remove': async (agentIdValue) => {
-      const seat = requireSeat(agentIdValue)
-      for (const terminal of listTerminals()) {
-        if (terminal.memberId !== seat.id) continue
-        const { memberId: _gone, ...rest } = terminal
-        saveTerminal(rest)
-      }
-      forgetSeat(seat.id)
-      removeMemberFiles(crewStoreDir(), seat.id)
-      bus.emit('state:changed', getState())
-      return getState()
-    },
-
-    // Run a member's retro on one of its Done cards by hand: a retry after a
-    // failure, or a card that was never looked back on.
-    'agents:retro': (payload) => {
-      requireAgentCrewOn()
-      const p = obj<{ agentId: unknown; taskId: unknown; runId?: unknown }>(payload, 'payload')
-      const seat = requireSeat(p.agentId)
-      const task = requireTask(p.taskId)
-      if (p.runId !== undefined) {
-        const run = task.pipeline?.history.find((r) => r.id === str(p.runId, 'runId'))
-        if (!run || run.memberId !== seat.id) throw coded('NOT_MEMBER_CARD', '這一段不屬於這個成員')
-        if (run.retro?.state !== 'failed') throw coded('ALREADY_REVIEWED', '這一段沒有失敗的覆盤')
-        void queueRetro(seat.id, task.id, run.id)
-        return getState()
-      }
-      if (task.agentId !== seat.id) throw coded('NOT_MEMBER_CARD', '這張卡片不屬於這個成員')
-      if (columnOf(task.id) !== 'done') throw coded('NOT_DONE', '只有已完成的卡片可以覆盤')
-      if (task.retro?.at) throw coded('ALREADY_REVIEWED', '這張卡片已經覆盤過')
-      if (seat.retro?.state === 'running' && seat.retro.taskId === task.id) throw coded('RETRO_RUNNING', '這張卡片正在覆盤')
-      void queueRetro(seat.id, task.id)
-      return getState()
-    },
-
-    'agents:tidy': (agentIdValue) => {
-      requireAgentCrewOn()
-      const seat = requireSeat(agentIdValue)
-      if (seat.retro?.state === 'running') throw coded('RETRO_RUNNING', '這個成員正在覆盤，等它結束再整理')
-      void enqueueRetro(seat.id, { kind: 'tidy' })
-      return getState()
-    },
-
-    'agents:saveGuard': (payload) => {
-      const p = obj<{ agentId: unknown; guard: unknown }>(payload, 'payload')
-      const seat = requireSeat(p.agentId)
-      const g = obj<{ id?: unknown }>(p.guard, 'guard')
-      const problem = guardSpecProblem(g)
-      if (problem) invalid(problem)
-      const folder = memberDir(crewStoreDir(), seat.id)
-      const guards = readGuards(folder)
-      const spec = normalizeGuardSpec(g as unknown as GuardSpec)
-      if (g.id !== undefined) {
-        const id = str(g.id, 'guard.id')
-        if (!guards.some((x) => x.id === id)) throw coded('NOT_FOUND', '找不到這條守則')
-        writeGuards(folder, guards.map((x) => (x.id === id ? { ...x, ...spec } : x)))
-      } else {
-        writeGuards(folder, [...guards, { ...spec, id: randomUUID().slice(0, 8), source: { kind: 'user' }, at: Date.now() }])
-      }
-      bus.emit('state:changed', getState())
-      return readProfile(crewStoreDir(), seat.id)
-    },
-
-    'agents:deleteGuard': (payload) => {
-      const p = obj<{ agentId: unknown; id: unknown }>(payload, 'payload')
-      const seat = requireSeat(p.agentId)
-      const id = str(p.id, 'id')
-      const folder = memberDir(crewStoreDir(), seat.id)
-      const guards = readGuards(folder)
-      if (!guards.some((x) => x.id === id)) throw coded('NOT_FOUND', '找不到這條守則')
-      writeGuards(folder, guards.filter((x) => x.id !== id))
-      bus.emit('state:changed', getState())
-      return readProfile(crewStoreDir(), seat.id)
-    },
-
-    // A retro only proposes guards and instruction lines; the person decides (agent-team D22).
-    'agents:resolveProposal': (payload) => {
-      const p = obj<{ agentId: unknown; id: unknown; accept: unknown; guard?: unknown; text?: unknown; dropInstructionLine?: unknown }>(payload, 'payload')
-      const seat = requireSeat(p.agentId)
-      if (seat.retro?.state === 'running') throw coded('RETRO_RUNNING', '這個成員正在覆盤，等它結束再處理提議')
-      if (typeof p.accept !== 'boolean') invalid('accept must be a boolean')
-      const storeDir = crewStoreDir()
-      const folder = memberDir(storeDir, seat.id)
-      const file = readProposals(folder)
-      const proposal = file.pending.find((x) => x.id === str(p.id, 'id'))
-      if (!proposal) throw coded('NOT_FOUND', '找不到這個提議')
-      const rest = file.pending.filter((x) => x.id !== proposal.id)
-      if (!p.accept) {
-        writeProposals(folder, { pending: rest, rejected: [...file.rejected, { key: proposalKey(proposal), at: Date.now() }] })
-      } else if (proposal.kind === 'guard') {
-        const spec = p.guard === undefined ? proposal.guard : (p.guard as GuardSpec)
-        const problem = guardSpecProblem(spec)
-        if (problem) invalid(problem)
-        if (p.dropInstructionLine === true) {
-          if (!proposal.instructionLine) invalid('這個提議沒有指出指示裡的哪一句')
-          const lines = readInstructions(storeDir, seat.id).split('\n')
-          const at = lines.findIndex((line) => line.trim() === proposal.instructionLine)
-          if (at < 0) throw coded('NOT_FOUND', '指示裡找不到那一句，可能已經改過')
-          writeInstructions(storeDir, seat.id, [...lines.slice(0, at), ...lines.slice(at + 1)].join('\n'))
-        }
-        const guard: Guard = {
-          ...normalizeGuardSpec(spec),
-          id: randomUUID().slice(0, 8),
-          source: { kind: 'proposal', ...(proposal.from.taskId ? { taskId: proposal.from.taskId } : {}), ...(proposal.from.title ? { title: proposal.from.title } : {}) },
-          at: Date.now(),
-        }
-        writeGuards(folder, [...readGuards(folder), guard])
-        writeProposals(folder, { ...file, pending: rest })
-      } else {
-        const text = p.text === undefined ? proposal.text : str(p.text, 'text').trim()
-        if (!text) invalid('text must not be empty')
-        const experience = readExperience(storeDir, seat.id)
-        const lines = experience.split('\n')
-        const at = lines.findIndex((line) => entryKey(line) === entryKey(proposal.entry))
-        const instructions = readInstructions(storeDir, seat.id).replace(/\s+$/, '')
-        writeInstructions(storeDir, seat.id, instructions ? `${instructions}\n${text}` : text)
-        writeProposals(folder, { ...file, pending: rest })
-        if (at >= 0) {
-          commitMemberEdit(seat, {
-            experience: [...lines.slice(0, at), ...lines.slice(at + 1)].join('\n'),
-            skills: readSkills(storeDir, seat.id),
-            summary: '經驗升格成指示',
-          })
-        }
-      }
-      syncSeatFiles(seat.id)
-      bus.emit('state:changed', getState())
-      return readProfile(storeDir, seat.id)
-    },
-
-    'agents:profile': (agentIdValue) => {
-      const seat = requireSeat(agentIdValue)
-      return readProfile(crewStoreDir(), seat.id)
-    },
-
-    'agents:version': (payload) => {
-      const p = obj<{ agentId: unknown; n: unknown }>(payload, 'payload')
-      const seat = requireSeat(p.agentId)
-      const version = readVersion(crewStoreDir(), seat.id, typeof p.n === 'number' ? p.n : NaN)
-      if (!version) throw coded('NOT_FOUND', `找不到版本 ${String(p.n)}`)
-      return version
-    },
-
-    'agents:setExperience': (payload) => {
-      const p = obj<{ agentId: unknown; experience: unknown }>(payload, 'payload')
-      const seat = requireSeat(p.agentId)
-      const storeDir = crewStoreDir()
-      return commitMemberEdit(seat, {
-        experience: str(p.experience, 'experience').trim(),
-        skills: readSkills(storeDir, seat.id),
-        summary: '編輯經驗',
-      })
-    },
-
-    'agents:rollback': (payload) => {
-      const p = obj<{ agentId: unknown; n: unknown }>(payload, 'payload')
-      const seat = requireSeat(p.agentId)
-      const version = readVersion(crewStoreDir(), seat.id, typeof p.n === 'number' ? p.n : NaN)
-      if (!version) throw coded('NOT_FOUND', `找不到版本 ${String(p.n)}`)
-      return commitMemberEdit(seat, { experience: version.experience, skills: version.skills, summary: `回到 v${version.n}`, from: version.n })
-    },
-
-    'agents:saveSkill': (payload) => {
-      const p = obj<{ agentId: unknown; name: unknown; content: unknown }>(payload, 'payload')
-      const seat = requireSeat(p.agentId)
-      const problem = memberSkillNameProblem(p.name)
-      if (problem) invalid(problem)
-      const name = p.name as string
-      const skills = readSkills(crewStoreDir(), seat.id)
-      skills[name] = { ...(skills[name] ?? {}), 'SKILL.md': str(p.content, 'content') }
-      return commitMemberEdit(seat, { experience: readExperience(crewStoreDir(), seat.id), skills, summary: `編輯 skill ${name}` })
-    },
-
-    'agents:deleteSkill': (payload) => {
-      const p = obj<{ agentId: unknown; name: unknown }>(payload, 'payload')
-      const seat = requireSeat(p.agentId)
-      const name = str(p.name, 'name')
-      const skills = readSkills(crewStoreDir(), seat.id)
-      if (!skills[name]) throw coded('NOT_FOUND', `找不到 skill：${name}`)
-      delete skills[name]
-      return commitMemberEdit(seat, { experience: readExperience(crewStoreDir(), seat.id), skills, summary: `刪除 skill ${name}` })
-    },
-
-    'agents:markSeen': (agentIdValue) => {
-      const seat = requireSeat(agentIdValue)
-      const version = currentVersion(crewStoreDir(), seat.id)
-      if ((seat.seenVersion ?? 0) !== version) {
-        saveSeat({ ...seat, seenVersion: version })
-        bus.emit('state:changed', getState())
-      }
-      return getState()
-    },
-
-    'agents:export': (payload) => {
-      const p = obj<{ agentIds?: unknown; all?: unknown }>(payload, 'payload')
-      const seats = p.all === true
-        ? listAgents()
-        : (Array.isArray(p.agentIds) ? p.agentIds : invalid('agentIds must be an array')).map((id) => requireSeat(id))
-      if (!seats.length) invalid('nothing to export')
-      return { text: exportMembers(crewStoreDir(), seats), names: seats.map((s) => s.name) }
-    },
-
-    'agents:importPreview': async (text) => {
-      const bundle = parseBundle(str(text, 'text'))
-      const library = listLibrary(await libraryRoot()).filter((e) => e.kind === 'skill').map((e) => e.name)
-      return previewBundle(bundle, listAgents(), library)
-    },
-
-    'agents:import': (payload) => {
-      const p = obj<{ text: unknown; picks: unknown }>(payload, 'payload')
-      const bundle = parseBundle(str(p.text, 'text'))
-      if (!Array.isArray(p.picks) || !p.picks.length) invalid('picks must be a non-empty array')
-      const picks: ImportPick[] = (p.picks as unknown[]).map((raw) => {
-        const pick = obj<{ index: unknown; name: unknown; replaceId?: unknown }>(raw, 'pick')
-        if (typeof pick.index !== 'number' || !Number.isInteger(pick.index)) invalid('pick.index must be an integer')
-        return {
-          index: pick.index,
-          name: str(pick.name, 'pick.name').trim(),
-          ...(pick.replaceId !== undefined && pick.replaceId !== null ? { replaceId: str(pick.replaceId, 'pick.replaceId') } : {}),
-        }
-      })
-      const { seats, imported } = importMembers(crewStoreDir(), listAgents(), bundle, picks, seatNameProblem)
-      setAgents(seats)
-      for (const seat of imported) syncSeatFiles(seat.id)
-      bus.emit('state:changed', getState())
-      return { state: getState(), imported: imported.map((s) => s.id) }
-    },
-
-    'agents:dismissNotice': () => {
-      getStore().delete('agentCrewNotice')
-      bus.emit('state:changed', getState())
-      return getState()
-    },
-
-    // Hand a Backlog card to a member and start it (agent-team D1). The slot
-    // check and the reservation happen in one synchronous stretch, so two quick
-    // dispatches can never both take the last slot.
-    'agents:dispatch': async (payload) => {
-      requireAgentCrewOn()
-      const p = obj<{ agentId: unknown; taskId: unknown }>(payload, 'payload')
-      const seat = requireSeat(p.agentId)
-      const task = requireTask(p.taskId)
-      const limit = seatLimit(seat)
-      const pending = dispatching.get(seat.id) ?? 0
-      const running = assignedCards(seat, getState().board).length
-      if (running + pending >= limit) throw coded('SEAT_FULL', `已達同時任務上限 ${running} / ${limit}`)
-      const problem = dispatchProblem(getState().board, task.id)
-      if (problem) throw coded('NOT_DISPATCHABLE', problem)
-      updateTask(task.id, { agentId: seat.id })
-      // Answers once the card is In Progress: the launch (worktree, Jev routing, agent) can take minutes
-      // and must not hold the page that asked.
-      void startTask(task.id).catch((err) => {
-        if (columnOf(task.id) === 'in_progress') returnUnstarted(task.id, `啟動失敗：${(err as Error).message}`)
-      })
-      return { state: getState(), task: findTask(task.id) ?? task }
-    },
-
-    // --- stage pipeline (agent-pipeline) ---
-
-    // The defaults 流程派工 starts from: a member, CLI, model and effort per stage, and the round limit.
     'taste:verify': async (taskId) => {
       await taste.verify.start(requireTask(taskId).id)
       return requireTask(taskId).tasteVerify ?? null
@@ -3489,279 +2642,168 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return taste.retire(str(p.entryId, 'entryId'), str(p.reason, 'reason'))
     },
 
-    'pipeline:saveSettings': (payload) => {
-      const p = obj<{ stages?: unknown; maxRounds?: unknown }>(payload, 'payload')
-      if (p.maxRounds !== undefined && clampRounds(p.maxRounds) !== p.maxRounds) invalid('maxRounds must be an integer from 1 to 5')
-      const pipeline: PipelineSettings = {
-        stages: p.stages === undefined ? getSettings().agentCrew?.pipeline?.stages ?? {} : stagesConfigValue(p.stages),
-        maxRounds: p.maxRounds === undefined ? clampRounds(getSettings().agentCrew?.pipeline?.maxRounds) : (p.maxRounds as number),
-      }
-      setSettings({ agentCrew: { ...getSettings().agentCrew, pipeline } })
-      bus.emit('state:changed', getState())
-      return getState()
+    // The canvas (docs/features/agent-canvas): its own state file, its own
+    // sessions. Ids and checked fields only; a path only where no research or
+    // task exists yet (the project of a new research or a PR to take over).
+    'canvas:state': () => readCanvas(),
+    'canvas:progress': (sessionKey) => {
+      const key = requireSessionKey(sessionKey)
+      return progress.isTracking(key) ? progress.snapshot(key) : null
     },
-
-    // 流程派工: a Backlog card goes through the stages, starting now or once the first member has a slot.
-    'pipeline:start': async (payload) => {
-      requireAgentCrewOn()
-      const p = obj<{ taskId: unknown; stages?: unknown; config: unknown; confirmPlan?: unknown; maxRounds?: unknown; child?: unknown; tonight?: unknown }>(payload, 'payload')
-      const task = requireTask(p.taskId)
-      if (p.confirmPlan !== undefined && typeof p.confirmPlan !== 'boolean') invalid('confirmPlan must be a boolean')
-      if (p.tonight !== undefined && typeof p.tonight !== 'boolean') invalid('tonight must be a boolean')
-      if (p.maxRounds !== undefined && clampRounds(p.maxRounds) !== p.maxRounds) invalid('maxRounds must be an integer from 1 to 5')
-      const maxRounds = p.maxRounds === undefined ? clampRounds(getSettings().agentCrew?.pipeline?.maxRounds) : (p.maxRounds as number)
-      const problem = pipelineStartProblem(getState().board, task.id)
-      if (problem) throw coded('NOT_DISPATCHABLE', problem)
-      const isMaster = task.role === 'master'
-      const config = stagesConfigValue(p.config, 'config', isMaster)
-      let stages: string[]
-      let child: { config: PipelineStagesConfig; confirmPlan: boolean; maxRounds: number } | undefined
-      if (isMaster) {
-        const c = obj<{ config: unknown; confirmPlan?: unknown }>(p.child, 'child')
-        if (c.confirmPlan !== undefined && typeof c.confirmPlan !== 'boolean') invalid('child.confirmPlan must be a boolean')
-        child = { config: stagesConfigValue(c.config, 'child.config'), confirmPlan: c.confirmPlan !== false, maxRounds }
-        stages = [...MASTER_STAGES]
-        const own = pipelineConfigProblem(stages as typeof MASTER_STAGES[number][], config, listAgents())
-        if (own) throw coded('INVALID_PIPELINE', own)
-        const kids = pipelineConfigProblem([...PIPELINE_STAGES], child.config, listAgents())
-        if (kids) throw coded('INVALID_PIPELINE', `子卡：${kids}`)
-      } else {
-        stages = strList(p.stages, 'stages')
-        if (!stages.every(isPipelineStage)) invalid('stages must be stage ids')
-        const configProblem = pipelineConfigProblem(stages as typeof PIPELINE_STAGES[number][], config, listAgents())
-        if (configProblem) throw coded('INVALID_PIPELINE', configProblem)
-      }
-      if (!(await boardCliLaunchInfo())?.cliPath) throw coded('NO_BOARD_CLI', '這個環境沒有 board CLI（VIBEFLOW_CLI），agent 無法回報階段結果')
-      await pipelineCall(() => pipelines.start({
-        taskId: task.id,
-        stages: isMaster ? [...MASTER_STAGES] : normalizeStages(stages as typeof PIPELINE_STAGES[number][]),
-        config,
-        confirmPlan: p.confirmPlan !== false,
-        maxRounds,
-        ...(child ? { child } : {}),
-        ...(p.tonight === true ? { tonight: true } : {}),
-      }))
-      return { state: getState(), task: findTask(task.id) ?? task }
+    'canvas:research:create': async (payload) => {
+      const p = obj<{ title: unknown; background?: unknown; projectPath: unknown; agent?: unknown; model?: unknown; effort?: unknown }>(payload, 'payload')
+      const title = str(p.title, 'title').trim()
+      if (!title || title.length > 200) invalid('title must be 1 to 200 characters')
+      const background = p.background === undefined ? '' : str(p.background, 'background')
+      if (background.length > 20000) invalid('background must be at most 20000 characters')
+      const projectPath = canvasProject(p.projectPath)
+      const agent = p.agent === undefined ? 'claude' : str(p.agent, 'agent')
+      if (agent !== 'claude' && agent !== 'codex') invalid('agent must be claude or codex')
+      const model = p.model === undefined || p.model === null || p.model === '' ? undefined : str(p.model, 'model').slice(0, 100)
+      const effort = p.effort === undefined || p.effort === null || p.effort === '' ? undefined : str(p.effort, 'effort')
+      if (effort && !['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(effort)) invalid('invalid effort')
+      recordRecentProject(getStore(), projectPath)
+      return canvas.createResearch({ title, background, projectPath, agent, model, effort: effort as Task['effort'] })
     },
-
-    // `vibeflow task stage done`: the stage says it is finished; the host acts when its turn ends.
-    'pipeline:report': async (payload) => {
-      const p = obj<{ taskId: unknown; verdict?: unknown }>(payload, 'payload')
-      const task = requireTask(p.taskId)
+    'canvas:research:kind': (payload) => {
+      const p = obj<{ researchId: unknown; kind: unknown }>(payload, 'payload')
+      return canvas.setResearchKind(str(p.researchId, 'researchId'), researchKind(p.kind))
+    },
+    'canvas:research:continue': (payload) => {
+      const p = obj<{ researchId: unknown; text?: unknown }>(payload, 'payload')
+      const text = p.text === undefined ? undefined : str(p.text, 'text')
+      if (text && text.length > MAX_MESSAGE_LENGTH) invalid(`text must be at most ${MAX_MESSAGE_LENGTH} characters`)
+      return canvas.continueResearch(str(p.researchId, 'researchId'), text)
+    },
+    'canvas:research:proposals': (payload) => {
+      const p = obj<{ researchId: unknown; proposals: unknown }>(payload, 'payload')
+      return canvas.saveProposals(str(p.researchId, 'researchId'), checked(() => parseProposalInput(p.proposals)))
+    },
+    'canvas:research:confirm': (payload) => {
+      const p = obj<{ researchId: unknown; proposals: unknown }>(payload, 'payload')
+      return canvas.confirmResearch(str(p.researchId, 'researchId'), checked(() => parseProposalInput(p.proposals)))
+    },
+    'canvas:research:delete': (researchId) => canvas.deleteResearch(str(researchId, 'researchId')),
+    'canvas:research:files': (researchId) => {
+      const id = str(researchId, 'researchId')
+      if (!readCanvas().researches.some((r) => r.id === id)) invalid(`unknown research ${id}`)
+      const dir = researchDir(id)
+      const spec = readText(path.join(dir, 'spec.md'))
+      return {
+        spec,
+        plan: readText(path.join(dir, 'plan.md')),
+        tasks: readText(path.join(dir, 'tasks.json')),
+        conclusion: readText(path.join(dir, 'conclusion.md')),
+        criteria: extractCriteria(spec),
+      }
+    },
+    'canvas:research:fromPr': async (payload) => {
+      const p = obj<{ projectPath: unknown; pr: unknown }>(payload, 'payload')
+      if (typeof p.pr !== 'number' || !Number.isInteger(p.pr) || p.pr < 1) invalid('pr must be a PR number')
+      return canvas.adoptPr(canvasProject(p.projectPath), p.pr)
+    },
+    'canvas:task:place': (payload) => {
+      const p = obj<{ taskId: unknown; templateId: unknown }>(payload, 'payload')
+      return canvas.place(str(p.taskId, 'taskId'), str(p.templateId, 'templateId'))
+    },
+    'canvas:task:unplace': (taskId) => canvas.unplace(str(taskId, 'taskId')),
+    'canvas:task:stop': (taskId) => canvas.stopLoop(str(taskId, 'taskId')),
+    'canvas:task:rerun': (taskId) => canvas.rerun(str(taskId, 'taskId')),
+    'canvas:task:goBack': (payload) => {
+      const p = obj<{ taskId: unknown; nodeId: unknown; note?: unknown }>(payload, 'payload')
+      const note = p.note === undefined ? undefined : str(p.note, 'note').slice(0, MAX_MESSAGE_LENGTH)
+      return canvas.goBack(str(p.taskId, 'taskId'), str(p.nodeId, 'nodeId'), note)
+    },
+    'canvas:task:decide': (payload) => {
+      const p = obj<{ taskId: unknown; action: unknown; note?: unknown; nodeId?: unknown }>(payload, 'payload')
+      const note = p.note === undefined ? undefined : str(p.note, 'note').slice(0, MAX_MESSAGE_LENGTH)
+      const nodeId = p.nodeId === undefined ? undefined : str(p.nodeId, 'nodeId')
+      return canvas.decide(str(p.taskId, 'taskId'), str(p.action, 'action') as DecideAction, { note, nodeId })
+    },
+    'canvas:task:edit': (payload) => {
+      const p = obj<{ taskId: unknown; title?: unknown; baseBranch?: unknown; after?: unknown }>(payload, 'payload')
+      return canvas.editTask(str(p.taskId, 'taskId'), {
+        ...(p.title === undefined ? {} : { title: str(p.title, 'title').slice(0, 200) }),
+        ...(p.baseBranch === undefined ? {} : { baseBranch: str(p.baseBranch, 'baseBranch').slice(0, 200) }),
+        ...(p.after === undefined ? {} : { after: checked(() => parseIdList(p.after)) }),
+      })
+    },
+    'canvas:task:delete': (taskId) => canvas.deleteTask(str(taskId, 'taskId')),
+    'canvas:task:files': (taskId) => {
+      const task = readCanvas().tasks.find((t) => t.id === str(taskId, 'taskId'))
+      if (!task) invalid(`unknown canvas task ${String(taskId)}`)
+      const dir = taskDir(task.id)
+      const spec = readText(path.join(dir, 'spec.md'))
+      return {
+        spec,
+        plan: readText(path.join(dir, 'plan.md')),
+        criteria: extractCriteria(spec),
+        reports: task.runs.filter((r) => r.hasReport).map((r) => ({ seq: r.seq, text: readText(path.join(dir, 'runs', `${r.seq}.md`)) ?? '' })),
+      }
+    },
+    'canvas:task:diff': async (taskId) => {
+      const task = readCanvas().tasks.find((t) => t.id === str(taskId, 'taskId'))
+      if (!task) invalid(`unknown canvas task ${String(taskId)}`)
+      if (!task.worktreePath || !task.baseSha || !fs.existsSync(task.worktreePath)) return null
+      const text = await runGit(task.worktreePath, ['diff', task.baseSha]).catch(() => '')
+      return text.length > 400_000 ? `${text.slice(0, 400_000)}\n…` : text
+    },
+    'canvas:template:save': (payload) => {
+      const p = obj<{ templateId: unknown; name?: unknown; nodes: unknown }>(payload, 'payload')
+      const name = p.name === undefined ? undefined : str(p.name, 'name').slice(0, 60)
+      return canvas.saveTemplate(str(p.templateId, 'templateId'), { name, nodes: checked(() => parseNodes(p.nodes)) })
+    },
+    'canvas:template:validate': (nodes) => validateTemplate(checked(() => parseNodes(nodes))),
+    'canvas:template:restore': (templateId) => canvas.restoreTemplate(str(templateId, 'templateId')),
+    'canvas:template:create': (payload) => {
+      const p = obj<{ name?: unknown }>(payload ?? {}, 'payload')
+      return canvas.createTemplate(p.name === undefined ? '' : str(p.name, 'name').slice(0, 60))
+    },
+    'canvas:template:delete': (templateId) => canvas.deleteTemplate(str(templateId, 'templateId')),
+    'canvas:settings:save': (payload) => {
+      const p = obj<{ maxRunning: unknown }>(payload, 'payload')
+      if (p.maxRunning !== null && typeof p.maxRunning !== 'number') invalid('maxRunning must be a number or null')
+      canvas.setMaxRunning(p.maxRunning as number | null)
+      return readCanvas().settings
+    },
+    // Attach to a canvas session core started; never starts an agent itself.
+    'canvas:attach': async (payload) => {
+      const p = obj<{ sessionKey: unknown; cols?: unknown; rows?: unknown }>(payload, 'payload')
+      const key = requireSessionKey(p.sessionKey)
+      if (!isCanvasKey(key)) invalid('not a canvas session')
+      const cwd = canvas.sessionCwd(key)
+      if (!cwd || !(await sessions.isAlive(key))) return null
+      const cols = typeof p.cols === 'number' ? p.cols : undefined
+      const rows = typeof p.rows === 'number' ? p.rows : undefined
+      if (sessions.kind === 'pty') {
+        if (cols && rows) sessions.resize(key, cols, rows)
+        return { pid: 0, scrollback: sessions.scrollback(key), attached: true }
+      }
+      return sessions.start(key, { cwd, cols, rows })
+    },
+    // From the CLI inside a canvas session: VIBEFLOW_CANVAS_KEY says which one.
+    'canvas:report': (payload) => {
+      const p = obj<{ sessionKey: unknown; verdict?: unknown; report?: unknown }>(payload, 'payload')
+      const key = str(p.sessionKey, 'sessionKey')
       if (p.verdict !== undefined && p.verdict !== 'pass' && p.verdict !== 'fail') invalid('verdict must be pass or fail')
-      const pipeline = await pipelineCall(async () => pipelines.report(task.id, p.verdict as 'pass' | 'fail' | undefined))
-      bus.emit('state:changed', getState())
-      return { taskId: task.id, stage: pipeline.stage, ...(pipeline.step ? { step: pipeline.step } : {}), ...(pipeline.reported?.verdict ? { verdict: pipeline.reported.verdict } : {}) }
+      const report = p.report === undefined ? undefined : str(p.report, 'report')
+      return canvas.report(key, { verdict: p.verdict as 'pass' | 'fail' | undefined, report })
     },
-
-    // A person's decision at an open gate; `gateAt` names the gate so a stale page cannot decide a newer one.
-    'pipeline:decide': async (payload) => {
-      const p = obj<{ taskId: unknown; gateAt: unknown; action: unknown; note?: unknown; memberId?: unknown; templates?: unknown }>(payload, 'payload')
-      const task = requireTask(p.taskId)
-      const action = str(p.action, 'action') as GateAction
-      if (typeof p.gateAt !== 'number' && action !== 'stop') invalid('gateAt must be a number')
-      const templates: Record<string, ChildTemplate> = {}
-      for (const [key, value] of Object.entries(p.templates === undefined ? {} : obj<Record<string, unknown>>(p.templates, 'templates'))) {
-        if (!isChildTemplate(value)) invalid('templates must be full or implement')
-        templates[key] = value
-      }
-      await pipelineCall(() => pipelines.decide({
-        taskId: task.id,
-        gateAt: typeof p.gateAt === 'number' ? p.gateAt : 0,
-        action,
-        note: p.note === undefined ? undefined : str(p.note, 'note').slice(0, 8000),
-        memberId: p.memberId === undefined ? undefined : str(p.memberId, 'memberId'),
-        templates,
-      }))
-      return getState()
-    },
-
-    // 確認 PR 回覆: the replies as the person edited and ticked them, and their choices on 需要你決定.
-    'pipeline:replies': async (payload) => {
-      const p = obj<{ taskId: unknown; gateAt: unknown; replies: unknown; decisions?: unknown }>(payload, 'payload')
-      const task = requireTask(p.taskId)
-      if (typeof p.gateAt !== 'number') invalid('gateAt must be a number')
-      if (!Array.isArray(p.replies)) invalid('replies must be an array')
-      const replies = (p.replies as unknown[]).map((r, i) => {
-        const row = obj<{ id: unknown; body: unknown; send: unknown }>(r, `replies[${i}]`)
-        if (typeof row.id !== 'number' || !Number.isInteger(row.id)) invalid(`replies[${i}].id must be an integer`)
-        if (typeof row.send !== 'boolean') invalid(`replies[${i}].send must be a boolean`)
-        return { id: row.id as number, body: str(row.body, `replies[${i}].body`).slice(0, 20000), send: row.send as boolean }
-      })
-      const decisions: Record<number, PersonChoice> = {}
-      for (const [id, choice] of Object.entries(p.decisions === undefined ? {} : obj<Record<string, unknown>>(p.decisions, 'decisions'))) {
-        if (choice !== 'fix' && choice !== 'reply' && choice !== 'card') invalid('decisions must be fix, reply or card')
-        decisions[Number(id)] = choice
-      }
-      await pipelineCall(() => pipelines.confirmReplies({ taskId: task.id, gateAt: p.gateAt as number, replies, decisions }))
-      return getState()
-    },
-
-    // A member's own session on the 終端機 page (agent-team D13–D16): no card,
-    // no worktree, no retro. One per member; asking again returns the open one.
-    'agents:openSession': async (payload) => {
-      const p = obj<{ agentId: unknown; projectPath: unknown; agentCli: unknown; model?: unknown }>(payload, 'payload')
-      const seat = requireSeat(p.agentId)
-      const cwd = str(p.projectPath, 'projectPath')
-      if (!path.isAbsolute(cwd) || !fs.existsSync(cwd) || !fs.statSync(cwd).isDirectory()) {
-        invalid('projectPath must be an existing absolute directory')
-      }
-      const agent = str(p.agentCli, 'agentCli')
-      if (agent !== 'claude' && agent !== 'codex') invalid('agentCli must be claude or codex')
-      const model = p.model === undefined || p.model === '' ? undefined : str(p.model, 'model')
-      if (model !== undefined && !SESSION_MODEL.test(model)) invalid('invalid model')
-      const open = listTerminals().find((t) => t.memberId === seat.id)
-      if (open || openingSessions.has(seat.id)) throw coded('SESSION_OPEN', `${seat.name} 已經有一個 session`)
-      openingSessions.add(seat.id)
-      try {
-        const settings = getSettings()
-        const sessionKey = `terminal_${randomUUID()}`
-        const command = buildAgentCommand(
-          {
-            id: seat.id, title: seat.name, description: '', agentCli: agent, model, effort: undefined,
-            worktreePath: undefined, runId: undefined, projectPath: cwd, branch: '', baseBranch: undefined,
-            role: undefined, masterId: undefined, projects: undefined, nightPrep: undefined,
-          },
-          settings.systemPrompt ?? '',
-          {
-            includeTaskPrompt: false,
-            library: (await libraryLaunchInfo(cwd)) ?? undefined,
-            autoMode: false,
-            claudeFullscreen: settings.claudeFullscreen === true,
-            member: await memberLaunchFor(seat, agent, cwd),
-          }
-        ).replace(/\r$/, '') + '; exec "$SHELL" -l'
-        saveTerminal({ sessionKey, title: `${seat.name} · ${path.basename(cwd)}`, projectPath: cwd, memberId: seat.id })
-        standaloneTerminals.set(sessionKey, cwd)
-        recordRecentProject(getStore(), cwd)
-        saveSeat({ ...seat, sessionDefaults: { projectPath: cwd, agentCli: agent, ...(model ? { model } : {}) } })
-        await sessions.start(sessionKey, { cwd, command })
-        bus.emit('state:changed', getState())
-        return { sessionKey }
-      } finally {
-        openingSessions.delete(seat.id)
-      }
-    },
-
-    // 調整風格: a skin card in the skin's folder, started at once (D8, D9).
-    'agents:restyle': async (payload) => {
-      const p = obj<{ description: unknown; skin: unknown; attachments?: unknown }>(payload, 'payload')
-      const description = str(p.description, 'description').trim()
-      if (!description) invalid('description must not be empty')
-      if (p.attachments !== undefined && !Array.isArray(p.attachments)) invalid('attachments must be an array')
-      const target = skinTarget(p.skin)
-      const { task } = await createTaskFromInput({
-        role: 'skin',
-        skinName: target.name,
-        workDir: skinDir(crewStoreDir(), target.name),
-        title: `造型：${target.name}`,
-        description,
-        attachments: (p.attachments ?? []) as AttachmentInput[],
-      })
-      if (target.created) skinsChanged()
-      bus.emit('state:changed', getState())
-      try {
-        await startTask(task.id)
-      } catch (err) {
-        throw coded('LAUNCH_FAILED', `已建立造型卡 ${task.id}，但啟動失敗：${(err as Error).message}`)
-      }
-      return { state: getState(), task: findTask(task.id) ?? task }
+    'canvas:research:report': (payload) => {
+      const p = obj<{ sessionKey: unknown; kind?: unknown; done?: unknown }>(payload, 'payload')
+      const parsed = parseCanvasKey(str(p.sessionKey, 'sessionKey'))
+      if (!parsed || parsed.kind !== 'research') throw new CanvasError('NOT_A_RESEARCH', '這不是白板研究的 session')
+      if (p.kind !== undefined) return canvas.reportKind(parsed.id, researchKind(p.kind))
+      return canvas.researchDone(parsed.id)
     },
 
     // --- plan usage ---
 
     'usage:planSnapshot': () => readPlanUsage(),
     'usage:codexSnapshot': () => readCodexUsage(),
-
-    // --- skins ---
-
-    'skins:list': () => listSkins(crewStoreDir()),
-    // The skin the page draws; a broken one comes back as the default plus why.
-    'skins:getActive': () => loadActiveSkin(crewStoreDir(), activeSkinName()),
-    'skins:validate': (name) => {
-      if (!isSkinName(name)) invalid('name must be a skin name')
-      return validateSkinDir(skinDir(crewStoreDir(), name))
-    },
-    // null = back to the built-in default.
-    'skins:apply': (name) => {
-      if (name === null || name === undefined) {
-        setActiveSkin(undefined, true)
-        skinsChanged()
-        return getState()
-      }
-      if (!isSkinName(name)) invalid('name must be a skin name')
-      const v = validateSkinDir(skinDir(crewStoreDir(), name))
-      if (!v.ok) throw Object.assign(coded('INVALID_SKIN', `造型「${name}」無效：${v.errors.map((e) => `${e.path} ${e.message}`).join('；')}`), { problems: v.errors })
-      setActiveSkin(name, true)
-      skinsChanged()
-      return getState()
-    },
-    'skins:fork': (payload) => {
-      const p = obj<{ from?: unknown; name?: unknown }>(payload, 'payload')
-      const from = p.from === undefined || p.from === null ? null : str(p.from, 'from')
-      if (from !== null && !isSkinName(from)) invalid('from must be a skin name')
-      const name = p.name === undefined ? freeSkinName(crewStoreDir(), 'my-skin') : str(p.name, 'name')
-      forkSkin(crewStoreDir(), from, name)
-      skinsChanged()
-      return { name }
-    },
-    'skins:rename': (payload) => {
-      const p = obj<{ from: unknown; to: unknown }>(payload, 'payload')
-      const from = str(p.from, 'from')
-      const to = str(p.to, 'to').trim()
-      if (!isSkinName(from) || !isSkinName(to)) throw coded('INVALID_SKIN_NAME', '造型名稱只能用 a-z、0-9、-（1–32 字）')
-      const busy = skinInUse(from)
-      if (busy) throw coded('SKIN_IN_USE', `造型卡 ${busy.id} 正在修改這份造型，完成後再改名`)
-      const dir = renameSkin(crewStoreDir(), from, to)
-      const board = getState().board
-      if (COLUMNS.some((col) => board[col].some((t) => t.role === 'skin' && t.skinName === from))) {
-        const next = { ...board }
-        for (const col of COLUMNS) {
-          next[col] = board[col].map((t) => (t.role === 'skin' && t.skinName === from ? { ...t, skinName: to, workDir: dir, ...(t.worktreePath ? { worktreePath: dir } : {}) } : t))
-        }
-        setBoard(next)
-      }
-      if (activeSkinName() === from) setActiveSkin(to)
-      skinsChanged()
-      return { name: to }
-    },
-    // The image editor's view: which file each slot holds.
-    'skins:slots': (name) => {
-      if (name === null || name === undefined) return null
-      if (!isSkinName(name)) invalid('name must be a skin name')
-      return skinSlots(crewStoreDir(), name)
-    },
-    // Upload into a slot; on the built-in default this first makes 「我的造型」 (D10).
-    'skins:uploadAsset': (payload) => {
-      const p = obj<{ skin?: unknown; slot: unknown; fileName: unknown; dataBase64: unknown; label?: unknown }>(payload, 'payload')
-      const target = editableSkin(p.skin)
-      const result = uploadSkinAsset(crewStoreDir(), target.name, {
-        slot: str(p.slot, 'slot'),
-        fileName: str(p.fileName, 'fileName'),
-        dataBase64: str(p.dataBase64, 'dataBase64'),
-        label: p.label === undefined ? undefined : str(p.label, 'label'),
-      })
-      skinsChanged()
-      return { skin: target.name, forked: target.forked, ...result }
-    },
-    'skins:clearSlot': (payload) => {
-      const p = obj<{ skin?: unknown; slot: unknown }>(payload, 'payload')
-      const target = editableSkin(p.skin)
-      clearSkinSlot(crewStoreDir(), target.name, str(p.slot, 'slot'))
-      skinsChanged()
-      return { skin: target.name, forked: target.forked }
-    },
-    'skins:removeAvatar': (payload) => {
-      const p = obj<{ skin?: unknown; avatarId: unknown }>(payload, 'payload')
-      const target = editableSkin(p.skin)
-      removeSkinAvatar(crewStoreDir(), target.name, str(p.avatarId, 'avatarId'))
-      skinsChanged()
-      return { skin: target.name, forked: target.forked }
-    },
   }
 
   let storeWatcher: fs.FSWatcher | null = null
-  let skinsWatcher: fs.FSWatcher | null = null
 
   return {
     handlers,
@@ -3783,22 +2825,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
           }
         }, 200)
       })
-      // Skins are edited by hand, by the CLI and by skin cards: any change in
-      // the folder tells the page to fetch the active skin again (AC-8).
-      let skinDebounce: ReturnType<typeof setTimeout> | null = null
-      try {
-        const root = skinsRoot(path.dirname(getStorePath()))
-        fs.mkdirSync(root, { recursive: true })
-        skinsWatcher = fs.watch(root, { recursive: true }, () => {
-          if (skinDebounce) clearTimeout(skinDebounce)
-          skinDebounce = setTimeout(skinsChanged, 300)
-        })
-      } catch {
-        // No recursive watch on this platform: the page's refresh button still works.
-      }
       return () => {
         storeWatcher?.close()
-        skinsWatcher?.close()
       }
     },
     warmModelCatalog() {
@@ -3806,17 +2834,16 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     },
     shutdown() {
       stopReleaseWatch()
-      pipelines.stopAll()
       reporter.stop()
       heartbeat.stop()
       taste.stop()
+      canvas.stopAll()
       cancelJiraLogin()
       sessions.shutdown()
       cancelAllChatSends()
       unwatchAllSubAgents()
       progress.untrackAll()
       storeWatcher?.close()
-      skinsWatcher?.close()
     },
   }
 }

@@ -1,4 +1,5 @@
 import { ago, cardState, type CardState } from '@/lib/card-state'
+import { CANVAS_KIND_LABELS } from '@/lib/canvas-view'
 import { isCommentUnread, type SeenPr } from '@/lib/seen-pr-comments'
 import { isStopUnread } from '@/lib/seen-stops'
 import type { TasteEntry } from '@/lib/taste'
@@ -10,6 +11,7 @@ export const KIND_LABELS: Record<string, string> = {
   stopped: '已停下',
   pr_comments: 'PR 新留言',
   taste_proposal: '品味提案',
+  ...CANVAS_KIND_LABELS,
 }
 
 export const BUILTIN_KINDS = {
@@ -261,7 +263,7 @@ export function prPollTargets(
     return now - entry.at >= wait
   }
   const running = board.in_progress
-    .filter((t) => t.role !== 'master' && t.role !== 'skin' && t.worktreePath && !t.noBranch && !t.inPlace)
+    .filter((t) => t.role !== 'master' && t.worktreePath && !t.noBranch && !t.inPlace)
     .map((t) => t.id)
   const finished = board.done.filter((t) => t.outcome?.pr?.state === 'OPEN').map((t) => t.id)
   return [...running, ...finished].filter(due)
