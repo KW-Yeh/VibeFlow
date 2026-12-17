@@ -15,6 +15,7 @@ import { NightShiftStatus, ReportsDialog, tonightCount } from '@/components/auto
 import { AppHeaderContext } from '@/components/app-header-actions'
 import { RetroCardDialog } from '@/components/retro-card-dialog'
 import { InboxView, type InboxTab } from '@/components/inbox-view'
+import { CanvasPage } from '@/components/canvas/canvas-page'
 import { MoreMenuContext, type MoreEntry } from '@/components/more-menu'
 import type { BoardView } from '@/components/ui/view-tabs'
 import { AttentionProvider } from '@/lib/attention-context'
@@ -28,6 +29,7 @@ import { moveTaskInColumn } from '@/lib/board-order'
 import { FileText, Inbox, Loader2, Moon, Terminal, X } from 'lucide-react'
 import { useRemoteHost } from '@/hooks/use-remote-host'
 import {
+  canvasApi,
   cleanupTask,
   createTask,
   deleteTask,
@@ -213,6 +215,8 @@ export default function HomePage() {
 
   // Which page is shown, and what the Issues & PRs view is narrowed to.
   const [view, setView] = useState<BoardView>('board')
+  /** The research or canvas task whose drawer is open; apart from the board's selected card (D4). */
+  const [canvasSelected, setCanvasSelected] = useState<string | null>(null)
   const [githubFilters, setGithubFilters] = useState<Record<'issues' | 'prs', GithubFilters>>({
     issues: EMPTY_GITHUB_FILTERS, prs: EMPTY_GITHUB_FILTERS,
   })
@@ -246,7 +250,8 @@ export default function HomePage() {
       }
       const where = readViewUrl()
       setView(where.view)
-      setSelectedTaskId(where.taskId)
+      if (where.view === 'canvas') setCanvasSelected(where.taskId)
+      else setSelectedTaskId(where.taskId)
       clearRetiredKeys()
       setInboxTab(readInboxTab())
       setJiraScope(readJiraScope())
@@ -310,7 +315,9 @@ export default function HomePage() {
   }, [])
 
   // Written only once restored, so the first render cannot overwrite what a reload should bring back.
-  useEffect(() => { if (loaded) writeViewUrl(view, selectedTaskId) }, [loaded, view, selectedTaskId])
+  useEffect(() => {
+    if (loaded) writeViewUrl(view, view === 'canvas' ? canvasSelected : selectedTaskId)
+  }, [loaded, view, selectedTaskId, canvasSelected])
   useEffect(() => { if (loaded) writeInboxTab(inboxTab) }, [loaded, inboxTab])
   useEffect(() => { if (loaded) writeJiraScope(jiraScope) }, [loaded, jiraScope])
   useEffect(() => { if (loaded) writeGithubFilters(githubFilters) }, [loaded, githubFilters])
@@ -504,6 +511,37 @@ export default function HomePage() {
       }
     })
   }, [])
+
+  const openCanvasTask = useCallback((taskId: string) => {
+    setCanvasSelected(taskId)
+    setView('canvas')
+  }, [])
+  const canvasSelectedRef = useRef(canvasSelected)
+  canvasSelectedRef.current = canvasSelected
+  useEffect(() => {
+    const api = canvasApi()
+    if (!api) return
+    let seq = 0
+    return api.onNotify(({ taskId, kind, title, reason }) => {
+      const prefs = notificationsRef.current
+      if (!prefs.enabled) return
+      const watching = document.visibilityState === 'visible' && document.hasFocus() &&
+        viewRef.current === 'canvas' && canvasSelectedRef.current === taskId
+      if (watching) return
+      const body = kind === 'done' ? '收工' : `在等你：${reason ?? ''}`
+      const toast: Toast = { id: `canvas-${Date.now()}-${seq++}`, taskId, title, body, canvas: true }
+      setToasts((prev) => [...prev, toast].slice(-5))
+      const canDesktop = prefs.desktop && typeof Notification !== 'undefined' && Notification.permission === 'granted'
+      if (canDesktop && !document.hasFocus()) {
+        const n = new Notification(title, { body, tag: `canvas:${taskId}:${kind}` })
+        n.onclick = () => {
+          window.focus()
+          openCanvasTask(taskId)
+          n.close()
+        }
+      }
+    })
+  }, [openCanvasTask])
 
   const openNewTaskSheet = (initial: NewTaskInitial | null) => {
     setCreateError(null)
@@ -789,7 +827,7 @@ export default function HomePage() {
                   onSaveLayout={saveTerminalLayout}
                   onClose={closeGridTerminal}
                 >
-                <div className={view === 'terminals' ? 'hidden' : 'h-full'}>
+                <div className={view === 'terminals' || view === 'canvas' ? 'hidden' : 'h-full'}>
                 <KanbanBoard
                   onSelectTask={selectInWorkspace}
                   onOpenTaskSheet={handleOpenEditTask}
@@ -836,6 +874,16 @@ export default function HomePage() {
                     />
                   }
                 />
+                </div>
+                <div className={view === 'canvas' ? 'h-full' : 'hidden'}>
+                  <CanvasPage
+                    view={view}
+                    onViewChange={selectView}
+                    onNewTask={handleOpenNewTask}
+                    active={view === 'canvas'}
+                    selected={canvasSelected}
+                    onSelect={setCanvasSelected}
+                  />
                 </div>
                 <div className={view === 'terminals' ? 'h-full' : 'hidden'}>
                   <TerminalGrid
@@ -987,7 +1035,7 @@ export default function HomePage() {
             </AnimatePresence>
             <NotificationToaster
               toasts={toasts}
-              onOpen={(taskId) => openTaskRef.current(taskId)}
+              onOpen={(toast) => (toast.canvas ? openCanvasTask(toast.taskId) : openTaskRef.current(toast.taskId))}
               onDismiss={dismissToast}
             />
           </AppHeaderContext.Provider>

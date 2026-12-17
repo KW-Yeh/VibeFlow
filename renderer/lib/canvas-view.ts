@@ -1,0 +1,220 @@
+import { currentRun, nodeSessionKey, pendingDeps, researchSessionKey } from '../../packages/core/src/canvas'
+import type { AttentionAction, AttentionItem } from '@/lib/attention'
+import type { CanvasState, CanvasTask, DecideAction, LoopNode, Research, WaitKind } from '@/lib/types'
+
+export type TokenTone = 'run' | 'wait' | 'idle' | 'retry' | 'fresh' | 'done'
+
+export interface TokenView {
+  label: string
+  tone: TokenTone
+}
+
+const minutes = (since: number, now: number) => Math.max(0, Math.round((now - since) / 60000))
+
+const WAIT_SHORT: Record<WaitKind, string> = {
+  permission: '等權限確認',
+  check_failed: '檢查沒過',
+  rounds_exhausted: '退回次數用完',
+  no_report: '沒有回報',
+  confirm: '等你確認',
+  deps_stopped: '相依被停止',
+  launch_failed: '啟動失敗',
+  session_lost: 'session 中斷',
+  pr_watch_failed: '監看 PR 失敗',
+}
+
+/** The line under a task's title on its token. */
+export function tokenView(task: CanvasTask, tasks: readonly CanvasTask[], now: number): TokenView {
+  if (task.status === 'done') return { label: '收工', tone: 'done' }
+  if (task.status === 'waiting' && task.waiting) return { label: `卡住 · ${WAIT_SHORT[task.waiting.kind]}`, tone: 'wait' }
+  if (task.status === 'queued') {
+    if (task.placement?.queued === 'deps') {
+      const names = pendingDeps(task, tasks).map((t) => `「${t.title}」`)
+      return { label: names.length ? `等${names.join('、')}收工` : '等相依收工', tone: 'idle' }
+    }
+    return { label: '等空位', tone: 'idle' }
+  }
+  const run = currentRun(task)
+  if (!task.provisionedAt || !run) return { label: '剛送進 · 建立 worktree', tone: 'fresh' }
+  const attempt = task.runs.filter((r) => r.nodeId === run.nodeId).length
+  if (run.feedback && attempt > 1) return { label: `第 ${attempt} 次 · ${minutes(run.startedAt, now)} 分`, tone: 'retry' }
+  return { label: `執行中 · ${minutes(run.startedAt, now)} 分`, tone: 'run' }
+}
+
+export const TONE_DOT: Record<TokenTone, string> = {
+  run: 'bg-primary',
+  wait: 'bg-warning',
+  idle: 'bg-muted-foreground',
+  retry: 'bg-tag-purple',
+  fresh: 'bg-success',
+  done: 'bg-success',
+}
+
+export const TONE_TEXT: Record<TokenTone, string> = {
+  run: 'text-primary',
+  wait: 'text-warning',
+  idle: 'text-muted-foreground',
+  retry: 'text-tag-purple',
+  fresh: 'text-success',
+  done: 'text-success',
+}
+
+/** The session the task's terminal joins: its current run, or the last one it had. */
+export function taskSessionKey(task: CanvasTask): string | null {
+  const run = currentRun(task) ?? task.runs[task.runs.length - 1]
+  return run ? nodeSessionKey(task.id, run.seq) : null
+}
+
+export const researchKey = (research: Research) => researchSessionKey(research.id)
+
+/** Tasks waiting for the person, the longest-waiting first. */
+export function waitingTasks(state: CanvasState): CanvasTask[] {
+  return state.tasks
+    .filter((t) => t.status === 'waiting' && t.waiting)
+    .sort((a, b) => a.waiting!.at - b.waiting!.at)
+}
+
+export interface CanvasDecisions {
+  decide(taskId: string, action: DecideAction, extra?: { note?: string; nodeId?: string }): Promise<void>
+}
+
+/** Earlier nodes a task can be sent back to from where it stands. */
+export function backTargets(task: CanvasTask): LoopNode[] {
+  const p = task.placement
+  return p ? p.nodes.slice(0, p.index).filter((n) => n.kind !== 'finish') : []
+}
+
+const ACTION_LABELS: Record<DecideAction, string> = {
+  allow: '允許一次',
+  deny: '拒絕並說明…',
+  retry: '重試',
+  force: '略過檢查，繼續',
+  stop: '停止閉環',
+  more: '再給一次',
+  back: '退回到…',
+  remind: '提醒它回報',
+  treat_done: '視為完成',
+  pass: '通過',
+  start: '照樣開始',
+}
+
+const ACTIONS: Record<WaitKind, DecideAction[]> = {
+  permission: ['allow', 'deny', 'stop'],
+  check_failed: ['retry', 'force', 'back', 'stop'],
+  rounds_exhausted: ['more', 'back', 'stop'],
+  no_report: ['remind', 'treat_done', 'stop'],
+  confirm: ['pass', 'back', 'stop'],
+  deps_stopped: ['start', 'stop'],
+  launch_failed: ['retry', 'stop'],
+  session_lost: ['retry', 'stop'],
+  pr_watch_failed: ['retry', 'stop'],
+}
+
+const PRIMARY: Partial<Record<WaitKind, DecideAction>> = {
+  permission: 'allow',
+  check_failed: 'retry',
+  rounds_exhausted: 'more',
+  no_report: 'remind',
+  confirm: 'pass',
+  deps_stopped: 'start',
+  launch_failed: 'retry',
+  session_lost: 'retry',
+  pr_watch_failed: 'retry',
+}
+
+/**
+ * A waiting task as the decision bar's item, so the canvas draws the same bar
+ * as a card. It is built here and never joins the board's attention list (D4).
+ */
+export function canvasAttentionItem(task: CanvasTask, decisions: CanvasDecisions): AttentionItem | null {
+  const w = task.waiting
+  if (task.status !== 'waiting' || !w) return null
+  const evidence = [w.reason]
+  if (w.command) evidence.push(`指令：${w.command}`)
+  if (w.files?.length) evidence.push(`檔案：${w.files.join('、')}`)
+  const targets = backTargets(task)
+  const actions: AttentionAction[] = ACTIONS[w.kind]
+    .filter((id) => id !== 'back' || targets.length > 0)
+    .map((id): AttentionAction => {
+      const base = { id, label: ACTION_LABELS[id], primary: PRIMARY[w.kind] === id, settles: true }
+      if (id === 'deny') {
+        return {
+          ...base,
+          input: { kind: 'text', placeholder: '告訴 agent 為什麼不行、要改成怎麼做', submitLabel: '送出' },
+          run: (_actions, value) => decisions.decide(task.id, 'deny', { note: value }),
+        }
+      }
+      if (id === 'back') {
+        return {
+          ...base,
+          input: { kind: 'choice', options: targets.map((n) => ({ value: n.id, label: n.name })) },
+          run: (_actions, value) => decisions.decide(task.id, 'back', { nodeId: value }),
+        }
+      }
+      return { ...base, run: () => decisions.decide(task.id, id) }
+    })
+  if (w.kind === 'permission') {
+    actions.splice(2, 0, { id: 'open-terminal', label: '在終端機裡處理', run: () => undefined })
+  }
+  return {
+    key: `canvas_${w.kind}:${task.id}`,
+    kind: `canvas_${w.kind}`,
+    taskId: task.id,
+    title: task.title,
+    evidence,
+    details: w.report ? w.report.split('\n').filter(Boolean).slice(0, 20) : undefined,
+    since: w.at,
+    actions,
+  }
+}
+
+export const CANVAS_KIND_LABELS: Record<string, string> = Object.fromEntries(
+  (Object.keys(WAIT_SHORT) as WaitKind[]).map((kind) => [`canvas_${kind}`, WAIT_SHORT[kind]])
+)
+
+export interface Viewport {
+  x: number
+  y: number
+  z: number
+}
+
+export const MIN_ZOOM = 0.4
+export const MAX_ZOOM = 1.6
+const VIEWPORT_KEY = 'vibeflow:canvas-viewport'
+
+export const clampZoom = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(z * 100) / 100))
+
+export function readViewport(): Viewport | null {
+  try {
+    const raw = JSON.parse(window.localStorage.getItem(VIEWPORT_KEY) ?? 'null') as Partial<Viewport> | null
+    if (!raw || typeof raw.x !== 'number' || typeof raw.y !== 'number' || typeof raw.z !== 'number') return null
+    if (![raw.x, raw.y, raw.z].every(Number.isFinite)) return null
+    return { x: raw.x, y: raw.y, z: clampZoom(raw.z) }
+  } catch {
+    return null
+  }
+}
+
+export function writeViewport(viewport: Viewport): void {
+  try {
+    window.localStorage.setItem(VIEWPORT_KEY, JSON.stringify(viewport))
+  } catch {
+    // Blocked storage: the canvas just opens at the default view next time.
+  }
+}
+
+/** Fit a `w`×`h` world into a `vw`×`vh` window with a margin. */
+export function fitViewport(w: number, h: number, vw: number, vh: number, margin = 24): Viewport {
+  const z = clampZoom(Math.min((vw - margin * 2) / w, (vh - margin * 2) / h))
+  return { z, x: Math.max(margin, (vw - w * z) / 2), y: margin }
+}
+
+export function isToday(at: number | undefined, now: number): boolean {
+  if (!at) return false
+  const a = new Date(at)
+  const b = new Date(now)
+  return a.getFullYear() === b.getFullYear() && a.getMonth() === b.getMonth() && a.getDate() === b.getDate()
+}
+
+/** A loop's name as shown: built-ins are named for what they handle (新功能), others may already say 閉環. */
+export const loopLabel = (name: string) => (name.endsWith('閉環') ? name : `${name}閉環`)

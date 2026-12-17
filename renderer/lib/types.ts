@@ -132,6 +132,7 @@ export type {
   Research,
   ResearchKind,
   ResearchStatus,
+  RunResult,
   TaskProposal,
   TemplateProblems,
   WaitKind,

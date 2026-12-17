@@ -150,6 +150,11 @@ interface TaskTerminalProps {
   overlay?: ReactNode
   /** The container already draws the frame (a multi-card pane), so the terminal draws none. */
   frameless?: boolean
+  /**
+   * Join a session core owns (a canvas research or node) instead of starting one:
+   * nothing is launched, and leaving the page does not end it.
+   */
+  attach?: boolean
 }
 
 function writeProvisionNotice(term: XTerm, notice: string | null | undefined) {
@@ -179,6 +184,7 @@ export function TaskTerminal({
   belowToolbar,
   overlay,
   frameless = false,
+  attach = false,
 }: TaskTerminalProps) {
   const [menuOpen, setMenuOpen] = useState(false)
   const closeMenu = useCallback(() => setMenuOpen(false), [])
@@ -228,6 +234,7 @@ export function TaskTerminal({
   // a new callback identity.
   const activeRef = useRef(active)
   activeRef.current = active
+  const attachRef = useRef(attach)
 
   useEffect(() => {
     if (active) termRef.current?.focus()
@@ -494,7 +501,7 @@ export function TaskTerminal({
         return
       }
       const startCwd = cwdRef.current
-      if (!startCwd) {
+      if (!startCwd && !attachRef.current) {
         term.writeln('⚠️  尚未設定工作目錄，請先選擇專案或建立任務。')
         return
       }
@@ -508,7 +515,14 @@ export function TaskTerminal({
       if (armedCmd) writeProvisionNotice(term, provisionNoticeRef.current)
       let started
       try {
-        started = await api.term.start({
+        if (attachRef.current) {
+          const joined = await api.canvas.attach({ sessionKey, cols: term.cols, rows: term.rows })
+          if (!joined) {
+            term.writeln('ℹ️  這個 session 目前沒有在跑。')
+            return
+          }
+          started = joined
+        } else started = await api.term.start({
           taskId,
           sessionKey,
           launch: armedCmd ?? undefined,
@@ -541,6 +555,11 @@ export function TaskTerminal({
         // node-pty's SIGHUP makes the shell exit 129. It belongs to the replaced
         // PTY and must not add status text to the new terminal's clean buffer.
         if (intentional) return
+        if (attachRef.current) {
+          readyRef.current = false
+          term.writeln(`\r\nℹ️  這個 session 已結束（exit code: ${exitCode}）`)
+          return
+        }
         const wasCommand = runningCommandRef.current
         runningCommandRef.current = false
         if (!wasCommand) {
@@ -664,8 +683,8 @@ export function TaskTerminal({
       onOutputRef.current = null
       setScrollState(null)
       offWheel?.()
-      // Kill this session's PTY on unmount.
-      termKill(sessionKey)
+      // Kill this session's PTY on unmount; an attached one belongs to core.
+      if (!attachRef.current) termKill(sessionKey)
       termRef.current?.dispose()
       termRef.current = null
     }
@@ -677,7 +696,7 @@ export function TaskTerminal({
     maybeLaunch()
   }, [launchCommand, launchNonce, maybeLaunch])
 
-  const acceptsDrop = (data: DataTransfer) => data.types.includes('Files') || acceptsTextDrop(data, sessionKey)
+  const acceptsDrop = (data: DataTransfer) => (data.types.includes('Files') && !attach) || acceptsTextDrop(data, sessionKey)
 
   const handleTextDrop = (raw: string) => {
     const text = droppedText(raw)

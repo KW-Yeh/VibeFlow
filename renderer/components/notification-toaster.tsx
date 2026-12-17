@@ -11,6 +11,8 @@ export interface Toast {
   taskId: string
   title: string
   body: string
+  /** The task is a canvas task: opening it goes to the canvas, not the board. */
+  canvas?: boolean
 }
 
 /** How long a toast stays before it dismisses itself. */
@@ -35,7 +37,7 @@ function ToastItem({
   depth: number
   stacked: boolean
   paused: boolean
-  onOpen: (taskId: string) => void
+  onOpen: (toast: Toast) => void
   onDismiss: (id: string) => void
 }) {
   const reducedMotion = useReducedMotion() ?? false
@@ -81,7 +83,7 @@ function ToastItem({
         type="button"
         tabIndex={behind ? -1 : undefined}
         onClick={() => {
-          onOpen(toast.taskId)
+          onOpen(toast)
           onDismiss(toast.id)
         }}
         className="min-w-0 flex-1 rounded-sm text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
@@ -112,7 +114,7 @@ export function NotificationToaster({
   onDismiss,
 }: {
   toasts: Toast[]
-  onOpen: (taskId: string) => void
+  onOpen: (toast: Toast) => void
   onDismiss: (id: string) => void
 }) {
   const [hovered, setHovered] = useState(false)
