@@ -269,7 +269,7 @@ export function NodeDrawer({
           </div>
         </div>
       )}
-      {item && <CanvasDecisionBar item={item} onOpenTerminal={() => setTab('terminal')} />}
+      {item && <CanvasDecisionBar item={item} message={task?.waiting?.message} onOpenTerminal={() => setTab('terminal')} />}
       <div className={cn('flex min-h-0 flex-1 flex-col', tab !== 'terminal' && 'hidden')}>
         <CanvasTerminals current={current} live={live} visible={open && tab === 'terminal'} />
       </div>

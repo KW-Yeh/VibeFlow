@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { SECTION_LABEL } from '@/components/ui/section-label'
@@ -14,6 +14,7 @@ export function AttentionItemView({
   locked = false,
   onPerform,
   className,
+  body,
 }: {
   item: AttentionItem
   compact?: boolean
@@ -24,6 +25,8 @@ export function AttentionItemView({
   locked?: boolean
   onPerform: (action: AttentionAction, value?: string) => void
   className?: string
+  /** Shown between the evidence and the actions, always open. */
+  body?: ReactNode
 }) {
   const actions = item.actions.filter((a) => !hideActions.includes(a.id))
   const [asking, setAsking] = useState<{ itemKey: string; actionId: string } | null>(null)
@@ -48,6 +51,7 @@ export function AttentionItemView({
           ))}
         </ul>
       )}
+      {body}
       {showDetails && item.details && item.details.length > 0 && (
         <details className="rounded-md border border-border/60 px-3 py-2 text-sm">
           <summary className={cn(SECTION_LABEL, 'cursor-pointer select-none')}>依據</summary>

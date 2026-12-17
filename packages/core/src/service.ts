@@ -1088,6 +1088,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     },
     usage: (key) => (progress.isTracking(key) ? progress.snapshot(key)?.runUsage : undefined),
     pendingTool: (key) => pendingToolCall(progress.isTracking(key) ? progress.transcripts(key) : []),
+    lastReply: (key) => (progress.isTracking(key) ? progress.snapshot(key)?.lastReply : undefined),
     provision: async (task) => {
       const workspacePath = projectWorkstationPath(resolveWorkstationPath(getSettings()), task.projectName)
       fs.mkdirSync(workspacePath, { recursive: true })

@@ -6,7 +6,9 @@
 //
 // A research writes spec.md, plan.md and tasks.json and reports kind and done.
 // A node looks itself up in the canvas store: an implementing node commits a
-// file; a judging node fails its first round and passes the next.
+// file; a judging node fails its first round and passes the next. A task whose
+// title has 問問題 ends its first turn on a question without reporting, and does
+// the work once it is answered.
 import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -24,6 +26,8 @@ const transcript = path.join(process.env.HOME, '.claude', 'projects', cwd.replac
 fs.mkdirSync(path.dirname(transcript), { recursive: true })
 
 let turn = 0
+let reply = 'done'
+let asking = false
 function line(entry) {
   fs.appendFileSync(transcript, JSON.stringify({ sessionId, cwd, timestamp: new Date().toISOString(), ...entry }) + '\n')
 }
@@ -33,7 +37,7 @@ function startTurn(text) {
   line({ type: 'assistant', uuid: `a${turn}`, message: { id: `m${turn}`, role: 'assistant', content: [{ type: 'text', text: '…' }], stop_reason: 'tool_use', usage: { input_tokens: 10, output_tokens: 5 } } })
 }
 function endTurn() {
-  line({ type: 'assistant', uuid: `e${turn}`, message: { id: `end${turn}`, role: 'assistant', content: [{ type: 'text', text: 'done' }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 5 } } })
+  line({ type: 'assistant', uuid: `e${turn}`, message: { id: `end${turn}`, role: 'assistant', content: [{ type: 'text', text: reply }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 5 } } })
 }
 
 function vf(cliArgs, input) {
@@ -75,6 +79,12 @@ function node() {
   const task = state.tasks.find((t) => t.id === taskId)
   const run = task.runs.find((r) => r.seq === Number(seq))
   const current = task.placement.nodes.find((n) => n.id === run.nodeId)
+  if (task.title.includes('問問題') && !task.runs.some((r) => r.seq < run.seq && r.nodeId === run.nodeId) && turn === 1) {
+    asking = true
+    reply = '擬好的 PR 回覆：已改成 useMemo。\n要送出這則回覆嗎？'
+    return
+  }
+  reply = 'done'
   if (current.judge) {
     const earlier = task.runs.filter((r) => r.nodeId === run.nodeId && r.seq < run.seq).length
     const verdict = earlier === 0 ? 'fail' : 'pass'
@@ -101,5 +111,9 @@ const rl = readline.createInterface({ input: process.stdin })
 rl.on('line', (text) => {
   console.log(`got:${text}`)
   startTurn(text)
+  if (asking) {
+    asking = false
+    try { node() } catch (err) { console.log(`fake-canvas-agent failed: ${err.message}`) }
+  }
   setTimeout(endTurn, 300)
 })

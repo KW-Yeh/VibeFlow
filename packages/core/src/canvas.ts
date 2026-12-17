@@ -143,7 +143,7 @@ export interface LoopTemplate {
 export type CanvasTaskStatus = 'confirmed' | 'queued' | 'running' | 'waiting' | 'done'
 
 export type WaitKind =
-  | 'permission' | 'check_failed' | 'rounds_exhausted' | 'no_report' | 'confirm'
+  | 'permission' | 'check_failed' | 'rounds_exhausted' | 'no_report' | 'question' | 'confirm'
   | 'deps_stopped' | 'launch_failed' | 'session_lost' | 'pr_watch_failed'
 
 export interface CanvasWaiting {
@@ -154,6 +154,8 @@ export interface CanvasWaiting {
   command?: string
   /** The report that led here (rounds_exhausted, confirm). */
   report?: string
+  /** The agent's last reply when its turn ended (question). */
+  message?: string
   at: number
 }
 
@@ -310,7 +312,7 @@ const NODE_DEFAULTS: Record<NodeKind, NodeDefaults> = {
     checks: ['pushed', 'pr_open'],
   },
   watch_pr: {
-    prompt: '處理這個 PR 新的 review comment、CI 失敗或 base 衝突，commit 並 push 後回報。',
+    prompt: '處理這個 PR 新的 review comment、CI 失敗或 base 衝突，commit 並 push 後回報。需要使用者確認的事（例如要發到 PR 上的回覆草稿），把問題和草稿完整寫在最後的回覆裡停下，不要先回報；使用者回答後照答覆處理完再回報。',
     write: 'code',
     reads: ['spec'],
     checks: ['clean', 'pushed'],

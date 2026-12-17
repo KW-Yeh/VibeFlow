@@ -1825,3 +1825,76 @@ test('Web UI: canvas — research, confirm, a custom loop with a send-back and a
   await eventually(async () => /今天 1/.test(await lane.textContent()), 'the finish node counts it')
   assert.equal(await jump.count(), 0)
 })
+
+test('Web UI: canvas — a node that stops on a question shows it and takes the answer from the decision bar (AC-22)', { skip: !hasWeb && 'run npm run build:web first', timeout: 120_000 }, async (t) => {
+  const browser = await launchBrowser()
+  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
+  t.after(() => browser.close())
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-canvas-ask-e2e-'))
+  const storeDir = path.join(tmp, 'store')
+  const fakeBin = path.join(tmp, 'bin')
+  const home = path.join(tmp, 'home')
+  for (const d of [storeDir, fakeBin, home]) fs.mkdirSync(d, { recursive: true })
+  fs.writeFileSync(path.join(fakeBin, 'claude'), FAKE_AGENT, { mode: 0o755 })
+  fs.writeFileSync(path.join(fakeBin, 'codex'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  const { projectPath, cleanup } = await makeRepo({ withRemote: false })
+  fs.writeFileSync(
+    path.join(storeDir, 'vibeflow-state.json'),
+    JSON.stringify({ version: 7, board: { backlog: [], in_progress: [], done: [] }, settings: { autoMode: true, workstationPath: path.join(tmp, 'ws') } })
+  )
+  fs.writeFileSync(
+    path.join(storeDir, 'canvas-state.json'),
+    JSON.stringify({ tasks: [{ id: 'ask00001', title: '問問題的任務', projectPath, projectName: path.basename(projectPath), after: [], status: 'confirmed', createdAt: Date.now(), runs: [] }], researches: [] })
+  )
+  const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') ?? 'PATH'
+  const host = spawn(
+    process.execPath,
+    [
+      '--experimental-strip-types', '--no-warnings',
+      '--import', pathToFileURL(path.join(root, 'test', 'support', 'register.mjs')).href,
+      path.join(root, 'packages', 'cli', 'src', 'bin.ts'),
+      '--store-path', storeDir, '--backend', 'pty', '--no-open',
+    ],
+    {
+      env: { ...process.env, [pathKey]: `${fakeBin}${path.delimiter}${process.env[pathKey]}`, HOME: home, USERPROFILE: home, VIBEFLOW_WEB_DIR: webDir },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }
+  )
+  let hostLog = ''
+  host.stdout.on('data', (d) => (hostLog += d))
+  host.stderr.on('data', (d) => (hostLog += d))
+  t.after(async () => {
+    host.kill()
+    await cleanup()
+    await removeDir(tmp)
+  })
+  const canvas = () => JSON.parse(fs.readFileSync(path.join(storeDir, 'canvas-state.json'), 'utf8'))
+
+  const lock = await waitForLock(storeDir)
+  const page = await openPage(browser, { viewport: { width: 1440, height: 900 } })
+  await page.goto(`http://127.0.0.1:${lock.port}/home/?token=${encodeURIComponent(lock.token)}`)
+  await page.getByRole('tab', { name: '白板' }).filter({ visible: true }).click()
+  await page.locator('[data-canvas-lane]').first().waitFor()
+  await page.evaluate(async () => {
+    const template = await window.vibeflow.canvas.createTemplate({ name: '問答' })
+    await window.vibeflow.canvas.place({ taskId: 'ask00001', templateId: template.id })
+  })
+
+  await eventually(() => canvas().tasks[0]?.waiting?.kind === 'question', `the node waits on its question\n${hostLog.slice(-2000)}`, 60_000)
+  assert.match(canvas().tasks[0].waiting.message, /要送出這則回覆嗎？/)
+  await page.locator('[data-canvas-jump]').click()
+  const nodeDrawer = page.locator('[data-canvas-drawer="node"]')
+  const bar = nodeDrawer.getByRole('region', { name: '等你', exact: true })
+  await bar.waitFor()
+  const said = bar.getByRole('region', { name: 'agent 最後的回覆' })
+  assert.match(await said.textContent(), /擬好的 PR 回覆：已改成 useMemo。\s*要送出這則回覆嗎？/)
+  assert.match(await bar.textContent(), /等你回覆/)
+
+  await bar.getByRole('button', { name: '回覆…' }).click()
+  await bar.getByRole('textbox').fill('送出')
+  await bar.getByRole('button', { name: '送出' }).click()
+  await eventually(async () => !(await bar.isVisible()), 'the decision bar goes once answered')
+  await eventually(() => canvas().tasks[0].status === 'done', `the answered node reports and the task finishes\n${hostLog.slice(-2000)}`, 60_000)
+  assert.equal(canvas().tasks[0].runs.filter((r) => r.nodeName === '執行').length, 1, 'answered in the same session, not a rerun')
+})
