@@ -241,9 +241,11 @@ function buildClaudeSettings(worktreePath?: string, fullscreen = false, denyWrit
     ? { theme: 'dark', tui: 'fullscreen', env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1' } }
     : { theme: 'dark', env: { CLAUDE_CODE_ENABLE_TODO_TOOLS: '1', CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN: '1' } }
   if (denyWrite.length) {
-    // Claude reads `//` as an absolute filesystem path in permission rules.
+    // Claude reads `//` as an absolute filesystem path in permission rules, and
+    // matches Windows paths in POSIX form (C:\x → /c/x): https://code.claude.com/docs/en/permissions#read-and-edit
     const rules = denyWrite.flatMap((dir) => {
-      const abs = `/${toShellPath(dir).replace(/\/+$/, '')}/**`
+      const posix = toShellPath(dir).replace(/\/+$/, '').replace(/^([A-Za-z]):/, (_, drive: string) => `/${drive.toLowerCase()}`)
+      const abs = `/${posix}/**`
       return [`Edit(${abs})`, `Write(${abs})`, `NotebookEdit(${abs})`]
     })
     settings.permissions = { deny: rules }
