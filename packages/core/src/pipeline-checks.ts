@@ -42,10 +42,10 @@ export async function stageGitFacts(worktree: string, since: string | undefined)
   }
 }
 
-/** Locked files that differ from the lock now: committed or not, a restore counts as untouched. */
-export async function lockedDrift(worktree: string, lockedSha: string | undefined, locked: readonly string[] | undefined): Promise<string[]> {
-  if (!lockedSha || !locked?.length) return []
-  const tracked = await runGit(worktree, ['diff', '--name-only', lockedSha, '--', ...locked]).then(lines, () => [] as string[])
+/** Locked files that differ now from `since`: committed or not, a restore counts as untouched. */
+export async function lockedDrift(worktree: string, since: string | undefined, locked: readonly string[] | undefined): Promise<string[]> {
+  if (!since || !locked?.length) return []
+  const tracked = await runGit(worktree, ['diff', '--name-only', since, '--', ...locked]).then(lines, () => [] as string[])
   return [...new Set(tracked)].sort()
 }
 

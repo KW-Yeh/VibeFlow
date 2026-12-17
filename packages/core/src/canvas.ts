@@ -199,6 +199,8 @@ export interface CanvasPlacement {
   /** Rounds used per judging node. */
   rounds: Record<string, number>
   locks: CanvasLock[]
+  /** HEAD when a node was last handed off: locked files are judged on what changed since. */
+  handoffSha?: string
 }
 
 export interface CanvasTask {

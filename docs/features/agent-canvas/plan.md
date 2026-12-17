@@ -248,3 +248,26 @@
 - 照上面的做法實作，新元件 `renderer/components/canvas/canvas-pr.tsx`（`CanvasPrChip`），只在側邊欄打開時掛載，所以關著時不輪詢。跟做法不同的地方：已讀紀錄用 `canvas:<id>` 當 key，`pruneSeenPrComments` 保留這個前綴（看板不認得白板任務，原本會把它們清掉）。
 - 驗證：兩個 `tsc` 無錯誤；`npm test` 988 通過（`canvas-engine` 加 `checkPrNow`、`pr-panel` 加 `prPanelFor`、`canvas-service` 加 handler 拒絕與沒 PR 的情況）；`npm run build:web` 成功；`npm run test:e2e` 11 通過（AC-22 那個案例加上 AC-24：側邊欄出現 PR #105、展開看到 CI、Ready for review 後按鈕消失）。實機：拋棄式 host 加假 gh，側邊欄標題下方出現 PR 膠囊，展開後有 CI、留言、已讀、Ready for review，按下後變成「Ready for review」。
 - 沒驗到：真的 PR 監看在實機按刷新後立刻開 session（`checkPrNow` 有單元測試，實機需要真的 PR 與 review comment）。
+
+## 追加：鎖定檢查只看上一次換手之後（D24，2026-12-17）
+
+### 調查
+
+| 位置 | 現況 |
+|---|---|
+| `pipeline-checks.ts` `lockedDrift` | `git diff --name-only <鎖定時的 commit> -- <鎖定檔案>`，比的是工作目錄跟鎖定時的差異，鎖定之後任何一次執行改過都算。 |
+| `canvas-checks.ts` `checkNode` | 每個鎖（自己節點的除外）都呼叫 `lockedDrift(worktree, lock.sha, lock.files)`；`startSha` 已經傳進來，只用在 `stageGitFacts`。 |
+| `canvas-engine.ts` `complete` | 只有鎖定問題、而且有退回規則時退回同一個節點，訊息要它 `git checkout <鎖定時的 commit> -- <檔案>`；沒有退回規則（例如監看 PR）時停在 `check_failed`。退回與重試的新 run 從目前的 HEAD 開始，HEAD 已經含有被拒絕的改動。 |
+
+### 做法
+
+1. `placement.handoffSha`（可選）：`complete` 在檢查通過或使用者「略過檢查，繼續」時記下當下的 HEAD。白板狀態檔多一個可選欄位；舊任務沒有它時退回用這次 run 的 `startSha`，不需要 migration。
+2. `checkNode` 多一個 `lockBase`（`handoffSha ?? run.startSha`），`lockedDrift(worktree, lockBase ?? lock.sha, files)`。`git diff <base> -- <檔案>` 比的是工作目錄，所以 commit 了、還沒 commit 的都會抓到，改了又還原的不算。不用 run 的 `startSha` 當主要基準：被退回或重試的 run 從含有違規改動的 HEAD 開始，用它當基準重試不還原也會過。
+3. 退回訊息改成 `git checkout <lockBase> -- <檔案>`。
+4. 測試：新檔 `test/canvas-checks.test.mjs`（`makeRepo`）測 `checkNode`：基準之前的改動不算、基準之後 commit 或沒 commit 的改動算、改了又還原不算。`canvas-engine` 測：AC-16 退回的訊息帶換手時的 commit，退回後沒還原的重試再次被抓；「略過檢查，繼續」接受的鎖定改動，之後的節點換手照常通過。
+
+### 實作與驗證紀錄（2026-12-17）
+
+- 照上面的做法實作。換手時記下的 HEAD 也直接當新鎖的 commit，不再多跑一次 `rev-parse`。
+- 驗證：兩個 `tsc` 無錯誤；`npm test` 992 通過（新檔 `canvas-checks.test.mjs` 3 個；`canvas-engine` 的 AC-16 加上「退回訊息帶換手時的 commit」「沒還原的重試再被退回」，新增「略過檢查接受的鎖定改動不影響之後的節點」）。把 `lockBase` 拿掉時這 3 個新案例都失敗。`npm run build:web` 成功；白板 e2e 2 個通過。
+- 沒驗到：在實機上重現 1e6509b2 的情境（需要那張任務的 worktree）。已經在跑的任務沒有 `handoffSha`，下一次換手前用這次 run 的 `startSha` 當基準。

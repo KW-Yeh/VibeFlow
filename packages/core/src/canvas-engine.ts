@@ -663,10 +663,12 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const node = task && currentNode(task)
     if (!task?.placement || !run || !node || !task.worktreePath) return
     const p = task.placement
+    const lockBase = p.handoffSha ?? run.startSha
     const result = await checkNode({
       worktree: task.worktreePath,
       node,
       startSha: run.startSha,
+      lockBase,
       locks: p.locks,
       hasReport: Boolean(run.hasReport),
       pr: () => deps.prStatus(task.worktreePath!),
@@ -676,7 +678,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       if (onlyLock) {
         const outcome = lockOutcome(p)
         if (outcome.kind === 'retry') {
-          const feedback = `換手前的檢查發現你改到了鎖定的檔案，這些檔案不能改：\n${result.lockedChanged.map((f) => `- ${f}`).join('\n')}\n請還原這些檔案（git checkout <鎖定時的 commit> -- <檔案>），用別的方式完成這個節點。`
+          const feedback = `換手前的檢查發現你改到了鎖定的檔案，這些檔案不能改：\n${result.lockedChanged.map((f) => `- ${f}`).join('\n')}\n請把這些檔案還原成上一次換手時的內容（git checkout ${lockBase ?? '<上一次換手時的 commit>'} -- <檔案>），用別的方式完成這個節點。`
           await endRun(taskId, 'sent_back')
           patchTask(taskId, (t) => ({ ...t, placement: { ...t.placement!, rounds: { ...t.placement!.rounds, [outcome.ruleNode]: outcome.round } } }))
           await enterNode(taskId, p.index, feedback)
@@ -686,16 +688,15 @@ export function createCanvasEngine(deps: CanvasDeps) {
       wait(taskId, { kind: 'check_failed', reason: `換手前的檢查沒過：${result.problems.join('；')}`, files: result.files })
       return
     }
+    const handoff = (await deps.git(task.worktreePath, ['rev-parse', 'HEAD']).catch(() => '')).trim()
+    if (handoff) patchTask(taskId, (t) => ({ ...t, placement: { ...t.placement!, handoffSha: handoff } }))
     const pr = result.pr ?? (node.kind === 'open_pr' ? await deps.prStatus(task.worktreePath).catch(() => null) : null)
     if (pr && pr.state === 'OPEN') patchTask(taskId, (t) => ({ ...t, pr: { number: pr.number, url: pr.url } }))
-    if (node.lock && result.facts.changed.length) {
-      const sha = (await deps.git(task.worktreePath, ['rev-parse', 'HEAD']).catch(() => '')).trim()
-      if (sha) {
-        patchTask(taskId, (t) => ({
-          ...t,
-          placement: { ...t.placement!, locks: [...t.placement!.locks.filter((l) => l.nodeId !== node.id), { nodeId: node.id, sha, files: result.facts.changed }] },
-        }))
-      }
+    if (node.lock && result.facts.changed.length && handoff) {
+      patchTask(taskId, (t) => ({
+        ...t,
+        placement: { ...t.placement!, locks: [...t.placement!.locks.filter((l) => l.nodeId !== node.id), { nodeId: node.id, sha: handoff, files: result.facts.changed }] },
+      }))
     }
     if (node.kind === 'watch_pr') {
       // A watch run handled one round of review; the node waits for the next event.

@@ -255,6 +255,48 @@ test('the fix node changing the reproducing test is sent back with the files (AC
   assert.equal(task.placement.rounds.v, 1)
   assert.equal(task.runs.at(-2).result, 'sent_back')
   assert.match(h.log.starts.at(-1).command, /test\/bug\.test\.mjs/)
+  const handoff = task.placement.handoffSha
+  assert.ok(handoff)
+  assert.ok(h.log.starts.at(-1).command.includes(`git checkout ${handoff} -- `), 'the revert hint names the last hand-off, not the lock')
+
+  // The retry starts from a HEAD that already holds the weakened test: not reverting still fails.
+  await commitIn(wt, 'src/fix2.ts', 'fix again')
+  h.engine.report(h.currentKey('t3'), {})
+  await h.turnEnds(h.currentKey('t3'))
+  assert.equal(h.task('t3').placement.rounds.v, 2)
+  assert.equal(h.task('t3').runs.at(-2).result, 'sent_back')
+})
+
+test('a locked file accepted at an earlier hand-off does not fail later nodes (AC-25)', async (t) => {
+  const nodes = [
+    makeNode('reproduce', 'r', 'claude', { checks: ['commit'] }),
+    makeNode('implement', 'x'),
+    makeNode('implement', 'y', 'claude', { name: '再實作' }),
+    makeNode('finish', 'f'),
+  ]
+  const h = await harness(t, { templates: [loop('lockflow', nodes)] })
+  h.addTask('t9')
+  h.engine.place('t9', 'lockflow')
+  await h.settle()
+  const wt = h.task('t9').worktreePath
+  await commitIn(wt, 'test/sig.test.mjs', 'old signature')
+  h.engine.report(h.currentKey('t9'), {})
+  await h.turnEnds(h.currentKey('t9'))
+  assert.equal(h.task('t9').placement.locks[0].files[0], 'test/sig.test.mjs')
+
+  await commitIn(wt, 'test/sig.test.mjs', 'new signature')
+  await commitIn(wt, 'src/sig.ts', 'new signature')
+  h.engine.report(h.currentKey('t9'), {})
+  await h.turnEnds(h.currentKey('t9'))
+  assert.equal(h.task('t9').waiting.kind, 'check_failed')
+  await h.engine.decide('t9', 'force')
+  await h.settle()
+  assert.equal(h.task('t9').placement.index, 2)
+
+  await commitIn(wt, 'src/more.ts', 'more')
+  h.engine.report(h.currentKey('t9'), {})
+  await h.turnEnds(h.currentKey('t9'))
+  assert.equal(h.task('t9').status, 'done', JSON.stringify(h.task('t9').waiting))
 })
 
 test('a turn that ends without a report, a permission prompt, and the person answering them', async (t) => {
