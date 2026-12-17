@@ -91,4 +91,16 @@ test('canvas handlers refuse what they do not know', async (t) => {
   assert.throws(() => core.handlers['canvas:settings:save']({ maxRunning: 0 }), /上限/)
   assert.deepEqual(core.handlers['canvas:settings:save']({ maxRunning: null }), { maxRunning: null })
   assert.throws(() => core.handlers['canvas:task:place']({ taskId: 'zz', templateId: 'builtin:feature' }), /找不到白板任務/)
+  assert.throws(() => core.handlers['canvas:task:prPanel']({ taskId: 'zz' }), /unknown canvas task/)
+  await assert.rejects(core.handlers['canvas:task:markPrReady']('zz'), /unknown canvas task/)
+  assert.throws(() => core.handlers['canvas:task:checkPr']('zz'), /找不到白板任務/)
+})
+
+test('a canvas task without a branch or PR has no PR panel, and cannot be marked ready (AC-24)', async (t) => {
+  const { core, projectPath } = await setup(t)
+  const { getCanvasStore } = await import('../packages/core/src/canvas-store.ts')
+  getCanvasStore().set('tasks', [...getCanvasStore().get('tasks'), { id: 'nopr0001', title: 'x', projectPath, projectName: 'p', after: [], status: 'confirmed', createdAt: 1, runs: [] }])
+  assert.deepEqual(await core.handlers['canvas:task:prPanel']({ taskId: 'nopr0001', force: true }), { status: 'not-applicable' })
+  await assert.rejects(core.handlers['canvas:task:markPrReady']('nopr0001'), /沒有 PR/)
+  assert.equal(core.handlers['canvas:task:checkPr']('nopr0001'), false)
 })

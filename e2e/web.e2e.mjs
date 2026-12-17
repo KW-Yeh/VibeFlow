@@ -1826,7 +1826,7 @@ test('Web UI: canvas — research, confirm, a custom loop with a send-back and a
   assert.equal(await jump.count(), 0)
 })
 
-test('Web UI: canvas — a node that stops on a question shows it and takes the answer from the decision bar (AC-22)', { skip: !hasWeb && 'run npm run build:web first', timeout: 120_000 }, async (t) => {
+test('Web UI: canvas — a node that stops on a question shows it and takes the answer from the decision bar, with the PR chip (AC-22, AC-24)', { skip: !hasWeb && 'run npm run build:web first', timeout: 120_000 }, async (t) => {
   const browser = await launchBrowser()
   if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
   t.after(() => browser.close())
@@ -1838,7 +1838,12 @@ test('Web UI: canvas — a node that stops on a question shows it and takes the 
   for (const d of [storeDir, fakeBin, home]) fs.mkdirSync(d, { recursive: true })
   fs.writeFileSync(path.join(fakeBin, 'claude'), FAKE_AGENT, { mode: 0o755 })
   fs.writeFileSync(path.join(fakeBin, 'codex'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  if (canFakeGh) {
+    fs.writeFileSync(path.join(fakeBin, 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(root, 'e2e', 'fake-gh.mjs')}" "$@"\n`, { mode: 0o755 })
+  }
   const { projectPath, cleanup } = await makeRepo({ withRemote: false })
+  // The fake gh answers PR #105 for any branch of a repo named VibeFlow.
+  await git(projectPath, 'remote', 'add', 'origin', 'https://github.com/e2e/VibeFlow.git')
   fs.writeFileSync(
     path.join(storeDir, 'vibeflow-state.json'),
     JSON.stringify({ version: 7, board: { backlog: [], in_progress: [], done: [] }, settings: { autoMode: true, workstationPath: path.join(tmp, 'ws') } })
@@ -1890,6 +1895,17 @@ test('Web UI: canvas — a node that stops on a question shows it and takes the 
   const said = bar.getByRole('region', { name: 'agent 最後的回覆' })
   assert.match(await said.textContent(), /擬好的 PR 回覆：已改成 useMemo。\s*要送出這則回覆嗎？/)
   assert.match(await bar.textContent(), /等你回覆/)
+
+  // AC-24: the drawer carries the card's PR chip; a draft PR can be marked ready from it.
+  if (canFakeGh) {
+    await nodeDrawer.getByText('PR #105').waitFor({ timeout: 20_000 })
+    await nodeDrawer.getByText('Draft', { exact: true }).waitFor()
+    await nodeDrawer.getByRole('button', { name: '展開 PR 狀態' }).click()
+    await nodeDrawer.getByRole('link', { name: 'build' }).waitFor()
+    await nodeDrawer.getByRole('button', { name: 'Ready for review' }).click()
+    await nodeDrawer.getByRole('button', { name: 'Ready for review' }).waitFor({ state: 'detached' })
+    await nodeDrawer.getByRole('button', { name: '收合 PR 狀態' }).click()
+  }
 
   await bar.getByRole('button', { name: '回覆…' }).click()
   await bar.getByRole('textbox').fill('送出')

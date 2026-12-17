@@ -47,7 +47,7 @@ import {
   startGitHubCliLogin,
   type GitHubCliAuthStatus,
 } from './github-auth'
-import { createGithubService, defaultGhRunner, isGithubRef, parseGithubRepo, type GhRunner, type GithubRef } from './github'
+import { createGithubService, defaultGhRunner, isGithubRef, parseGithubRepo, type GhRunner, type GithubRef, type PrSource } from './github'
 import { createJiraService, DEFAULT_POINT_FIELDS, isJiraRef, type JiraRef } from './jira'
 import { cancelJiraLogin, getJiraAuthStatus, inputJiraLogin, logoutJira, startJiraLogin, type AcliRunner, type JiraAuthStatus } from './jira-auth'
 import {
@@ -1495,6 +1495,19 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return worktree && fs.existsSync(worktree) ? checkedOutBranch(worktree) : null
     },
   })
+  /** A canvas task's PR: by number once it has one, else by the branch its worktree has checked out. */
+  function canvasPrSource(taskId: string): PrSource | null {
+    const task = readCanvas().tasks.find((t) => t.id === taskId)
+    if (!task) invalid(`unknown canvas task ${taskId}`)
+    if (!task.pr && !(task.branch && task.provisionedAt)) return null
+    const worktree = task.worktreePath
+    return {
+      key: `canvas:${task.id}`,
+      projectPath: task.projectPath,
+      ...(task.pr ? { number: task.pr.number } : {}),
+      branch: async () => (worktree && fs.existsSync(worktree) ? await checkedOutBranch(worktree).catch(() => null) : null) || task.branch,
+    }
+  }
   const jira = createJiraService({
     run: acliRunner,
     authStatus: jiraAuthStatus ?? (() => getJiraAuthStatus(acliRunner)),
@@ -2742,6 +2755,17 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         reports: task.runs.filter((r) => r.hasReport).map((r) => ({ seq: r.seq, text: readText(path.join(dir, 'runs', `${r.seq}.md`)) ?? '' })),
       }
     },
+    'canvas:task:prPanel': (payload) => {
+      const p = obj<{ taskId: unknown; force?: unknown }>(payload, 'payload')
+      const source = canvasPrSource(str(p.taskId, 'taskId'))
+      return source ? github.prPanelFor(source, { force: p.force === true }) : { status: 'not-applicable' as const }
+    },
+    'canvas:task:markPrReady': async (taskId) => {
+      const source = canvasPrSource(str(taskId, 'taskId'))
+      if (!source) invalid('這張白板任務沒有 PR')
+      await github.markPrReadyFor(source)
+    },
+    'canvas:task:checkPr': (taskId) => canvas.checkPrNow(str(taskId, 'taskId')),
     'canvas:task:diff': async (taskId) => {
       const task = readCanvas().tasks.find((t) => t.id === str(taskId, 'taskId'))
       if (!task) invalid(`unknown canvas task ${String(taskId)}`)

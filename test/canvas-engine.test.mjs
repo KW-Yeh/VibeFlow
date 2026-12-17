@@ -349,6 +349,29 @@ test('a watch_pr event tells the agent to stop with its draft instead of reporti
   assert.equal(h.task(task.id).runs.at(-1).endedAt, undefined)
 })
 
+test('refreshing the PR makes a watch between rounds check now, never while a node runs (AC-24)', async (t) => {
+  const h = await harness(t)
+  await git(h.projectPath, 'branch', 'fix-it')
+  const task = await h.engine.adoptPr(h.projectPath, 7)
+  assert.throws(() => h.engine.checkPrNow('nope'), /找不到白板任務/)
+  assert.equal(h.engine.checkPrNow(task.id), false, 'not placed yet')
+  h.engine.place(task.id, 'builtin:pr')
+  await h.settle()
+  await h.settle()
+  assert.equal(h.log.watching.length, 1)
+
+  assert.equal(h.engine.checkPrNow(task.id), true)
+  await h.settle()
+  assert.equal(h.log.watching.length, 2, 'the watcher restarts, which polls at once')
+
+  h.log.watching.at(-1).onEvent({ event: 'comments', pr: 7, count: 1 })
+  await h.settle()
+  assert.ok(h.task(task.id).runs.at(-1) && !h.task(task.id).runs.at(-1).endedAt)
+  assert.equal(h.engine.checkPrNow(task.id), false, 'a node session is handling the PR')
+  await h.settle()
+  assert.equal(h.log.watching.length, 2)
+})
+
 test('drag back only while the branch holds no work (AC-5)', async (t) => {
   const nodes = [makeNode('implement', 'i'), makeNode('finish', 'f')]
   const h = await harness(t, { templates: [loop('one', nodes)] })

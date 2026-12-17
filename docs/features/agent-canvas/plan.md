@@ -223,3 +223,28 @@
 - 驗證：`npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json` 無錯誤；`npm test` 985 通過（`canvas-engine.test.mjs` 新增 3 個）；`npm run build:web` 成功；`npm run test:e2e` 11 通過（新增 AC-22：等你回覆 → 決定列顯示問題全文 → 回覆… 送出 → 同一個 session 做完並收工）。實機：拋棄式 `--store-path` host、假 agent，決定列顯示「等你回覆」、agent 的問題、「回覆…」（主要）與「在終端機裡處理」，送出後任務走到收工。
 - 沒驗到：真的 Claude 跑 address-review skill 的整段流程（需要真的 PR 與 review comment）。
 
+## 追加：白板的 PR 膠囊（D23，2026-12-17）
+
+### 調查
+
+| 位置 | 現況 |
+|---|---|
+| `renderer/components/pr-status-panel.tsx`（`PrChip`、`PrDetails`）、`lib/use-pr-panel.ts` | 任務詳情的 PR 膠囊。`usePrPanel(taskId)` 固定呼叫 `github:prPanel`（看板卡片），60 秒輪詢；`PrDetails` 的 Ready for review 固定呼叫 `github:markPrReady(taskId)`。 |
+| `packages/core/src/github.ts`（`prPanel`、`markPrReady`、`loadPanel`） | 吃看板的 `Task`：repo 從 `task.github` 或專案路徑來，PR 依編號或 branch 找，快取 30 秒。 |
+| `canvas-engine.ts` `startWatch` | `watcher.start` 會先停掉舊的 pr-watch 再重開；`pr-watch.mjs` 開始時先查一次 PR，所以重開等於立刻檢查。 |
+
+### 做法
+
+1. `github.ts`：把「找 repo、依編號或 branch 抓 PR、快取」抽成吃 `{ key, projectPath, number?, branch? }` 的 `prPanelFor` / `markPrReadyFor`，看板卡片的 `prPanel` / `markPrReady` 改成呼叫它們，行為不變。
+2. `canvas-engine.ts`：`checkPrNow(taskId)`。任務停在 `watch_pr`、狀態是執行中、沒有節點 run 時重開監看，回傳有沒有重開。
+3. handler：`canvas:task:prPanel`（`{ taskId, force? }`）、`canvas:task:markPrReady`、`canvas:task:checkPr`；client 的 `canvas` 與 `canvasApi()` 各加三個方法。
+4. renderer：`usePrPanel` 加可選的 loader（預設照舊走 `github:prPanel`）；`PrDetails` 加可選的 `onMarkReady`。節點側邊欄標題區放 `PrChip` + `PrDetails`，刷新同時呼叫 `checkPr`。
+5. 測試：`test/canvas-engine.test.mjs` 加 `checkPrNow`（停在監看時重開，跑節點時不動）；`test/github.test.mjs` 或新測試確認 `prPanelFor` 依編號抓 PR。e2e 用 fake gh 看膠囊與 Ready for review。
+6. 文件：`IPC_API_MAP.md`、`feature-map.md` 02b.6。
+
+
+### 實作與驗證紀錄（2026-12-17）
+
+- 照上面的做法實作，新元件 `renderer/components/canvas/canvas-pr.tsx`（`CanvasPrChip`），只在側邊欄打開時掛載，所以關著時不輪詢。跟做法不同的地方：已讀紀錄用 `canvas:<id>` 當 key，`pruneSeenPrComments` 保留這個前綴（看板不認得白板任務，原本會把它們清掉）。
+- 驗證：兩個 `tsc` 無錯誤；`npm test` 988 通過（`canvas-engine` 加 `checkPrNow`、`pr-panel` 加 `prPanelFor`、`canvas-service` 加 handler 拒絕與沒 PR 的情況）；`npm run build:web` 成功；`npm run test:e2e` 11 通過（AC-22 那個案例加上 AC-24：側邊欄出現 PR #105、展開看到 CI、Ready for review 後按鈕消失）。實機：拋棄式 host 加假 gh，側邊欄標題下方出現 PR 膠囊，展開後有 CI、留言、已讀、Ready for review，按下後變成「Ready for review」。
+- 沒驗到：真的 PR 監看在實機按刷新後立刻開 session（`checkPrNow` 有單元測試，實機需要真的 PR 與 review comment）。

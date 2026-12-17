@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 
 import { CHECK_LABELS, READ_LABELS, SESSIONLESS, WRITE_LABELS, nodeSessionKey } from '../../../packages/core/src/canvas'
 import { CanvasDecisionBar } from '@/components/canvas/canvas-decision-bar'
+import { CanvasPrChip, canvasTaskHasPr } from '@/components/canvas/canvas-pr'
 import { CanvasTerminals, type PoolEntry } from '@/components/canvas/canvas-terminals'
 import { MarkdownContent } from '@/components/markdown-content'
 import { formatTokens } from '@/components/task-progress'
@@ -233,6 +234,7 @@ export function NodeDrawer({
             </div>
             <IconButton aria-label="關閉側邊欄" onClick={onClose}><X className="size-4" /></IconButton>
           </div>
+          {open && canvasTaskHasPr(task) && <CanvasPrChip key={task.id} task={task} />}
           {p && (
             <ol aria-label="節點進度" className="flex flex-wrap gap-1">
               {p.nodes.map((n, i) => (

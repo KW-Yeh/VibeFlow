@@ -746,6 +746,14 @@ export function createCanvasEngine(deps: CanvasDeps) {
     })
   }
 
+  /** The person refreshed the PR: a watch waiting between rounds checks now instead of at its next poll. */
+  function checkPrNow(taskId: string): boolean {
+    const task = requireTask(taskId)
+    if (task.status !== 'running' || currentNode(task)?.kind !== 'watch_pr' || currentRun(task)) return false
+    startWatch(taskId)
+    return true
+  }
+
   async function onPrEvent(taskId: string, event: PrWatchEvent): Promise<void> {
     const task = findTask(taskId)
     const node = task && currentNode(task)
@@ -1132,6 +1140,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     decide,
     deleteTask,
     editTask,
+    checkPrNow,
     report,
     onActivity,
     saveTemplate,
