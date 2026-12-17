@@ -64,6 +64,7 @@ async function readOptions(trigger) {
  */
 const FAKE_AGENT = `#!/bin/sh
 if [ "$1" = "-p" ]; then NODE_OPTIONS= exec "${process.execPath}" "${path.join(root, 'e2e', 'fake-claude-models.mjs')}"; fi
+if [ -n "$VIBEFLOW_CANVAS_KEY" ]; then NODE_OPTIONS= exec "${process.execPath}" "${path.join(root, 'e2e', 'fake-canvas-agent.mjs')}" "$@"; fi
 if [ -n "$FAKE_AGENT_ARGV_LOG" ]; then { echo '=== launch'; printf '%s\\n' "$@"; echo '=== end'; } >> "$FAKE_AGENT_ARGV_LOG"; fi
 echo "fake-claude ready"
 echo 'cjk-row:你「你」你「你」你「你」你「你」你「你」你「你」'
@@ -1692,4 +1693,135 @@ test('Web UI: taste verify waits in the decision bar, a cardless proposal under 
   await proposals.waitFor({ state: 'detached' })
   await page.getByRole('tab', { name: /^更多/ }).filter({ visible: true }).click()
   assert.equal(await page.getByRole('menuitem', { name: /品味提案/ }).count(), 0, 'the entry goes once nothing waits')
+})
+
+test('Web UI: canvas — research, confirm, a custom loop with a send-back and a confirm node, jump to the waiting task, reload', { skip: !hasWeb && 'run npm run build:web first', timeout: 180_000 }, async (t) => {
+  const browser = await launchBrowser()
+  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
+  t.after(() => browser.close())
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-canvas-e2e-'))
+  const storeDir = path.join(tmp, 'store')
+  const fakeBin = path.join(tmp, 'bin')
+  const home = path.join(tmp, 'home')
+  for (const d of [storeDir, fakeBin, home]) fs.mkdirSync(d, { recursive: true })
+  fs.writeFileSync(path.join(fakeBin, 'claude'), FAKE_AGENT, { mode: 0o755 })
+  fs.writeFileSync(path.join(fakeBin, 'codex'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  const { projectPath, cleanup } = await makeRepo({ withRemote: false })
+  fs.writeFileSync(
+    path.join(storeDir, 'vibeflow-state.json'),
+    JSON.stringify({
+      version: 7,
+      board: { backlog: [], in_progress: [], done: [] },
+      settings: { autoMode: true, workstationPath: path.join(tmp, 'ws') },
+      recentProjects: [{ path: projectPath, name: path.basename(projectPath), lastUsedAt: Date.now() }],
+    })
+  )
+  const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') ?? 'PATH'
+  const host = spawn(
+    process.execPath,
+    [
+      '--experimental-strip-types', '--no-warnings',
+      '--import', pathToFileURL(path.join(root, 'test', 'support', 'register.mjs')).href,
+      path.join(root, 'packages', 'cli', 'src', 'bin.ts'),
+      '--store-path', storeDir, '--backend', 'pty', '--no-open',
+    ],
+    {
+      env: { ...process.env, [pathKey]: `${fakeBin}${path.delimiter}${process.env[pathKey]}`, HOME: home, USERPROFILE: home, VIBEFLOW_WEB_DIR: webDir },
+      stdio: ['ignore', 'pipe', 'pipe'],
+    }
+  )
+  let hostLog = ''
+  host.stdout.on('data', (d) => (hostLog += d))
+  host.stderr.on('data', (d) => (hostLog += d))
+  t.after(async () => {
+    host.kill()
+    await cleanup()
+    await removeDir(tmp)
+  })
+  const canvas = () => JSON.parse(fs.readFileSync(path.join(storeDir, 'canvas-state.json'), 'utf8'))
+
+  const lock = await waitForLock(storeDir)
+  const page = await openPage(browser, { viewport: { width: 1440, height: 900 } })
+  await page.goto(`http://127.0.0.1:${lock.port}/home/?token=${encodeURIComponent(lock.token)}`)
+  await page.getByRole('tab', { name: '白板' }).filter({ visible: true }).click()
+  await page.locator('[data-canvas-lane]').first().waitFor()
+  assert.equal(await page.locator('[data-canvas-lane]').count(), 4, 'four built-in loops')
+  assert.equal(new URL(page.url()).searchParams.get('view'), 'canvas')
+
+  // AC-1, AC-2: a research from the dialog; the fake agent writes spec, plan and tasks and reports done.
+  await page.getByRole('button', { name: '新增研究' }).filter({ visible: true }).click()
+  const dialog = page.getByRole('dialog', { name: '新增研究' })
+  await dialog.locator('input[name="canvas-research-title"]').fill('匯出月報')
+  await dialog.getByRole('button', { name: '開始研究' }).click()
+  const drawer = page.locator('[data-canvas-drawer="research"]')
+  await drawer.getByText('等你確認', { exact: true }).waitFor({ timeout: 30_000 })
+  const board = await page.evaluate(() => window.vibeflow.getState())
+  assert.equal(board.board.backlog.length + board.board.in_progress.length, 0, 'no board card')
+  assert.deepEqual((await git(projectPath, 'branch', '--format=%(refname:short)')).split('\n'), ['main'], 'no branch')
+  await drawer.getByText('spec.md', { exact: true }).waitFor()
+
+  // AC-11: the research terminal takes input and keeps it across closing the drawer.
+  const researchTerm = drawer.locator('.xterm').first()
+  await researchTerm.click()
+  await page.keyboard.type('hello-research\n')
+  await waitForTerminal(page, 'got:hello-research')
+  await drawer.getByRole('button', { name: '關閉研究' }).click()
+  await page.locator('[data-canvas-research]').first().click()
+  await waitForTerminal(page, 'got:hello-research')
+
+  await drawer.getByRole('button', { name: '確認，產出 1 張任務' }).click()
+  const card = page.locator('[data-canvas-task]').first()
+  await card.waitFor()
+  assert.match(await card.textContent(), /已確認 · 可拖曳/)
+
+  // AC-6: a loop of our own — 執行 → 驗收 (back to 執行) → 等我確認 → 收工.
+  await drawer.getByRole('button', { name: '關閉研究' }).click()
+  await page.getByRole('button', { name: '＋ 新增閉環樣板' }).click()
+  const editor = page.locator('[data-canvas-editor]')
+  await editor.waitFor()
+  await editor.getByRole('button', { name: '驗收', exact: true }).click()
+  const sendBackTo = editor.getByRole('combobox', { name: '退回到' })
+  await chooseOption(sendBackTo, (await readOptions(sendBackTo)).find((o) => o.text.includes('執行')).value)
+  await editor.getByRole('button', { name: '等我確認', exact: true }).click()
+  assert.equal(await editor.locator('ol[aria-label="節點"] > li').count(), 4, '執行 → 驗收 → 等我確認 → 收工')
+  await editor.getByRole('button', { name: '儲存為 v2' }).click()
+  await editor.getByText('已存成 v2').waitFor()
+  await editor.getByRole('button', { name: '白板', exact: true }).click()
+  const lane = page.locator('[data-canvas-lane^="loop-"]')
+  await lane.waitFor()
+  assert.match(await lane.textContent(), /驗收沒過 → 執行 · 3 次/)
+
+  // AC-3: only the start node takes the task; it runs 執行, fails 驗收 once, goes back, passes, then waits at 等我確認.
+  await card.dragTo(lane.locator('[data-entry]'))
+  await eventually(() => canvas().tasks[0]?.provisionedAt, 'the task gets a worktree')
+  const branch = canvas().tasks[0].branch
+  assert.ok((await git(projectPath, 'branch', '--list', branch)).includes(branch))
+  await eventually(() => canvas().tasks[0]?.waiting?.kind === 'confirm', `the task waits at 等我確認\n${hostLog.slice(-2000)}`, 90_000)
+  const runs = canvas().tasks[0].runs
+  assert.deepEqual(runs.map((r) => [r.nodeName, r.verdict ?? null]), [['執行', null], ['驗收', 'fail'], ['執行', null], ['驗收', 'pass'], ['等我確認', null]])
+
+  // AC-10: the jump button opens the waiting task with its decision bar.
+  const jump = page.locator('[data-canvas-jump]')
+  await jump.waitFor()
+  assert.match(await jump.textContent(), /1 張在等你 · 跳過去/)
+  await jump.click()
+  const nodeDrawer = page.locator('[data-canvas-drawer="node"]')
+  await nodeDrawer.getByRole('region', { name: '等你', exact: true }).waitFor()
+  assert.equal(new URL(page.url()).searchParams.get('task'), canvas().tasks[0].id)
+
+  // AC-12: a reload keeps the view and the open drawer.
+  const before = await page.locator('[data-canvas-world]').getAttribute('style')
+  await page.reload()
+  await nodeDrawer.getByRole('region', { name: '等你', exact: true }).waitFor()
+  assert.equal(await page.locator('[data-canvas-world]').getAttribute('style'), before)
+
+  // AC-13: 通過 finishes the task; the worktree goes, the branch stays.
+  const worktree = canvas().tasks[0].worktreePath
+  await nodeDrawer.getByRole('button', { name: '通過' }).click()
+  await eventually(() => canvas().tasks[0].status === 'done', 'the task is done')
+  assert.ok(!fs.existsSync(worktree), 'worktree removed')
+  assert.ok((await git(projectPath, 'branch', '--list', branch)).includes(branch), 'branch kept')
+  await eventually(async () => /今天 1/.test(await lane.textContent()), 'the finish node counts it')
+  assert.equal(await jump.count(), 0)
 })
