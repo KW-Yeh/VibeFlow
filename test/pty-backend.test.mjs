@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs/promises'
 import os from 'node:os'
 import path from 'node:path'
-import { PtyBackend, spillLongCommand } from '../packages/core/src/pty.ts'
+import { PtyBackend, spillCommand, spillLongCommand } from '../packages/core/src/pty.ts'
 import { findGitBash } from '../packages/core/src/git-bash.ts'
 
 // Echoes through the program, not the tty, so `got:` proves this agent still runs.
@@ -134,6 +134,9 @@ test('a long command goes to bash through a file it deletes, a short one stays o
   assert.match(wrapped, /eval "\$__vf_c"$/)
   const [file] = await fs.readdir(dir)
   assert.equal(await fs.readFile(path.join(dir, file), 'utf8'), long)
+  const spilled = spillCommand(long, dir, 100)
+  assert.equal(path.dirname(spilled.file), dir)
+  assert.equal(spillCommand('echo hi', dir, 100).file, undefined)
 })
 
 // Git for Windows' bash.exe launcher cuts its command line near 8191 characters;

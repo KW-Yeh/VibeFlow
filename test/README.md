@@ -111,6 +111,7 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 | `no-branch-cards.test.mjs` | `packages/core/src/tasks.ts`, `git.ts`, `service.ts` | cards made without a branch: detached worktree in a git project (no branch, no push), a non-git folder used in place and never touched by reset / complete / delete |
 | `task-cli.test.mjs` | `packages/cli/src/task-command.ts` | the `vibeflow task` CLI as an agent shell runs it: a master's new cards default to it, `task send` errors, `task start --new-session` flag checks, `task create --no-branch`, `task tag` / `tag …` / `task move` / `task status` against a store with no host; `vibeflow taste` refusals (`TASTE_HUMAN_ONLY` in a task shell, bad flags) and `task verify` without a host |
 | `pty-backend.test.mjs` | `packages/core/src/pty.ts` | real node-pty sessions: re-attach to a running one; fresh, new command or new folder replaces it; a replacement keeps the old size unless it brings its own |
+| `pty-kill.test.mjs` | `packages/core/src/pty-kill.ts` | ending a pty on Windows: the shell's tree is ended with `taskkill` while its pid is valid and node-pty's late kill of that pid is turned off; elsewhere only `kill()` |
 | `terminal-fit.test.mjs` | `renderer/lib/terminal-fit.ts` | terminal column fitting against scrollbar rounding |
 | `tmux-backend.test.mjs` | `packages/core/src/tmux-backend.ts` | tmux sessions: start, re-attach, a replacement keeping the old client's size, exit status, kill vs. detach |
 | `tui.test.mjs` | `packages/tui/src/index.ts` | TUI board moves and selection |

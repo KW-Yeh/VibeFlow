@@ -1,6 +1,7 @@
 import { execFile } from 'child_process'
 import { promisify } from 'util'
 import * as nodePty from 'node-pty'
+import { killPty } from './pty-kill'
 import { execEnv, resolvePtyFile } from './env'
 
 const pexec = promisify(execFile)
@@ -127,7 +128,7 @@ export async function logoutGitHubCli(): Promise<GitHubCliAuthStatus> {
 export function cancelGitHubCliLogin(): void {
   if (!activeLogin) return
   try {
-    activeLogin.kill()
+    killPty(activeLogin)
   } catch {
     // Already exited.
   }

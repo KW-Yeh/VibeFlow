@@ -7,6 +7,7 @@ import type { EventSink } from './events'
 import type { SessionBackend, SessionStartOptions, StartResult } from './session-backend'
 import { buildEnv } from './env'
 import { findGitBash, GIT_BASH_MISSING_MESSAGE } from './git-bash'
+import { killPty } from './pty-kill'
 
 // Procs we tore down on purpose (session kill / phase switch). node-pty's
 // kill() sends SIGHUP, so the shell exits 129 — an expected teardown, not a
@@ -76,18 +77,29 @@ export function shellArgs(shell: string, command?: string): string[] {
  */
 export const LONG_COMMAND_CHARS = 6000
 
-export function spillLongCommand(command: string, dir = os.tmpdir(), limit = LONG_COMMAND_CHARS): string {
-  if (command.length <= limit) return command
+/** The command bash runs, and the file it reads it from when it was too long (already deleted once bash ran). */
+export function spillCommand(command: string, dir = os.tmpdir(), limit = LONG_COMMAND_CHARS): { command: string; file?: string } {
+  if (command.length <= limit) return { command }
   const file = path.join(dir, `vibeflow-launch-${randomUUID()}.sh`)
   fs.writeFileSync(file, command, { mode: 0o600 })
   const posix = file.replace(/\\/g, '/').replace(/'/g, `'\\''`)
-  return `__vf_f='${posix}'; __vf_c=$(cat "$__vf_f"); rm -f "$__vf_f"; unset __vf_f; eval "$__vf_c"`
+  return { command: `__vf_f='${posix}'; __vf_c=$(cat "$__vf_f"); rm -f "$__vf_f"; unset __vf_f; eval "$__vf_c"`, file }
+}
+
+export function spillLongCommand(command: string, dir = os.tmpdir(), limit = LONG_COMMAND_CHARS): string {
+  return spillCommand(command, dir, limit).command
 }
 
 interface PtySession {
   proc: nodePty.IPty
   cwd: string
   onExit?: () => void
+  /** A spilled launch command; bash deletes it, unless the session ends before bash starts. */
+  spill?: string
+}
+
+const removeSpill = (file: string | undefined) => {
+  if (file) fs.rmSync(file, { force: true })
 }
 
 /**
@@ -140,7 +152,8 @@ export class PtyBackend implements SessionBackend {
     this.killNow(key)
 
     const shell = defaultShell()
-    const launch = command && process.platform === 'win32' ? spillLongCommand(command) : command
+    const spilled = command && process.platform === 'win32' ? spillCommand(command) : null
+    const launch = spilled ? spilled.command : command
     const proc = nodePty.spawn(shell, shellArgs(shell, launch), {
       name: 'xterm-256color',
       cwd,
@@ -148,7 +161,7 @@ export class PtyBackend implements SessionBackend {
       cols,
       rows,
     })
-    const session: PtySession = { proc, cwd, onExit }
+    const session: PtySession = { proc, cwd, onExit, ...(spilled?.file ? { spill: spilled.file } : {}) }
     this.sessions.set(key, session)
 
     proc.onData((data) => {
@@ -157,6 +170,7 @@ export class PtyBackend implements SessionBackend {
       if (!this.sink.isDestroyed()) this.sink.send('pty:data', { sessionKey: key, data })
     })
     proc.onExit(({ exitCode }) => {
+      removeSpill(session.spill)
       const intentional = intentionalKills.has(proc)
       if (!this.sink.isDestroyed())
         this.sink.send('pty:exit', { sessionKey: key, exitCode, intentional })
@@ -185,14 +199,16 @@ export class PtyBackend implements SessionBackend {
   }
 
   private killNow(key: string): void {
-    const proc = this.sessions.get(key)?.proc
-    if (!proc) return
+    const session = this.sessions.get(key)
+    if (!session) return
+    const { proc } = session
     intentionalKills.add(proc)
     try {
-      proc.kill()
+      killPty(proc)
     } catch {
       // already dead
     }
+    removeSpill(session.spill)
     this.sessions.delete(key)
   }
 
