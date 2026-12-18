@@ -51,7 +51,7 @@ export interface Research {
   kindByUser?: boolean
   status: ResearchStatus
   createdAt: number
-  /** Claude's pinned conversation; the session survives confirmation for follow-ups. */
+  /** Claude's pinned conversation, which a follow-up resumes after `sessionClosed`. */
   sessionId: string
   /** Project files already dirty when the research began: not the agent's doing. */
   baseline: string[]
@@ -67,6 +67,8 @@ export interface Research {
   proposals?: TaskProposal[]
   taskIds?: string[]
   confirmedAt?: number
+  /** Confirmed, and its session ended to free it; 追問 starts it again. */
+  sessionClosed?: boolean
 }
 
 export type WriteAccess = 'code' | 'tests' | 'none'

@@ -320,7 +320,7 @@ export function NodeDrawer({
                 <Button size="sm" variant="outline" disabled={busy || targets.length === 0} onClick={() => setBackOpen((v) => !v)}>退回到…</Button>
               </>
             )}
-            {task.researchId && (
+            {state.researches.some((r) => r.id === task.researchId) && (
               <Button size="sm" variant="ghost" onClick={() => onOpenResearch(task.researchId!)}>回到研究追問</Button>
             )}
             <span className="flex-1" />

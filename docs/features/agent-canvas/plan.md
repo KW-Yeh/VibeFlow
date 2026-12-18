@@ -364,3 +364,11 @@
   - `npm test` 997／997（新增 `test/canvas-products.test.mjs`；`canvas-engine`、`canvas-service`、`taste-service` 加案例）。
   - `npm run build:web` 成功；`npm run test:e2e` 11／11（工廠流程延伸到成品區：收工後側邊欄換成成品側邊欄、成品區有該專案的組、符合畫面後點開、重新整理、Git diff 來源本地 git、品味狀態）。
   - 實機（暫存 store，port 47831，pty）：兩個專案 8 個成品，分組、排序、「顯示全部 7 個」、符合畫面含成品區、歷程／Git diff（開檔案看 diff）／品味分頁；刪掉 branch 又沒有 PR 的成品回傳「branch 已刪除，也沒有 PR，看不到 diff。」。測試完已 `vibeflow shutdown` 並刪除暫存資料夾。
+
+## 已確認研究的清理（D28、AC-35、AC-36，2026-12-18）
+
+- `Research.sessionClosed`（選填，舊資料不需要 migration）：`confirmResearch` 建好任務後由 `closeResearchSession` 關閉 Claude 的 session 並設定；`continueResearch` 以 `--resume` 重開後清掉。關閉與重開都經過 `guarded`，不會交錯。關閉失敗時不設定，下次啟動再試。
+- `resume()`：host 啟動時關閉已確認、沒有在工作的 Claude 研究 session，也處理升級前留下的。
+- 追問重開的 session 不會在回合結束後自動關閉，留到下次啟動 host 或研究被刪除。
+- renderer：`live` 不含已關閉的研究，terminal 因此卸載，追問後重新掛載並 attach。
+- 驗證：兩個 tsc 乾淨；`npm test` 1010／1010（`canvas-engine` 加 3 個案例）；`npm run build:web` 成功；`npm run test:e2e` 11／11（工廠流程加：確認後對話關閉、追問接回可輸入、按住刪除、任務保留且沒有「回到研究追問」），並看過兩個畫面的截圖。沒驗到：真的 Claude 以 `--resume` 接回（e2e 用假 agent）、tmux 後端的實機重啟。

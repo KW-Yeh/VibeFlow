@@ -133,7 +133,7 @@ test('research: outputs are checked on report, confirmed into tasks, and the pro
   assert.equal(research.status, 'awaiting_confirm')
   assert.equal(research.proposals[0].loop, 'builtin:feature')
 
-  const tasks = h.engine.confirmResearch(r.id, research.proposals)
+  const tasks = await h.engine.confirmResearch(r.id, research.proposals)
   assert.equal(tasks.length, 2)
   assert.deepEqual(h.state().tasks.map((x) => x.status), ['confirmed', 'confirmed'])
   assert.deepEqual(h.state().tasks[1].after, [tasks[0].id])
@@ -203,7 +203,7 @@ test('tasks split from one research start with their own scope and their sibling
   const h = await harness(t, { templates: [loop('mini', [makeNode('implement', 'i'), makeNode('finish', 'f')])] })
   const r = await h.engine.createResearch({ title: 'x', background: '', projectPath: h.projectPath, agent: 'claude' })
   h.setState({ ...h.state(), researches: h.state().researches.map((q) => ({ ...q, status: 'awaiting_confirm' })) })
-  const [a, b] = h.engine.confirmResearch(r.id, [
+  const [a, b] = await h.engine.confirmResearch(r.id, [
     { key: 'a', title: 'JSON list', after: [], note: 'steps 1-2' },
     { key: 'b', title: 'XML sitemap', after: ['a'], note: ' steps 3-4 ' },
   ])
@@ -215,6 +215,50 @@ test('tasks split from one research start with their own scope and their sibling
   assert.match(start, /這張只負責：\\nsteps 1-2\\n/)
   assert.match(start, /- 「XML sitemap」：steps 3-4/)
   assert.ok(!start.includes('UNRELATED'))
+})
+
+test('confirming closes a Claude research session; 追問 resumes it, and deleting keeps the tasks (AC-35, AC-36)', async (t) => {
+  const h = await harness(t)
+  const r = await h.engine.createResearch({ title: 'x', background: '', projectPath: h.projectPath, agent: 'claude' })
+  const key = `canvas_r_${r.id}`
+  h.setState({ ...h.state(), researches: h.state().researches.map((q) => ({ ...q, status: 'awaiting_confirm' })) })
+  const [task] = await h.engine.confirmResearch(r.id, [{ key: 'a', title: 'a', after: [] }])
+  assert.deepEqual(h.log.killed, [key])
+  assert.equal(h.state().researches[0].sessionClosed, true)
+
+  const reopened = await h.engine.continueResearch(r.id)
+  assert.equal(reopened.status, 'confirmed')
+  assert.equal(reopened.sessionClosed, undefined)
+  assert.equal(h.log.starts.length, 2)
+  assert.match(h.log.starts[1].command, /"resume":true/)
+  assert.ok(h.alive.has(key))
+
+  await h.engine.deleteResearch(r.id)
+  assert.equal(h.state().researches.length, 0)
+  assert.ok(!h.alive.has(key))
+  assert.ok(!fs.existsSync(h.deps.researchDir(r.id)))
+  assert.equal(h.task(task.id).status, 'confirmed')
+  assert.ok(fs.existsSync(h.deps.taskDir(task.id)))
+})
+
+test('a confirmed Codex research keeps its session, which cannot be resumed (AC-35)', async (t) => {
+  const h = await harness(t)
+  const r = await h.engine.createResearch({ title: 'x', background: '', projectPath: h.projectPath, agent: 'codex' })
+  h.setState({ ...h.state(), researches: h.state().researches.map((q) => ({ ...q, status: 'awaiting_confirm' })) })
+  await h.engine.confirmResearch(r.id, [{ key: 'a', title: 'a', after: [] }])
+  await h.engine.resume()
+  assert.deepEqual(h.log.killed, [])
+  assert.equal(h.state().researches[0].sessionClosed, undefined)
+})
+
+test('a host start closes idle sessions of researches confirmed earlier, not a follow-up at work (AC-35)', async (t) => {
+  const h = await harness(t)
+  const make = () => h.engine.createResearch({ title: 'x', background: '', projectPath: h.projectPath, agent: 'claude' })
+  const [idle, working, open] = [await make(), await make(), await make()]
+  h.setState({ ...h.state(), researches: h.state().researches.map((q) => (q.id === open.id ? q : { ...q, status: 'confirmed' })) })
+  h.activity.set(`canvas_r_${working.id}`, { state: 'working', at: 1 })
+  await h.engine.resume()
+  assert.deepEqual(h.log.killed, [`canvas_r_${idle.id}`])
 })
 
 test('重新檢查 recovers a research that was reopened before it was re-checked by itself', async (t) => {

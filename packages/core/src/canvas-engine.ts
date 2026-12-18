@@ -345,9 +345,12 @@ export function createCanvasEngine(deps: CanvasDeps) {
   async function continueResearch(id: string, text?: string): Promise<Research> {
     const r = requireResearch(id)
     const key = researchSessionKey(id)
-    if (!(await deps.sessionAlive(key))) await launchResearch(r, r.agent === 'claude')
+    await guarded(id, async () => {
+      requireResearch(id)
+      if (!(await deps.sessionAlive(key))) await launchResearch(r, r.agent === 'claude')
+    })
     const next = r.status === 'confirmed'
-      ? r
+      ? patchResearch(id, (q) => ({ ...q, sessionClosed: undefined }))!
       : patchResearch(id, (q) => ({
           ...q,
           status: 'researching',
@@ -370,8 +373,25 @@ export function createCanvasEngine(deps: CanvasDeps) {
     return next
   }
 
+  /** Codex has no pinned conversation to resume, so closing its session would lose it (D28). */
+  async function closeResearchSession(id: string): Promise<void> {
+    await guarded(id, async () => {
+      const r = findResearch(id)
+      if (r?.status !== 'confirmed' || r.agent !== 'claude' || r.sessionClosed) return
+      const key = researchSessionKey(id)
+      try {
+        await deps.killSession(key)
+      } catch {
+        return
+      }
+      deps.untrack(key)
+      patchResearch(id, (q) => ({ ...q, sessionClosed: true }))
+      deps.changed()
+    })
+  }
+
   /** 確認，產出 N 張任務 (AC-2). */
-  function confirmResearch(id: string, proposals: TaskProposal[]): CanvasTask[] {
+  async function confirmResearch(id: string, proposals: TaskProposal[]): Promise<CanvasTask[]> {
     const r = requireResearch(id)
     if (r.status !== 'awaiting_confirm') fail('NOT_AWAITING', '研究還沒到「等你確認」')
     if (!proposals.length) fail('NO_TASKS', '至少要產出一張任務')
@@ -406,6 +426,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       researches: s.researches.map((q) => (q.id === id ? { ...q, status: 'confirmed', proposals, taskIds: tasks.map((t) => t.id), confirmedAt: now } : q)),
     }))
     deps.changed()
+    await closeResearchSession(id)
     return tasks
   }
 
@@ -1151,6 +1172,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       if (await deps.sessionAlive(key)) {
         deps.track({ taskId: key, agent: r.agent, worktreePath: deps.researchDir(r.id), sessionId: r.agent === 'claude' ? r.sessionId : undefined, since: r.createdAt })
       }
+      if (deps.activity(key)?.state !== 'working') await closeResearchSession(r.id)
     }
     for (const task of s.tasks) {
       if (!task.placement || task.status === 'done' || task.status === 'confirmed' || task.status === 'queued') continue

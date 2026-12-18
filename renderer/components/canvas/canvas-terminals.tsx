@@ -20,11 +20,14 @@ export function CanvasTerminals({
   current,
   live,
   visible,
+  empty = '這張任務目前沒有在跑的 session。',
 }: {
   current: PoolEntry | null
   /** Keys whose sessions the canvas still holds. */
   live: ReadonlySet<string>
   visible: boolean
+  /** Shown when there is no session to attach to. */
+  empty?: string
 }) {
   const [pool, setPool] = useState<PoolEntry[]>([])
   useEffect(() => {
@@ -47,7 +50,7 @@ export function CanvasTerminals({
       })}
       {!current && (
         <p className="flex h-full items-center justify-center p-6 text-center text-sm text-muted-foreground">
-          這張任務目前沒有在跑的 session。
+          {empty}
         </p>
       )}
     </div>

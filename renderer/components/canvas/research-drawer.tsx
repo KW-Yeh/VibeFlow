@@ -146,6 +146,7 @@ export function ResearchDrawer({
   const id = research?.id ?? ''
   const reportedAt = research?.reportedAt ?? 0
   const status = research?.status
+  const closed = research?.sessionClosed === true
   useEffect(() => {
     setError(null)
     setDoc(research?.kind === 'investigation' ? 'conclusion' : 'spec')
@@ -163,8 +164,8 @@ export function ResearchDrawer({
     }
   }, [id, open, reportedAt, status])
 
-  const live = useMemo(() => new Set(state.researches.map((r) => researchSessionKey(r.id))), [state.researches])
-  const current = useMemo<PoolEntry | null>(() => (id ? { key: researchSessionKey(id), ownerId: id } : null), [id])
+  const live = useMemo(() => new Set(state.researches.filter((r) => !r.sessionClosed).map((r) => researchSessionKey(r.id))), [state.researches])
+  const current = useMemo<PoolEntry | null>(() => (id && !closed ? { key: researchSessionKey(id), ownerId: id } : null), [id, closed])
 
   const act = (run: () => Promise<unknown> | undefined) => {
     setBusy(true)
@@ -216,22 +217,20 @@ export function ResearchDrawer({
           <span className="text-xs text-muted-foreground">{research.kindByUser ? '你選的' : '研究判斷，可以改'}</span>
           <span className="flex-1" />
           <span className="text-xs text-muted-foreground">{[research.projectName, research.agent === 'codex' ? 'Codex' : 'Claude', research.model, research.effort].filter(Boolean).join(' · ')}</span>
-          {research.status !== 'confirmed' && (
-            <HoldButton
-              onConfirm={() => act(async () => { await canvasApi()?.deleteResearch(research.id); onClose() })}
-              title="按住以刪除這個研究與它的檔案"
-              className="relative overflow-hidden rounded-sm px-1 text-xs text-destructive outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            >
-              刪除
-            </HoldButton>
-          )}
+          <HoldButton
+            onConfirm={() => act(async () => { await canvasApi()?.deleteResearch(research.id); onClose() })}
+            title={research.status === 'confirmed' ? '按住以刪除這個研究、對話與檔案；產出的任務會保留，但不能再回來追問' : '按住以刪除這個研究與它的檔案'}
+            className="relative overflow-hidden rounded-sm px-1 text-xs text-destructive outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+          >
+            刪除
+          </HoldButton>
           <IconButton aria-label="關閉研究" onClick={onClose}><X className="size-4" /></IconButton>
         </div>
       )}
       <div className="flex min-h-0 flex-1">
         <div className="flex min-w-0 flex-[1.1] flex-col border-r border-border">
           <div className="shrink-0 px-3 py-1.5 text-xs text-muted-foreground">研究對話（可互動 · 唯讀研究）</div>
-          <CanvasTerminals current={current} live={live} visible={open} />
+          <CanvasTerminals current={current} live={live} visible={open} empty="研究確認後，對話已關閉。按「追問」接回原本的對話。" />
         </div>
         {research && (
           <div className="flex min-w-0 flex-1 flex-col">

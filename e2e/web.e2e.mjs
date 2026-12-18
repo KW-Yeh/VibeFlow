@@ -1824,8 +1824,31 @@ test('Web UI: canvas — research, confirm, a custom loop with a send-back and a
   await card.waitFor()
   assert.match(await card.textContent(), /已確認 · 可拖曳/)
 
+  // AC-35: confirming closes the conversation; 追問 brings it back in a terminal that works.
+  await drawer.getByText('研究確認後，對話已關閉').waitFor()
+  assert.equal(research().sessionClosed, true)
+  await drawer.getByRole('button', { name: '追問' }).click()
+  await researchTerm.waitFor()
+  await say('follow-up')
+  assert.equal(research().status, 'confirmed')
+
+  // AC-36: a confirmed research can be deleted; its task stays and no longer offers the way back.
+  const nodeDrawerOfCard = page.locator('[data-canvas-drawer="node"]')
+  const backToResearch = nodeDrawerOfCard.getByRole('button', { name: '回到研究追問' })
+  await drawer.getByRole('button', { name: '匯出按鈕（改）', exact: true }).click()
+  await backToResearch.click()
+  const hold = await drawer.getByRole('button', { name: '刪除', exact: true }).boundingBox()
+  await page.mouse.move(hold.x + hold.width / 2, hold.y + hold.height / 2)
+  await page.mouse.down()
+  await eventually(() => canvas().researches.length === 0, 'the research is deleted')
+  await page.mouse.up()
+  assert.equal(canvas().tasks.length, 1)
+  await card.click()
+  await nodeDrawerOfCard.getByRole('button', { name: '刪除任務' }).waitFor()
+  assert.equal(await backToResearch.count(), 0)
+  await nodeDrawerOfCard.getByRole('button', { name: /^關閉/ }).click()
+
   // AC-6: a loop of our own — 執行 → 驗收 (back to 執行) → 等我確認 → 收工.
-  await drawer.getByRole('button', { name: '關閉研究' }).click()
   await page.getByRole('button', { name: '＋ 新增閉環樣板' }).click()
   const editor = page.locator('[data-canvas-editor]')
   await editor.waitFor()
