@@ -271,9 +271,10 @@ export function createCanvasEngine(deps: CanvasDeps) {
   }
 
   /** `vibeflow canvas research done`: checked at once, so the agent reads what is missing. */
-  async function researchDone(id: string): Promise<{ ok: boolean; problems: string[]; files?: string[] }> {
+  async function researchDone(id: string, opts: { settledAt?: number; when?: (r: Research) => boolean } = {}): Promise<{ ok: boolean; problems: string[]; files?: string[] }> {
     return guarded(id, async () => {
       const r = requireResearch(id)
+      if (opts.when && !opts.when(r)) return { ok: false, problems: [] }
       if (r.status === 'confirmed') fail('RESEARCH_CONFIRMED', '這個研究已經確認，不能再回報')
       const changed = await researchChanges(r.projectPath, r.baseline)
       if (changed.length) {
@@ -299,11 +300,19 @@ export function createCanvasEngine(deps: CanvasDeps) {
         problems: undefined,
         waiting: undefined,
         reportedAt: deps.now(),
+        settledAt: opts.settledAt,
+        reopenedAt: undefined,
         ...(proposals ? { proposals } : {}),
       }))
       deps.changed()
       return { ok: true, problems: [] }
     })
+  }
+
+  /** 重新檢查: the person asks for the check the agent did not report for. */
+  async function recheckResearch(id: string): Promise<{ ok: boolean; problems: string[]; files?: string[] }> {
+    const working = deps.activity(researchSessionKey(id))?.state === 'working'
+    return researchDone(id, working ? {} : { settledAt: deps.now() })
   }
 
   /** The person changes the kind: the outputs it needs change with it (AC-15). */
@@ -317,6 +326,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       kindByUser: true,
       status: q.status === 'waiting' ? 'waiting' : 'researching',
       reportedAt: undefined,
+      reopenedAt: undefined,
       problems: undefined,
       proposals: undefined,
     }))!
@@ -332,7 +342,14 @@ export function createCanvasEngine(deps: CanvasDeps) {
     if (!(await deps.sessionAlive(key))) await launchResearch(r, r.agent === 'claude')
     const next = r.status === 'confirmed'
       ? r
-      : patchResearch(id, (q) => ({ ...q, status: 'researching', waiting: undefined, reportedAt: undefined }))!
+      : patchResearch(id, (q) => ({
+          ...q,
+          status: 'researching',
+          waiting: undefined,
+          reportedAt: undefined,
+          settledAt: undefined,
+          ...(q.status === 'awaiting_confirm' || q.reopenedAt ? { reopenedAt: deps.now() } : {}),
+        }))!
     deps.changed()
     if (text?.trim()) await deps.deliver(key, text.trim())
     return next
@@ -417,12 +434,18 @@ export function createCanvasEngine(deps: CanvasDeps) {
 
   function onResearchActivity(id: string, activity: Activity): void {
     const r = findResearch(id)
-    if (!r || !r.reportedAt || r.status !== 'awaiting_confirm') return
+    if (!r) return
+    const turnEnded = activity.state === 'waiting' && activity.waitingFor === 'input' && !activity.background
+    if (r.status === 'researching' && r.reopenedAt && turnEnded && (activity.at ?? 0) > r.reopenedAt) {
+      void researchDone(id, { settledAt: activity.at, when: (q) => q.status === 'researching' && q.reopenedAt === r.reopenedAt }).catch(() => {})
+      return
+    }
+    if (!r.reportedAt || r.status !== 'awaiting_confirm') return
     // Talking to the research again after it reported sends it back to 研究中.
     if (activity.state === 'working' && (activity.at ?? 0) > r.reportedAt + 1000) {
       const settled = r.settledAt
       if (!settled || (activity.at ?? 0) <= settled) return
-      patchResearch(id, (q) => ({ ...q, status: 'researching', reportedAt: undefined, settledAt: undefined }))
+      patchResearch(id, (q) => ({ ...q, status: 'researching', reportedAt: undefined, settledAt: undefined, reopenedAt: activity.at }))
       deps.changed()
     } else if (activity.state === 'waiting' && activity.waitingFor === 'input' && !r.settledAt) {
       patchResearch(id, (q) => ({ ...q, settledAt: activity.at ?? deps.now() }))
@@ -1127,7 +1150,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
   return {
     createResearch,
     reportKind,
-    researchDone,
+    researchDone: (id: string) => researchDone(id),
+    recheckResearch,
     setResearchKind,
     continueResearch,
     saveProposals,

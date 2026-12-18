@@ -59,6 +59,8 @@ export interface Research {
   reportedAt?: number
   /** The first turn end after the report: talking to it after that reopens the research. */
   settledAt?: number
+  /** Reported before, then reopened by talking to it: checked again when a turn ends after this. */
+  reopenedAt?: number
   proposals?: TaskProposal[]
   taskIds?: string[]
   confirmedAt?: number

@@ -215,7 +215,8 @@ The canvas keeps its own `<userData>/canvas-state.json` (`CanvasState`, its own 
 | event `canvas:notify` | core | `canvas.onNotify(cb)` | `{ taskId, kind: 'waiting' \| 'done', title, reason }`, only while notifications are on |
 | `canvas:research:create` | core | `canvas.createResearch({ title, background?, projectPath, agent?, model?, effort? })` | Starts the research session in its own folder: Claude with `--add-dir <project>` and `permissions.deny` on the project, Codex with `-s workspace-write`. Records the project as recent |
 | `canvas:research:kind` | core | `canvas.setResearchKind({ researchId, kind })` | The person's choice; tells a running session what its outputs now are |
-| `canvas:research:continue` | core | `canvas.continueResearch({ researchId, text? })` | Back to 研究中 (a confirmed research stays confirmed); restarts an ended Claude session with `--resume` |
+| `canvas:research:continue` | core | `canvas.continueResearch({ researchId, text? })` | Back to 研究中 (a confirmed research stays confirmed); one that had passed is checked again when the next turn ends; restarts an ended Claude session with `--resume` |
+| `canvas:research:recheck` | core | `canvas.recheckResearch(id)` | 重新檢查: the same check as `research done`, asked by the person. Answers `{ ok, problems, files? }`; passing moves it to 等你確認 |
 | `canvas:research:proposals` / `canvas:research:confirm` | core | `canvas.saveProposals(…)` / `canvas.confirmResearch({ researchId, proposals })` | Only at 等你確認. Confirm creates the tasks and copies spec / plan into each task's folder |
 | `canvas:research:delete` | core | `canvas.deleteResearch(id)` | Ends the session and removes the research folder; its tasks stay |
 | `canvas:research:files` | core | `canvas.researchFiles(id)` | `{ spec, plan, tasks, conclusion, criteria }` |

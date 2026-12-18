@@ -431,6 +431,7 @@ export function createBridge(t: BridgeTransport) {
     createResearch: (input: { title: string; background?: string; projectPath: string; agent?: AgentCliId; model?: string; effort?: AgentEffort }): Promise<Research> => t.invoke('canvas:research:create', input),
     setResearchKind: (input: { researchId: string; kind: ResearchKind }): Promise<Research> => t.invoke('canvas:research:kind', input),
     continueResearch: (input: { researchId: string; text?: string }): Promise<Research> => t.invoke('canvas:research:continue', input),
+    recheckResearch: (researchId: string): Promise<{ ok: boolean; problems: string[]; files?: string[] }> => t.invoke('canvas:research:recheck', researchId),
     saveProposals: (input: { researchId: string; proposals: TaskProposal[] }): Promise<Research> => t.invoke('canvas:research:proposals', input),
     confirmResearch: (input: { researchId: string; proposals: TaskProposal[] }): Promise<CanvasTask[]> => t.invoke('canvas:research:confirm', input),
     deleteResearch: (researchId: string): Promise<void> => t.invoke('canvas:research:delete', researchId),
