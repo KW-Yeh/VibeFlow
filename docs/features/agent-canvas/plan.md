@@ -275,7 +275,7 @@
 ## 追加：改名工廠與成品區（D25、D26，2026-12-18）
 
 - 對應：spec.md 2026-12-18 版本（D25、D26、AC-26 至 AC-30），使用者確認（「確認，寫 plan」）
-- 狀態：待確認
+- 狀態：已確認，已實作
 - 分支：`feat/factory-output`（worktree `~/Desktop/workspaces/VibeFlow/factory-output`；主資料夾正被 header 5 小時額度的 session 使用）
 
 ### 調查
@@ -349,3 +349,18 @@
 3. `feat(core)`：評分狀態寫回工廠任務、`getRangeDiff` 與 handler、測試。
 4. `feat(renderer)`：成品區、成品側邊欄、收工清單接上、e2e。
 5. `docs`：feature-map 加 02b 的成品區路徑，plan 補實作與驗證紀錄。
+
+### 實作與驗證紀錄（2026-12-18）
+
+- 改名：UI、給 agent 的提示、錯誤訊息、測試、e2e、feature-map、AGENTS.md。`docs/feature-map.md` 第 23 行（頁首那列）留著「白板頁」，因為 header 5 小時額度的 session 正在改同一行，合併後再改。
+- core：`CanvasTask.tasteScoring`／`tasteCandidates`、`TasteServiceDeps.updateOtherTask`、`canvas.setTasteScoring`，`scoreTaste` 回傳是否送評，沒有材料寫 `skipped`。`collectRangeEntries`（git.ts）、`getRangeDiff`／`getRangeFile`（commit-diff.ts）、`canvas:task:rangeDiff`／`rangeFile`（只收已收工的任務，路徑與 branch 由 core 從任務取）。
+- renderer：`output-region.tsx`、`output-drawer.tsx`、`lib/canvas-products.ts`；`commit-diff.tsx` 加 `RangeDiffContent`；`node-drawer.tsx` export `History`、`Outputs`（不給 diff 時不顯示 diff 段）。收工時打開中的節點側邊欄直接換成成品側邊欄。
+- 跟 plan 不同的地方：
+  - 品味分頁的提案直接在分頁裡處理（同看板完成卡片的 `TasteRow`），不打開品味提案對話框。
+  - 成品列只顯示 PR 編號，PR 狀態看側邊欄的 PR 膠囊。
+  - 「找不到資料夾」的組標題沒做，記進 spec 待確認事項。
+- 驗證：
+  - `npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json` 乾淨。
+  - `npm test` 997／997（新增 `test/canvas-products.test.mjs`；`canvas-engine`、`canvas-service`、`taste-service` 加案例）。
+  - `npm run build:web` 成功；`npm run test:e2e` 11／11（工廠流程延伸到成品區：收工後側邊欄換成成品側邊欄、成品區有該專案的組、符合畫面後點開、重新整理、Git diff 來源本地 git、品味狀態）。
+  - 實機（暫存 store，port 47831，pty）：兩個專案 8 個成品，分組、排序、「顯示全部 7 個」、符合畫面含成品區、歷程／Git diff（開檔案看 diff）／品味分頁；刪掉 branch 又沒有 PR 的成品回傳「branch 已刪除，也沒有 PR，看不到 diff。」。測試完已 `vibeflow shutdown` 並刪除暫存資料夾。
