@@ -62,16 +62,24 @@ function tree(dir, depth = 0, lines = []) {
 
 child.on('exit', (code, signal) => {
   const leftovers = fs.readdirSync(tempRoot)
-  const processes = leftovers.length && process.platform === 'win32' && process.env.CI
+  const listProcesses = () => process.platform === 'win32' && process.env.CI
     ? spawnSync('powershell', ['-NoProfile', '-Command', 'Get-CimInstance Win32_Process | ForEach-Object { "$($_.ProcessId) $($_.Name) $($_.CommandLine)" }'], { encoding: 'utf8' }).stdout
     : ''
+  const processes = leftovers.length ? listProcesses() : ''
   const contents = leftovers.map((name) => {
     const st = fs.statSync(path.join(tempRoot, name))
     const lines = [`  created ${st.birthtime.toISOString()}, changed ${st.mtime.toISOString()}, now ${new Date().toISOString()}`]
     return { name, lines: st.isDirectory() ? [...lines, ...tree(path.join(tempRoot, name))] : lines }
   })
-  fs.rmSync(tempRoot, { recursive: true, force: true, maxRetries: 10 })
   let exitCode = signal ? 1 : (code ?? 1)
+  try {
+    fs.rmSync(tempRoot, { recursive: true, force: true, maxRetries: 10 })
+  } catch (err) {
+    console.error(`\n✖ The run's temp folder is still in use (${err.code}): a process a test started is still running.`)
+    const running = listProcesses()
+    if (running) console.error(`\nProcesses still running:\n${running}`)
+    exitCode ||= 1
+  }
   if (leftovers.length) {
     console.error(`\n✖ The run left ${leftovers.length} item(s) in the temp folder. Remove them in the test that created them:`)
     for (const { name, lines } of contents) console.error([`  ${name}`, ...lines].join('\n'))
