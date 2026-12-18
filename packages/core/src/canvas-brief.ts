@@ -47,8 +47,9 @@ export function researchOutputs(kind: ResearchKind): string[] {
 
 const TASKS_FORMAT = [
   'tasks.json 的格式：',
-  '{ "tasks": [ { "key": "a", "title": "<短標題>", "base": "<base branch，可省略>", "after": ["<要先完成的 key>"], "loop": "feature|bug|refactor", "note": "<給使用者的建議>" } ] }',
+  '{ "tasks": [ { "key": "a", "title": "<短標題>", "base": "<base branch，可省略>", "after": ["<要先完成的 key>"], "loop": "feature|bug|refactor", "note": "<這個任務的範圍>" } ] }',
   '一個任務做得完就只列一個；只有能獨立驗收的部分才拆開。',
+  '每個任務都會拿到整份 spec 和 plan，所以拆成多個時，每個 note 都要寫清楚這個任務負責 plan 的哪幾步、哪幾條驗收條件；同一步不要分給兩個任務。note 會原文交給執行與驗收的 agent。',
 ]
 
 export interface ResearchBriefInput {
@@ -117,6 +118,10 @@ export interface PriorReport {
 
 export interface NodeBriefInput {
   taskTitle: string
+  /** The task's share of the research. */
+  note?: string
+  /** The other tasks split from the same research. */
+  siblings?: { title: string; note?: string }[]
   loopName: string
   node: LoopNode
   /** Index of the node among the loop's nodes, from 1. */
@@ -154,6 +159,25 @@ function clip(text: string): string {
   return text.length > CLIP ? `${text.slice(0, CLIP)}\n…（以下省略）` : text
 }
 
+/** Every task of a research carries the whole spec and plan, so a split one is told which part is its own. */
+function scopeLines(input: NodeBriefInput): string[] {
+  const note = input.note?.trim()
+  const siblings = input.siblings ?? []
+  if (!siblings.length) return note ? ['', '## 這張任務的範圍', note] : []
+  return [
+    '',
+    '## 這張任務的範圍',
+    `spec 和 plan 涵蓋整個研究，研究拆成 ${siblings.length + 1} 張任務。這張只負責：`,
+    note || input.taskTitle,
+    '',
+    '其他任務負責，不要在這張做：',
+    ...siblings.map((s) => `- 「${s.title}」${s.note?.trim() ? `：${s.note.trim()}` : ''}`),
+    '',
+    '屬於其他任務的驗收條件不算這張的缺漏，在報告裡註明「不在這張任務」。',
+    ...(input.node.judge ? ['這個任務的 diff 如果做了其他任務的部分，而這張不需要它也能運作，判定 fail 並列出是哪些改動。'] : []),
+  ]
+}
+
 /** The first message of a node's session: only what the node reads, plus how to finish. */
 export function nodeBrief(input: NodeBriefInput): string {
   const { node } = input
@@ -162,6 +186,7 @@ export function nodeBrief(input: NodeBriefInput): string {
     `你在 VibeFlow 工廠「${input.loopName}」閉環的第 ${input.position}/${input.total} 個節點「${node.name}」（${NODE_KIND_LABELS[node.kind]}）。這是一個新的 session，只做這個節點的事。`,
   ]
   if (node.prompt.trim()) lines.push('', '## 基本限制', node.prompt.trim())
+  lines.push(...scopeLines(input))
   lines.push('', writeRule(node))
   if (input.locks.length) {
     lines.push('', '## 鎖定的檔案（不能修改）')

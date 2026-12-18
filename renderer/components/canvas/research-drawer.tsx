@@ -79,6 +79,15 @@ function ProposalEditor({
           >
             <X className="size-4" />
           </IconButton>
+          <textarea
+            aria-label={`「${p.title}」的範圍`}
+            rows={2}
+            maxLength={2000}
+            value={p.note ?? ''}
+            placeholder="這張任務負責哪些部分（會交給執行與驗收的 agent）"
+            onChange={(e) => set(p.key, { note: e.target.value || undefined })}
+            className={cn(ROW_INPUT, 'col-span-full h-auto')}
+          />
         </div>
       ))}
     </div>

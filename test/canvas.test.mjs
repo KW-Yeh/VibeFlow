@@ -141,4 +141,20 @@ test('a node brief carries only what the node reads (AC-9)', () => {
   const implement = nodeBrief({ ...base, node: makeNode('implement', 'i'), feedback: 'FIX-THIS' })
   assert.ok(implement.includes('PLAN-TEXT') && implement.includes('REPORT-TEXT') && implement.includes('FIX-THIS'))
   assert.ok(!implement.includes('--verdict'))
+  assert.ok(!implement.includes('這張任務的範圍'))
+})
+
+test('a split task is told its own share and what its siblings do (AC-32)', () => {
+  const base = {
+    taskTitle: 'JSON list', loopName: 'x', position: 1, total: 5, spec: 'S', plan: 'P', criteria: '', reports: [], locks: [], lockNames: {}, canWrite: true,
+    note: 'plan 步驟 1、2', siblings: [{ title: 'XML sitemap', note: 'plan 步驟 3、4' }, { title: 'docs' }],
+  }
+  const implement = nodeBrief({ ...base, node: makeNode('implement', 'i') })
+  assert.match(implement, /拆成 3 張任務。這張只負責：\nplan 步驟 1、2\n/)
+  assert.match(implement, /不要在這張做：\n- 「XML sitemap」：plan 步驟 3、4\n- 「docs」\n/)
+  assert.ok(!implement.includes('判定 fail'))
+  assert.match(nodeBrief({ ...base, node: makeNode('verify', 'v') }), /做了其他任務的部分，而這張不需要它也能運作，判定 fail/)
+  assert.match(nodeBrief({ ...base, note: undefined, node: makeNode('implement', 'i') }), /這張只負責：\nJSON list\n/)
+  const alone = nodeBrief({ ...base, siblings: [], node: makeNode('implement', 'i') })
+  assert.ok(alone.includes('## 這張任務的範圍\nplan 步驟 1、2') && !alone.includes('其他任務'))
 })

@@ -198,6 +198,24 @@ test('talking to a reported research reopens it, and the end of that turn checks
   assert.equal(research().status, 'awaiting_confirm')
 })
 
+test('tasks split from one research start with their own scope and their siblings (AC-32)', async (t) => {
+  const h = await harness(t, { templates: [loop('mini', [makeNode('implement', 'i'), makeNode('finish', 'f')])] })
+  const r = await h.engine.createResearch({ title: 'x', background: '', projectPath: h.projectPath, agent: 'claude' })
+  h.setState({ ...h.state(), researches: h.state().researches.map((q) => ({ ...q, status: 'awaiting_confirm' })) })
+  const [a, b] = h.engine.confirmResearch(r.id, [
+    { key: 'a', title: 'JSON list', after: [], note: 'steps 1-2' },
+    { key: 'b', title: 'XML sitemap', after: ['a'], note: ' steps 3-4 ' },
+  ])
+  assert.equal(b.note, 'steps 3-4')
+  h.addTask('other', { researchId: 'another', title: 'UNRELATED' })
+  h.engine.place(a.id, 'mini')
+  await h.settle()
+  const start = h.log.starts.find((s) => s.key === h.currentKey(a.id)).command
+  assert.match(start, /這張只負責：\\nsteps 1-2\\n/)
+  assert.match(start, /- 「XML sitemap」：steps 3-4/)
+  assert.ok(!start.includes('UNRELATED'))
+})
+
 test('重新檢查 recovers a research that was reopened before it was re-checked by itself', async (t) => {
   const h = await harness(t)
   const r = await h.engine.createResearch({ title: 'x', background: '', projectPath: h.projectPath, agent: 'claude' })

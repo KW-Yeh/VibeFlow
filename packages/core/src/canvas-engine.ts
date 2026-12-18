@@ -376,6 +376,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       id: ids.get(p.key)!,
       title: p.title.trim() || r.title,
       researchId: r.id,
+      ...(p.note?.trim() ? { note: p.note.trim() } : {}),
       projectPath: r.projectPath,
       projectName: r.projectName,
       ...(p.baseBranch ? { baseBranch: p.baseBranch } : {}),
@@ -582,6 +583,10 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const p = task.placement
     const brief = nodeBrief({
       taskTitle: task.title,
+      note: task.note,
+      siblings: task.researchId
+        ? state().tasks.filter((t) => t.researchId === task.researchId && t.id !== task.id).map((t) => ({ title: t.title, note: t.note }))
+        : [],
       loopName: p.templateName,
       node,
       position: p.index + 1,
