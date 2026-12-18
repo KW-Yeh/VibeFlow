@@ -8,18 +8,16 @@ function fakePty(pid) {
   return { calls, agent, proc: { pid, _agent: agent, kill: () => calls.push('kill') } }
 }
 
-test('on Windows the shell\'s tree ends while its pid is valid, and node-pty\'s late kill of that pid is turned off', async () => {
+test('on Windows a pty is killed without node-pty\'s late kill of the shell\'s old pid', async () => {
   const { calls, agent, proc } = fakePty(4321)
-  const runs = []
-  killPty(proc, 'win32', (cmd, args) => { runs.push([cmd, ...args]); calls.push('taskkill') })
-  assert.deepEqual(runs, [['taskkill', '/PID', '4321', '/T', '/F']])
-  assert.deepEqual(calls, ['taskkill', 'kill'])
+  killPty(proc, 'win32')
+  assert.deepEqual(calls, ['kill'])
   assert.deepEqual(await agent._getConsoleProcessList(), [])
 })
 
 test('elsewhere a pty is only killed', async () => {
   const { calls, agent, proc } = fakePty(4321)
-  killPty(proc, 'darwin', () => assert.fail('no taskkill off Windows'))
+  killPty(proc, 'darwin')
   assert.deepEqual(calls, ['kill'])
   assert.deepEqual(await agent._getConsoleProcessList(), [4321])
 })
