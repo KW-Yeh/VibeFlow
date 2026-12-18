@@ -37,6 +37,7 @@ export type {
   CommitDiff,
   CommitSummary,
   PatchFile,
+  RangeDiff,
   WorkingSummary,
 } from '../../packages/core/src/commit-diff'
 export type {
@@ -121,6 +122,7 @@ export type {
   CanvasSettings,
   CanvasState,
   CanvasTask,
+  CanvasTasteScoring,
   CanvasTaskStatus,
   CanvasWaiting,
   LoopNode,

@@ -1832,6 +1832,28 @@ test('Web UI: canvas — research, confirm, a custom loop with a send-back and a
   assert.ok((await git(projectPath, 'branch', '--list', branch)).includes(branch), 'branch kept')
   await eventually(async () => /今天 1/.test(await lane.textContent()), 'the finish node counts it')
   assert.equal(await jump.count(), 0)
+
+  // AC-27/28/29/30: the finished task is in 成品區 under its project and opens read-only.
+  const taskId = canvas().tasks[0].id
+  const outputs = page.locator('[data-canvas-region="outputs"]')
+  const product = outputs.locator(`[data-canvas-output="${taskId}"]`)
+  await product.waitFor()
+  assert.equal(await outputs.locator('[data-canvas-output-group]').getAttribute('data-canvas-output-group'), projectPath)
+  const outputDrawer = page.locator('[data-canvas-drawer="output"]')
+  await outputDrawer.getByRole('tab', { name: '歷程' }).waitFor()
+  assert.equal(await nodeDrawer.isVisible(), false, 'the open drawer turns into the 成品 drawer once the task finishes')
+  await outputDrawer.getByRole('button', { name: '關閉側邊欄' }).click()
+  await page.getByRole('button', { name: '符合畫面' }).click()
+  await product.click()
+  await outputDrawer.getByRole('tab', { name: '歷程' }).waitFor()
+  assert.equal(await outputDrawer.getByRole('tab', { name: 'Terminal' }).count(), 0)
+  await page.reload()
+  await outputDrawer.getByRole('tab', { name: '歷程' }).waitFor()
+  assert.equal(new URL(page.url()).searchParams.get('task'), taskId)
+  await outputDrawer.getByRole('tab', { name: 'Git diff' }).click()
+  await outputDrawer.getByText('來源：本地 git').waitFor()
+  await outputDrawer.getByRole('tab', { name: '品味' }).click()
+  await outputDrawer.locator('[data-canvas-output-scoring]').waitFor()
 })
 
 test('Web UI: canvas — a node that stops on a question shows it and takes the answer from the decision bar, with the PR chip (AC-22, AC-24)', { skip: !hasWeb && 'run npm run build:web first', timeout: 120_000 }, async (t) => {
