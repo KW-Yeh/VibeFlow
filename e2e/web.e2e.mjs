@@ -311,6 +311,14 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
   await page.locator('section[data-column="backlog"]').waitFor()
   // Every header carries the plan usage glance; its panel has both CLIs.
   const usage = page.getByRole('button', { name: /^方案額度/ }).filter({ visible: true })
+  for (const [agent, name, other] of [['claude', 'Claude Code', 'Codex'], ['codex', 'Codex', 'Claude Code']]) {
+    const cell = usage.locator(`[data-agent="${agent}"]`)
+    await cell.hover()
+    const hint = cell.locator('span[aria-hidden]')
+    await page.waitForFunction((el) => getComputedStyle(el).opacity === '1', await hint.elementHandle())
+    const text = (await hint.innerText()).trim()
+    assert.ok(text.startsWith(name) && !text.includes(other), `${agent} hint: ${text}`)
+  }
   await usage.click()
   const usagePanel = page.getByRole('dialog', { name: '方案額度' })
   await usagePanel.getByRole('region', { name: 'Claude Code' }).waitFor()
