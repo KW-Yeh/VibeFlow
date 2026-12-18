@@ -5,6 +5,9 @@
 // turn is over.
 //
 // A research writes spec.md, plan.md and tasks.json and reports kind and done.
+// Told `retitle-task` or `drop-plan` later, it changes its outputs and, like a
+// real agent that thinks it already reported, does not report again. That turn
+// lasts until `finish-turn`, so a test can see the research reopened.
 // A node looks itself up in the canvas store: an implementing node commits a
 // file; a judging node fails its first round and passes the next. A task whose
 // title has 問問題 ends its first turn on a question without reporting, and does
@@ -110,7 +113,11 @@ setTimeout(endTurn, 300)
 const rl = readline.createInterface({ input: process.stdin })
 rl.on('line', (text) => {
   console.log(`got:${text}`)
+  if (text.includes('finish-turn')) return endTurn()
   startTurn(text)
+  if (text.includes('retitle-task')) fs.writeFileSync('tasks.json', JSON.stringify({ tasks: [{ key: 'export', title: '匯出按鈕（改）', loop: 'feature' }] }))
+  if (text.includes('drop-plan')) fs.rmSync('plan.md')
+  if (/retitle-task|drop-plan/.test(text)) return
   if (asking) {
     asking = false
     try { node() } catch (err) { console.log(`fake-canvas-agent failed: ${err.message}`) }

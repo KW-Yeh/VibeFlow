@@ -77,7 +77,8 @@ export function researchSystemPrompt(input: ResearchBriefInput): string {
     '',
     '回報研究類型：VF canvas research kind <feature|bug|refactor|investigation>',
     `寫完產出：VF canvas research done ${VF_NOTE}`,
-    '檢查沒過時 VibeFlow 會告訴你缺什麼，補齊後再回報一次。'
+    '檢查沒過時 VibeFlow 會告訴你缺什麼，補齊後再回報一次。',
+    '回報之後使用者又提問或要你修改時，研究會回到「研究中」。回答或改完檔案後，一定要再執行一次 VF canvas research done，不要因為之前回報過就略過。'
   )
   return lines.join('\n')
 }

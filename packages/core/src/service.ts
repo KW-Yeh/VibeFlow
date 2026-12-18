@@ -2705,6 +2705,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       if (text && text.length > MAX_MESSAGE_LENGTH) invalid(`text must be at most ${MAX_MESSAGE_LENGTH} characters`)
       return canvas.continueResearch(str(p.researchId, 'researchId'), text)
     },
+    'canvas:research:recheck': (researchId) => canvas.recheckResearch(str(researchId, 'researchId')),
     'canvas:research:proposals': (payload) => {
       const p = obj<{ researchId: unknown; proposals: unknown }>(payload, 'payload')
       return canvas.saveProposals(str(p.researchId, 'researchId'), checked(() => parseProposalInput(p.proposals)))

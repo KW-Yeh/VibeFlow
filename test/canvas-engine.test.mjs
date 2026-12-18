@@ -142,6 +142,72 @@ test('research: outputs are checked on report, confirmed into tasks, and the pro
   assert.equal(await git(h.projectPath, 'branch', '--list'), '* main')
 })
 
+test('talking to a reported research reopens it, and the end of that turn checks it again (AC-31)', async (t) => {
+  const h = await harness(t)
+  const r = await h.engine.createResearch({ title: 'Add export', background: '', projectPath: h.projectPath, agent: 'claude' })
+  h.engine.reportKind(r.id, 'feature')
+  const key = `canvas_r_${r.id}`
+  const dir = h.deps.researchDir(r.id)
+  const research = () => h.state().researches[0]
+  const tasks = (...titles) => fs.writeFileSync(path.join(dir, 'tasks.json'), JSON.stringify({ tasks: titles.map((title, i) => ({ key: `k${i}`, title })) }))
+  let at = 10_000
+  const works = () => h.engine.onActivity(key, { state: 'working', at: (at += 5000) })
+  const ends = async (extra = {}) => {
+    h.engine.onActivity(key, { state: 'waiting', waitingFor: 'input', at: (at += 5000), ...extra })
+    await h.settle()
+  }
+
+  await ends()
+  assert.equal(research().status, 'researching')
+  assert.equal(research().problems, undefined, 'a research that never reported is not checked on its own')
+
+  fs.writeFileSync(path.join(dir, 'spec.md'), '# Export\n| 情境 | 預期 |\n|---|---|\n| a | b |\n## 範圍\n包含：csv\n不包含：xlsx\n## 驗收條件\n- AC-1 csv\n')
+  fs.writeFileSync(path.join(dir, 'plan.md'), '# plan')
+  tasks('backend')
+  assert.equal((await h.engine.researchDone(r.id)).ok, true)
+  await ends()
+
+  for (const titles of [['backend', 'ui'], ['only one']]) {
+    works()
+    assert.equal(research().status, 'researching')
+    tasks(...titles)
+    await ends({ background: true })
+    assert.equal(research().status, 'researching', 'background work is still going')
+    await ends()
+    assert.equal(research().status, 'awaiting_confirm')
+    assert.deepEqual(research().proposals.map((p) => p.title), titles)
+  }
+
+  works()
+  fs.rmSync(path.join(dir, 'plan.md'))
+  await ends()
+  assert.equal(research().status, 'researching')
+  assert.deepEqual(research().problems, ['缺少 plan.md'])
+  fs.writeFileSync(path.join(dir, 'plan.md'), '# plan')
+  assert.deepEqual(await h.engine.recheckResearch(r.id), { ok: true, problems: [] })
+  assert.equal(research().status, 'awaiting_confirm')
+  works()
+  assert.equal(research().status, 'researching', 'a question after 重新檢查 reopens it too')
+  await ends()
+  assert.equal(research().status, 'awaiting_confirm')
+
+  await h.engine.continueResearch(r.id)
+  assert.equal(research().status, 'researching')
+  works()
+  await ends()
+  assert.equal(research().status, 'awaiting_confirm')
+})
+
+test('重新檢查 recovers a research that was reopened before it was re-checked by itself', async (t) => {
+  const h = await harness(t)
+  const r = await h.engine.createResearch({ title: 'x', background: '', projectPath: h.projectPath, agent: 'claude' })
+  h.engine.reportKind(r.id, 'investigation')
+  assert.deepEqual((await h.engine.recheckResearch(r.id)).problems, ['缺少 conclusion.md'])
+  fs.writeFileSync(path.join(h.deps.researchDir(r.id), 'conclusion.md'), '## 結論\nx\n## 證據\n`a.ts:1`\n## 排除了哪些可能\nx\n## 還不確定的部分\nx\n')
+  assert.equal((await h.engine.recheckResearch(r.id)).ok, true)
+  assert.equal(h.state().researches[0].status, 'concluded')
+})
+
 test('research that changes project files stops for the person with the files', async (t) => {
   const h = await harness(t)
   await writeFile(h.projectPath, 'dirty-before.txt', 'x')

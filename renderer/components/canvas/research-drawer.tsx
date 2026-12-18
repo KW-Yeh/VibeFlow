@@ -219,9 +219,16 @@ export function ResearchDrawer({
       {research && (
         <div className="max-h-[45%] shrink-0 overflow-auto border-t border-border px-4 py-3">
           {research.status === 'researching' && (
-            <div className="flex flex-col gap-1 text-sm text-muted-foreground">
-              <p>研究還在進行；產出 spec、plan 並通過檢查後，這裡才能確認。</p>
-              {research.problems?.length ? <p className="text-warning">上次回報還缺：{research.problems.join('、')}</p> : null}
+            <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
+              <div className="flex min-w-0 flex-1 flex-col gap-1">
+                <p>
+                  {research.reopenedAt
+                    ? '你又在對話裡補充了；agent 這一回合結束後會自動重新檢查，通過就能確認。'
+                    : '研究還在進行；寫完產出並通過檢查後，這裡才能確認。'}
+                </p>
+                {research.problems?.length ? <p className="text-warning">上次檢查還缺：{research.problems.join('、')}</p> : null}
+              </div>
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => act(() => canvasApi()?.recheckResearch(research.id))}>重新檢查</Button>
             </div>
           )}
           {research.status === 'waiting' && (

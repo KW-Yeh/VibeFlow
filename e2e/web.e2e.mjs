@@ -1786,7 +1786,34 @@ test('Web UI: canvas — research, confirm, a custom loop with a send-back and a
   await page.locator('[data-canvas-research]').first().click()
   await waitForTerminal(page, 'got:hello-research')
 
-  await drawer.getByRole('button', { name: '確認，產出 1 張任務' }).click()
+  // AC-31: talking to it again reopens it; the end of that turn checks the outputs without a report.
+  const confirmButton = drawer.getByRole('button', { name: '確認，產出 1 張任務' })
+  const research = () => canvas().researches[0]
+  const settled = () => eventually(() => research().status === 'awaiting_confirm' && research().settledAt && Date.now() > research().reportedAt + 1200, 'the research is waiting to be confirmed')
+  const say = async (text) => {
+    await researchTerm.click()
+    await page.keyboard.type(`${text}\n`)
+    await waitForTerminal(page, `got:${text}`)
+  }
+  await settled()
+  await say('retitle-task')
+  await drawer.getByText('agent 這一回合結束後會自動重新檢查').waitFor()
+  assert.equal(await confirmButton.count(), 0)
+  await say('finish-turn')
+  await eventually(() => research().status === 'awaiting_confirm' && research().proposals[0].title === '匯出按鈕（改）', 'the changed tasks are read again')
+  await confirmButton.waitFor()
+  assert.equal(await drawer.getByRole('textbox', { name: '任務標題' }).inputValue(), '匯出按鈕（改）')
+  await settled()
+  await say('drop-plan')
+  await drawer.getByText('agent 這一回合結束後會自動重新檢查').waitFor()
+  await researchTerm.click()
+  await page.keyboard.type('finish-turn\n')
+  await drawer.getByText('上次檢查還缺：缺少 plan.md').waitFor()
+  assert.equal(await confirmButton.count(), 0)
+  fs.writeFileSync(path.join(storeDir, 'canvas', 'research', research().id, 'plan.md'), '# Plan\n')
+  await drawer.getByRole('button', { name: '重新檢查' }).click()
+
+  await confirmButton.click()
   const card = page.locator('[data-canvas-task]').first()
   await card.waitFor()
   assert.match(await card.textContent(), /已確認 · 可拖曳/)
