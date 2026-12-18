@@ -1,9 +1,9 @@
-# Plan：白板（規劃區與閉環執行）
+# Plan：工廠（原白板；規劃區、閉環執行與成品區）
 
 - 狀態：已確認
 - 對應 Spec：[spec.md](./spec.md)
 - Spec 確認依據：spec.md 2026-12-16 版本；使用者 2026-12-16 確認整份 Spec（「確認 spec，開始寫 plan」）
-- 更新日期：2026-12-17
+- 更新日期：2026-12-18
 - 確認紀錄：2026-12-16 實作中加入 D21／AC-21（白板任務收工時跑品味評分，使用者說「我認為需要有品味的部分」）。2026-12-16 使用者確認 Plan 與三個待確認事項（造型卡移除、依序做、不加新套件），並改為單一 PR、分 commit（「確認 plan，全部依序做，分 commit 就好最終只要有一個 PR」）
 - 設計稿：[VibeFlow 白板閉環設計稿](https://claude.ai/artifact/9GW4nDcFeGSMSyT8fh9pNb)（畫板 1 白板總覽，可互動；畫板 2 閉環樣板編輯）
 
@@ -271,3 +271,81 @@
 - 照上面的做法實作。換手時記下的 HEAD 也直接當新鎖的 commit，不再多跑一次 `rev-parse`。
 - 驗證：兩個 `tsc` 無錯誤；`npm test` 992 通過（新檔 `canvas-checks.test.mjs` 3 個；`canvas-engine` 的 AC-16 加上「退回訊息帶換手時的 commit」「沒還原的重試再被退回」，新增「略過檢查接受的鎖定改動不影響之後的節點」）。把 `lockBase` 拿掉時這 3 個新案例都失敗。`npm run build:web` 成功；白板 e2e 2 個通過。
 - 沒驗到：在實機上重現 1e6509b2 的情境（需要那張任務的 worktree）。已經在跑的任務沒有 `handoffSha`，下一次換手前用這次 run 的 `startSha` 當基準。
+
+## 追加：改名工廠與成品區（D25、D26，2026-12-18）
+
+- 對應：spec.md 2026-12-18 版本（D25、D26、AC-26 至 AC-30），使用者確認（「確認，寫 plan」）
+- 狀態：待確認
+- 分支：`feat/factory-output`（worktree `~/Desktop/workspaces/VibeFlow/factory-output`；主資料夾正被 header 5 小時額度的 session 使用）
+
+### 調查
+
+| 檔案 | 現況 |
+|---|---|
+| `renderer/components/canvas/loop-lane.tsx:55` | 收工清單只取 `isToday(t.doneAt)`，隔天起收工的任務在畫面上沒有入口。資料仍在 `canvas-state.json`：`finish()` 保留 `placement`、`branch`、`baseSha`、`pr`、`runs`，只清 `worktreePath`（`canvas-engine.ts:785`）。 |
+| `renderer/components/canvas/node-drawer.tsx` | 收工的任務也打開這個側邊欄，預設分頁是空的 Terminal。`History`、`Outputs`（spec、plan、驗收條件、報告）可以直接沿用；`Outputs` 的 diff 是整段文字。 |
+| `packages/core/src/service.ts:2769`（`canvas:task:diff`） | 只從 worktree 取 `git diff <baseSha>`，收工後 worktree 已移除，回傳 `null`。 |
+| `packages/core/src/commit-diff.ts` | `CommitDiff`（`git` 給 `DiffEntry[]`、`github` 給 `PatchFile[]`、`none` 給原因）、`parseGithubCommitFiles`、`readEntryFile`、`collectCommitEntries` 是完成卡片看 diff 的底層；渲染在 `renderer/components/commit-diff.tsx`（`FileList`、`PatchFileItem`、`useFileModal`，目前沒有 export）與 `diff-file.tsx`（`DiffEntryRow`、`DiffFileModal`）。 |
+| `packages/core/src/taste-service.ts:203`（`setTaskField`） | 評分狀態只寫看板卡片（`deps.findTask`），工廠任務的「排隊中、評分中、完成、失敗」都被丟掉。`capture()` 回傳 `false`（沒有材料）時也沒有紀錄。評分本身對工廠任務有跑（`runAgent(null, …)` 用 Claude）。 |
+| `renderer/components/done-task-sheet.tsx:238`（`TasteRow`）、`renderer/lib/taste-attention.ts` | 依 `entry.evidence[].taskId` 找這個任務的候選，依 attention item 的 `taskId` 找提案。工廠任務用同一個 id 就能沿用。品味頁是「更多」裡的 `TasteProposalsDialog`，沒有單筆的深連結。 |
+| `DiffFileModal` 的 `markTaskId` | 標記品味只接受看板卡片（`requireProjectTask`），成品的 diff 不傳這個參數。 |
+| 「白板」字樣 | UI：`view-tabs.tsx:14,24`、`canvas-page.tsx:189`、`loop-editor.tsx:225,327`。給 agent 的提示：`canvas-brief.ts:65,71,161,192`。錯誤訊息：`canvas-engine.ts:178,636`、`service.ts:2765,2820`（測試 `canvas-service.test.mjs:82-96`、`canvas-engine.test.mjs:398` 以 regex 比對這些字）。e2e：`web.e2e.mjs:1755,1798,1891`。文件：`feature-map.md:19,75,77,88,118`、`AGENTS.md:120,255`。 |
+
+### 做法
+
+1. **改名（D25）**：上表的 UI、提示、錯誤訊息、測試、e2e、feature-map、AGENTS.md 的「白板」改「工廠」。`canvas` 識別名稱、`canvas:*` 頻道、`canvas-state.json`、`view=canvas` 不動。`docs/features/header-usage/` 是另一個 session 正在改的檔案，不碰；`docs/plans/` 與 agent-canvas 的決策紀錄保留原文。
+2. **評分狀態記在工廠任務上**：
+   - `CanvasTask` 加選填欄位 `tasteScoring?: 'queued' | 'running' | 'done' | 'failed' | 'skipped'` 與 `tasteCandidates?: number`。舊資料沒有這兩個欄位，畫面上顯示「沒有紀錄」，不用 migration。
+   - `TasteServiceDeps` 加 `updateOtherTask?(id, patch)`：`setTaskField` 找不到看板卡片時改呼叫它。`service.ts` 把它接到工廠的 `patchTask`（只寫這兩個欄位）。
+   - `CanvasDeps.scoreTaste` 改成回傳 `Promise<boolean>`（是否有材料送去評分）。`finish()` 拿到 `false` 時寫 `tasteScoring: 'skipped'`。
+3. **成品的 git diff**：`commit-diff.ts` 加 `getRangeDiff({ projectPath, baseSha, branch, prUrl, runGh })`，回傳既有的 `CommitDiff` 形狀。
+   - 本機專案還有 `branch` 而且 `baseSha` 解得到：`git diff --name-status`／`--numstat` `baseSha..branch` → `source: 'git'`。
+   - 否則有 PR：`gh api repos/<repo>/pulls/<n>/files --paginate`，用 `parseGithubCommitFiles` 的同一套欄位 → `source: 'github'`。
+   - 都沒有：`source: 'none'` 加原因。
+   - 另外加 `getRangeFile(...)` 讀單一檔案的前後內容（`readEntryFile`）。
+   - handler 加 `canvas:task:rangeDiff`（taskId）與 `canvas:task:rangeFile`（taskId、path），只接受 `status === 'done'` 的工廠任務，路徑從任務解析，不接受前端給的路徑或 ref。`client.ts`、`renderer/lib/api.ts`、`IPC_API_MAP.md` 跟著加。
+4. **成品區**：新檔 `renderer/components/canvas/output-region.tsx`，放在 `canvas-page.tsx` 的執行區之後。
+   - 分組與排序是純函式 `groupProducts(tasks)`，放在 `renderer/lib/canvas-view.ts`：以 `projectPath` 分組，組依最新 `doneAt` 排序，組內 `doneAt` 由新到舊。
+   - 每組預設 5 個，「顯示全部 N 個」；組的收合狀態存在 `localStorage`（`vibeflow.canvas.outputs.collapsed`，新 key，不影響其他資料）。
+   - 每列：名稱、`loopLabel(placement.templateName)`、收工時間、PR 編號與狀態（`task.pr`）、品味狀態。點列呼叫既有的 `onSelect(task.id)`，網址的 `task=` 不變。
+   - 「符合畫面」以 `worldRef` 量整個畫板，成品區自動算進去；需實測確認。
+5. **成品側邊欄**：新檔 `renderer/components/canvas/output-drawer.tsx`；`canvas-page.tsx` 在 `task.status === 'done'` 時改開它，不開 `NodeDrawer`。
+   - 標題區：名稱、專案、閉環與版本、收工時間、branch、`CanvasPrChip`。
+   - 分頁：歷程（預設，沿用 `History`）、產出（沿用 `Outputs`，不含 diff 段）、Git diff、品味。
+   - `History`、`Outputs` 從 `node-drawer.tsx` export 出來共用。
+   - Git diff 分頁：從 `commit-diff.tsx` export `FileList`、`PatchFileItem`、`useFileModal` 重用，不傳 `markTaskId`。
+   - 品味分頁：狀態文字加上候選清單（`useTasteEntries` 依 `evidence.taskId` 過濾）與提案（attention item 依 `taskId`）。「打開品味頁」打開 `TasteProposalsDialog`。
+   - 收工節點的「今天收工」清單點下去也開成品側邊欄。
+
+### 不做
+
+- 成品轉成看板卡片、出現在報告或發版（D26）。
+- 成品的刪除、封存、搜尋、重新進入閉環。
+- 在成品的 diff 裡標記品味（`taste mark` 只支援看板卡片）。
+- 品味頁單筆深連結。
+
+### 風險
+
+- 工廠任務的 `projectPath` 可能已經不存在，或 branch 已被 PR merge 後刪除：`getRangeDiff` 先檢查資料夾，失敗就走 PR，不拋錯。
+- `gh` 沒登入或不是 GitHub remote：顯示 `gh` 的錯誤原因，跟完成卡片相同。
+- 成品很多時畫板變長：每組先顯示 5 個；確認 `fit` 縮放後還看得清楚。
+- 主資料夾的另一個 session 改了 `docs/feature-map.md` 第 23 行；這次只改 19、75 至 118 行，合併時預期不衝突，若衝突手動解。
+
+### 驗證計畫
+
+- `test/commit-diff.test.mjs`（或新的 `test/canvas-range-diff.test.mjs`，用 `makeRepo()`）：branch 在 → `git` 來源與檔案清單；刪 branch、有 PR → 假的 `runGh` 回傳 PR files → `github`；都沒有 → `none` 與原因。
+- `test/canvas-engine.test.mjs`：`scoreTaste` 回傳 `false` 時任務收工後 `tasteScoring === 'skipped'`。
+- `test/taste-service.test.mjs` 或 `test/service.test.mjs`：工廠任務 id 的評分狀態經 `updateOtherTask` 寫回工廠任務（AC-30 的 core 部分）。
+- `test/canvas-service.test.mjs`：`canvas:task:rangeDiff` 拒絕未知 id 與未收工的任務；錯誤訊息改「工廠」（AC-26）。
+- `renderer/lib/canvas-view.ts` 的 `groupProducts` 單元測試（AC-27 排序、分組）。
+- e2e `web.e2e.mjs`：頁籤名稱改「工廠」；在既有的工廠流程最後讓任務通過「等我確認」走到收工，檢查成品區出現該專案的組與任務，點開後重新整理側邊欄還在，Git diff 分頁有檔案（AC-26、AC-27、AC-28、AC-29 的 git 部分）。
+- 實機（暫存 store，port 47831，暫存 workstationPath）：兩個專案各收工一個任務，看成品區分組、5 個以上的「顯示全部」、隔天的情境用改 `doneAt` 模擬、刪本機 branch 後看 diff 的原因文字；截圖比對畫板與側邊欄。
+- DoD：兩個 tsc、`npm test`、`npm run build:web`、`npm run test:e2e`；結束後清掉暫存 store、repo、worktree、tmux session。
+
+### 實作順序（單一 PR、分 commit）
+
+1. `docs`：spec 與 plan（本次）。
+2. `refactor`／`feat`：改名工廠（UI、提示、錯誤訊息、測試、e2e、文件）。
+3. `feat(core)`：評分狀態寫回工廠任務、`getRangeDiff` 與 handler、測試。
+4. `feat(renderer)`：成品區、成品側邊欄、收工清單接上、e2e。
+5. `docs`：feature-map 加 02b 的成品區路徑，plan 補實作與驗證紀錄。
