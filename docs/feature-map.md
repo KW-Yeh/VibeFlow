@@ -20,7 +20,7 @@
 
 | 頁面 | 右側按鈕 |
 |---|---|
-| 所有頁面 | 夜班進行中時的狀態膠囊與「停止派工」（夜班沒開時不出現）、方案額度（Claude／Codex 各自剩最少的百分比，點開看 5 小時與每週額度，規格：[header-usage](features/header-usage/spec.md)）、設定、新增任務（旁邊的 ⌄ 選單：開回溯卡…）；終端機頁另有「新增 Terminal」；白板頁另有操作提示與「新增研究」 |
+| 所有頁面 | 夜班進行中時的狀態膠囊與「停止派工」（夜班沒開時不出現）、方案額度（Claude／Codex 分兩格，各一個 5 小時剩餘比例的小圓餅，滑鼠移上去看百分比；點開看 5 小時與每週額度，規格：[header-usage](features/header-usage/spec.md)）、設定、新增任務（旁邊的 ⌄ 選單：開回溯卡…）；終端機頁另有「新增 Terminal」；白板頁另有操作提示與「新增研究」 |
 
 元件：`renderer/components/ui/view-tabs.tsx`、`app-header-actions.tsx`、`pages/home.tsx`。
 

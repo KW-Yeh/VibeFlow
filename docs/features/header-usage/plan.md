@@ -67,3 +67,29 @@
 - `npm run test:e2e`：10 項全數通過，主流程新增「頁首額度按鈕開面板、兩區都在、Esc 關閉」。
 - 實機（暫存 store，port 47831）：看板頁首顯示「Claude 20% Codex 74%」；面板兩區都有 5 小時與每週額度條、更新時間與重置倒數；Esc 關閉後焦點回到按鈕；白板頁首也有按鈕。頁面上同時有 4 個額度按鈕；共用一組輪詢是設計如此，沒有實際量測請求次數。
 - 未驗證：375 寬度下頁首本來就放不下（設定與新增任務按鈕原本就被擠出畫面），額度按鈕讓它更寬；這是既有問題，本次未處理。768／1440 寬度沒有逐一截圖。
+
+## 2026-12-18 修訂：頁首改顯示 5 小時圓餅
+
+- 對應 Spec 修訂：spec.md 2026-12-18 確認紀錄。
+- 資料：Claude（`plan-usage.ts` 的 `five_hour`）與 Codex（`codex-usage.ts` 的 300 分鐘區間）都已提供 `fiveHour`，可能為 null。不用動 core 或 handler，只改前端。
+- 做法：`usage-glance.tsx` 的按鈕拿掉量表圖示和百分比文字，改成兩格（`border-l` 分隔），每格「名稱 + 16px SVG 圓餅」。圓餅用 `pathLength=100` 的圓弧，填滿長度 = 5 小時剩餘 %，底圈 `stroke-muted-foreground/30`（`stroke-muted` 在按鈕 hover 底色上會看不見），填色 `stroke-primary`，任一區間剩餘 < 10% 時 `stroke-destructive`。
+- 提示：原生 `title` 要等約一秒，改成每格自己的 CSS 小提示（`group-hover` 顯示；鍵盤使用者靠按鈕名稱），內容只講該 CLI；面板開著時不顯示。按鈕的 `aria-label` 帶兩個 CLI 的完整文字，小提示對螢幕閱讀器隱藏，避免重複。
+- 識別色（使用者同日追加）：Claude 用 `tag-orange`、Codex 用 `tag-teal`，寫在 `AGENTS` 的 `tone`。避開 `primary` 藍，因為它在介面上代表一般操作。頁首圓餅填色、面板該區（`rounded-md border border-l-4` + `/5` 淡底）、標題圓點、額度條都用它；文字內容不改。
+
+| 檔案 | 修改內容 | 對應驗收條件 |
+| --- | --- | --- |
+| `renderer/components/usage-glance.tsx` | 按鈕改兩格圓餅與小提示；面板兩區改成各自的識別色框 | AC-2、AC-4、AC-6、AC-7 |
+| `e2e/web.e2e.mjs` | 按鈕有 Claude、Codex 兩格，各自的小提示只講自己 | AC-6 |
+| `docs/feature-map.md` | 入口描述改成 5 小時圓餅 | 工程品質 |
+
+驗證：兩個 tsc、`npm test`、`npm run build:web`、`npm run test:e2e`，暫存 store 開 host 實際看頁首、hover 兩格、點開面板。
+
+### 實作與驗證紀錄（2026-12-18）
+
+- `npx tsc --noEmit -p tsconfig.json`、`npx tsc --noEmit -p renderer/tsconfig.json`：通過。
+- `npm test`：992 項全數通過（含 ui-consistency）。
+- `npm run build:web`：成功。
+- `npm run test:e2e`：11 項全數通過；主流程新增「hover Claude、Codex 兩格，各自的小提示只講自己的 CLI」。
+- 實機（暫存 store，port 47831，1280×800）：頁首顯示「Claude ◯ | Codex ●」兩格；當時 Claude 快照只有 `seven_day`、沒有 `five_hour`，Claude 圓餅只剩底色圈，提示寫「Claude Code 沒有進行中的 5 小時區間 · 每週剩 26%」；Codex 提示「Codex 5 小時剩 100% · 每週剩 72%」，圓餅全滿；點開面板文字與先前相同，Esc 關閉。
+- 追加識別色後重跑：兩個 tsc 通過、`npm test` 992 項通過、`npm run test:e2e` 11 項通過。實機面板 Claude Code 區是橘色左條與淡橘底、Codex 區是青綠色左條與淡青綠底，額度條與標題圓點同色；頁首 Codex 圓餅為青綠色。
+- 未驗證：識別色沒有加進 e2e 斷言（只是 class）；部分填滿（例如剩 64%）與警示色沒在實機看到，當時的真實資料沒有這種值；375／768 寬度沒有截圖。
