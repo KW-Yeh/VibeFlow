@@ -15,8 +15,8 @@ async function seedStore(t, autoMode = true) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-tasks-create-'))
   const workstation = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-workstation-'))
   t.after(() => Promise.all([
-    fs.rm(dir, { recursive: true, force: true }),
-    fs.rm(workstation, { recursive: true, force: true }),
+    fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
+    fs.rm(workstation, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
   ]))
   getStoreAtPath(dir).set('settings', { autoMode, workstationPath: workstation })
   return dir

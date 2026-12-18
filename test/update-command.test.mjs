@@ -60,7 +60,7 @@ test('source checkout, local package, npx cache, and npm link do not install glo
     assert.equal(result.code, 1)
     assert.equal(result.calls.length, 1, `${alternate} must not run npm install`)
   }
-  fs.rmSync(f.packageRoot, { recursive: true })
+  fs.rmSync(f.packageRoot, { recursive: true, maxRetries: 10, retryDelay: 100 })
   const target = path.join(f.root, 'linked-package')
   fs.mkdirSync(path.join(target, 'dist'), { recursive: true })
   fs.writeFileSync(path.join(target, 'package.json'), JSON.stringify({ name: '@kw-yeh/vibeflow' }))

@@ -36,7 +36,7 @@ test('resolveAppearanceSettings fills defaults and drops junk', () => {
 
 test('writeBackground checks the bytes, replaces the old file and removeBackground clears it', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-bg-'))
-  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   assert.equal(writeBackground(dir, { mime: 'image/png', dataBase64: b64(PNG) }), 'png')
   assert.ok(existsSync(path.join(dir, 'appearance', 'background.png')))
   assert.equal(writeBackground(dir, { mime: 'image/webp', dataBase64: b64(WEBP) }), 'webp')

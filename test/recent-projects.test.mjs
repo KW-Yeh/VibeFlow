@@ -64,7 +64,7 @@ test('seeding from the board keeps one entry per project, newest first', () => {
 
 test('a v3 store is migrated with projects taken from its existing cards', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-recent-migrate-'))
-  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   await fs.writeFile(
     path.join(dir, 'vibeflow-state.json'),
     JSON.stringify({
@@ -91,8 +91,8 @@ test('creating a task records its project as the most recent one', async (t) => 
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-recent-create-'))
   const workstation = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-workstation-'))
   t.after(() => Promise.all([
-    fs.rm(dir, { recursive: true, force: true }),
-    fs.rm(workstation, { recursive: true, force: true }),
+    fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
+    fs.rm(workstation, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }),
   ]))
   getStoreAtPath(dir).set('settings', { autoMode: true, workstationPath: workstation })
 
@@ -108,7 +108,7 @@ test('creating a task records its project as the most recent one', async (t) => 
 
 test('a v4 store that lost its list is re-seeded from its cards', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-recent-reseed-'))
-  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   await fs.writeFile(
     path.join(dir, 'vibeflow-state.json'),
     JSON.stringify({

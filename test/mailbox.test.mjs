@@ -171,7 +171,7 @@ test('with an inbox, a message the hook already took is not typed again', async 
   const inbox = tempInbox(t)
   const { mailbox, writes, state } = setup({ inbox, activity: { state: 'working' } })
   await mailbox.deliver('t1', 'hi')
-  fs.rmSync(inbox, { recursive: true })
+  fs.rmSync(inbox, { recursive: true, maxRetries: 10, retryDelay: 100 })
   state.activity = { state: 'waiting', waitingFor: 'input' }
   mailbox.poke('t1')
   await new Promise((r) => setTimeout(r, 20))

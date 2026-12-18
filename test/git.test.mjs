@@ -76,7 +76,7 @@ test('getGitInfo — a non-repo directory is reported as not a repo', async () =
     assert.equal(info.isRepo, false)
     assert.equal(info.defaultBase, null)
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 

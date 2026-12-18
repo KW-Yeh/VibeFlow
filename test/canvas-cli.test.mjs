@@ -36,6 +36,6 @@ test('the canvas CLI checks its arguments before reaching the host', async () =>
     r = await run(['node', 'done', '--report', '-'], { VIBEFLOW_CANVAS_KEY: 'canvas_n_x_1', VIBEFLOW_STORE_DIR: store })
     assert.equal(r.json.error.code, 'HOST_NOT_RUNNING')
   } finally {
-    fs.rmSync(store, { recursive: true, force: true })
+    fs.rmSync(store, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })

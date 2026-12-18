@@ -181,7 +181,7 @@ test('a taken port falls back to a free one only when asked', async (t) => {
 
 test('the background image needs the cookie and is a 404 until there is one', async (t) => {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-bg-route-'))
-  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   const file = path.join(dir, 'background.png')
   let current = null
   const { port } = await serve(t, {}, { backgroundFile: () => current })

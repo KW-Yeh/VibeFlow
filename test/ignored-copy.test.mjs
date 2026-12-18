@@ -10,7 +10,7 @@ import { copyIgnoredEntry } from '../packages/core/src/git.ts'
 // worktree, and must point at the worktree's own package rather than the source's.
 async function makeWorkspaceProject(t) {
   const root = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-ignored-copy-'))
-  t.after(() => fs.rm(root, { recursive: true, force: true }))
+  t.after(() => fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   const projectPath = path.join(root, 'project')
   const worktreePath = path.join(root, 'worktree')
   for (const base of [projectPath, worktreePath]) {

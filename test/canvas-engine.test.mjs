@@ -15,7 +15,7 @@ async function harness(t, { templates } = {}) {
   const { root, projectPath, cleanup } = await makeRepo({ withRemote: false })
   t.after(cleanup)
   const store = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-canvas-'))
-  t.after(() => fs.rmSync(store, { recursive: true, force: true }))
+  t.after(() => fs.rmSync(store, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   let now = 1000
   let state = defaultCanvasState(0)
   if (templates) state.templates.push(...templates)

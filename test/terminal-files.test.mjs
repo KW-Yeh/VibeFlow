@@ -69,7 +69,7 @@ test('spanning candidates join unquoted spaces and agent-inserted line breaks, k
 
 test('existing file check only accepts regular files', async (t) => {
   const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-file-exists-'))
-  t.after(() => fs.rm(cwd, { recursive: true, force: true }))
+  t.after(() => fs.rm(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   await fs.mkdir(path.join(cwd, 'My Shots'))
   await fs.writeFile(path.join(cwd, 'My Shots', 'shot 1.png'), '')
   assert.deepEqual(
@@ -90,7 +90,7 @@ test('file resolution uses launch cwd, home, and rejects remote URLs and NUL', (
 
 test('previews cap reads, classify binary and images, and report missing/non-files', async (t) => {
   const cwd = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-file-preview-'))
-  t.after(() => fs.rm(cwd, { recursive: true, force: true }))
+  t.after(() => fs.rm(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   await fs.writeFile(path.join(cwd, 'notes.md'), '# Preview')
   assert.deepEqual(await readTerminalFile(cwd, 'notes.md'), {
     ok: true, path: path.join(cwd, 'notes.md'), kind: 'text', text: '# Preview', truncated: false,
