@@ -16,7 +16,7 @@
 
 ## 頂列（每個頁面都有）
 
-頁籤：**看板**／**任務詳情**／**白板**／**更多 ▾**。等你的事不另開頁面，在卡片上處理（看板置頂、決定列）。「更多」的選單是：收件匣、終端機、下班派工 (N)、晨報，有沒有卡片可放的品味提案時多一項「品味提案 (n)」；目前在收件匣或終端機時，「更多」顯示該頁名稱。網址會記錄 `?view=board|workspace|canvas|github|terminals&task=<id>`（白板的 `task` 是打開側邊欄的研究或白板任務），重新整理後仍停在同一個畫面；舊的 `view=queue` 打開看板（[view-persistence](features/view-persistence/spec.md)、[attention-queue](features/attention-queue/spec.md)）。右側按鈕：
+頁籤：**看板**／**任務詳情**／**工廠**／**更多 ▾**。等你的事不另開頁面，在卡片上處理（看板置頂、決定列）。「更多」的選單是：收件匣、終端機、下班派工 (N)、晨報，有沒有卡片可放的品味提案時多一項「品味提案 (n)」；目前在收件匣或終端機時，「更多」顯示該頁名稱。網址會記錄 `?view=board|workspace|canvas|github|terminals&task=<id>`（工廠的 `task` 是打開側邊欄的研究或工廠任務），重新整理後仍停在同一個畫面；舊的 `view=queue` 打開看板（[view-persistence](features/view-persistence/spec.md)、[attention-queue](features/attention-queue/spec.md)）。右側按鈕：
 
 | 頁面 | 右側按鈕 |
 |---|---|
@@ -72,9 +72,9 @@
 
 規格：[attention-queue](features/attention-queue/spec.md)。元件：`attention-item-view.tsx`、`decision-bar.tsx`、`more-menu.tsx`；項目與排序在 `lib/attention.ts`，PR 留言每 60 秒由 `lib/use-pr-comments.ts` 輪詢。
 
-## 02b｜白板
+## 02b｜工廠
 
-**入口：** 頂列「白板」。左邊是規劃區（研究與已確認的任務），右邊是執行區（每個閉環樣板一條泳道）。白板的任務不是看板的卡片：看板、任務詳情與看板的等你都不會出現它們。資料在 `<store>/canvas-state.json` 與 `<store>/canvas/`。
+**入口：** 頂列「工廠」。左邊是規劃區（研究與已確認的任務），中間是執行區（每個閉環樣板一條泳道），右邊是成品區（收工的任務）。工廠的任務不是看板的卡片：看板、任務詳情與看板的等你都不會出現它們。資料在 `<store>/canvas-state.json` 與 `<store>/canvas/`。
 
 - **02b.1｜新增研究** ✅：「新增研究」→ 選專案、寫想做什麼 →「開始研究」。**預期：** 規劃區多一張研究卡，打開寬版研究側邊欄；研究 session 在研究資料夾裡跑，對專案唯讀，不建 branch。agent 判斷類型並交出 spec、plan、tasks.json（調查交 conclusion.md）後，研究變「等你確認」。
 - **02b.2｜確認研究** ✅：研究側邊欄底部改任務標題、base、相依、建議的閉環 →「確認，產出 N 張任務」。**預期：** 規劃區出現「已確認 · 可拖曳」的任務。「繼續研究」把研究送回研究中；調查以結論收尾，可「轉成任務」。
@@ -82,10 +82,11 @@
 - **02b.4｜拖到起點** ✅：把已確認的任務拖到閉環第一個節點的「起點」（只有起點接受）。**預期：** 這時才建 branch 與 worktree，節點依序各開一個新 session；超過同時執行上限時排「等空位」；相依沒收工時等著。進行中、還沒改程式的任務可以拖回規劃區。
 - **02b.5｜退回與等你** ✅：判定節點沒過時照樣板退回前面的節點，泳道上的虛線標出退回規則與次數；次數用完、檢查沒過、權限、沒回報、等你回覆、等我確認時任務停下來。**預期：** 左下角出現「N 張在等你 · 跳過去」，點了平移到那張任務並打開節點側邊欄，最上方是決定列。agent 結束回合沒回報但留了話（例如問要不要送出 PR 回覆草稿）時是「等你回覆」：決定列顯示那則回覆全文，「回覆…」把文字送進同一個 session，agent 接著做，決定列消失。
 - **02b.6｜節點側邊欄** ✅：點節點上的任務。**預期：** Terminal（關掉側邊欄、切分頁、平移都不重開）、節點設定（這張任務用的樣板版本）、前面節點的產出、歷程；按鈕有重跑這個節點、退回到…、按住停止閉環、按住刪除、回到研究追問。任務有 PR 或 branch 時，標題下方是跟任務詳情相同的 PR 膠囊（CI、留言、合併狀態、Ready for review、刷新）；在「監看 PR review」等下一輪時按刷新，監看會立刻檢查一次。
-- **02b.7｜收工** ✅：通過最後一個節點。**預期：** 任務停在收工節點（「今天 N」可展開），worktree 移除、branch 保留。
+- **02b.7｜收工** ✅：通過最後一個節點。**預期：** 任務停在收工節點（「今天 N」可展開），worktree 移除、branch 保留；打開中的側邊欄變成成品側邊欄。
 - **02b.8｜樣板編輯** ✅：泳道「編輯」或「＋ 新增閉環樣板」。**預期：** 插入（點 ＋ 或拖節點範本）與移除節點、改節點設定、設退回規則與鎖定；「儲存為 vN」存新版本，跑中的任務繼續用開始時的版本；內建閉環可按住「恢復內建」；同時執行上限在這裡改。自訂閉環可按住刪除。
 - **02b.9｜畫板與網址** ✅：拖曳空白處平移、Ctrl／⌘＋滾輪縮放（40%～160%）、右下角縮放與「符合畫面」。**預期：** 重新整理後視角（`localStorage` 的 `vibeflow:canvas-viewport`）、`view=canvas` 與打開的側邊欄都還在；第一次打開時符合畫面。
-- **02b.10｜通知**：白板任務停下來等你或收工時跳通知（尊重通知設定；正在看那張任務時不跳）。**預期：** 點 toast 或系統通知打開白板與那張任務的側邊欄。
+- **02b.11｜成品區** ✅：畫板右邊的「成品區」，或收工節點「今天 N」裡的任務。**預期：** 收工的任務依專案分組（最近有收工的專案在前、組內最新的在上，每組先顯示 5 個，「顯示全部 N 個」；組可收合，記在 `localStorage` 的 `vibeflow.canvas.outputs.collapsed`）。點開是成品側邊欄，沒有 Terminal：歷程、產出（spec、plan、驗收條件、報告）、Git diff（本機 branch 還在用 git，刪了改讀 PR 的檔案，都沒有時寫原因）、品味（評分狀態、這個任務的候選與提案）。網址 `task=<id>`，重新整理還在。
+- **02b.10｜通知**：工廠任務停下來等你或收工時跳通知（尊重通知設定；正在看那張任務時不跳）。**預期：** 點 toast 或系統通知打開工廠與那張任務的側邊欄。
 
 規格：[agent-canvas](features/agent-canvas/spec.md)。元件：`renderer/components/canvas/*`、`lib/canvas-view.ts`、`lib/use-canvas.ts`；CLI 回報見 [cli-reference › CLI canvas](cli-reference.md#cli-canvas-agent-canvas)。
 
@@ -115,7 +116,7 @@
 
 ## 06｜Agent（已移除）
 
-Agent 頁、成員、階段流程與造型已移除，由白板取代（[agent-canvas](features/agent-canvas/spec.md)）。升級時 store 從 v6 轉成 v7：成員、流程、覆盤與造型卡消失，`<store>/agents|skins|skin-cards|pipeline/` 刪除，原本由成員或流程執行中的卡片變回一般卡片，描述最後加一行「原本的 Agent 流程已移除。」；網址的 `view=agents` 打開看板。`vibeflow skin`、`vibeflow agent`、`vibeflow task stage done` 已移除。方案用量（原 06.8）目前沒有畫面，core 的 `usage:*` 保留。
+Agent 頁、成員、階段流程與造型已移除，由工廠取代（[agent-canvas](features/agent-canvas/spec.md)）。升級時 store 從 v6 轉成 v7：成員、流程、覆盤與造型卡消失，`<store>/agents|skins|skin-cards|pipeline/` 刪除，原本由成員或流程執行中的卡片變回一般卡片，描述最後加一行「原本的 Agent 流程已移除。」；網址的 `view=agents` 打開看板。`vibeflow skin`、`vibeflow agent`、`vibeflow task stage done` 已移除。方案用量（原 06.8）目前沒有畫面，core 的 `usage:*` 保留。
 
 ## 07｜設定
 

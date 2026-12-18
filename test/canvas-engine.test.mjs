@@ -19,7 +19,7 @@ async function harness(t, { templates } = {}) {
   let now = 1000
   let state = defaultCanvasState(0)
   if (templates) state.templates.push(...templates)
-  const log = { starts: [], killed: [], delivered: [], keys: [], notes: [], tracked: [], scored: [], watching: [] }
+  const log = { starts: [], killed: [], delivered: [], keys: [], notes: [], tracked: [], scored: [], watching: [], scoreResult: true }
   const alive = new Set()
   const activity = new Map()
   const replies = new Map()
@@ -65,7 +65,10 @@ async function harness(t, { templates } = {}) {
       isWatching: () => false,
     },
     watchStateFile: (id) => path.join(store, 'tasks', id, 'pr-watch.json'),
-    scoreTaste: async (input, transcripts) => { log.scored.push({ input, transcripts }) },
+    scoreTaste: async (input, transcripts) => {
+      log.scored.push({ input, transcripts })
+      return log.scoreResult
+    },
   }
   const engine = createCanvasEngine(deps)
   const task = (id) => state.tasks.find((x) => x.id === id)
@@ -212,6 +215,25 @@ test('a fail goes back with the report, then stops when rounds run out (AC-3, AC
   assert.equal(h.log.scored.length, 1)
   assert.equal(h.log.scored[0].transcripts.length, 6)
   assert.match(h.log.scored[0].input.diff, /three/)
+  assert.equal(task.tasteScoring, undefined, 'scoring was queued, the scorer reports its own progress')
+})
+
+test('a finished task keeps its taste scoring status: skipped with nothing to score, then the scorer\'s updates (AC-30)', async (t) => {
+  const h = await harness(t, { templates: [loop('mini', [makeNode('implement', 'i'), makeNode('finish', 'f')])] })
+  h.log.scoreResult = false
+  h.addTask('t1')
+  h.engine.place('t1', 'mini')
+  await h.settle()
+  await commitIn(h.task('t1').worktreePath, 'src/a.ts', 'one')
+  h.engine.report(h.currentKey('t1'), {})
+  await h.turnEnds(h.currentKey('t1'))
+  assert.equal(h.task('t1').status, 'done')
+  assert.equal(h.task('t1').tasteScoring, 'skipped')
+
+  assert.equal(h.engine.setTasteScoring('t1', { tasteScoring: 'done', tasteCandidates: 2 }), true)
+  assert.equal(h.task('t1').tasteScoring, 'done')
+  assert.equal(h.task('t1').tasteCandidates, 2)
+  assert.equal(h.engine.setTasteScoring('nope', { tasteScoring: 'done' }), false)
 })
 
 test('a read-only node that changes files stops with the files (AC-8)', async (t) => {
@@ -395,7 +417,7 @@ test('refreshing the PR makes a watch between rounds check now, never while a no
   const h = await harness(t)
   await git(h.projectPath, 'branch', 'fix-it')
   const task = await h.engine.adoptPr(h.projectPath, 7)
-  assert.throws(() => h.engine.checkPrNow('nope'), /找不到白板任務/)
+  assert.throws(() => h.engine.checkPrNow('nope'), /找不到工廠任務/)
   assert.equal(h.engine.checkPrNow(task.id), false, 'not placed yet')
   h.engine.place(task.id, 'builtin:pr')
   await h.settle()

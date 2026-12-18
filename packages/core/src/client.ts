@@ -21,7 +21,7 @@ import type {
   PrStatus,
 } from './git'
 import type { ArtifactContent, TaskArtifact } from './artifacts'
-import type { BranchCommits, CommitDiff } from './commit-diff'
+import type { BranchCommits, CommitDiff, RangeDiff } from './commit-diff'
 import type { BoardCliLaunchInfo } from './board-cli'
 import type { RecentProjectEntry } from './recent-projects'
 import type { LayoutCell } from './terminal-layout'
@@ -446,6 +446,9 @@ export function createBridge(t: BridgeTransport) {
     deleteTask: (taskId: string): Promise<void> => t.invoke('canvas:task:delete', taskId),
     taskFiles: (taskId: string): Promise<CanvasTaskFiles> => t.invoke('canvas:task:files', taskId),
     taskDiff: (taskId: string): Promise<string | null> => t.invoke('canvas:task:diff', taskId),
+    /** A finished task's whole change: its local branch, else its PR's files. */
+    rangeDiff: (taskId: string): Promise<RangeDiff> => t.invoke('canvas:task:rangeDiff', taskId),
+    rangeFile: (taskId: string, filePath: string): Promise<DiffFile | null> => t.invoke('canvas:task:rangeFile', taskId, filePath),
     /** The task's PR, as the card's PR chip shows it; `force` skips the 30-second cache. */
     prPanel: (input: { taskId: string; force?: boolean }): Promise<PrPanelResult> => t.invoke('canvas:task:prPanel', input),
     markPrReady: (taskId: string): Promise<void> => t.invoke('canvas:task:markPrReady', taskId),

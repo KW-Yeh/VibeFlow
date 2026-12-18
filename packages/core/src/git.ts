@@ -1164,6 +1164,16 @@ export function collectCommitEntries(cwd: string, sha: string): Promise<DiffEntr
   })
 }
 
+/** What `to` changed against `from` (two-dot), committed changes only. */
+export function collectRangeEntries(cwd: string, from: string, to: string): Promise<DiffEntry[]> {
+  return buildDiffEntries(cwd, {
+    nameStatus: [['diff', '--name-status', `${from}..${to}`]],
+    numstat: ['diff', '--numstat', `${from}..${to}`],
+    untracked: false,
+    revision: to,
+  })
+}
+
 /**
  * Old/new content for one entry, clipped to MAX_BYTES per side. `newRef` null
  * reads the working tree, falling back to HEAD for files absent on disk.

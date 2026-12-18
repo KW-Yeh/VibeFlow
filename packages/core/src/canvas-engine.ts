@@ -121,8 +121,8 @@ export interface CanvasDeps {
   watcher: PrWatcher
   /** The PR watcher's state file for the task. */
   watchStateFile(taskId: string): string
-  /** Hand the finished task to the taste scorer (D21). */
-  scoreTaste(input: { id: string; title: string; projectPath: string; prUrl?: string; diff: string }, transcripts: string[]): Promise<void>
+  /** Hand the finished task to the taste scorer (D21); false when there was nothing to score. */
+  scoreTaste(input: { id: string; title: string; projectPath: string; prUrl?: string; diff: string }, transcripts: string[]): Promise<boolean>
 }
 
 export interface CreateResearchInput {
@@ -175,7 +175,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   const findResearch = (id: string) => state().researches.find((r) => r.id === id)
 
   function requireTask(id: string): CanvasTask {
-    return findTask(id) ?? fail('UNKNOWN_CANVAS_TASK', `找不到白板任務 ${id}`)
+    return findTask(id) ?? fail('UNKNOWN_CANVAS_TASK', `找不到工廠任務 ${id}`)
   }
   function requireResearch(id: string): Research {
     return findResearch(id) ?? fail('UNKNOWN_RESEARCH', `找不到研究 ${id}`)
@@ -633,7 +633,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   /** `vibeflow canvas node done`: noted now, acted on once the turn ends. */
   function report(key: string, input: { verdict?: 'pass' | 'fail'; report?: string }): { taskId: string; node: string } {
     const parsed = parseCanvasKey(key)
-    if (!parsed || parsed.kind !== 'node') fail('NOT_A_NODE', '這不是白板節點的 session')
+    if (!parsed || parsed.kind !== 'node') fail('NOT_A_NODE', '這不是工廠節點的 session')
     const task = requireTask(parsed.taskId)
     const run = currentRun(task)
     const node = currentNode(task)
@@ -773,7 +773,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       return
     }
     const what = event.event === 'comments'
-      ? `PR #${event.pr ?? task.pr?.number} 有 ${event.count ?? ''} 則新的 review comment。用 address-review skill 讀取並處理。skill 要你確認時，把問題和回覆草稿完整寫在最後的回覆裡停下，不要回報完成；使用者會在白板上回答，回答後照答覆發出回覆再回報。`
+      ? `PR #${event.pr ?? task.pr?.number} 有 ${event.count ?? ''} 則新的 review comment。用 address-review skill 讀取並處理。skill 要你確認時，把問題和回覆草稿完整寫在最後的回覆裡停下，不要回報完成；使用者會在工廠上回答，回答後照答覆發出回覆再回報。`
       : event.event === 'checks'
         ? `PR 的 CI 沒過${event.reason ? `：${event.reason}` : ''}。找出原因並修正。`
         : `PR 跟 base 有衝突${event.reason ? `：${event.reason}` : ''}。合併 base 並解決衝突。`
@@ -793,7 +793,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     if (task.worktreePath && task.baseSha) {
       diff = (await deps.git(task.worktreePath, ['diff', `${task.baseSha}..HEAD`]).catch(() => '')).slice(0, DIFF_MAX)
     }
-    await deps.scoreTaste({ id: task.id, title: task.title, projectPath: task.projectPath, ...(task.pr ? { prUrl: task.pr.url } : {}), diff }, transcripts).catch(() => {})
+    const scored = await deps.scoreTaste({ id: task.id, title: task.title, projectPath: task.projectPath, ...(task.pr ? { prUrl: task.pr.url } : {}), diff }, transcripts).catch(() => true)
     if (task.worktreePath) await deps.removeWorktree(task.projectPath, task.worktreePath).catch(() => {})
     const seq = nextSeq(task)
     const done = patchTask(taskId, (t) => ({
@@ -802,6 +802,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       waiting: undefined,
       doneAt: deps.now(),
       worktreePath: undefined,
+      ...(scored ? {} : { tasteScoring: 'skipped' as const }),
       runs: [...t.runs, { seq, nodeId: node?.id ?? 'finish', nodeName: node?.name ?? '收工', startedAt: deps.now(), endedAt: deps.now(), result: 'done' }],
     }))
     deps.changed()
@@ -1153,6 +1154,12 @@ export function createCanvasEngine(deps: CanvasDeps) {
     pump,
     knowsKey,
     sessionCwd,
+    setTasteScoring(taskId: string, patch: Partial<Pick<CanvasTask, 'tasteScoring' | 'tasteCandidates'>>): boolean {
+      if (!findTask(taskId)) return false
+      patchTask(taskId, (t) => ({ ...t, ...patch }))
+      deps.changed()
+      return true
+    },
     stopAll: () => deps.watcher.stopAll(),
     /** Resolves once no task or research has an operation in flight. */
     async idle(): Promise<void> {

@@ -26,12 +26,14 @@ function setup(t, opts = {}) {
     ghCalls: [],
     running: new Map(),
     userTurns: opts.userTurns ?? [],
+    others: [],
   }
   const svc = createTasteService({
     userDataDir: () => dir,
     findTask: (id) => s.tasks.get(id) ?? null,
     isRunning: () => true,
     updateTask: (id, patch) => s.tasks.set(id, { ...s.tasks.get(id), ...patch }),
+    updateOtherTask: (id, patch) => s.others.push({ id, ...patch }),
     createTask: async (input) => {
       const id = `new${++seq}`
       s.created.push({ id, ...input })
@@ -114,6 +116,17 @@ test('capture stores material that survives the worktree being removed', async (
   assert.equal(project.entries[0].status, 'proposed')
   assert.equal(svc.pendingCount(), 1)
   assert.deepEqual(fs.readdirSync(path.join(s.dir, 'taste', 'pending')), [])
+})
+
+test('a task that is not a card (工廠) gets its scoring status through updateOtherTask (AC-30)', async (t) => {
+  const { svc, s } = setup(t, { userTurns: ['brief', '測試要先跑過'] })
+  s.answers.push(fence('items', [scored()]))
+  const input = { id: 'canvas1', title: 'Factory task', projectPath: '/repo/app', diff: async () => '+x' }
+  assert.equal(await svc.captureMaterial(input, ['n1.jsonl']), true)
+  await svc.queueScoring('canvas1')
+  assert.deepEqual(s.others.map(({ id, ...p }) => p), [{ tasteScoring: 'queued' }, { tasteScoring: 'running' }, { tasteScoring: 'done', tasteCandidates: 1 }])
+  assert.ok(s.others.every((o) => o.id === 'canvas1'))
+  assert.equal(s.tasks.has('canvas1'), false)
 })
 
 test('scoring runs one card at a time per project', async (t) => {

@@ -81,14 +81,14 @@ function NodeSettings({ node, task }: { node: LoopNode | null; task: CanvasTask 
   )
 }
 
-function Outputs({ task, files, diff, runs }: { task: CanvasTask; files: CanvasTaskFiles | null; diff: string | null; runs: NodeRun[] }) {
+export function Outputs({ task, files, diff, runs }: { task: CanvasTask; files: CanvasTaskFiles | null; diff?: string | null; runs: NodeRun[] }) {
   if (!files) return <p className="text-sm text-muted-foreground">讀取中…</p>
   const sections: { title: string; body: string | null; mono?: boolean }[] = [
     { title: 'spec.md', body: files.spec },
     { title: 'plan.md', body: files.plan },
     { title: '驗收條件', body: files.criteria || null },
     ...files.reports.map((r) => ({ title: `報告 · ${runs.find((x) => x.seq === r.seq)?.nodeName ?? `#${r.seq}`}（第 ${r.seq} 次）`, body: r.text })),
-    { title: task.provisionedAt ? '這個任務的 diff' : 'diff（還沒建立 worktree）', body: diff, mono: true },
+    ...(diff === undefined ? [] : [{ title: task.provisionedAt ? '這個任務的 diff' : 'diff（還沒建立 worktree）', body: diff, mono: true }]),
   ]
   return (
     <div className="flex flex-col gap-2">
@@ -110,7 +110,7 @@ function Outputs({ task, files, diff, runs }: { task: CanvasTask; files: CanvasT
   )
 }
 
-function History({ runs, files }: { runs: NodeRun[]; files: CanvasTaskFiles | null }) {
+export function History({ runs, files }: { runs: NodeRun[]; files: CanvasTaskFiles | null }) {
   if (runs.length === 0) return <p className="text-sm text-muted-foreground">還沒有節點跑過。</p>
   return (
     <ol className="flex flex-col gap-2 text-sm">
@@ -145,7 +145,7 @@ function History({ runs, files }: { runs: NodeRun[]; files: CanvasTaskFiles | nu
   )
 }
 
-const TAB_BUTTON = 'rounded-sm px-2 py-1 text-sm outline-none'
+export const TAB_BUTTON = 'rounded-sm px-2 py-1 text-sm outline-none'
 
 export function NodeDrawer({
   task,

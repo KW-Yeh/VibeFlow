@@ -79,8 +79,8 @@ test('a new research runs read-only in its own folder: no card, no branch (AC-1)
 test('canvas handlers refuse what they do not know', async (t) => {
   const { core, projectPath } = await setup(t)
   assert.throws(() => core.handlers['pty:input']({ sessionKey: 'canvas_n_nope_1', data: 'x' }), /unknown canvas session/)
-  assert.throws(() => core.handlers['canvas:report']({ sessionKey: 'canvas_n_nope_1' }), /找不到白板任務/)
-  assert.throws(() => core.handlers['canvas:research:report']({ sessionKey: 'terminal_x' }), /不是白板研究/)
+  assert.throws(() => core.handlers['canvas:report']({ sessionKey: 'canvas_n_nope_1' }), /找不到工廠任務/)
+  assert.throws(() => core.handlers['canvas:research:report']({ sessionKey: 'terminal_x' }), /不是工廠研究/)
   await assert.rejects(core.handlers['canvas:research:create']({ title: 'x', projectPath: 'relative/path' }), /absolute/)
   await assert.rejects(core.handlers['canvas:research:create']({ title: '', projectPath }), /title/)
   assert.throws(() => core.handlers['canvas:template:save']({ templateId: 'builtin:feature', nodes: [{ kind: 'nope' }] }), /unknown kind/)
@@ -90,10 +90,10 @@ test('canvas handlers refuse what they do not know', async (t) => {
   assert.equal(problems.warnings.length, 1)
   assert.throws(() => core.handlers['canvas:settings:save']({ maxRunning: 0 }), /上限/)
   assert.deepEqual(core.handlers['canvas:settings:save']({ maxRunning: null }), { maxRunning: null })
-  assert.throws(() => core.handlers['canvas:task:place']({ taskId: 'zz', templateId: 'builtin:feature' }), /找不到白板任務/)
+  assert.throws(() => core.handlers['canvas:task:place']({ taskId: 'zz', templateId: 'builtin:feature' }), /找不到工廠任務/)
   assert.throws(() => core.handlers['canvas:task:prPanel']({ taskId: 'zz' }), /unknown canvas task/)
   await assert.rejects(core.handlers['canvas:task:markPrReady']('zz'), /unknown canvas task/)
-  assert.throws(() => core.handlers['canvas:task:checkPr']('zz'), /找不到白板任務/)
+  assert.throws(() => core.handlers['canvas:task:checkPr']('zz'), /找不到工廠任務/)
 })
 
 test('a canvas task without a branch or PR has no PR panel, and cannot be marked ready (AC-24)', async (t) => {
@@ -103,4 +103,52 @@ test('a canvas task without a branch or PR has no PR panel, and cannot be marked
   assert.deepEqual(await core.handlers['canvas:task:prPanel']({ taskId: 'nopr0001', force: true }), { status: 'not-applicable' })
   await assert.rejects(core.handlers['canvas:task:markPrReady']('nopr0001'), /沒有 PR/)
   assert.equal(core.handlers['canvas:task:checkPr']('nopr0001'), false)
+})
+
+test('a finished task\'s whole change: local branch, then the PR\'s files, then a reason; only done tasks (AC-29)', async (t) => {
+  const { projectPath, cleanup } = await makeRepo({ withRemote: false })
+  t.after(cleanup)
+  const ghCalls = []
+  const core = createCore({
+    sessions: fakeSessions(),
+    bus: new EventBus(),
+    version: '9.9.9',
+    prStatus: async () => null,
+    ghRunner: async (args) => {
+      ghCalls.push(args)
+      return [JSON.stringify({ filename: 'src/out.ts', status: 'added', additions: 1, deletions: 0, patch: '@@ -0,0 +1 @@\n+export {}' })].join('\n')
+    },
+  })
+  t.after(() => core.shutdown())
+  const baseSha = (await git(projectPath, 'rev-parse', 'HEAD')).trim()
+  await git(projectPath, 'checkout', '-q', '-b', 'vf-done0001')
+  await fs.mkdir(path.join(projectPath, 'src'), { recursive: true })
+  await fs.writeFile(path.join(projectPath, 'src', 'out.ts'), 'export {}\n')
+  await git(projectPath, 'add', '-A')
+  await git(projectPath, '-c', 'user.email=a@b.c', '-c', 'user.name=a', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'out')
+  await git(projectPath, 'checkout', '-q', 'main')
+
+  const { getCanvasStore } = await import('../packages/core/src/canvas-store.ts')
+  const done = { id: 'done0001', title: 'x', projectPath, projectName: 'p', after: [], status: 'done', createdAt: 1, doneAt: 2, runs: [], branch: 'vf-done0001', baseSha }
+  getCanvasStore().set('tasks', [...getCanvasStore().get('tasks'), done, { ...done, id: 'live0001', status: 'running' }])
+
+  const local = await core.handlers['canvas:task:rangeDiff']('done0001')
+  assert.equal(local.source, 'git')
+  assert.deepEqual(local.files.map((f) => [f.path, f.status, f.additions]), [['src/out.ts', 'A', 1]])
+  const file = await core.handlers['canvas:task:rangeFile']('done0001', 'src/out.ts')
+  assert.match(file.newValue, /^export \{\}/)
+  assert.equal(ghCalls.length, 0)
+
+  await git(projectPath, 'branch', '-q', '-D', 'vf-done0001')
+  assert.deepEqual(await core.handlers['canvas:task:rangeDiff']('done0001'), { source: 'none', reason: 'branch 已刪除，也沒有 PR，看不到 diff。' })
+  getCanvasStore().set('tasks', getCanvasStore().get('tasks').map((x) => (x.id === 'done0001' ? { ...x, pr: { number: 7, url: 'https://github.com/me/app/pull/7' } } : x)))
+  const viaPr = await core.handlers['canvas:task:rangeDiff']('done0001')
+  assert.equal(viaPr.source, 'github')
+  assert.equal(viaPr.files[0].path, 'src/out.ts')
+  assert.match(viaPr.files[0].patch, /\+export/)
+  assert.deepEqual(ghCalls[0], ['api', 'repos/me/app/pulls/7/files?per_page=100', '--paginate', '--jq', '.[]'])
+  assert.equal(await core.handlers['canvas:task:rangeFile']('done0001', 'src/out.ts'), null)
+
+  assert.throws(() => core.handlers['canvas:task:rangeDiff']('live0001'), /還沒收工/)
+  assert.throws(() => core.handlers['canvas:task:rangeDiff']('zz'), /unknown canvas task/)
 })

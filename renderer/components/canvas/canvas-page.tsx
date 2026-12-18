@@ -8,6 +8,8 @@ import { LoopEditor } from '@/components/canvas/loop-editor'
 import { LoopLane } from '@/components/canvas/loop-lane'
 import { NewResearchDialog } from '@/components/canvas/new-research-dialog'
 import { NodeDrawer } from '@/components/canvas/node-drawer'
+import { OutputDrawer } from '@/components/canvas/output-drawer'
+import { OutputRegion } from '@/components/canvas/output-region'
 import { PlanningRegion } from '@/components/canvas/planning-region'
 import { ResearchDrawer } from '@/components/canvas/research-drawer'
 import type { CanvasDrag } from '@/components/canvas/task-token'
@@ -186,7 +188,7 @@ export function CanvasPage({
         style={viewport ? { backgroundPosition: `${viewport.x}px ${viewport.y}px` } : undefined}
       >
         {!state ? (
-          <p className="p-6 text-sm text-muted-foreground">{loadError ? `白板讀取失敗：${loadError}` : '讀取白板…'}</p>
+          <p className="p-6 text-sm text-muted-foreground">{loadError ? `工廠讀取失敗：${loadError}` : '讀取工廠…'}</p>
         ) : (
           <div
             ref={worldRef}
@@ -236,6 +238,7 @@ export function CanvasPage({
                 />
               ))}
             </section>
+            <OutputRegion tasks={state.tasks} selected={selected} onOpen={onSelect} />
           </div>
         )}
 
@@ -273,12 +276,17 @@ export function CanvasPage({
         {state && (
           <>
             <NodeDrawer
-              task={task}
+              task={task?.status === 'done' ? null : task}
               state={state}
-              open={Boolean(task) && !editing}
+              open={Boolean(task) && task?.status !== 'done' && !editing}
               decisions={decisions}
               onClose={() => onSelect(null)}
               onOpenResearch={onSelect}
+            />
+            <OutputDrawer
+              task={task?.status === 'done' ? task : null}
+              open={task?.status === 'done' && !editing}
+              onClose={() => onSelect(null)}
             />
             <ResearchDrawer
               research={research}

@@ -82,7 +82,10 @@ import {
   getCommitFile,
   getDoneCommitDiff,
   getDoneCommitFile,
+  getRangeDiff,
+  getRangeFile,
   isCommitSha,
+  type RangeInput,
 } from './commit-diff'
 import { assertMasterRef, createTaskFromInput, moveTaskFromInput, provisionTaskWorktree, resolveProjects } from './tasks'
 import { createTag, deleteTag, updateTag } from './tags'
@@ -995,6 +998,9 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       updateTask(id, patch)
       bus.emit('state:changed', getState())
     },
+    updateOtherTask: (id, patch) => {
+      canvas.setTasteScoring(id, patch)
+    },
     createTask: async (input) => {
       const { task } = await createTaskFromInput(input)
       bus.emit('state:changed', getState())
@@ -1112,7 +1118,9 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     watcher: canvasWatcher,
     watchStateFile: (taskId) => path.join(taskDir(taskId), 'pr-watch.json'),
     scoreTaste: async ({ diff, ...input }, transcripts) => {
-      if (await taste.captureMaterial({ ...input, diff: async () => diff }, transcripts)) void taste.queueScoring(input.id)
+      if (!(await taste.captureMaterial({ ...input, diff: async () => diff }, transcripts))) return false
+      void taste.queueScoring(input.id)
+      return true
     },
   })
   queueMicrotask(() => {
@@ -1496,6 +1504,14 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     },
   })
   /** A canvas task's PR: by number once it has one, else by the branch its worktree has checked out. */
+  /** A finished 工廠 task's range, resolved from the task alone: the frontend names the task, never a path or ref. */
+  function finishedRange(taskId: unknown): RangeInput {
+    const task = readCanvas().tasks.find((t) => t.id === str(taskId, 'taskId'))
+    if (!task) invalid(`unknown canvas task ${String(taskId)}`)
+    if (task.status !== 'done') invalid('這張工廠任務還沒收工')
+    return { projectPath: task.projectPath, baseSha: task.baseSha, branch: task.branch, prUrl: task.pr?.url, runGh: (args) => (ghRunner ?? defaultGhRunner)(args) }
+  }
+
   function canvasPrSource(taskId: string): PrSource | null {
     const task = readCanvas().tasks.find((t) => t.id === taskId)
     if (!task) invalid(`unknown canvas task ${taskId}`)
@@ -2762,7 +2778,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     },
     'canvas:task:markPrReady': async (taskId) => {
       const source = canvasPrSource(str(taskId, 'taskId'))
-      if (!source) invalid('這張白板任務沒有 PR')
+      if (!source) invalid('這張工廠任務沒有 PR')
       await github.markPrReadyFor(source)
     },
     'canvas:task:checkPr': (taskId) => canvas.checkPrNow(str(taskId, 'taskId')),
@@ -2773,6 +2789,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       const text = await runGit(task.worktreePath, ['diff', task.baseSha]).catch(() => '')
       return text.length > 400_000 ? `${text.slice(0, 400_000)}\n…` : text
     },
+    'canvas:task:rangeDiff': (taskId) => getRangeDiff(finishedRange(taskId)),
+    'canvas:task:rangeFile': (taskId, filePath) => getRangeFile(finishedRange(taskId), str(filePath, 'filePath')),
     'canvas:template:save': (payload) => {
       const p = obj<{ templateId: unknown; name?: unknown; nodes: unknown }>(payload, 'payload')
       const name = p.name === undefined ? undefined : str(p.name, 'name').slice(0, 60)
@@ -2817,7 +2835,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     'canvas:research:report': (payload) => {
       const p = obj<{ sessionKey: unknown; kind?: unknown; done?: unknown }>(payload, 'payload')
       const parsed = parseCanvasKey(str(p.sessionKey, 'sessionKey'))
-      if (!parsed || parsed.kind !== 'research') throw new CanvasError('NOT_A_RESEARCH', '這不是白板研究的 session')
+      if (!parsed || parsed.kind !== 'research') throw new CanvasError('NOT_A_RESEARCH', '這不是工廠研究的 session')
       if (p.kind !== undefined) return canvas.reportKind(parsed.id, researchKind(p.kind))
       return canvas.researchDone(parsed.id)
     },

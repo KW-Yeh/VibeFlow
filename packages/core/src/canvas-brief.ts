@@ -62,13 +62,13 @@ export interface ResearchBriefInput {
 /** The research session's system prompt: read-only in the project, outputs in its own folder. */
 export function researchSystemPrompt(input: ResearchBriefInput): string {
   const lines = [
-    '你在 VibeFlow 白板的規劃區做研究。研究只讀不寫：',
+    '你在 VibeFlow 工廠的規劃區做研究。研究只讀不寫：',
     `- 專案資料夾 ${input.projectPath} 唯讀，不能修改、不能建立 branch、不能 commit。`,
     '- 產出只寫在目前的工作目錄（研究資料夾）。',
     '- 不確定的地方可以直接問使用者。',
   ]
   if (!input.canWrite) {
-    lines.push('', '這次啟動無法使用 VibeFlow CLI；寫完產出後告訴使用者，由使用者在白板上處理。')
+    lines.push('', '這次啟動無法使用 VibeFlow CLI；寫完產出後告訴使用者，由使用者在工廠上處理。')
     return lines.join('\n')
   }
   lines.push(
@@ -158,7 +158,7 @@ export function nodeBrief(input: NodeBriefInput): string {
   const { node } = input
   const lines = [
     `任務：${input.taskTitle}`,
-    `你在 VibeFlow 白板「${input.loopName}」閉環的第 ${input.position}/${input.total} 個節點「${node.name}」（${NODE_KIND_LABELS[node.kind]}）。這是一個新的 session，只做這個節點的事。`,
+    `你在 VibeFlow 工廠「${input.loopName}」閉環的第 ${input.position}/${input.total} 個節點「${node.name}」（${NODE_KIND_LABELS[node.kind]}）。這是一個新的 session，只做這個節點的事。`,
   ]
   if (node.prompt.trim()) lines.push('', '## 基本限制', node.prompt.trim())
   lines.push('', writeRule(node))
@@ -189,7 +189,7 @@ export function nodeBrief(input: NodeBriefInput): string {
   const checks = node.checks.map((c) => CHECK_LABELS[c])
   lines.push('', '## 完成條件', ...(checks.length ? checks.map((c) => `- ${c}`) : ['- 做完這個節點的事']))
   if (!input.canWrite) {
-    lines.push('', '這次啟動無法使用 VibeFlow CLI；做完時在最後的回覆說明結果，使用者會在白板上處理。')
+    lines.push('', '這次啟動無法使用 VibeFlow CLI；做完時在最後的回覆說明結果，使用者會在工廠上處理。')
     return lines.join('\n')
   }
   const needsReport = node.judge || node.checks.includes('report')

@@ -11,7 +11,7 @@ export type BoardView = 'board' | 'workspace' | 'canvas' | 'github' | 'terminals
 const TABS: { id: BoardView; label: string; icon: LucideIcon }[] = [
   { id: 'board', label: '看板', icon: SquareKanban },
   { id: 'workspace', label: '任務詳情', icon: LayoutPanelLeft },
-  { id: 'canvas', label: '白板', icon: Workflow },
+  { id: 'canvas', label: '工廠', icon: Workflow },
 ]
 
 /**
@@ -21,7 +21,7 @@ const TABS: { id: BoardView; label: string; icon: LucideIcon }[] = [
  */
 let lastIndicator: { left: number; width: number } | null = null
 
-/** The「看板 ｜ 任務詳情 ｜ 白板 ｜ 更多」switch heading every page. */
+/** The「看板 ｜ 任務詳情 ｜ 工廠 ｜ 更多」switch heading every page. */
 export function ViewTabs({
   value,
   onChange,

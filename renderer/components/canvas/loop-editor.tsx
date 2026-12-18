@@ -222,7 +222,7 @@ export function LoopEditor({ template, state, onBack }: { template: LoopTemplate
     <div data-no-pan data-canvas-editor={template.id} className="absolute inset-0 z-30 flex bg-background">
       <section className="flex min-w-0 flex-1 flex-col overflow-auto">
         <div className="flex flex-wrap items-center gap-3 border-b border-border px-5 py-2.5">
-          <Button size="sm" variant="ghost" onClick={onBack}><ArrowLeft className="size-4" />白板</Button>
+          <Button size="sm" variant="ghost" onClick={onBack}><ArrowLeft className="size-4" />工廠</Button>
           <span className="text-muted-foreground">/</span>
           {template.builtin ? (
             <span className="font-semibold">{loopLabel(template.name)}</span>
@@ -324,7 +324,7 @@ export function LoopEditor({ template, state, onBack }: { template: LoopTemplate
           </div>
           <div className="flex items-center gap-3 rounded-lg border border-border px-4 py-3">
             <div className="flex min-w-0 flex-1 flex-col">
-              <span className="text-sm font-semibold">白板設定 · 同時執行上限</span>
+              <span className="text-sm font-semibold">工廠設定 · 同時執行上限</span>
               <span className="text-xs text-muted-foreground">所有閉環共用；達到上限時，新放進起點的任務排隊「等空位」</span>
             </div>
             <Select

@@ -17,6 +17,7 @@ import {
   getDoneCommitDiff,
   getDoneCommitFile,
   listCommits,
+  canvasApi,
 } from '@/lib/api'
 import { relativeTime } from '@/lib/github-display'
 import { isModalOpen } from '@/lib/modal-presence'
@@ -29,6 +30,7 @@ import type {
   DiffFile,
   OutcomeCommit,
   PatchFile,
+  RangeDiff,
 } from '@/lib/types'
 
 /** The id core takes for the uncommitted changes. */
@@ -111,13 +113,15 @@ function FileList({
   entries,
   truncated,
   onOpen,
+  emptyText = '這個 commit 沒有檔案變更。',
 }: {
   entries: DiffEntry[]
   truncated?: boolean
   onOpen: (entry: DiffEntry) => void
+  emptyText?: string
 }) {
   if (entries.length === 0) {
-    return <p className="py-6 text-center text-sm text-muted-foreground">這個 commit 沒有檔案變更。</p>
+    return <p className="py-6 text-center text-sm text-muted-foreground">{emptyText}</p>
   }
   return (
     <>
@@ -502,5 +506,57 @@ export function DoneCommitDiffContent({
         </li>
       ))}
     </ul>
+  )
+}
+
+// --- Finished 工廠 task ---------------------------------------------------------
+
+/** A finished 工廠 task's whole change: from its local branch, else its PR's files. */
+export function RangeDiffContent({ taskId, prNumber }: { taskId: string; prNumber?: number }) {
+  const [diff, setDiff] = useState<RangeDiff | undefined>(undefined)
+  useEffect(() => {
+    let active = true
+    setDiff(undefined)
+    const api = canvasApi()
+    if (!api) return
+    api.rangeDiff(taskId).then(
+      (next) => active && setDiff(next),
+      (err: unknown) => active && setDiff({ source: 'none', reason: err instanceof Error ? err.message : String(err) })
+    )
+    return () => {
+      active = false
+    }
+  }, [taskId])
+  const { open, modal } = useFileModal(async (entry) => (await canvasApi()?.rangeFile(taskId, entry.path)) ?? null)
+
+  if (diff === undefined) return <Spinner label="讀取 diff 中…" />
+  if (diff.source === 'none') {
+    return (
+      <div className="space-y-1 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">
+        <p>讀不到這個任務的變更。</p>
+        <p className="text-xs text-muted-foreground">{diff.reason}</p>
+      </div>
+    )
+  }
+  return (
+    <div className="space-y-2">
+      <div className="flex items-center gap-2">
+        <span className="text-xs text-muted-foreground">整個任務的改動 · {diff.files.length} 個檔案</span>
+        <span className={SOURCE_BADGE_CLASS}>{diff.source === 'git' ? '來源：本地 git' : `來源：GitHub${prNumber ? ` #${prNumber}` : ''}`}</span>
+      </div>
+      {diff.source === 'git' ? (
+        <FileList entries={diff.files} truncated={diff.truncated} onOpen={open} emptyText="這個任務沒有檔案變更。" />
+      ) : diff.files.length === 0 ? (
+        <p className="py-6 text-center text-sm text-muted-foreground">這個任務沒有檔案變更。</p>
+      ) : (
+        <div className="space-y-1.5">
+          {diff.files.map((file) => (
+            <PatchFileItem key={file.path} file={file} defaultOpen={diff.files.length <= 10} />
+          ))}
+          {diff.truncated && <p className="text-xs text-muted-foreground">變更檔案超過 {MAX_DIFF_FILES} 個，僅顯示前 {MAX_DIFF_FILES} 個。</p>}
+        </div>
+      )}
+      {modal}
+    </div>
   )
 }
