@@ -23,6 +23,6 @@ test('resetSubAgents — removes prior hook events without touching worktree fil
     assert.equal(await fs.readFile(path.join(cwd, 'source.ts'), 'utf8'), 'keep-me')
     resetSubAgents(cwd)
   } finally {
-    await fs.rm(cwd, { recursive: true, force: true })
+    await fs.rm(cwd, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })

@@ -175,7 +175,7 @@ async function runningCard(t) {
   const { projectPath, cleanup } = await makeRepo({ withRemote: false })
   t.after(cleanup)
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-heartbeat-home-'))
-  t.after(() => fs.rm(home, { recursive: true, force: true }))
+  t.after(() => fs.rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   const { task: created } = await createTaskFromInput({ projectPath, title: 'Limited card', status: 'in_progress' })
   const launchedAt = Date.now() - 60_000
   const board = getStore().get('board')

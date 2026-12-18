@@ -88,7 +88,7 @@ test('a master needs no project and gets a folder of its own only when it runs',
 test('a master can run in any existing folder, git or not', async (t) => {
   const { core, sessions } = setup(t)
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-master-dir-'))
-  t.after(() => fs.rm(folder, { recursive: true, force: true }))
+  t.after(() => fs.rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   const { task } = await core.handlers['vibeflow:createTask']({ role: 'master', title: 'Own folder', workDir: folder })
   await core.handlers['pty:start']({ taskId: task.id, launch: {} })
   assert.equal(sessions.starts[0].cwd, folder)
@@ -220,7 +220,7 @@ test('deleting a master frees its cards and removes only the folder VibeFlow mad
   const { core } = setup(t)
   const projectPath = await slaveRepo(t)
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-master-keep-'))
-  t.after(() => fs.rm(folder, { recursive: true, force: true }))
+  t.after(() => fs.rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
 
   const { task: owned } = await core.handlers['vibeflow:createTask']({ role: 'master', title: 'Owned' })
   const { task: slave } = await core.handlers['vibeflow:createTask']({ projectPath, title: 'S', masterId: owned.id })
@@ -240,7 +240,7 @@ test('deleting a master frees its cards and removes only the folder VibeFlow mad
 test('restarting a master keeps the files in its folder', async (t) => {
   const { core } = setup(t)
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-master-reset-'))
-  t.after(() => fs.rm(folder, { recursive: true, force: true }))
+  t.after(() => fs.rm(folder, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   const { task } = await core.handlers['vibeflow:createTask']({ role: 'master', title: 'Reset', workDir: folder })
   await core.handlers['pty:start']({ taskId: task.id, launch: {} })
   await writeFile(folder, 'plan.md', 'keep')

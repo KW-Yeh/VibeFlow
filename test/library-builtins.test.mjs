@@ -28,7 +28,7 @@ const skillMd = (name, extra = '') => `---\nname: ${name}\ndescription: ${name} 
 
 async function setup(t) {
   const base = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-builtins-'))
-  t.after(() => fs.rm(base, { recursive: true, force: true }))
+  t.after(() => fs.rm(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   const root = path.join(base, 'library')
   const shipped = path.join(base, 'builtin-skills')
   for (const name of ['probe', 'other']) {
@@ -93,7 +93,7 @@ test('a deleted built-in stays deleted and is listed as removed', async (t) => {
 test('a built-in directory removed by hand counts as deleted', async (t) => {
   const { root, shipped } = await setup(t)
   syncBuiltinSkills(root, shipped)
-  await fs.rm(path.join(root, 'skills', 'probe'), { recursive: true })
+  await fs.rm(path.join(root, 'skills', 'probe'), { recursive: true, maxRetries: 10, retryDelay: 100 })
 
   syncBuiltinSkills(root, shipped)
   assert.equal(fsSync.existsSync(path.join(root, 'skills', 'probe')), false)
@@ -194,8 +194,8 @@ test('the shipped pr skill pushes unpushed commits and never edits another branc
 async function danglingJunction(t, at) {
   const gone = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-gone-'))
   await fs.symlink(gone, at, 'junction')
-  await fs.rm(gone, { recursive: true })
-  t.after(() => fs.rm(at, { force: true }))
+  await fs.rm(gone, { recursive: true, maxRetries: 10, retryDelay: 100 })
+  t.after(() => fs.rm(at, { force: true, maxRetries: 10, retryDelay: 100 }))
 }
 
 test('the shipped skills use LF, so their hash is the same on every checkout', () => {

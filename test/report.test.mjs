@@ -89,7 +89,7 @@ function fakeClock() {
 
 async function reporterStore(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-report-'))
-  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   const store = getStoreAtPath(dir)
   store.set('board', board({ done: [card('done1')] }))
   return { dir, store }

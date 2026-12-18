@@ -27,7 +27,7 @@ async function task(args, env = {}) {
 test('a card created from a master shell belongs to that master unless told otherwise', async (t) => {
   const { storeDir } = await makeStore('vf-task-cli-')
   const { projectPath, cleanup } = await makeRepo({ withRemote: false })
-  t.after(() => Promise.all([cleanup(), fs.rm(storeDir, { recursive: true, force: true })]))
+  t.after(() => Promise.all([cleanup(), fs.rm(storeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })]))
   const store = ['--store-path', storeDir]
   const create = (title, env, extra = []) =>
     task(['create', '--project', projectPath, '--title', title, '--prompt', 'p', ...store, ...extra], env).then((r) => r.task)
@@ -47,12 +47,12 @@ test('task send needs a running host and says so', async () => {
   assert.equal(out.error.code, 'HOST_NOT_RUNNING')
   const missing = await task(['send', '--task', 'abc', '--store-path', storeDir])
   assert.equal(missing.error.code, 'MISSING_ARGUMENT')
-  await fs.rm(storeDir, { recursive: true, force: true })
+  await fs.rm(storeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
 })
 
 test('task fork needs a running host and a card, taking it from VIBEFLOW_TASK_ID', async (t) => {
   const { storeDir } = await makeStore('vf-task-cli-')
-  t.after(() => fs.rm(storeDir, { recursive: true, force: true }))
+  t.after(() => fs.rm(storeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   const store = ['--store-path', storeDir]
   assert.equal((await task(['fork', ...store], { VIBEFLOW_TASK_ID: 'abc' })).error.code, 'HOST_NOT_RUNNING')
   assert.equal((await task(['fork', '--task', 'abc', ...store])).error.code, 'HOST_NOT_RUNNING')
@@ -61,7 +61,7 @@ test('task fork needs a running host and a card, taking it from VIBEFLOW_TASK_ID
 
 test('task start --new-session needs a running host; a misplaced flag fails before it', async (t) => {
   const { storeDir } = await makeStore('vf-task-cli-')
-  t.after(() => fs.rm(storeDir, { recursive: true, force: true }))
+  t.after(() => fs.rm(storeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   const store = ['--store-path', storeDir]
   assert.equal((await task(['start', '--task', 'abc', '--new-session', ...store])).error.code, 'HOST_NOT_RUNNING')
   assert.equal((await task(['start', '--task', 'abc', '--new-session', '--force', ...store])).error.code, 'HOST_NOT_RUNNING')
@@ -74,7 +74,7 @@ test('task create --no-branch records a branchless card and refuses --branch wit
   const { storeDir } = await makeStore('vf-task-cli-')
   const workstation = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-task-cli-ws-'))
   const folder = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-task-cli-folder-'))
-  t.after(() => Promise.all([storeDir, workstation, folder].map((d) => fs.rm(d, { recursive: true, force: true }))))
+  t.after(() => Promise.all([storeDir, workstation, folder].map((d) => fs.rm(d, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))))
   getStoreAtPath(storeDir).set('settings', { autoMode: true, workstationPath: workstation })
   const args = ['create', '--project', folder, '--title', 'T', '--prompt', 'p', '--store-path', storeDir]
 
@@ -88,7 +88,7 @@ test('task create --no-branch records a branchless card and refuses --branch wit
 test('a master names related projects and its cards wait on each other with --after', async (t) => {
   const { storeDir } = await makeStore('vf-task-cli-')
   const { projectPath, cleanup } = await makeRepo({ withRemote: false })
-  t.after(() => Promise.all([cleanup(), fs.rm(storeDir, { recursive: true, force: true })]))
+  t.after(() => Promise.all([cleanup(), fs.rm(storeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })]))
   const store = ['--store-path', storeDir]
   const master = (await task(['create', '--role', 'master', '--title', 'M', '--prompt', 'p', '--project', projectPath, '--project', projectPath, ...store])).task
   assert.deepEqual(master.projects, [projectPath])
@@ -117,7 +117,7 @@ async function tagCli(args, env = {}) {
 
 async function seededStore(t) {
   const { storeDir } = await makeStore('vf-tag-cli-')
-  t.after(() => fs.rm(storeDir, { recursive: true, force: true }))
+  t.after(() => fs.rm(storeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   const card = (id) => ({ id, title: id, branch: '' })
   getStoreAtPath(storeDir).set('board', { backlog: [card('a'), card('b'), card('c')], in_progress: [card('run')], done: [card('fin')] })
   return storeDir
@@ -178,7 +178,7 @@ test('task move reorders a card within its column', async (t) => {
 test('task status --set replaces the card status and refuses an unknown one (AC-4)', async (t) => {
   const { storeDir } = await makeStore('vf-task-cli-')
   const { projectPath, cleanup } = await makeRepo({ withRemote: false })
-  t.after(() => Promise.all([cleanup(), fs.rm(storeDir, { recursive: true, force: true })]))
+  t.after(() => Promise.all([cleanup(), fs.rm(storeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })]))
   const store = ['--store-path', storeDir]
   const card = (await task(['create', '--project', projectPath, '--title', 'S', '--prompt', 'p', ...store])).task
   const ready = await task(['status', '--set', 'ready', ...store], { VIBEFLOW_TASK_ID: card.id })
@@ -199,7 +199,7 @@ test('task status --set replaces the card status and refuses an unknown one (AC-
 test('task create --ready puts a card on tonight\'s list without provisioning it; dispatch needs a host (night shift)', async (t) => {
   const { storeDir } = await makeStore('vf-task-cli-')
   const { projectPath, cleanup } = await makeRepo({ withRemote: false })
-  t.after(() => Promise.all([cleanup(), fs.rm(storeDir, { recursive: true, force: true })]))
+  t.after(() => Promise.all([cleanup(), fs.rm(storeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })]))
   const store = ['--store-path', storeDir]
   const created = await task(['create', '--project', projectPath, '--title', 'Bugs', '--prompt', 'WCL260522-0003', '--ready', ...store])
   assert.equal(created.task.status, 'ready')
@@ -229,7 +229,7 @@ async function taste(args, env = {}) {
 
 test('taste approve refuses inside a task shell', async (t) => {
   const { storeDir } = await makeStore('vf-taste-cli-')
-  t.after(() => fs.rm(storeDir, { recursive: true, force: true }))
+  t.after(() => fs.rm(storeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   for (const sub of ['approve', 'reject', 'retire']) {
     const out = await taste([sub, '--id', 'abc', '--reason', 'r', '--store-path', storeDir], { VIBEFLOW_TASK_ID: 'card1' })
     assert.equal(out.error.code, 'TASTE_HUMAN_ONLY', sub)
@@ -240,7 +240,7 @@ test('taste approve refuses inside a task shell', async (t) => {
 
 test('unknown taste flags are rejected', async (t) => {
   const { storeDir } = await makeStore('vf-taste-cli-')
-  t.after(() => fs.rm(storeDir, { recursive: true, force: true }))
+  t.after(() => fs.rm(storeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   assert.equal((await taste(['list', '--bogus', '--store-path', storeDir])).error.code, 'INVALID_ARGUMENT')
   assert.equal((await taste(['frobnicate', '--store-path', storeDir])).error.code, 'UNKNOWN_COMMAND')
   assert.equal((await taste(['add', '--moment', 'later', '--statement', 's', '--store-path', storeDir])).error.code, 'INVALID_ARGUMENT')
@@ -249,6 +249,6 @@ test('unknown taste flags are rejected', async (t) => {
 
 test('task verify needs a running host', async (t) => {
   const { storeDir } = await makeStore('vf-taste-cli-')
-  t.after(() => fs.rm(storeDir, { recursive: true, force: true }))
+  t.after(() => fs.rm(storeDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   assert.equal((await task(['verify', '--task', 'abc', '--store-path', storeDir])).error.code, 'HOST_NOT_RUNNING')
 })

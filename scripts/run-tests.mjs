@@ -12,6 +12,16 @@ import os from 'node:os'
 import path from 'node:path'
 
 const files = process.argv.slice(2)
+// Tests never use the person's git credentials. On Windows runners the credential
+// helper is Git Credential Manager, which writes its own files into TEMP whenever a
+// test's git touches an https remote, and those read as a leak.
+const gitConfigCount = Number(process.env.GIT_CONFIG_COUNT) || 0
+const noCredentials = {
+  GIT_CONFIG_COUNT: String(gitConfigCount + 1),
+  [`GIT_CONFIG_KEY_${gitConfigCount}`]: 'credential.helper',
+  [`GIT_CONFIG_VALUE_${gitConfigCount}`]: '',
+  GIT_TERMINAL_PROMPT: '0',
+}
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-run-'))
 const child = spawn(
   process.execPath,
@@ -27,6 +37,7 @@ const child = spawn(
     stdio: 'inherit',
     env: {
       ...process.env,
+      ...noCredentials,
       // os.tmpdir() reads TMPDIR on macOS/Linux and TEMP / TMP on Windows.
       TMPDIR: tempRoot,
       TEMP: tempRoot,

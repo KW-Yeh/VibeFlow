@@ -549,7 +549,7 @@ test('library built-in handlers validate input and use the registered shipped di
   const shipped = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-service-builtin-'))
   t.after(() => {
     setPlatform(createNodePlatform({ userDataDir: storeDir }))
-    return fs.rm(shipped, { recursive: true, force: true })
+    return fs.rm(shipped, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   })
   await fs.mkdir(path.join(shipped, 'probe'))
   await fs.writeFile(path.join(shipped, 'probe', 'SKILL.md'), '---\nname: probe\ndescription: p\n---\n')
@@ -763,7 +763,7 @@ async function coreWithProgress(t, coreOptions = {}) {
   const { projectPath, cleanup } = await makeRepo({ withRemote: false })
   t.after(cleanup)
   const home = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-service-home-'))
-  t.after(() => fs.rm(home, { recursive: true, force: true }))
+  t.after(() => fs.rm(home, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   const bus = new EventBus()
   const events = []
   bus.on((channel, payload) => events.push({ channel, payload }))

@@ -316,7 +316,7 @@ test('listLibrary — launch callers skip built-in hashing; a broken built-in de
   annotate(root, 'skill/probe', { builtinHash: hashSkillDir(skill), enabled: true })
   const gone = await tmpDir('vf-gone-')
   await fs.symlink(gone, path.join(skill, 'shared'), 'junction')
-  await fs.rm(gone, { recursive: true })
+  await fs.rm(gone, { recursive: true, maxRetries: 10, retryDelay: 100 })
 
   const [launch] = listLibrary(root)
   assert.equal(launch.name, 'probe')

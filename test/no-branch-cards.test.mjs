@@ -55,7 +55,7 @@ const launch = (core, id) => core.handlers['pty:start']({ taskId: id, launch: {}
 
 async function plainFolder(t) {
   const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-nobranch-folder-'))
-  t.after(() => fs.rm(dir, { recursive: true, force: true }))
+  t.after(() => fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
   await writeFile(dir, 'notes.md', 'keep me')
   return dir
 }

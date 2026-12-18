@@ -29,7 +29,7 @@ async function symlinkFileOrSkip(t, target, at) {
     return true
   } catch (err) {
     if (process.platform !== 'win32' || err.code !== 'EPERM') throw err
-    await fs.rm(target, { force: true })
+    await fs.rm(target, { force: true, maxRetries: 10, retryDelay: 100 })
     t.skip('file symlinks need Developer Mode or elevation on Windows')
     return false
   }
@@ -71,7 +71,7 @@ test('task artifacts — launch creates directories and explicit add preserves e
     assert.notEqual(first, second)
     assert.deepEqual(listArtifacts(dir).map((item) => item.name).sort(), ['report-1.md', 'report.md'])
   } finally {
-    await fs.rm(root, { recursive: true, force: true })
+    await fs.rm(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -101,7 +101,7 @@ test('listArtifacts — classifies images, text, and binary', async () => {
 
     assert.equal(byName['blob.bin'].kind, 'binary')
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -114,7 +114,7 @@ test('listArtifacts — recurses into subdirectories using slash-joined names', 
     const names = listArtifacts(dir).map((a) => a.name)
     assert.deepEqual(names, ['shots/home.png'])
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -130,7 +130,7 @@ test('listArtifacts — stops descending past the depth cap', async () => {
     const names = listArtifacts(dir).map((a) => a.name)
     assert.deepEqual(names, ['a/b/ok.txt'])
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -144,7 +144,7 @@ test('listArtifacts — caps the number of entries', async () => {
     )
     assert.equal(listArtifacts(dir).length, MAX_ARTIFACTS)
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -159,7 +159,7 @@ test('listArtifacts — newest first', async () => {
 
     assert.deepEqual(listArtifacts(dir).map((a) => a.name), ['new.txt', 'old.txt'])
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -177,7 +177,7 @@ test('listArtifacts — flags the scratch subtree and keeps its slash-joined nam
     assert.equal(byName[`${SCRATCH_DIR_NAME}/probe.sh`].scratch, true)
     assert.equal(byName[`${SCRATCH_DIR_NAME}/logs/run.log`].scratch, true)
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -201,7 +201,7 @@ test('listArtifacts — scratch files never crowd user-facing ones out of the ca
     const shots = listed.filter((a) => !a.scratch).map((a) => a.name).sort()
     assert.deepEqual(shots, ['shot0.png', 'shot1.png', 'shot2.png', 'shot3.png', 'shot4.png'])
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -219,7 +219,7 @@ test('listArtifacts — scratch files sort after user-facing ones regardless of 
       ['report.md', `${SCRATCH_DIR_NAME}/fresh.log`]
     )
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -232,9 +232,9 @@ test('listArtifacts — skips symlinks', async (t) => {
     if (!(await symlinkFileOrSkip(t, outside, path.join(dir, 'inner', 'link.txt')))) return
 
     assert.deepEqual(listArtifacts(dir), [])
-    await fs.rm(outside, { force: true })
+    await fs.rm(outside, { force: true, maxRetries: 10, retryDelay: 100 })
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -260,7 +260,7 @@ test('listArtifacts — classifies playable video extensions with their mime', a
     assert.equal(byName['clip.mkv'].kind, 'binary')
     assert.equal(byName['clip.mkv'].mime, undefined)
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -277,7 +277,7 @@ test('listArtifacts — a video past the inline cap is demoted to binary', async
     assert.equal(artifact.kind, 'binary')
     assert.equal(artifact.mime, undefined)
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -294,7 +294,7 @@ test('readArtifact — image comes back as a data URL', async () => {
       `data:image/png;base64,${PNG_BYTES.toString('base64')}`
     )
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -307,7 +307,7 @@ test('readArtifact — video comes back as a data URL', async () => {
     assert.equal(content.kind, 'video')
     assert.equal(content.dataUrl, `data:video/webm;base64,${bytes.toString('base64')}`)
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -323,7 +323,7 @@ test('readArtifact — a video past the inline cap reports binary, no bytes', as
     assert.equal(content.dataUrl, undefined)
     assert.equal(content.text, undefined)
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -336,7 +336,7 @@ test('readArtifact — text comes back verbatim and untruncated', async () => {
     assert.equal(content.text, 'hello\nworld\n')
     assert.equal(content.truncated, false)
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -349,7 +349,7 @@ test('readArtifact — oversized text is truncated and flagged', async () => {
     assert.equal(content.truncated, true)
     assert.equal(content.text.length, 256 * 1024)
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -362,7 +362,7 @@ test('readArtifact — binary reports kind only, no content', async () => {
     assert.equal(content.text, undefined)
     assert.equal(content.dataUrl, undefined)
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -371,7 +371,7 @@ test('readArtifact — null for a missing file', async () => {
   try {
     assert.equal(readArtifact(dir, 'nope.txt'), null)
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -388,9 +388,9 @@ test('readArtifact — refuses to escape the artifacts directory', async () => {
     for (const name of escapes) {
       assert.equal(readArtifact(dir, name), null, `must refuse ${name}`)
     }
-    await fs.rm(outside, { force: true })
+    await fs.rm(outside, { force: true, maxRetries: 10, retryDelay: 100 })
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -402,9 +402,9 @@ test('readArtifact — refuses a symlink pointing outside the directory', async 
     if (!(await symlinkFileOrSkip(t, outside, path.join(dir, 'link.txt')))) return
 
     assert.equal(readArtifact(dir, 'link.txt'), null)
-    await fs.rm(outside, { force: true })
+    await fs.rm(outside, { force: true, maxRetries: 10, retryDelay: 100 })
   } finally {
-    await fs.rm(dir, { recursive: true, force: true })
+    await fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })
 
@@ -425,6 +425,6 @@ test('deleteArtifacts — removes the directory and is a no-op when absent', asy
     // Second call must not throw.
     deleteArtifacts(base, worktree)
   } finally {
-    await fs.rm(base, { recursive: true, force: true })
+    await fs.rm(base, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 })

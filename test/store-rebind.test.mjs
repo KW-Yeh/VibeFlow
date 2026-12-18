@@ -37,7 +37,7 @@ test('a removed data directory is not written to again once the platform moved o
   const second = makeTmpDirSync('vf-rebind-new-')
   platformAt(first)
   getStore()
-  fs.rmSync(first, { recursive: true })
+  fs.rmSync(first, { recursive: true, maxRetries: 10, retryDelay: 100 })
 
   platformAt(second)
   getStore().set('projectPath', '/after/move')
