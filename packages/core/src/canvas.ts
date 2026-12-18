@@ -31,6 +31,7 @@ export interface TaskProposal {
   after: string[]
   /** Template id the research suggests (`builtin:feature`, …). */
   loop?: string
+  /** Which part of the research this task does; its nodes are told. */
   note?: string
 }
 
@@ -209,6 +210,8 @@ export interface CanvasTask {
   id: string
   title: string
   researchId?: string
+  /** Its share of the research's spec and plan, from the confirmed split. */
+  note?: string
   projectPath: string
   projectName: string
   baseBranch?: string

@@ -1813,7 +1813,13 @@ test('Web UI: canvas — research, confirm, a custom loop with a send-back and a
   fs.writeFileSync(path.join(storeDir, 'canvas', 'research', research().id, 'plan.md'), '# Plan\n')
   await drawer.getByRole('button', { name: '重新檢查' }).click()
 
+  // AC-32: the task's scope can be edited here and goes with it.
+  const scope = drawer.getByRole('textbox', { name: '「匯出按鈕（改）」的範圍' })
+  await scope.waitFor()
+  assert.equal(await scope.inputValue(), '只做 CSV')
+  await scope.fill('只做 CSV 匯出，對應 AC-1')
   await confirmButton.click()
+  await eventually(() => canvas().tasks[0]?.note === '只做 CSV 匯出，對應 AC-1', 'the task keeps its scope')
   const card = page.locator('[data-canvas-task]').first()
   await card.waitFor()
   assert.match(await card.textContent(), /已確認 · 可拖曳/)

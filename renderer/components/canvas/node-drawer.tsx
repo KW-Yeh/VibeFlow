@@ -84,6 +84,7 @@ function NodeSettings({ node, task }: { node: LoopNode | null; task: CanvasTask 
 export function Outputs({ task, files, diff, runs }: { task: CanvasTask; files: CanvasTaskFiles | null; diff?: string | null; runs: NodeRun[] }) {
   if (!files) return <p className="text-sm text-muted-foreground">讀取中…</p>
   const sections: { title: string; body: string | null; mono?: boolean }[] = [
+    ...(task.note ? [{ title: '這張任務的範圍', body: task.note }] : []),
     { title: 'spec.md', body: files.spec },
     { title: 'plan.md', body: files.plan },
     { title: '驗收條件', body: files.criteria || null },
@@ -93,7 +94,7 @@ export function Outputs({ task, files, diff, runs }: { task: CanvasTask; files: 
   return (
     <div className="flex flex-col gap-2">
       {sections.map((s) => (
-        <details key={s.title} className="rounded-md border border-border px-3 py-2" open={s.title === 'spec.md'}>
+        <details key={s.title} className="rounded-md border border-border px-3 py-2" open={s.title === 'spec.md' || s.title === '這張任務的範圍'}>
           <summary className="cursor-pointer select-none text-sm font-medium">{s.title}</summary>
           <div className="mt-2">
             {!s.body ? (

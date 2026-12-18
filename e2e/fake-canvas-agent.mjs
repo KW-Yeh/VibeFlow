@@ -115,7 +115,7 @@ rl.on('line', (text) => {
   console.log(`got:${text}`)
   if (text.includes('finish-turn')) return endTurn()
   startTurn(text)
-  if (text.includes('retitle-task')) fs.writeFileSync('tasks.json', JSON.stringify({ tasks: [{ key: 'export', title: '匯出按鈕（改）', loop: 'feature' }] }))
+  if (text.includes('retitle-task')) fs.writeFileSync('tasks.json', JSON.stringify({ tasks: [{ key: 'export', title: '匯出按鈕（改）', loop: 'feature', note: '只做 CSV' }] }))
   if (text.includes('drop-plan')) fs.rmSync('plan.md')
   if (/retitle-task|drop-plan/.test(text)) return
   if (asking) {
