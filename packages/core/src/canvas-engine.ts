@@ -121,8 +121,8 @@ export interface CanvasDeps {
   watcher: PrWatcher
   /** The PR watcher's state file for the task. */
   watchStateFile(taskId: string): string
-  /** Hand the finished task to the taste scorer (D21). */
-  scoreTaste(input: { id: string; title: string; projectPath: string; prUrl?: string; diff: string }, transcripts: string[]): Promise<void>
+  /** Hand the finished task to the taste scorer (D21); false when there was nothing to score. */
+  scoreTaste(input: { id: string; title: string; projectPath: string; prUrl?: string; diff: string }, transcripts: string[]): Promise<boolean>
 }
 
 export interface CreateResearchInput {
@@ -793,7 +793,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     if (task.worktreePath && task.baseSha) {
       diff = (await deps.git(task.worktreePath, ['diff', `${task.baseSha}..HEAD`]).catch(() => '')).slice(0, DIFF_MAX)
     }
-    await deps.scoreTaste({ id: task.id, title: task.title, projectPath: task.projectPath, ...(task.pr ? { prUrl: task.pr.url } : {}), diff }, transcripts).catch(() => {})
+    const scored = await deps.scoreTaste({ id: task.id, title: task.title, projectPath: task.projectPath, ...(task.pr ? { prUrl: task.pr.url } : {}), diff }, transcripts).catch(() => true)
     if (task.worktreePath) await deps.removeWorktree(task.projectPath, task.worktreePath).catch(() => {})
     const seq = nextSeq(task)
     const done = patchTask(taskId, (t) => ({
@@ -802,6 +802,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       waiting: undefined,
       doneAt: deps.now(),
       worktreePath: undefined,
+      ...(scored ? {} : { tasteScoring: 'skipped' as const }),
       runs: [...t.runs, { seq, nodeId: node?.id ?? 'finish', nodeName: node?.name ?? '收工', startedAt: deps.now(), endedAt: deps.now(), result: 'done' }],
     }))
     deps.changed()
@@ -1153,6 +1154,12 @@ export function createCanvasEngine(deps: CanvasDeps) {
     pump,
     knowsKey,
     sessionCwd,
+    setTasteScoring(taskId: string, patch: Partial<Pick<CanvasTask, 'tasteScoring' | 'tasteCandidates'>>): boolean {
+      if (!findTask(taskId)) return false
+      patchTask(taskId, (t) => ({ ...t, ...patch }))
+      deps.changed()
+      return true
+    },
     stopAll: () => deps.watcher.stopAll(),
     /** Resolves once no task or research has an operation in flight. */
     async idle(): Promise<void> {

@@ -227,6 +227,7 @@ The canvas keeps its own `<userData>/canvas-state.json` (`CanvasState`, its own 
 | `canvas:task:checkPr` | core | `canvas.checkPr(taskId)` | A task between `watch_pr` rounds restarts its watcher, which polls the PR at once; `false` otherwise |
 | `canvas:task:edit` / `canvas:task:delete` | core | `canvas.editTask(…)` / `canvas.deleteTask(id)` | Planning only |
 | `canvas:task:files` / `canvas:task:diff` | core | `canvas.taskFiles(id)` / `canvas.taskDiff(id)` | Spec, plan, criteria and reports; the task's diff against the commit its worktree started from |
+| `canvas:task:rangeDiff` / `canvas:task:rangeFile` | core | `canvas.rangeDiff(id)` / `canvas.rangeFile(id, path)` | A finished task's whole change (base to branch tip) from the local branch, else its PR's files through `gh`; one file's old/new content. Done tasks only |
 | `canvas:template:save` / `canvas:template:validate` | core | `canvas.saveTemplate({ templateId, name?, nodes })` / `canvas.validateTemplate(nodes)` | Every node field is checked (`parseNodes`); save refuses `errors` and bumps the version |
 | `canvas:template:create` / `canvas:template:restore` / `canvas:template:delete` | core | | Built-ins cannot be deleted; a template with running or queued tasks cannot be deleted |
 | `canvas:settings:save` | core | `canvas.saveSettings({ maxRunning })` | 1–50, or `null` = no limit |

@@ -229,7 +229,12 @@ export interface CanvasTask {
   waiting?: CanvasWaiting
   launchError?: string
   doneAt?: number
+  /** The taste scorer's progress on this task once it finished; `skipped` = nothing to score. Absent on tasks that finished before it was kept. */
+  tasteScoring?: CanvasTasteScoring
+  tasteCandidates?: number
 }
+
+export type CanvasTasteScoring = 'queued' | 'running' | 'done' | 'failed' | 'skipped'
 
 export interface CanvasSettings {
   /** How many tasks run at once; null = no limit. */

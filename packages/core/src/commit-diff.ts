@@ -7,6 +7,7 @@ import {
   MAX_OUTCOME_COMMITS,
   clip,
   collectCommitEntries,
+  collectRangeEntries,
   collectWorkingEntries,
   fetchBase,
   firstParent,
@@ -363,4 +364,58 @@ export async function getDoneCommitFile(
   const entry = (await collectCommitEntries(projectPath, full)).find((e) => e.path === filePath)
   if (!entry) return null
   return readEntryFile(projectPath, await firstParent(projectPath, full), full, entry)
+}
+
+// --- Finished 工廠 tasks ---------------------------------------------------------
+
+/** A finished task's whole change, base to branch tip, without a single commit to name. */
+export type RangeDiff =
+  | { source: 'git'; files: DiffEntry[]; truncated: boolean }
+  | { source: 'github'; files: PatchFile[]; truncated: boolean }
+  | { source: 'none'; reason: string }
+
+export interface RangeInput {
+  projectPath: string
+  /** HEAD when the task's worktree was made. */
+  baseSha?: string
+  branch?: string
+  prUrl?: string
+  runGh?: GhRunner
+}
+
+async function verifiedCommit(cwd: string, ref: string): Promise<string | null> {
+  const out = await git(cwd, ['rev-parse', '--verify', '--quiet', `${ref}^{commit}`]).catch(() => '')
+  return out.trim() || null
+}
+
+async function localRange(input: RangeInput): Promise<{ base: string; tip: string } | null> {
+  if (!input.baseSha || !isCommitSha(input.baseSha) || !input.branch || !fs.existsSync(input.projectPath)) return null
+  const [base, tip] = await Promise.all([verifiedCommit(input.projectPath, input.baseSha), verifiedCommit(input.projectPath, `refs/heads/${input.branch}`)])
+  return base && tip ? { base, tip } : null
+}
+
+/** Local branch first; once it is gone, the PR's files through gh; else a reason the UI can show. */
+export async function getRangeDiff(input: RangeInput): Promise<RangeDiff> {
+  const range = await localRange(input)
+  if (range) {
+    const entries = await collectRangeEntries(input.projectPath, range.base, range.tip)
+    return { source: 'git', files: entries.slice(0, MAX_DIFF_FILES), truncated: entries.length > MAX_DIFF_FILES }
+  }
+  const pr = input.prUrl ? parsePrUrl(input.prUrl) : null
+  if (!pr) return { source: 'none', reason: 'branch 已刪除，也沒有 PR，看不到 diff。' }
+  try {
+    const out = await (input.runGh ?? defaultGhRunner)(['api', `repos/${pr.repo}/pulls/${pr.number}/files?per_page=100`, '--paginate', '--jq', '.[]'])
+    const files = out.split('\n').map((l) => l.trim()).filter(Boolean).map((l) => JSON.parse(l) as unknown)
+    return { source: 'github', ...parseGithubCommitFiles(JSON.stringify({ files })) }
+  } catch (err) {
+    return { source: 'none', reason: `本機的 branch 已刪除，透過 gh 讀取 PR #${pr.number} 也失敗：${ghError(err)}` }
+  }
+}
+
+/** Old/new content of one file of a finished task's local range. */
+export async function getRangeFile(input: RangeInput, filePath: string): Promise<DiffFile | null> {
+  const range = await localRange(input)
+  if (!range) return null
+  const entry = (await collectRangeEntries(input.projectPath, range.base, range.tip)).find((e) => e.path === filePath)
+  return entry ? readEntryFile(input.projectPath, range.base, range.tip, entry) : null
 }

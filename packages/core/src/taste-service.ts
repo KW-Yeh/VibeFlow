@@ -52,6 +52,8 @@ export interface TasteServiceDeps {
   /** In 進行中 with a live session. */
   isRunning(id: string): boolean
   updateTask(id: string, patch: Partial<Task>): void
+  /** A task that is not a card (a 工廠 task): keeps its scoring status. */
+  updateOtherTask?(id: string, patch: Partial<Pick<Task, 'tasteScoring' | 'tasteCandidates'>>): void
   createTask(input: CreateTaskInput): Promise<string>
   /** One headless agent run; returns the agent's answer text. */
   runAgent(task: Task | null, prompt: string, timeoutMs: number): Promise<string>
@@ -202,6 +204,10 @@ export function createTasteService(deps: TasteServiceDeps): TasteService {
 
   function setTaskField(taskId: string, patch: Partial<Task>): void {
     if (deps.findTask(taskId)) deps.updateTask(taskId, patch)
+    else if (deps.updateOtherTask && (patch.tasteScoring || patch.tasteCandidates !== undefined)) {
+      const { tasteScoring, tasteCandidates } = patch
+      deps.updateOtherTask(taskId, { ...(tasteScoring ? { tasteScoring } : {}), ...(tasteCandidates !== undefined ? { tasteCandidates } : {}) })
+    }
   }
 
   function queueReproposals(task: Task, entryIds: string[]): void {
