@@ -2762,7 +2762,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     },
     'canvas:task:markPrReady': async (taskId) => {
       const source = canvasPrSource(str(taskId, 'taskId'))
-      if (!source) invalid('這張白板任務沒有 PR')
+      if (!source) invalid('這張工廠任務沒有 PR')
       await github.markPrReadyFor(source)
     },
     'canvas:task:checkPr': (taskId) => canvas.checkPrNow(str(taskId, 'taskId')),
@@ -2817,7 +2817,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     'canvas:research:report': (payload) => {
       const p = obj<{ sessionKey: unknown; kind?: unknown; done?: unknown }>(payload, 'payload')
       const parsed = parseCanvasKey(str(p.sessionKey, 'sessionKey'))
-      if (!parsed || parsed.kind !== 'research') throw new CanvasError('NOT_A_RESEARCH', '這不是白板研究的 session')
+      if (!parsed || parsed.kind !== 'research') throw new CanvasError('NOT_A_RESEARCH', '這不是工廠研究的 session')
       if (p.kind !== undefined) return canvas.reportKind(parsed.id, researchKind(p.kind))
       return canvas.researchDone(parsed.id)
     },

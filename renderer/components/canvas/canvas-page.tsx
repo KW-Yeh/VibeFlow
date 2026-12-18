@@ -186,7 +186,7 @@ export function CanvasPage({
         style={viewport ? { backgroundPosition: `${viewport.x}px ${viewport.y}px` } : undefined}
       >
         {!state ? (
-          <p className="p-6 text-sm text-muted-foreground">{loadError ? `白板讀取失敗：${loadError}` : '讀取白板…'}</p>
+          <p className="p-6 text-sm text-muted-foreground">{loadError ? `工廠讀取失敗：${loadError}` : '讀取工廠…'}</p>
         ) : (
           <div
             ref={worldRef}

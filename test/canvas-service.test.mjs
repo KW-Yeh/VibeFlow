@@ -79,8 +79,8 @@ test('a new research runs read-only in its own folder: no card, no branch (AC-1)
 test('canvas handlers refuse what they do not know', async (t) => {
   const { core, projectPath } = await setup(t)
   assert.throws(() => core.handlers['pty:input']({ sessionKey: 'canvas_n_nope_1', data: 'x' }), /unknown canvas session/)
-  assert.throws(() => core.handlers['canvas:report']({ sessionKey: 'canvas_n_nope_1' }), /找不到白板任務/)
-  assert.throws(() => core.handlers['canvas:research:report']({ sessionKey: 'terminal_x' }), /不是白板研究/)
+  assert.throws(() => core.handlers['canvas:report']({ sessionKey: 'canvas_n_nope_1' }), /找不到工廠任務/)
+  assert.throws(() => core.handlers['canvas:research:report']({ sessionKey: 'terminal_x' }), /不是工廠研究/)
   await assert.rejects(core.handlers['canvas:research:create']({ title: 'x', projectPath: 'relative/path' }), /absolute/)
   await assert.rejects(core.handlers['canvas:research:create']({ title: '', projectPath }), /title/)
   assert.throws(() => core.handlers['canvas:template:save']({ templateId: 'builtin:feature', nodes: [{ kind: 'nope' }] }), /unknown kind/)
@@ -90,10 +90,10 @@ test('canvas handlers refuse what they do not know', async (t) => {
   assert.equal(problems.warnings.length, 1)
   assert.throws(() => core.handlers['canvas:settings:save']({ maxRunning: 0 }), /上限/)
   assert.deepEqual(core.handlers['canvas:settings:save']({ maxRunning: null }), { maxRunning: null })
-  assert.throws(() => core.handlers['canvas:task:place']({ taskId: 'zz', templateId: 'builtin:feature' }), /找不到白板任務/)
+  assert.throws(() => core.handlers['canvas:task:place']({ taskId: 'zz', templateId: 'builtin:feature' }), /找不到工廠任務/)
   assert.throws(() => core.handlers['canvas:task:prPanel']({ taskId: 'zz' }), /unknown canvas task/)
   await assert.rejects(core.handlers['canvas:task:markPrReady']('zz'), /unknown canvas task/)
-  assert.throws(() => core.handlers['canvas:task:checkPr']('zz'), /找不到白板任務/)
+  assert.throws(() => core.handlers['canvas:task:checkPr']('zz'), /找不到工廠任務/)
 })
 
 test('a canvas task without a branch or PR has no PR panel, and cannot be marked ready (AC-24)', async (t) => {

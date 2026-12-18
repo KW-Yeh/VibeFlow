@@ -175,7 +175,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   const findResearch = (id: string) => state().researches.find((r) => r.id === id)
 
   function requireTask(id: string): CanvasTask {
-    return findTask(id) ?? fail('UNKNOWN_CANVAS_TASK', `找不到白板任務 ${id}`)
+    return findTask(id) ?? fail('UNKNOWN_CANVAS_TASK', `找不到工廠任務 ${id}`)
   }
   function requireResearch(id: string): Research {
     return findResearch(id) ?? fail('UNKNOWN_RESEARCH', `找不到研究 ${id}`)
@@ -633,7 +633,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   /** `vibeflow canvas node done`: noted now, acted on once the turn ends. */
   function report(key: string, input: { verdict?: 'pass' | 'fail'; report?: string }): { taskId: string; node: string } {
     const parsed = parseCanvasKey(key)
-    if (!parsed || parsed.kind !== 'node') fail('NOT_A_NODE', '這不是白板節點的 session')
+    if (!parsed || parsed.kind !== 'node') fail('NOT_A_NODE', '這不是工廠節點的 session')
     const task = requireTask(parsed.taskId)
     const run = currentRun(task)
     const node = currentNode(task)
@@ -773,7 +773,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       return
     }
     const what = event.event === 'comments'
-      ? `PR #${event.pr ?? task.pr?.number} 有 ${event.count ?? ''} 則新的 review comment。用 address-review skill 讀取並處理。skill 要你確認時，把問題和回覆草稿完整寫在最後的回覆裡停下，不要回報完成；使用者會在白板上回答，回答後照答覆發出回覆再回報。`
+      ? `PR #${event.pr ?? task.pr?.number} 有 ${event.count ?? ''} 則新的 review comment。用 address-review skill 讀取並處理。skill 要你確認時，把問題和回覆草稿完整寫在最後的回覆裡停下，不要回報完成；使用者會在工廠上回答，回答後照答覆發出回覆再回報。`
       : event.event === 'checks'
         ? `PR 的 CI 沒過${event.reason ? `：${event.reason}` : ''}。找出原因並修正。`
         : `PR 跟 base 有衝突${event.reason ? `：${event.reason}` : ''}。合併 base 並解決衝突。`

@@ -395,7 +395,7 @@ test('refreshing the PR makes a watch between rounds check now, never while a no
   const h = await harness(t)
   await git(h.projectPath, 'branch', 'fix-it')
   const task = await h.engine.adoptPr(h.projectPath, 7)
-  assert.throws(() => h.engine.checkPrNow('nope'), /找不到白板任務/)
+  assert.throws(() => h.engine.checkPrNow('nope'), /找不到工廠任務/)
   assert.equal(h.engine.checkPrNow(task.id), false, 'not placed yet')
   h.engine.place(task.id, 'builtin:pr')
   await h.settle()
