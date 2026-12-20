@@ -17,12 +17,16 @@ import {
   builtinTemplateId,
   currentNode,
   currentRun,
+  criteriaContract,
+  criteriaIds,
+  criteriaReportProblems,
   extractCriteria,
   judgeOutcome,
   lockOutcome,
   newTemplateNodes,
   nodeSessionKey,
   parseCanvasKey,
+  parseCriteriaReport,
   parseProposals,
   researchProblems,
   researchSessionKey,
@@ -33,6 +37,7 @@ import {
   type CanvasState,
   type CanvasTask,
   type CanvasWaiting,
+  type CriteriaContract,
   type LoopNode,
   type LoopTemplate,
   type NodeRun,
@@ -43,6 +48,7 @@ import {
   type WaitKind,
 } from './canvas'
 import {
+  criteriaReportFormat,
   kindChangedMessage,
   nodeBrief,
   researchPrompt,
@@ -370,6 +376,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     if (r.status !== 'awaiting_confirm') fail('NOT_AWAITING', '研究還沒到「等你確認」')
     if (!proposals.length) fail('NO_TASKS', '至少要產出一張任務')
     const files = researchFiles(id)
+    const known = criteriaIds(files.spec)
     const ids = new Map(proposals.map((p) => [p.key, randomUUID().slice(0, 8)]))
     const now = deps.now()
     const tasks: CanvasTask[] = proposals.map((p) => ({
@@ -377,6 +384,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       title: p.title.trim() || r.title,
       researchId: r.id,
       ...(p.note?.trim() ? { note: p.note.trim() } : {}),
+      ...(p.criteria?.some((c) => known.includes(c)) ? { criteria: known.filter((c) => p.criteria!.includes(c)) } : {}),
       projectPath: r.projectPath,
       projectName: r.projectName,
       ...(p.baseBranch ? { baseBranch: p.baseBranch } : {}),
@@ -540,8 +548,28 @@ export function createCanvasEngine(deps: CanvasDeps) {
   function priorReports(task: CanvasTask): PriorReport[] {
     return task.runs
       .filter((r) => r.hasReport && r.endedAt)
-      .map((r) => ({ nodeName: r.nodeName, seq: r.seq, verdict: r.verdict, text: deps.readText(path.join(deps.taskDir(task.id), 'runs', `${r.seq}.md`)) ?? '' }))
+      .map((r) => ({ nodeName: r.nodeName, seq: r.seq, verdict: r.verdict, text: runReport(task.id, r.seq) }))
       .filter((r) => r.text.trim())
+  }
+
+  /** The other tasks of the same research. */
+  function siblingsOf(task: CanvasTask): CanvasTask[] {
+    return task.researchId ? state().tasks.filter((t) => t.researchId === task.researchId && t.id !== task.id) : []
+  }
+
+  function runReport(taskId: string, seq: number): string {
+    return deps.readText(path.join(deps.taskDir(taskId), 'runs', `${seq}.md`)) ?? ''
+  }
+
+  function contractOf(task: CanvasTask, node: LoopNode): CriteriaContract | undefined {
+    return criteriaContract(node, deps.readText(path.join(deps.taskDir(task.id), 'spec.md')), task.criteria, siblingsOf(task).length > 0)
+  }
+
+  /** The criteria this node failed the last time it judged the task. */
+  function lastFailed(task: CanvasTask, node: LoopNode): string[] {
+    const last = task.runs.filter((r) => r.nodeId === node.id && r.endedAt && r.hasReport).at(-1)
+    if (last?.verdict !== 'fail') return []
+    return parseCriteriaReport(runReport(task.id, last.seq)).filter((r) => r.result === 'fail').map((r) => r.id)
   }
 
   function lastReport(task: CanvasTask): string | undefined {
@@ -584,9 +612,10 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const brief = nodeBrief({
       taskTitle: task.title,
       note: task.note,
-      siblings: task.researchId
-        ? state().tasks.filter((t) => t.researchId === task.researchId && t.id !== task.id).map((t) => ({ title: t.title, note: t.note }))
-        : [],
+      siblings: siblingsOf(task).map((t) => ({ title: t.title, note: t.note, criteria: t.criteria })),
+      ownCriteria: task.criteria,
+      contract: contractOf(task, node),
+      lastFailed: lastFailed(task, node),
       loopName: p.templateName,
       node,
       position: p.index + 1,
@@ -669,6 +698,12 @@ export function createCanvasEngine(deps: CanvasDeps) {
     if (node.judge && !input.verdict) fail('MISSING_VERDICT', `「${node.name}」要帶 --verdict pass 或 --verdict fail`)
     if (!node.judge && input.verdict) fail('NO_VERDICT_HERE', `「${node.name}」不需要 --verdict`)
     const text = input.report?.slice(0, REPORT_MAX)
+    // Refused here, not at the hand-off: the agent is still in its turn and can send it again.
+    const contract = input.verdict && contractOf(task, node)
+    if (contract) {
+      const problems = criteriaReportProblems(contract, input.verdict!, text ?? '')
+      if (problems.length) fail('CRITERIA_REPORT', `驗收報告不完整，沒有記下：${problems.join('；')}\n${criteriaReportFormat(contract).join('\n')}`)
+    }
     if (text?.trim()) {
       const file = path.join(deps.taskDir(task.id), 'runs', `${run.seq}.md`)
       fs.mkdirSync(path.dirname(file), { recursive: true })
@@ -739,11 +774,13 @@ export function createCanvasEngine(deps: CanvasDeps) {
       await enterNode(taskId, outcome.index)
       return
     }
-    const reportText = deps.readText(path.join(deps.taskDir(taskId), 'runs', `${run.seq}.md`)) ?? ''
+    const reportText = runReport(taskId, run.seq)
     if (outcome.kind === 'send_back') {
       await endRun(taskId, 'fail')
       patchTask(taskId, (t) => ({ ...t, placement: { ...t.placement!, rounds: { ...t.placement!.rounds, [node.id]: outcome.round } } }))
-      await enterNode(taskId, outcome.index, `「${node.name}」判定沒通過（第 ${outcome.round} 次退回）：\n\n${reportText}`)
+      const failed = contractOf(task, node) ? parseCriteriaReport(reportText).filter((r) => r.result === 'fail') : []
+      const summary = failed.length ? `要修正的項目：\n${failed.map((r) => `- ${r.id}：${r.evidence}`).join('\n')}\n\n完整報告：\n` : ''
+      await enterNode(taskId, outcome.index, `「${node.name}」判定沒通過（第 ${outcome.round} 次退回）：\n\n${summary}${reportText}`)
       return
     }
     await endRun(taskId, 'fail')

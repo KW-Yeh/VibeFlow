@@ -91,7 +91,7 @@ function node() {
   if (current.judge) {
     const earlier = task.runs.filter((r) => r.nodeId === run.nodeId && r.seq < run.seq).length
     const verdict = earlier === 0 ? 'fail' : 'pass'
-    vf(['canvas', 'node', 'done', '--verdict', verdict, '--report', '-'], `# 驗收\n\n判定：${verdict}\n`)
+    vf(['canvas', 'node', 'done', '--verdict', verdict, '--report', '-'], `# 驗收\n\nAC-1: ${verdict}｜按匯出後檢查下載的檔案\n`)
     return
   }
   fs.writeFileSync(`canvas-work-${seq}.txt`, `round ${seq}\n`)

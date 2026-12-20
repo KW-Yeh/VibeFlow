@@ -126,7 +126,7 @@ test('research: outputs are checked on report, confirmed into tasks, and the pro
   const dir = h.deps.researchDir(r.id)
   fs.writeFileSync(path.join(dir, 'spec.md'), '# Export\n| 情境 | 預期 |\n|---|---|\n| a | b |\n## 範圍\n包含：csv\n不包含：xlsx\n## 驗收條件\n- AC-1 csv\n')
   fs.writeFileSync(path.join(dir, 'plan.md'), '# plan')
-  fs.writeFileSync(path.join(dir, 'tasks.json'), JSON.stringify({ tasks: [{ key: 'a', title: 'backend' }, { key: 'b', title: 'ui', after: ['a'] }] }))
+  fs.writeFileSync(path.join(dir, 'tasks.json'), JSON.stringify({ tasks: [{ key: 'a', title: 'backend', criteria: ['AC-1'] }, { key: 'b', title: 'ui', after: ['a'], criteria: ['AC-1'] }] }))
   result = await h.engine.researchDone(r.id)
   assert.deepEqual(result, { ok: true, problems: [] })
   const research = h.state().researches[0]
@@ -137,6 +137,7 @@ test('research: outputs are checked on report, confirmed into tasks, and the pro
   assert.equal(tasks.length, 2)
   assert.deepEqual(h.state().tasks.map((x) => x.status), ['confirmed', 'confirmed'])
   assert.deepEqual(h.state().tasks[1].after, [tasks[0].id])
+  assert.deepEqual(h.state().tasks[1].criteria, ['AC-1'])
   assert.ok(fs.readFileSync(path.join(h.deps.taskDir(tasks[0].id), 'spec.md'), 'utf8').includes('AC-1 csv'))
   assert.equal(h.state().researches[0].status, 'confirmed')
   assert.equal(await git(h.projectPath, 'branch', '--list'), '* main')
@@ -149,7 +150,7 @@ test('talking to a reported research reopens it, and the end of that turn checks
   const key = `canvas_r_${r.id}`
   const dir = h.deps.researchDir(r.id)
   const research = () => h.state().researches[0]
-  const tasks = (...titles) => fs.writeFileSync(path.join(dir, 'tasks.json'), JSON.stringify({ tasks: titles.map((title, i) => ({ key: `k${i}`, title })) }))
+  const tasks = (...titles) => fs.writeFileSync(path.join(dir, 'tasks.json'), JSON.stringify({ tasks: titles.map((title, i) => ({ key: `k${i}`, title, criteria: ['AC-1'] })) }))
   let at = 10_000
   const works = () => h.engine.onActivity(key, { state: 'working', at: (at += 5000) })
   const ends = async (extra = {}) => {
@@ -263,22 +264,29 @@ test('a fail goes back with the report, then stops when rounds run out (AC-3, AC
 
   // 驗收 fails once: back to 實作 with the report in its first message.
   assert.throws(() => h.engine.report(h.currentKey('t1'), {}), /verdict/)
-  h.engine.report(h.currentKey('t1'), { verdict: 'fail', report: 'AC-1 does not hold: csv header missing' })
+  // A report that skips a criterion or contradicts its verdict is refused at once and nothing is recorded (AC-33).
+  for (const bad of [{ verdict: 'fail' }, { verdict: 'fail', report: 'broken' }, { verdict: 'pass', report: 'AC-1: fail｜no header' }]) {
+    assert.throws(() => h.engine.report(h.currentKey('t1'), bad), (e) => e.code === 'CRITERIA_REPORT' && /AC-1: pass 或 fail｜/.test(e.message))
+  }
+  assert.equal(h.task('t1').runs.at(-1).reportedAt, undefined)
+  assert.equal(h.task('t1').runs.at(-1).hasReport, undefined)
+  h.engine.report(h.currentKey('t1'), { verdict: 'fail', report: 'AC-1: fail｜csv header missing' })
   await h.turnEnds(h.currentKey('t1'))
   task = h.task('t1')
   assert.equal(task.placement.index, 0)
   assert.equal(task.placement.rounds.v, 1)
-  assert.match(h.log.starts.at(-1).command, /csv header missing/)
+  assert.match(h.log.starts.at(-1).command, /要修正的項目：\\n- AC-1：csv header missing/)
 
   await commitIn(task.worktreePath, 'src/a.ts', 'two')
   h.engine.report(h.currentKey('t1'), {})
   await h.turnEnds(h.currentKey('t1'))
-  h.engine.report(h.currentKey('t1'), { verdict: 'fail', report: 'still broken' })
+  assert.match(h.log.starts.at(-1).command, /## 上次沒過的條件\\nAC-1/)
+  h.engine.report(h.currentKey('t1'), { verdict: 'fail', report: 'AC-1: fail｜still broken' })
   await h.turnEnds(h.currentKey('t1'))
   task = h.task('t1')
   assert.equal(task.status, 'waiting')
   assert.equal(task.waiting.kind, 'rounds_exhausted')
-  assert.equal(task.waiting.report, 'still broken')
+  assert.equal(task.waiting.report, 'AC-1: fail｜still broken')
   assert.deepEqual(h.log.notes.at(-1), { kind: 'waiting', id: 't1', waiting: 'rounds_exhausted' })
 
   // 再給一次 → back to 實作; then pass → 收工.
@@ -287,7 +295,7 @@ test('a fail goes back with the report, then stops when rounds run out (AC-3, AC
   await commitIn(h.task('t1').worktreePath, 'src/a.ts', 'three')
   h.engine.report(h.currentKey('t1'), {})
   await h.turnEnds(h.currentKey('t1'))
-  h.engine.report(h.currentKey('t1'), { verdict: 'pass', report: 'ok' })
+  h.engine.report(h.currentKey('t1'), { verdict: 'pass', report: 'AC-1: pass｜ok' })
   const worktree = h.task('t1').worktreePath
   await h.turnEnds(h.currentKey('t1'))
   task = h.task('t1')
@@ -327,7 +335,7 @@ test('a read-only node that changes files stops with the files (AC-8)', async (t
   h.engine.place('t2', 'ro')
   await h.settle()
   await writeFile(h.task('t2').worktreePath, 'src/sneaky.ts', 'x')
-  h.engine.report(h.currentKey('t2'), { verdict: 'pass', report: 'fine' })
+  h.engine.report(h.currentKey('t2'), { verdict: 'pass', report: 'AC-1: pass｜fine' })
   await h.turnEnds(h.currentKey('t2'))
   const task = h.task('t2')
   assert.equal(task.waiting.kind, 'check_failed')

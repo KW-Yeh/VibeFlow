@@ -2,12 +2,16 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import {
   builtinNodes,
+  criteriaContract,
+  criteriaIds,
+  criteriaReportProblems,
   defaultCanvasState,
   judgeOutcome,
   lockOutcome,
   makeNode,
   matchesPattern,
   parseNodes,
+  parseProposalInput,
   parseProposals,
   researchProblems,
   startable,
@@ -115,6 +119,63 @@ test('tasks.json becomes proposals with loops and only known dependencies', () =
   ])
   assert.ok('error' in parseProposals('nope'))
   assert.ok('error' in parseProposals('{"tasks":[]}'))
+})
+
+test('criteria need ids, and a split gives every one of them to a task', () => {
+  assert.deepEqual(criteriaIds('## 驗收條件\n- [ ] AC-1：a\n2. **AC-02** b\n### AC-3\n- see AC-9\n| AC-4 | d |\n## 其他\n- AC-5 x'), ['AC-1', 'AC-2', 'AC-3', 'AC-4'])
+  assert.deepEqual(criteriaIds('see AC-9\nAC-1: a'), ['AC-1'])
+  const check = (spec, tasks) => researchProblems('refactor', { spec: `所有既有行為不變，覆蓋盤點\n## 驗收條件\n${spec}`, plan: '呼叫端', tasks: JSON.stringify({ tasks }), conclusion: null })
+  assert.match(check('- it works', [{ title: 'A' }]).join(), /沒有編號/)
+  assert.match(check('- AC-1 a\n- AC-1 b', [{ title: 'A' }]).join(), /編號重複：AC-1/)
+  const spec = '- AC-1 a\n- AC-2 b'
+  assert.deepEqual(check(spec, [{ title: 'A' }]), [])
+  assert.deepEqual(check(spec, [{ title: 'A', criteria: ['ac-01'] }, { title: 'B', criteria: ['AC-1', 'AC-2'] }]), [])
+  assert.match(check(spec, [{ title: 'A', criteria: ['AC-1'] }, { title: 'B' }]).join(), /「B」缺少 criteria/)
+  assert.match(check(spec, [{ title: 'A', criteria: ['AC-1'] }, { title: 'B', criteria: ['AC-1'] }]).join(), /沒有任務負責：AC-2/)
+  assert.match(check(spec, [{ title: 'A', criteria: ['AC-1', 'AC-2', 'AC-7'] }]).join(), /沒有的驗收條件：AC-7/)
+  assert.deepEqual(parseProposalInput([{ key: 'a', title: 'A', after: [], criteria: ['ac-1'] }])[0].criteria, ['AC-1'])
+})
+
+test('only a judging 驗收 that reads the criteria has a contract, for the task\'s own share', () => {
+  const spec = '## 驗收條件\n- AC-1 a\n- AC-2 b'
+  const verify = makeNode('verify', 'v')
+  assert.deepEqual(criteriaContract(verify, spec, ['AC-2'], true), { ids: ['AC-2'], allowNa: false })
+  assert.deepEqual(criteriaContract(verify, spec, undefined, true), { ids: ['AC-1', 'AC-2'], allowNa: true })
+  assert.deepEqual(criteriaContract(verify, spec, undefined, false), { ids: ['AC-1', 'AC-2'], allowNa: false })
+  assert.equal(criteriaContract(makeNode('review', 'r'), spec, undefined, false), undefined)
+  assert.equal(criteriaContract({ ...verify, reads: ['spec'] }, spec, undefined, false), undefined)
+  assert.equal(criteriaContract(verify, '## 驗收條件\n- no ids', undefined, false), undefined)
+  assert.equal(criteriaContract(verify, null, undefined, false), undefined)
+})
+
+test('a 驗收 report answers each criterion with evidence and agrees with its verdict', () => {
+  const c = { ids: ['AC-1', 'AC-2'], allowNa: false }
+  const check = (verdict, text, contract = c) => criteriaReportProblems(contract, verdict, text).join('；')
+  assert.equal(check('pass', '# 驗收\r\n- **AC-1**: pass｜npm test 12/12\r\nAC-2：PASS | opened the page'), '')
+  assert.match(check('pass', 'AC-1: pass｜ok'), /沒有回報 AC-2/)
+  assert.match(check('pass', 'AC-1: pass｜ok\nAC-2: pass'), /AC-2 沒有附證據/)
+  assert.match(check('pass', 'AC-1: pass｜ok\nAC-2: fail｜broken'), /AC-2 是 fail，不能判定 pass/)
+  assert.match(check('pass', 'AC-1: pass｜ok\nAC-2: pass｜ok\n其他: fail｜tsc'), /其他 是 fail/)
+  assert.match(check('fail', 'AC-1: pass｜ok\nAC-2: pass｜ok'), /沒有任何一條是 fail/)
+  assert.equal(check('fail', 'AC-1: pass｜ok\nAC-2: pass｜ok\n其他: fail｜tsc'), '')
+  assert.match(check('fail', 'AC-1: pass｜ok\nAC-1: fail｜no\nAC-2: pass｜ok'), /AC-1 回報了不只一次/)
+  assert.match(check('pass', 'AC-1: pass｜ok\nAC-2: n/a｜不在這張任務'), /AC-2 不能回報 n\/a/)
+  const split = { ...c, allowNa: true }
+  assert.equal(check('pass', 'AC-1: pass｜ok\nAC-2: n/a｜不在這張任務', split), '')
+  assert.match(check('pass', 'AC-1: n/a｜x\nAC-2: n/a｜x', split), /不能每一條都回報 n\/a/)
+})
+
+test('a 驗收 brief lists the lines its report needs, and what failed last time', () => {
+  const base = {
+    taskTitle: 'T', loopName: 'L', position: 2, total: 3, spec: 'S', plan: null, criteria: '- AC-2 b', reports: [], locks: [], lockNames: {}, canWrite: true,
+    ownCriteria: ['AC-2'], siblings: [{ title: 'B', criteria: ['AC-1'] }], contract: { ids: ['AC-2'], allowNa: false }, lastFailed: ['AC-2'], node: makeNode('verify', 'v'),
+  }
+  const brief = nodeBrief(base)
+  assert.match(brief, /負責的驗收條件：AC-2/)
+  assert.match(brief, /- 「B」（AC-1）/)
+  assert.match(brief, /\nAC-2: pass 或 fail｜/)
+  assert.match(brief, /## 上次沒過的條件\nAC-2。.*全部重驗/)
+  assert.ok(!brief.includes('n/a'))
 })
 
 test('node input is checked field by field', () => {

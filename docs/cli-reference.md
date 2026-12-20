@@ -298,7 +298,10 @@ reports. They find their session through `VIBEFLOW_CANVAS_KEY`, which every canv
 (with `VIBEFLOW_PROJECT_PATH`, `VIBEFLOW_STORE_DIR`, `VIBEFLOW_CLI`, `VIBEFLOW_CLI_LOADER`; no
 `VIBEFLOW_TASK_ID`, since a canvas task is not a card). They need the running host. `research done` is
 checked at once and prints what is missing (exit 1); `node done` is recorded and checked once the
-agent's turn ends. A judging node must pass `--verdict`; `--report -` reads the report from stdin,
+agent's turn ends. A 驗收 node whose spec numbers its criteria (`AC-1`) must answer each of the task's
+criteria on its own line, `AC-1: pass｜<evidence>` or `AC-1: fail｜<evidence>`, with `其他: fail｜<reason>`
+for anything else; a report that misses one, has no evidence or contradicts the verdict is refused at
+once with `CRITERIA_REPORT` and nothing is recorded. A judging node must pass `--verdict`; `--report -` reads the report from stdin,
 which is how a read-only node hands one in.
 
 ## What a launch sends

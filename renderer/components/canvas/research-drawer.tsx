@@ -1,7 +1,7 @@
 import { X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 
-import { RESEARCH_KINDS, RESEARCH_KIND_LABELS, researchSessionKey } from '../../../packages/core/src/canvas'
+import { RESEARCH_KINDS, RESEARCH_KIND_LABELS, criteriaIds, researchSessionKey, unassignedCriteria } from '../../../packages/core/src/canvas'
 import { CanvasTerminals, type PoolEntry } from '@/components/canvas/canvas-terminals'
 import { MarkdownContent } from '@/components/markdown-content'
 import { Button } from '@/components/ui/button'
@@ -26,18 +26,23 @@ const STATUS_LABELS: Record<Research['status'], string> = {
 type DocTab = 'spec' | 'plan' | 'criteria' | 'conclusion'
 
 const ROW_INPUT = cn(fieldClass, 'h-8 px-2 py-1 text-sm')
+const CHIP = 'max-w-full truncate rounded-full border px-2 py-0.5 text-[11px] outline-none'
 const TAB_BUTTON = 'rounded-sm px-2 py-1 text-sm outline-none'
 
 function ProposalEditor({
   proposals,
+  criteria,
   state,
   onChange,
 }: {
   proposals: TaskProposal[]
+  /** Ids of the spec's acceptance criteria. */
+  criteria: string[]
   state: CanvasState
   onChange: (next: TaskProposal[]) => void
 }) {
   const set = (key: string, patch: Partial<TaskProposal>) => onChange(proposals.map((p) => (p.key === key ? { ...p, ...patch } : p)))
+  const unassigned = unassignedCriteria(criteria, proposals)
   return (
     <div className="flex flex-col gap-2">
       <div className="grid grid-cols-[minmax(0,2fr)_96px_minmax(0,1.3fr)_minmax(0,1fr)_auto] gap-2 text-xs text-muted-foreground">
@@ -57,7 +62,7 @@ function ProposalEditor({
                   aria-pressed={on}
                   title={on ? `取消等「${o.title}」` : `等「${o.title}」收工`}
                   onClick={() => set(p.key, { after: on ? p.after.filter((k) => k !== o.key) : [...p.after, o.key] })}
-                  className={cn('max-w-full truncate rounded-full border px-2 py-0.5 text-[11px] outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50', on ? 'border-primary bg-primary/15 text-primary' : 'border-border text-muted-foreground')}
+                  className={cn(CHIP, 'focus-visible:ring-[3px] focus-visible:ring-ring/50', on ? 'border-primary bg-primary/15 text-primary' : 'border-border text-muted-foreground')}
                 >
                   等「{o.title}」
                 </button>
@@ -88,8 +93,32 @@ function ProposalEditor({
             onChange={(e) => set(p.key, { note: e.target.value || undefined })}
             className={cn(ROW_INPUT, 'col-span-full h-auto')}
           />
+          {criteria.length > 0 && (proposals.length > 1 || p.criteria) && (
+            <div role="group" aria-label={`「${p.title}」負責的驗收條件`} className="col-span-full flex flex-wrap items-center gap-1">
+              <span className="text-xs text-muted-foreground">負責的驗收條件</span>
+              {criteria.map((id) => {
+                const on = p.criteria?.includes(id) ?? false
+                return (
+                  <button
+                    key={id}
+                    type="button"
+                    aria-pressed={on}
+                    onClick={() => {
+                      const next = criteria.filter((c) => (c === id ? !on : p.criteria?.includes(c)))
+                      set(p.key, { criteria: next.length ? next : undefined })
+                    }}
+                    className={cn(CHIP, 'focus-visible:ring-[3px] focus-visible:ring-ring/50', on ? 'border-primary bg-primary/15 text-primary' : 'border-border text-muted-foreground')}
+                  >
+                    {id}
+                  </button>
+                )
+              })}
+              {!p.criteria && <span className="text-xs text-warning">沒有指定，驗收時會要求回報全部</span>}
+            </div>
+          )}
         </div>
       ))}
+      {unassigned.length > 0 && <p className="text-xs text-warning">沒有任務負責：{unassigned.join('、')}。確認後不會有人驗收這幾條。</p>}
     </div>
   )
 }
@@ -145,6 +174,7 @@ export function ResearchDrawer({
       .finally(() => setBusy(false))
   }
 
+  const criteria = useMemo(() => criteriaIds(files?.spec ?? null), [files?.spec])
   const investigation = research?.kind === 'investigation'
   const docs: { id: DocTab; label: string; body: string | null | undefined }[] = investigation
     ? [{ id: 'conclusion', label: '結論', body: files?.conclusion }]
@@ -256,7 +286,7 @@ export function ResearchDrawer({
                 <span className="text-xs text-muted-foreground">變成規劃區裡可拖曳的卡；拖到哪個閉環的起點就跑哪個閉環</span>
               </div>
               {proposals.length > 0 ? (
-                <ProposalEditor proposals={proposals} state={state} onChange={setProposals} />
+                <ProposalEditor proposals={proposals} criteria={criteria} state={state} onChange={setProposals} />
               ) : (
                 <p className="text-sm text-warning">研究沒有列出要拆的任務。按「繼續研究」請它補上。</p>
               )}

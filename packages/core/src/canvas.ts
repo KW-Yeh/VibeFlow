@@ -33,6 +33,8 @@ export interface TaskProposal {
   loop?: string
   /** Which part of the research this task does; its nodes are told. */
   note?: string
+  /** Ids of the acceptance criteria this task answers for (`AC-1`); absent = every one in the spec. */
+  criteria?: string[]
 }
 
 export interface Research {
@@ -212,6 +214,8 @@ export interface CanvasTask {
   researchId?: string
   /** Its share of the research's spec and plan, from the confirmed split. */
   note?: string
+  /** Ids of the acceptance criteria it answers for; absent = every one in its spec. */
+  criteria?: string[]
   projectPath: string
   projectName: string
   baseBranch?: string
@@ -631,6 +635,7 @@ export function parseProposals(text: string): { proposals: TaskProposal[] } | { 
     const key = typeof o.key === 'string' && o.key.trim() ? o.key.trim() : `t${i + 1}`
     const after = Array.isArray(o.after) ? o.after.filter((a): a is string => typeof a === 'string') : []
     const loopRaw = typeof o.loop === 'string' ? o.loop.trim() : ''
+    const criteria = Array.isArray(o.criteria) ? criterionIds(o.criteria.filter((c): c is string => typeof c === 'string')) : []
     const loop = (BUILTIN_LOOP_IDS as readonly string[]).includes(loopRaw) ? builtinTemplateId(loopRaw as BuiltinLoopId) : loopRaw || undefined
     proposals.push({
       key,
@@ -639,6 +644,7 @@ export function parseProposals(text: string): { proposals: TaskProposal[] } | { 
       ...(typeof o.base === 'string' && o.base.trim() ? { baseBranch: o.base.trim() } : {}),
       ...(loop ? { loop } : {}),
       ...(typeof o.note === 'string' && o.note.trim() ? { note: o.note.trim() } : {}),
+      ...(criteria.length ? { criteria } : {}),
     })
   })
   const keys = new Set(proposals.map((p) => p.key))
@@ -663,10 +669,111 @@ function section(text: string, heading: RegExp): string | null {
   return body.join('\n').trim()
 }
 
-function hasCriteria(spec: string): boolean {
-  if (/\bAC-\d+/.test(spec)) return true
-  const body = section(spec, /驗收條件/)
-  return Boolean(body && /^\s*([-*]|\d+\.)\s+\S/m.test(body))
+/** `ac-01` and `AC-1` are the same criterion; anything else is kept as written, so it can be reported as unknown. */
+function criterionIds(raw: readonly string[]): string[] {
+  const ids = raw.map((c) => c.trim()).filter(Boolean).map((c) => {
+    const m = /^AC-(\d+)$/i.exec(c)
+    return m ? `AC-${Number(m[1])}` : c
+  })
+  return [...new Set(ids)]
+}
+
+/** A line that defines a criterion: it starts with the id, after a list, checkbox, heading or table mark. */
+const CRITERION_LINE = /^\s*(?:#{1,6}\s+|[-*+]\s+|\d+[.)]\s+|\|\s*)?(?:\[[ xX]\]\s+)?[*_`]*AC-(\d+)(?!\w)/i
+
+/** Every criterion id the spec defines, in order and with repeats: the 驗收條件 section, or the whole spec without one. */
+function definedCriteria(spec: string): string[] {
+  const body = section(spec, /驗收條件/) ?? spec
+  return body.split('\n').flatMap((line) => {
+    const m = CRITERION_LINE.exec(line)
+    return m ? [`AC-${Number(m[1])}`] : []
+  })
+}
+
+/** The ids of a spec's acceptance criteria; empty for a spec written before ids were required. */
+export function criteriaIds(spec: string | null): string[] {
+  return spec ? [...new Set(definedCriteria(spec))] : []
+}
+
+/** Criteria no task answers for; a task without its own list answers for all of them. */
+export function unassignedCriteria(ids: readonly string[], tasks: readonly Pick<TaskProposal, 'criteria'>[]): string[] {
+  if (tasks.some((t) => !t.criteria?.length)) return []
+  return ids.filter((id) => !tasks.some((t) => t.criteria!.includes(id)))
+}
+
+function criteriaProblems(spec: string): string[] {
+  const defined = definedCriteria(spec)
+  if (!defined.length) return ['spec.md 的驗收條件沒有編號（每條一行，寫成「- AC-1：…」）']
+  const repeated = [...new Set(defined.filter((id, i) => defined.indexOf(id) !== i))]
+  return section(spec, /驗收條件/) && repeated.length ? [`spec.md 的驗收條件編號重複：${repeated.join('、')}`] : []
+}
+
+function assignmentProblems(ids: readonly string[], tasks: readonly TaskProposal[]): string[] {
+  if (!ids.length) return []
+  const out: string[] = []
+  for (const t of tasks) {
+    const unknown = (t.criteria ?? []).filter((c) => !ids.includes(c))
+    if (unknown.length) out.push(`tasks.json 的「${t.title}」列了 spec.md 沒有的驗收條件：${unknown.join('、')}`)
+    if (tasks.length > 1 && !t.criteria?.length) out.push(`tasks.json 的「${t.title}」缺少 criteria（這張負責的驗收條件編號，例如 ["AC-1"]）`)
+  }
+  const missing = unassignedCriteria(ids, tasks)
+  if (missing.length) out.push(`tasks.json 沒有任務負責：${missing.join('、')}`)
+  return out
+}
+
+/** What a 驗收 node has to answer one by one. */
+export interface CriteriaContract {
+  ids: string[]
+  /** The task was split without saying which criteria are its own: the node may answer n/a. */
+  allowNa: boolean
+}
+
+/** The criteria a node must report on; undefined when it is not a judging 驗收 node that reads them, or the spec has no ids. */
+export function criteriaContract(node: LoopNode, spec: string | null, own: readonly string[] | undefined, split: boolean): CriteriaContract | undefined {
+  if (node.kind !== 'verify' || !node.judge || !node.reads.includes('criteria')) return undefined
+  const all = criteriaIds(spec)
+  const mine = all.filter((id) => own?.includes(id))
+  const ids = mine.length ? mine : all
+  return ids.length ? { ids, allowNa: split && !mine.length } : undefined
+}
+
+/** The report line for anything that fails outside the criteria. */
+export const OTHER_RESULT = '其他'
+
+export interface CriterionResult {
+  id: string
+  result: 'pass' | 'fail' | 'n/a'
+  evidence: string
+}
+
+const RESULT_LINE = /^\s*(?:[-*+]\s+)?[*_`]*(?:AC-(\d+)|其他)[*_`]*\s*[:：]\s*[*_`]*(pass|fail|n\/a)(?![\w/])[*_`]*\s*(?:[｜|—–-]+\s*)?(.*)$/i
+
+/** The `AC-1: pass｜<evidence>` lines of a report. */
+export function parseCriteriaReport(text: string): CriterionResult[] {
+  return text.split(/\r?\n/).flatMap((line) => {
+    const m = RESULT_LINE.exec(line)
+    if (!m) return []
+    return [{ id: m[1] ? `AC-${Number(m[1])}` : OTHER_RESULT, result: m[2].toLowerCase() as CriterionResult['result'], evidence: m[3].trim() }]
+  })
+}
+
+/** What a 驗收 report lacks against its contract; empty = every criterion is answered and the verdict agrees. */
+export function criteriaReportProblems(contract: CriteriaContract, verdict: 'pass' | 'fail', text: string): string[] {
+  const results = parseCriteriaReport(text).filter((r) => r.id === OTHER_RESULT || contract.ids.includes(r.id))
+  const out: string[] = []
+  const missing = contract.ids.filter((id) => !results.some((r) => r.id === id))
+  if (missing.length) out.push(`沒有回報 ${missing.join('、')}`)
+  const repeated = contract.ids.filter((id) => results.filter((r) => r.id === id).length > 1)
+  if (repeated.length) out.push(`${repeated.join('、')} 回報了不只一次`)
+  const bare = results.filter((r) => !r.evidence).map((r) => r.id)
+  if (bare.length) out.push(`${[...new Set(bare)].join('、')} 沒有附證據`)
+  const na = results.filter((r) => r.result === 'n/a')
+  if (na.length && !contract.allowNa) out.push(`${na.map((r) => r.id).join('、')} 不能回報 n/a，這張任務要負責`)
+  else if (na.length && !missing.length && contract.ids.every((id) => na.some((r) => r.id === id))) out.push('不能每一條都回報 n/a')
+  const failed = results.filter((r) => r.result === 'fail').map((r) => r.id)
+  if (verdict === 'pass' && failed.length) out.push(`${failed.join('、')} 是 fail，不能判定 pass`)
+  if (verdict === 'fail' && !failed.length) out.push(`判定 fail，但沒有任何一條是 fail；驗收條件以外的問題寫成「${OTHER_RESULT}: fail｜<原因>」`)
+  return out
 }
 
 export interface ResearchFiles {
@@ -695,7 +802,7 @@ export function researchProblems(kind: ResearchKind | undefined, files: Research
   if (spec === null) out.push('缺少 spec.md')
   if (files.plan === null) out.push('缺少 plan.md')
   if (spec !== null) {
-    if (!hasCriteria(spec)) out.push('spec.md 沒有驗收條件（AC-1 或「驗收條件」清單）')
+    out.push(...criteriaProblems(spec))
     if (kind === 'feature') {
       if (!/\|.*\|/.test(spec)) out.push('spec.md 缺少行為表')
       if (!/不包含/.test(spec) || !/包含/.test(spec.replace(/不包含/g, ''))) out.push('spec.md 缺少「包含／不包含」範圍')
@@ -717,6 +824,7 @@ export function researchProblems(kind: ResearchKind | undefined, files: Research
   else {
     const parsed = parseProposals(files.tasks)
     if ('error' in parsed) out.push(parsed.error)
+    else out.push(...assignmentProblems(criteriaIds(spec), parsed.proposals))
   }
   return out
 }
@@ -803,6 +911,7 @@ export function parseProposalInput(value: unknown): TaskProposal[] {
     const base = typeof o.baseBranch === 'string' && o.baseBranch.trim() ? o.baseBranch.trim().slice(0, 200) : undefined
     const loop = typeof o.loop === 'string' && o.loop.trim() ? o.loop.trim().slice(0, 100) : undefined
     const note = typeof o.note === 'string' && o.note.trim() ? o.note.trim().slice(0, 2000) : undefined
+    const criteria = criterionIds(asStringList(o.criteria, 'criteria', 200))
     return {
       key: o.key.trim(),
       title: o.title.trim(),
@@ -810,6 +919,7 @@ export function parseProposalInput(value: unknown): TaskProposal[] {
       ...(base ? { baseBranch: base } : {}),
       ...(loop ? { loop } : {}),
       ...(note ? { note } : {}),
+      ...(criteria.length ? { criteria } : {}),
     }
   })
 }

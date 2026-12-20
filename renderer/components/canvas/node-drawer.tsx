@@ -85,6 +85,7 @@ export function Outputs({ task, files, diff, runs }: { task: CanvasTask; files: 
   if (!files) return <p className="text-sm text-muted-foreground">讀取中…</p>
   const sections: { title: string; body: string | null; mono?: boolean }[] = [
     ...(task.note ? [{ title: '這張任務的範圍', body: task.note }] : []),
+    ...(task.criteria?.length ? [{ title: '這張負責的驗收條件', body: task.criteria.join('、') }] : []),
     { title: 'spec.md', body: files.spec },
     { title: 'plan.md', body: files.plan },
     { title: '驗收條件', body: files.criteria || null },

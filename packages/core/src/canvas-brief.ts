@@ -5,8 +5,10 @@
 import {
   CHECK_LABELS,
   NODE_KIND_LABELS,
+  OTHER_RESULT,
   RESEARCH_KIND_LABELS,
   type CanvasLock,
+  type CriteriaContract,
   type LoopNode,
   type NodeRun,
   type ResearchKind,
@@ -21,19 +23,19 @@ export function researchOutputs(kind: ResearchKind): string[] {
   switch (kind) {
     case 'feature':
       return [
-        '- spec.md：問題與目標、行為表（情境｜預期行為）、範圍「包含／不包含」、驗收條件（AC-1、AC-2…，至少一條）。',
+        '- spec.md：問題與目標、行為表（情境｜預期行為）、範圍「包含／不包含」、驗收條件（格式見下）。',
         '- plan.md：可以重用的既有元件、受影響的使用端、會留存的資料要不要 migration、實作順序。',
         '- tasks.json：建議拆成的任務（格式見下）。',
       ]
     case 'bug':
       return [
-        '- spec.md：重現步驟、實際行為與預期行為、根因（附 `檔案:行號` 與觸發條件）、驗收條件；第一條驗收條件是「重現案例改為通過」。',
+        '- spec.md：重現步驟、實際行為與預期行為、根因（附 `檔案:行號` 與觸發條件）、驗收條件（格式見下）；第一條驗收條件是「重現案例改為通過」。',
         '- plan.md：修法、受影響的範圍、要補的測試。',
         '- tasks.json：建議拆成的任務（格式見下）。',
       ]
     case 'refactor':
       return [
-        '- spec.md：要改善什麼、怎麼判斷改善了、受影響範圍的測試覆蓋盤點，並寫明「所有既有行為不變」；附驗收條件。',
+        '- spec.md：要改善什麼、怎麼判斷改善了、受影響範圍的測試覆蓋盤點，並寫明「所有既有行為不變」；附驗收條件（格式見下）。',
         '- plan.md：列出所有呼叫端、改動順序。',
         '- tasks.json：建議拆成的任務（格式見下）。',
       ]
@@ -46,10 +48,13 @@ export function researchOutputs(kind: ResearchKind): string[] {
 }
 
 const TASKS_FORMAT = [
+  '驗收條件的格式：放在「## 驗收條件」段落，每條一行「- AC-1：<可以驗證的結果>」，編號不重複，至少一條。驗收節點會逐條回報，所以每條都要能單獨判斷過或沒過。',
+  '',
   'tasks.json 的格式：',
-  '{ "tasks": [ { "key": "a", "title": "<短標題>", "base": "<base branch，可省略>", "after": ["<要先完成的 key>"], "loop": "feature|bug|refactor", "note": "<這個任務的範圍>" } ] }',
+  '{ "tasks": [ { "key": "a", "title": "<短標題>", "base": "<base branch，可省略>", "after": ["<要先完成的 key>"], "loop": "feature|bug|refactor", "criteria": ["AC-1"], "note": "<這個任務的範圍>" } ] }',
   '一個任務做得完就只列一個；只有能獨立驗收的部分才拆開。',
-  '每個任務都會拿到整份 spec 和 plan，所以拆成多個時，每個 note 都要寫清楚這個任務負責 plan 的哪幾步、哪幾條驗收條件；同一步不要分給兩個任務。note 會原文交給執行與驗收的 agent。',
+  '每個任務都會拿到整份 spec 和 plan，所以拆成多個時，每個 note 都要寫清楚這個任務負責 plan 的哪幾步；同一步不要分給兩個任務。note 會原文交給執行與驗收的 agent。',
+  'criteria 列出這個任務負責的驗收條件編號。拆成多個任務時每個都要寫，而且 spec 的每一條都要有任務負責；只有一個任務時可以省略，代表全部。',
 ]
 
 export interface ResearchBriefInput {
@@ -121,7 +126,13 @@ export interface NodeBriefInput {
   /** The task's share of the research. */
   note?: string
   /** The other tasks split from the same research. */
-  siblings?: { title: string; note?: string }[]
+  siblings?: { title: string; note?: string; criteria?: string[] }[]
+  /** The criteria this task answers for, when the split says so. */
+  ownCriteria?: string[]
+  /** 驗收: the criteria its report must answer one by one. */
+  contract?: CriteriaContract
+  /** 驗收: what it failed last time, checked first. */
+  lastFailed?: string[]
   loopName: string
   node: LoopNode
   /** Index of the node among the loop's nodes, from 1. */
@@ -163,18 +174,32 @@ function clip(text: string): string {
 function scopeLines(input: NodeBriefInput): string[] {
   const note = input.note?.trim()
   const siblings = input.siblings ?? []
-  if (!siblings.length) return note ? ['', '## 這張任務的範圍', note] : []
+  const own = input.ownCriteria?.length ? [`負責的驗收條件：${input.ownCriteria.join('、')}`] : []
+  if (!siblings.length) return note || own.length ? ['', '## 這張任務的範圍', ...(note ? [note] : []), ...own] : []
   return [
     '',
     '## 這張任務的範圍',
     `spec 和 plan 涵蓋整個研究，研究拆成 ${siblings.length + 1} 張任務。這張只負責：`,
     note || input.taskTitle,
+    ...own,
     '',
     '其他任務負責，不要在這張做：',
-    ...siblings.map((s) => `- 「${s.title}」${s.note?.trim() ? `：${s.note.trim()}` : ''}`),
+    ...siblings.map((s) => `- 「${s.title}」${s.note?.trim() ? `：${s.note.trim()}` : ''}${s.criteria?.length ? `（${s.criteria.join('、')}）` : ''}`),
     '',
     '屬於其他任務的驗收條件不算這張的缺漏，在報告裡註明「不在這張任務」。',
     ...(input.node.judge ? ['這個任務的 diff 如果做了其他任務的部分，而這張不需要它也能運作，判定 fail 並列出是哪些改動。'] : []),
+  ]
+}
+
+/** How a 驗收 report answers its criteria; also what a refused report is told. */
+export function criteriaReportFormat(contract: CriteriaContract): string[] {
+  return [
+    '報告裡每一條驗收條件各寫一行，證據寫執行的指令與結果，或在頁面上看到的內容：',
+    ...contract.ids.map((id) => `${id}: pass 或 fail｜<證據；fail 時寫怎麼重現、相關檔案>`),
+    ...(contract.allowNa ? ['屬於其他任務的條件寫「n/a｜不在這張任務」。'] : []),
+    `驗收條件以外的問題（例如專案的檢查沒過）寫成「${OTHER_RESULT}: fail｜<原因>」。`,
+    '任何一行是 fail，就要判定 fail；判定 fail 時至少要有一行 fail。',
+    '沒辦法驗證的條件不要寫 pass：把原因寫在最後的回覆裡停下來問使用者，先不要回報。',
   ]
 }
 
@@ -212,6 +237,9 @@ export function nodeBrief(input: NodeBriefInput): string {
   if (node.kind === 'retro') {
     lines.push('', `寫品味候選：VF taste add --store-path "$VIBEFLOW_STORE_DIR" --project "$VIBEFLOW_PROJECT_PATH" --moment <${CATCH_MOMENTS.join('|')}> --statement "<做法>" --why "<為什麼>"`)
   }
+  if (input.contract && input.lastFailed?.length) {
+    lines.push('', '## 上次沒過的條件', `${input.lastFailed.join('、')}。先驗這幾條，但其他條件也要全部重驗，修正可能弄壞原本通過的部分。`)
+  }
   const checks = node.checks.map((c) => CHECK_LABELS[c])
   lines.push('', '## 完成條件', ...(checks.length ? checks.map((c) => `- ${c}`) : ['- 做完這個節點的事']))
   if (!input.canWrite) {
@@ -229,7 +257,8 @@ export function nodeBrief(input: NodeBriefInput): string {
       : '  VF canvas node done',
     VF_NOTE
   )
-  if (node.judge) lines.push('判定 fail 時，報告要寫清楚哪一條沒過、怎麼重現，讓退回的節點照著改。')
+  if (input.contract) lines.push('', '## 報告格式（不符合會被拒絕）', ...criteriaReportFormat(input.contract))
+  else if (node.judge) lines.push('判定 fail 時，報告要寫清楚哪一條沒過、怎麼重現，讓退回的節點照著改。')
   return lines.join('\n')
 }
 
