@@ -255,7 +255,8 @@ export function nodeBrief(input: NodeBriefInput): string {
     needsReport
       ? `  VF canvas node done${verdict} --report - <<'REPORT'\n<報告內容>\nREPORT`
       : '  VF canvas node done',
-    VF_NOTE
+    VF_NOTE,
+    '換手時這個 session 會結束，不等還在背景執行的指令；還需要它的結果就等它跑完再回報，不需要就先停掉。'
   )
   if (input.contract) lines.push('', '## 報告格式（不符合會被拒絕）', ...criteriaReportFormat(input.contract))
   else if (node.judge) lines.push('判定 fail 時，報告要寫清楚哪一條沒過、怎麼重現，讓退回的節點照著改。')

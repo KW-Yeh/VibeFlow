@@ -1097,7 +1097,9 @@ export function createCanvasEngine(deps: CanvasDeps) {
       return
     }
     if (task.status !== 'running') return
-    if (activity.state !== 'waiting' || activity.waitingFor !== 'input' || activity.background) return
+    if (activity.state !== 'waiting' || activity.waitingFor !== 'input') return
+    // A report is the agent's word that the node is done: a shell it left running must not hold the hand-off.
+    if (activity.background && !run.reportedAt) return
     if (at <= run.startedAt) return
     void guarded(task.id, async () => {
       const fresh = findTask(task.id)
