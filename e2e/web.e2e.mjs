@@ -1837,6 +1837,16 @@ test('Web UI: canvas — research, confirm, a custom loop with a send-back and a
   const backToResearch = nodeDrawerOfCard.getByRole('button', { name: '回到研究追問' })
   await drawer.getByRole('button', { name: '匯出按鈕（改）', exact: true }).click()
   await backToResearch.click()
+  // The answer comes late, as it does while Windows still holds the folder.
+  await page.evaluate(() => {
+    const { canvas } = window.vibeflow
+    const remove = canvas.deleteResearch
+    canvas.deleteResearch = async (id) => {
+      await remove(id)
+      await new Promise((resolve) => setTimeout(resolve, 1500))
+      setTimeout(() => { window.lateDelete = true }, 200)
+    }
+  })
   const hold = await drawer.getByRole('button', { name: '刪除', exact: true }).boundingBox()
   await page.mouse.move(hold.x + hold.width / 2, hold.y + hold.height / 2)
   await page.mouse.down()
@@ -1846,6 +1856,8 @@ test('Web UI: canvas — research, confirm, a custom loop with a send-back and a
   await card.click()
   await nodeDrawerOfCard.getByRole('button', { name: '刪除任務' }).waitFor()
   await backToResearch.waitFor({ state: 'detached' })
+  await page.waitForFunction(() => window.lateDelete)
+  assert.ok(await nodeDrawerOfCard.getByRole('button', { name: '刪除任務' }).isVisible(), 'a late deletion leaves the task drawer open')
   await nodeDrawerOfCard.getByRole('button', { name: /^關閉/ }).click()
 
   // AC-6: a loop of our own — 執行 → 驗收 (back to 執行) → 等我確認 → 收工.

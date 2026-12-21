@@ -1,6 +1,6 @@
 import { Plus } from 'lucide-react'
 import { AnimatePresence } from 'motion/react'
-import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type Dispatch, type SetStateAction } from 'react'
 
 import { BUILTIN_LOOP_IDS } from '../../../packages/core/src/canvas'
 import { AppHeaderActions } from '@/components/app-header-actions'
@@ -38,7 +38,7 @@ export function CanvasPage({
   active: boolean
   /** The research or task whose drawer is open (`task=` in the address). */
   selected: string | null
-  onSelect: (id: string | null) => void
+  onSelect: Dispatch<SetStateAction<string | null>>
 }) {
   const [mounted, setMounted] = useState(active)
   useEffect(() => { if (active) setMounted(true) }, [active])
@@ -140,6 +140,8 @@ export function CanvasPage({
     onSelect(taskId)
   }
 
+  // Deleting can finish after the person opened something else, which must stay open.
+  const closeDrawer = () => onSelect((now) => (now === selected ? null : now))
   const research = state?.researches.find((r) => r.id === selected) ?? null
   const task = state?.tasks.find((t) => t.id === selected) ?? null
   const template = editing ? state?.templates.find((t) => t.id === editing) ?? null : null
@@ -280,19 +282,19 @@ export function CanvasPage({
               state={state}
               open={Boolean(task) && task?.status !== 'done' && !editing}
               decisions={decisions}
-              onClose={() => onSelect(null)}
+              onClose={closeDrawer}
               onOpenResearch={onSelect}
             />
             <OutputDrawer
               task={task?.status === 'done' ? task : null}
               open={task?.status === 'done' && !editing}
-              onClose={() => onSelect(null)}
+              onClose={closeDrawer}
             />
             <ResearchDrawer
               research={research}
               state={state}
               open={Boolean(research) && !editing}
-              onClose={() => onSelect(null)}
+              onClose={closeDrawer}
               onOpenTask={onSelect}
             />
           </>
