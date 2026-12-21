@@ -86,6 +86,9 @@ const fakeSessions = () => ({
   scrollback: () => null, async list() { return [...this.alive] }, shutdown() {},
 })
 
+/** Its session started: before that the host is still making its worktree in the test's repo. */
+const started = (sessions, id) => sessions.starts.some((s) => s.key === id) && taskStatus(findTask(id)) === 'running'
+
 /** Wait until `check` holds; the host starts cards in the background. */
 async function until(check, ms = 8000) {
   const end = Date.now() + ms
@@ -133,7 +136,7 @@ test('下班派工 sends backlog cards out up to the limit with the night brief;
   assert.equal(findTask(a.id).worktreePath, undefined, 'marking a card for tonight provisions nothing')
 
   core.handlers['vibeflow:setRelease']({ enabled: true })
-  await until(() => [a.id, b.id].every((id) => sessions.starts.some((s) => s.key === id) && taskStatus(findTask(id)) === 'running'))
+  await until(() => [a.id, b.id].every((id) => started(sessions, id)))
   assert.deepEqual(columnIds('in_progress').sort(), [a.id, b.id].sort())
   assert.deepEqual(columnIds('backlog'), [c.id])
   const startOf = (id) => sessions.starts.find((s) => s.key === id).command
@@ -145,11 +148,12 @@ test('下班派工 sends backlog cards out up to the limit with the night brief;
 
   setTaskStatus(getStore(), { taskId: a.id, status: 'pr_opened', reason: 'https://github.com/x/y/pull/1', source: 'cli' })
   bus.emit('state:changed', core.handlers['vibeflow:getState']())
-  await until(() => columnIds('in_progress').includes(c.id))
+  await until(() => started(sessions, c.id))
+  assert.ok(columnIds('in_progress').includes(c.id))
 })
 
 test('a dispatched card that ends its turn without a status waits for a person and frees its slot (AC-6)', async (t) => {
-  const { core, projectPath } = await nightCore(t)
+  const { core, sessions, projectPath } = await nightCore(t)
   core.handlers['vibeflow:setSettings']({ autonomous: { concurrency: 1 } })
   const later = await tonight(projectPath, 'later')
   const first = await tonight(projectPath, 'first')
@@ -166,7 +170,7 @@ test('a dispatched card that ends its turn without a status waits for a person a
     type: 'assistant', timestamp: at, message: { id: 'm1', model: 'claude-opus-5-5', stop_reason: 'end_turn', content: [{ type: 'text', text: '要用哪個方案？' }] },
   }) + '\n')
   await core.handlers['progress:get'](sent.id)
-  await until(() => columnIds('in_progress').includes(later.id))
+  await until(() => started(sessions, later.id))
   assert.equal(taskStatus(findTask(first.id)), 'needs_review')
   assert.equal(findTask(first.id).statusNote.reason, 'agent 結束回合但沒有回報狀態')
   assert.ok(columnIds('in_progress').includes(later.id), 'its slot went to the next card')
