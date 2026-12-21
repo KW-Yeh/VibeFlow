@@ -73,8 +73,8 @@ async function harness(t, { templates } = {}) {
   const engine = createCanvasEngine(deps)
   const task = (id) => state.tasks.find((x) => x.id === id)
   /** The agent ends its turn; the engine reacts as it would to the tracker. */
-  async function turnEnds(key) {
-    const a = { state: 'waiting', waitingFor: 'input', at: (now += 10) }
+  async function turnEnds(key, extra = {}) {
+    const a = { state: 'waiting', waitingFor: 'input', at: (now += 10), ...extra }
     activity.set(key, a)
     engine.onActivity(key, a)
     await settle()
@@ -479,6 +479,25 @@ test('a turn that ends without a report, a permission prompt, and the person ans
   await h.engine.decide('t4', 'allow')
   assert.deepEqual(h.log.keys.at(-1), { key, data: '\r' })
   await assert.rejects(h.engine.decide('t4', 'allow'), /沒有在等你/)
+})
+
+test('a background shell left running holds a node without a report, never one that reported (AC-37)', async (t) => {
+  const h = await harness(t, { templates: [loop('bg', [makeNode('implement', 'w', 'claude', { checks: [] }), makeNode('review', 'r', 'codex')])] })
+  h.addTask('t1')
+  h.engine.place('t1', 'bg')
+  await h.settle()
+  const key = h.currentKey('t1')
+
+  await h.turnEnds(key, { background: 1 })
+  assert.equal(h.task('t1').status, 'running', 'the agent is still waiting for its own shell')
+  assert.equal(h.task('t1').placement.index, 0)
+
+  h.engine.report(key, {})
+  await h.turnEnds(key, { background: 1 })
+  assert.equal(h.task('t1').runs[0].result, 'done')
+  assert.equal(h.task('t1').placement.index, 1)
+  assert.notEqual(h.currentKey('t1'), key)
+  assert.ok(h.log.killed.includes(key))
 })
 
 test('a turn that ends on a question waits with the agent\'s message, and the reply goes into the same session (AC-22)', async (t) => {
