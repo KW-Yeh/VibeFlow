@@ -233,8 +233,11 @@ test('confirming closes a Claude research session; 追問 resumes it, and deleti
   assert.match(h.log.starts[1].command, /"resume":true/)
   assert.ok(h.alive.has(key))
 
+  // The page hears of it before the folder goes, which can take a while on Windows.
+  const heard = []
+  h.deps.changed = () => heard.push({ left: h.state().researches.length, folder: fs.existsSync(h.deps.researchDir(r.id)) })
   await h.engine.deleteResearch(r.id)
-  assert.equal(h.state().researches.length, 0)
+  assert.deepEqual(heard, [{ left: 0, folder: true }])
   assert.ok(!h.alive.has(key))
   assert.ok(!fs.existsSync(h.deps.researchDir(r.id)))
   assert.equal(h.task(task.id).status, 'confirmed')

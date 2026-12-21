@@ -1845,7 +1845,7 @@ test('Web UI: canvas — research, confirm, a custom loop with a send-back and a
   assert.equal(canvas().tasks.length, 1)
   await card.click()
   await nodeDrawerOfCard.getByRole('button', { name: '刪除任務' }).waitFor()
-  assert.equal(await backToResearch.count(), 0)
+  await backToResearch.waitFor({ state: 'detached' })
   await nodeDrawerOfCard.getByRole('button', { name: /^關閉/ }).click()
 
   // AC-6: a loop of our own — 執行 → 驗收 (back to 執行) → 等我確認 → 收工.

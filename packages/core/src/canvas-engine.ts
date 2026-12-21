@@ -436,8 +436,9 @@ export function createCanvasEngine(deps: CanvasDeps) {
     deps.untrack(key)
     await deps.killSession(key)
     deps.mutate((s) => ({ ...s, researches: s.researches.filter((r) => r.id !== id) }))
-    fs.rmSync(deps.researchDir(id), { recursive: true, force: true })
     deps.changed()
+    // Windows refuses to remove a folder while the agent that worked in it is still going away.
+    await fs.promises.rm(deps.researchDir(id), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
 
   /** 接手既有 PR (AC-18): straight to a confirmed task bound to the PR's branch. */
