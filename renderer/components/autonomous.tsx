@@ -7,11 +7,9 @@ import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog-shell'
 import { fieldClass } from '@/components/ui/field'
 import {
-  loadState,
   listReports,
   readReport,
   setRelease,
-  setSettings,
   setTaskStatus,
 } from '@/lib/api'
 import { cn } from '@/lib/utils'
@@ -220,38 +218,23 @@ function ReportsDialogBody({ onClose }: { onClose: () => void }) {
 // Settings
 // ---------------------------------------------------------------------------
 
-export function AutonomousSettingsSection() {
-  const [value, setValue] = useState<Partial<AutonomousSettings> | null>(null)
-  const [saving, setSaving] = useState(false)
-  const [message, setMessage] = useState<string | null>(null)
-  useEffect(() => {
-    void loadState().then((state) => {
-      setValue(state?.settings.autonomous ?? {})
-    })
-  }, [])
-  if (!value) return null
+export function AutonomousSettingsSection({
+  value,
+  onChange,
+}: {
+  value: Partial<AutonomousSettings>
+  onChange: (next: Partial<AutonomousSettings>) => void
+}) {
   const num = (key: 'concurrency' | 'heartbeatMinutes' | 'reportKeep', fallback: number) => (
     <input
       type="number"
       min={1}
       aria-label={key}
       value={value[key] ?? fallback}
-      onChange={(e) => setValue({ ...value, [key]: Number.parseInt(e.target.value, 10) || fallback })}
+      onChange={(e) => onChange({ ...value, [key]: Number.parseInt(e.target.value, 10) || fallback })}
       className={cn(fieldClass, 'w-24 text-sm')}
     />
   )
-  const save = async () => {
-    setSaving(true)
-    setMessage(null)
-    try {
-      await setSettings({ autonomous: value })
-      setMessage('已儲存')
-    } catch (err) {
-      setMessage(err instanceof Error ? err.message : String(err))
-    } finally {
-      setSaving(false)
-    }
-  }
   return (
     <section className="space-y-3" aria-label="下班派工與晨報">
       <h3 className="text-base font-medium">下班派工與晨報</h3>
@@ -266,7 +249,7 @@ export function AutonomousSettingsSection() {
         <select
           aria-label="報告 agent"
           value={value.reportAgent ?? 'claude'}
-          onChange={(e) => setValue({ ...value, reportAgent: e.target.value as AutonomousSettings['reportAgent'] })}
+          onChange={(e) => onChange({ ...value, reportAgent: e.target.value as AutonomousSettings['reportAgent'] })}
           className={cn(fieldClass, 'w-40 text-sm')}
         >
           <option value="claude">Claude</option>
@@ -277,22 +260,18 @@ export function AutonomousSettingsSection() {
           aria-label="報告 model"
           value={value.reportModel ?? ''}
           placeholder="haiku"
-          onChange={(e) => setValue({ ...value, reportModel: e.target.value })}
+          onChange={(e) => onChange({ ...value, reportModel: e.target.value })}
           className={cn(fieldClass, 'w-40 text-sm')}
         />
         <label>報告 effort</label>
         <select
           aria-label="報告 effort"
           value={value.reportEffort ?? 'low'}
-          onChange={(e) => setValue({ ...value, reportEffort: e.target.value as AutonomousSettings['reportEffort'] })}
+          onChange={(e) => onChange({ ...value, reportEffort: e.target.value as AutonomousSettings['reportEffort'] })}
           className={cn(fieldClass, 'w-40 text-sm')}
         >
           {['low', 'medium', 'high', 'xhigh', 'max'].map((e) => <option key={e} value={e}>{e}</option>)}
         </select>
-      </div>
-      <div className="flex items-center gap-3">
-        <Button size="sm" variant="outline" disabled={saving} onClick={() => void save()}>儲存派工與晨報設定</Button>
-        {message && <span className="text-sm text-muted-foreground" role="status">{message}</span>}
       </div>
     </section>
   )

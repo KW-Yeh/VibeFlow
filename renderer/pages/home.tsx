@@ -77,6 +77,7 @@ import {
   writeViewUrl,
 } from '@/lib/view-persistence'
 import type {
+  AutonomousSettings,
   AvailableUpdate,
   LayoutCell,
   TerminalLayouts,
@@ -560,19 +561,22 @@ export default function HomePage() {
     nextAutoMode: boolean,
     nextNotifications: NotificationSettings,
     nextJiraStoryPointsFields: string[],
-    nextClaudeFullscreen: boolean
+    nextClaudeFullscreen: boolean,
+    nextAutonomous?: Partial<AutonomousSettings>
   ) => {
     setSavingSettings(true)
     setSettingsError(null)
     try {
-      await setSettings({
+      const state = await setSettings({
         systemPrompt: nextPrompt,
         workstationPath: nextWorkstation || undefined,
         autoMode: nextAutoMode,
         notifications: nextNotifications,
         jira: { storyPointsFields: nextJiraStoryPointsFields },
         claudeFullscreen: nextClaudeFullscreen,
+        ...(nextAutonomous ? { autonomous: nextAutonomous } : {}),
       })
+      if (state) setConcurrency(state.settings.autonomous?.concurrency ?? 2)
       setSystemPrompt(nextPrompt)
       setWorkstationPath(nextWorkstation)
       setAutoMode(nextAutoMode)

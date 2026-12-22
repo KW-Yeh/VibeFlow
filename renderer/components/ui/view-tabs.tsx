@@ -39,7 +39,10 @@ export function ViewTabs({
     if (!list) return
     const measure = () => {
       const tab = list.querySelector<HTMLElement>('[aria-selected="true"]')
-      return tab ? { left: tab.offsetLeft, width: tab.offsetWidth } : null
+      if (!tab) return null
+      let left = 0
+      for (let el: HTMLElement | null = tab; el && el !== list; el = el.offsetParent as HTMLElement | null) left += el.offsetLeft
+      return { left, width: tab.offsetWidth }
     }
     // A hidden page's copy has no layout; it is placed when its page shows.
     if (list.offsetParent === null) return

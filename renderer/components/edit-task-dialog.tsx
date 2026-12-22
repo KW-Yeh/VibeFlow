@@ -427,7 +427,7 @@ export function EditTaskDialog({
           這張卡已經有 worktree。儲存後會移除它與本地分支，下次開始執行時再重新建立；有未完成的變更時無法儲存。origin 上已推送的分支不會被刪除。
         </PropertyNote>
       ) : !readOnly && !displayedTask.noBranch ? (
-        <PropertyNote>分支在卡片開始執行時才建立並推到 origin。</PropertyNote>
+        <PropertyNote>分支在卡片開始執行時才建立，只建在本地，不會 push 到 origin；若 remote 已有同名分支，則取回並接續那條分支的工作。</PropertyNote>
       ) : null}
       {masters.length > 0 && (
         <PropertyRow label="隸屬於">
