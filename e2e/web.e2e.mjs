@@ -2093,7 +2093,8 @@ test('Web UI: canvas — research, confirm, a custom loop with a send-back and a
   assert.match(await lane.textContent(), /驗收沒過 → 執行 · 3 次/)
 
   // AC-3: only the start node takes the task; it runs 執行, fails 驗收 once, goes back, passes, then waits at 等我確認.
-  // The new lane is below the first view: holding the card at the bottom edge brings it up.
+  // In a short window the new lane is below the view whatever the platform's fonts: holding the card at the bottom edge brings it up.
+  await page.setViewportSize({ width: 1440, height: 640 })
   const windowBox = await page.locator('[data-canvas-viewport]').boundingBox()
   const entry = lane.locator('[data-entry]')
   const from = await card.boundingBox()
@@ -2109,6 +2110,7 @@ test('Web UI: canvas — research, confirm, a custom loop with a send-back and a
   const target = await entry.boundingBox()
   await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 4 })
   await page.mouse.up()
+  await page.setViewportSize({ width: 1440, height: 900 })
   await eventually(() => canvas().tasks[0]?.provisionedAt, 'the task gets a worktree')
   const branch = canvas().tasks[0].branch
   assert.ok((await git(projectPath, 'branch', '--list', branch)).includes(branch))
