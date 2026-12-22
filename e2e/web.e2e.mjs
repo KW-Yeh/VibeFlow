@@ -614,11 +614,12 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
   assert.match(brief, /任務標題：E2E card/)
   assert.match(brief, /e2e: fake agent change/, 'the commit made so far is in the brief')
   assert.match(brief, /## 接續指示/)
+  // Both sessions print the ready line, so the old screen has to go first.
+  await page.waitForFunction(() => !document.querySelector('.xterm-rows').textContent.includes('got:after-reload'), undefined, { timeout: 30_000 })
   await waitForTerminal(page, 'fake-claude ready')
   const continued = (await page.evaluate(() => window.vibeflow.getState())).board.in_progress[0]
   assert.notEqual(continued.runId, runBefore)
   assert.equal(continued.worktreePath, task.worktreePath, 'the same worktree carries on')
-  assert.equal(await page.locator('.xterm-rows').first().evaluate((rows) => rows.textContent.includes('got:after-reload')), false, 'the old session\'s screen is gone')
   await page.locator('.xterm-helper-textarea').first().focus()
   await page.keyboard.type('after-continue')
   await page.keyboard.press('Enter')
