@@ -766,7 +766,9 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
   assert.equal(await page.getByRole('tab', { name: '看板', exact: true }).filter({ visible: true }).getAttribute('aria-selected'), 'true')
   await page.waitForFunction(() => document.querySelectorAll('[aria-label="開啟任務：Drag starts agent"]').length === 1)
   await draggedCard.click()
-  await waitForTerminal(page, 'fake-claude ready')
+  // Another card's hidden terminal already shows the ready line; keys typed before this one is ready are lost.
+  await page.waitForFunction(() => Array.from(document.querySelectorAll('.xterm-rows'))
+    .some((rows) => rows.checkVisibility({ visibilityProperty: true }) && rows.textContent.includes('fake-claude ready')), undefined, { timeout: 30_000 })
   await page.locator('.xterm-helper-textarea:visible').last().focus()
   await page.keyboard.type('still-the-agent')
   await page.keyboard.press('Enter')
