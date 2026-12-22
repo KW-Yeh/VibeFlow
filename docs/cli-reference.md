@@ -331,7 +331,7 @@ are not injected — `VIBEFLOW_ARTIFACTS_DIR` replaces them.
 ## Launch environment
 
 Every launch exports the running card's identity into its shell, so an agent can
-put more cards on the board it is itself running on (see `boardEnvPrefix` in
+put more cards on the board it is itself running on (see `boardEnv` in
 `packages/core/src/launch.ts` and `packages/core/src/board-cli.ts`):
 
 | Variable | Value |
@@ -344,6 +344,10 @@ put more cards on the board it is itself running on (see `boardEnvPrefix` in
 | `VIBEFLOW_CLI` / `VIBEFLOW_CLI_LOADER` | From source: `scripts/vibeflow.mjs` and the loader it needs (a `file://` URL — `node --import` rejects a bare Windows `C:/…` path). From the npm build: the bundled `dist/vibeflow.mjs`, with **no** loader. |
 | `VIBEFLOW_AUTO_MODE` | `1` / `0` |
 | `VIBEFLOW_ARTIFACTS_DIR` / `VIBEFLOW_SCRATCH_DIR` | Prepared directories for user-facing evidence and temporary working files |
+
+Codex launches also pass each of these as `-c shell_environment_policy.set.<name>=…`: Codex's
+shared app-server daemon keeps the environment of whichever launch started it, so an export
+alone can point a session at another card or canvas task.
 
 `VIBEFLOW_CLI` being absent is the signal that the board is read-only for the agent;
 anything that writes cards must degrade instead of emitting a command that cannot run.
