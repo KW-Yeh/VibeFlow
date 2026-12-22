@@ -35,6 +35,7 @@ import type {
   JiraScope,
   JevKeyStatus,
   BranchCommits,
+  UnsavedWork,
   CommitDiff,
   GithubTaskLinks,
   LibraryEntry,
@@ -411,6 +412,11 @@ export async function getDiffFile(
 ): Promise<DiffFile | null> {
   const b = bridge()
   return b ? b.getDiffFile(taskId, filePath) : null
+}
+
+export async function getUnsavedWork(taskId: string): Promise<UnsavedWork | null> {
+  const b = bridge()
+  return b ? b.getUnsavedWork(taskId) : null
 }
 
 export async function listCommits(taskId: string): Promise<BranchCommits | null> {

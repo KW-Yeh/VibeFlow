@@ -643,6 +643,32 @@ test('commit diff handlers read the branch\'s own commits and refuse anything el
   await assert.rejects(async () => core.handlers['git:getDoneCommitFile'](task.id, sha.slice(0, 7), 'feature.txt'), { code: 'INVALID_REQUEST' })
 })
 
+test('unsaved work counts files and commits, and an unreadable count is null instead of zero', async (t) => {
+  const { core, task, projectPath } = await coreWithRemoteTask(t)
+  const read = () => core.handlers['git:getUnsavedWork'](task.id)
+  assert.equal(await read(), null, 'no worktree yet')
+  await core.handlers['pty:start']({ taskId: task.id, launch: {} })
+  const { worktreePath } = cardIn(core, 'backlog', task.id)
+  assert.deepEqual(await read(), { uncommitted: 0, unpushed: 0 })
+
+  await fs.writeFile(path.join(worktreePath, 'feature.txt'), 'f\n')
+  await git(worktreePath, 'add', 'feature.txt')
+  await git(worktreePath, 'commit', '-m', 'feature')
+  await fs.writeFile(path.join(worktreePath, 'feature.txt'), 'edited\n')
+  await fs.writeFile(path.join(worktreePath, 'draft.txt'), 'd\n')
+  assert.deepEqual(await read(), { uncommitted: 2, unpushed: 1 }, 'a branch with no upstream still counts its commits')
+
+  await git(worktreePath, 'push', 'origin', 'HEAD')
+  assert.deepEqual(await read(), { uncommitted: 2, unpushed: 0 })
+
+  // Without its .git the folder sits inside the project's own repository.
+  await fs.rm(path.join(worktreePath, '.git'))
+  assert.deepEqual(await read(), { uncommitted: null, unpushed: null })
+  await fs.rm(worktreePath, { recursive: true, force: true })
+  assert.deepEqual(await read(), { uncommitted: null, unpushed: null })
+  await git(projectPath, 'worktree', 'prune')
+})
+
 test('two launches at once provision one worktree', async (t) => {
   const { core, sessions, task } = await coreWithRemoteTask(t)
   await Promise.all([

@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
 import Head from 'next/head'
+import { flushSync } from 'react-dom'
 import { AnimatePresence } from 'motion/react'
 
 import { KanbanBoard } from '@/components/kanban-board'
@@ -8,6 +9,7 @@ import { TerminalHostProvider, type TerminalSurface } from '@/components/termina
 import type { SlaveEntry } from '@/components/board-columns'
 import { DoneTaskSheet } from '@/components/done-task-sheet'
 import { EditTaskDialog, type EditTaskPayload } from '@/components/edit-task-dialog'
+import { useShortcuts } from '@/lib/shortcuts'
 import { NewTaskDialog, type NewTaskDraft, type NewTaskInitial } from '@/components/new-task-dialog'
 import { SettingsDialog } from '@/components/settings-dialog'
 import { TmuxNotice } from '@/components/tmux-notice'
@@ -622,6 +624,17 @@ export default function HomePage() {
     setEditError(null)
     setEditTask(findTask(board, taskId))
   }
+  useShortcuts({
+    search: () => {
+      if (!loaded) return
+      // Shown before focusing, so the first character typed after `/` is not lost.
+      flushSync(() => setView('board'))
+      const input = document.querySelector<HTMLInputElement>('[data-board-search]')
+      input?.focus()
+      input?.select()
+    },
+    newTask: () => { if (loaded) handleOpenNewTask() },
+  })
   const doneTask = doneTaskId ? board.done.find((t) => t.id === doneTaskId) ?? null : null
 
   // The sheet keeps the snapshot it opened with so a board push does not wipe

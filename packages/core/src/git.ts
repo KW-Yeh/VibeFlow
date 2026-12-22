@@ -1047,6 +1047,10 @@ interface EntryQuery {
   revision?: string
 }
 
+function isMetadataFile(file: string): boolean {
+  return [SUBAGENTS_DIR, PROGRESS_EVENTS_DIR, INBOX_DIR].some((dir) => file === dir || file.startsWith(`${dir}/`))
+}
+
 async function buildDiffEntries(cwd: string, query: EntryQuery): Promise<DiffEntry[]> {
   const entryMap = new Map<string, DiffEntry>()
 
@@ -1094,12 +1098,7 @@ async function buildDiffEntries(cwd: string, query: EntryQuery): Promise<DiffEnt
   }
 
   // The sub-agent event log is VibeFlow metadata, not a change to review.
-  const entries = Array.from(entryMap.values()).filter(
-    (e) =>
-      ![SUBAGENTS_DIR, PROGRESS_EVENTS_DIR, INBOX_DIR].some(
-        (dir) => e.path === dir || e.path.startsWith(`${dir}/`)
-      )
-  )
+  const entries = Array.from(entryMap.values()).filter((e) => !isMetadataFile(e.path))
 
   if (query.revision !== undefined) {
     for (const entry of entries) entry.revision = `${query.revision}:${entry.path}`
@@ -1151,6 +1150,52 @@ export function collectWorkingEntries(worktreePath: string): Promise<DiffEntry[]
 /** A commit's first parent; a root commit has none, and its files all read as added. */
 export async function firstParent(cwd: string, sha: string): Promise<string> {
   return git(cwd, ['rev-parse', '--verify', '--quiet', `${sha}^1`]).catch(() => `${sha}^1`)
+}
+
+/** What removing a worktree and its local branch would lose; null = that count could not be read. */
+export interface UnsavedWork {
+  uncommitted: number | null
+  unpushed: number | null
+}
+
+/**
+ * Unlike `collectWorkingEntries`, a failed git command is reported as null and
+ * never as zero. "Unpushed" is counted against every remote branch and the
+ * local base, because a card's branch has no upstream until someone pushes it.
+ */
+export async function readUnsavedWork(worktreePath: string, baseBranch: string | undefined): Promise<UnsavedWork> {
+  try {
+    // A folder that lost its .git would answer for the repository around it.
+    if (await git(worktreePath, ['rev-parse', '--show-prefix'])) return { uncommitted: null, unpushed: null }
+  } catch {
+    return { uncommitted: null, unpushed: null }
+  }
+  const [uncommitted, unpushed] = await Promise.all([
+    countUncommitted(worktreePath).catch(() => null),
+    countUnpushed(worktreePath, baseBranch).catch(() => null),
+  ])
+  return { uncommitted, unpushed }
+}
+
+async function countUncommitted(cwd: string): Promise<number> {
+  const [changed, untracked] = await Promise.all([
+    git(cwd, ['diff', '--name-only', 'HEAD']),
+    git(cwd, ['ls-files', '--others', '--exclude-standard']),
+  ])
+  const files = new Set(`${changed}\n${untracked}`.split('\n').map((l) => l.trim()).filter(Boolean))
+  return [...files].filter((file) => !isMetadataFile(file)).length
+}
+
+async function countUnpushed(cwd: string, baseBranch: string | undefined): Promise<number | null> {
+  const remote = await git(cwd, ['for-each-ref', '--count=1', '--format=%(refname)', 'refs/remotes'])
+  const localBase = baseBranch ? `refs/heads/${baseBranch}` : null
+  const base = localBase
+    ? await git(cwd, ['rev-parse', '--verify', '--quiet', localBase]).then(() => localBase, () => null)
+    : null
+  if (!remote && !base) return null
+  const count = await git(cwd, ['rev-list', '--count', 'HEAD', '--not', '--remotes', ...(base ? [base] : [])])
+  const parsed = Number.parseInt(count, 10)
+  return Number.isNaN(parsed) ? null : parsed
 }
 
 /** What one commit changed against its first parent (a merge reads as what it brought in). */

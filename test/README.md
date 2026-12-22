@@ -117,6 +117,7 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 | `tui.test.mjs` | `packages/tui/src/index.ts` | TUI board moves and selection |
 | `tui-task-form.test.mjs` | `packages/tui/src/task-form.ts` | TUI new/edit task form defaults and validation |
 | `update-command.test.mjs` | `packages/cli/src/update-command.ts`, `main.ts` | global npm update command, source/local/npx/link refusal, npm failure and CLI dispatch |
+| `ux-improvements.test.mjs` | `renderer/lib/shortcuts.ts`, `unsaved-work.ts`, `canvas-view.ts` | when `/` and `n` fire, finish-confirmation wording (unreadable is never none), the first canvas view |
 | `update-check.test.mjs` | `packages/cli/src/update-check.ts` | npm latest comparison, release status, the two-hour interval, and the installed-but-not-restarted notice |
 | `self-update.test.mjs` | `packages/cli/src/self-update.ts` | detecting a finished npm install, the replacement host's arguments, and the handed-over token |
 | `update-terminal.test.mjs` | `packages/cli/src/update-terminal.ts` | OS terminal command, sudo only when the install is not writable, quoting of the host's paths, launch errors |

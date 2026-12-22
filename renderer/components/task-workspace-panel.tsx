@@ -13,6 +13,7 @@ import { TabIndicator } from '@/components/ui/tab-indicator'
 import { TasteScoringToggle } from '@/components/taste-scoring-toggle'
 
 import {
+  Bot,
   Check,
   ChevronRight,
   FileDiff,
@@ -461,6 +462,16 @@ export function TaskOutcomeSection({ outcome }: { outcome: TaskOutcome }) {
   )
 }
 
+function runSettingsLabel(task: Task): string {
+  return [
+    task.agentCli === 'codex' ? 'Codex' : 'Claude Code',
+    task.model || '未指定 model',
+    `effort ${task.effort ?? 'auto'}`,
+    task.autoMode === undefined ? 'Auto Mode 依設定' : `Auto Mode ${task.autoMode ? '開' : '關'}`,
+    ...(task.role === 'master' && task.nightPrep ? ['今晚派工'] : []),
+  ].join(' · ')
+}
+
 function TaskInfo({
   task,
   progress,
@@ -558,6 +569,11 @@ function TaskInfo({
         )}
       </div>
       )}
+
+      <div className="flex items-start gap-2 rounded-md bg-muted/30 p-2.5 text-sm text-muted-foreground">
+        <Bot className="mt-0.5 size-3.5 shrink-0" />
+        <span className="min-w-0 break-words">{runSettingsLabel(task)}</span>
+      </div>
 
       {task.description && <MarkdownContent source={task.description} />}
 

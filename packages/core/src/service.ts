@@ -54,6 +54,7 @@ import {
   captureTaskOutcome,
   checkedOutBranch,
   collectWorkingEntries,
+  readUnsavedWork,
   commitAndPush,
   deleteBranch,
   deleteBranchCreatedSince,
@@ -2322,6 +2323,14 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       const worktree = gitWorktree(task)
       if (!worktree) return null
       return getBranchCommits(worktree, task.baseBranch ?? 'HEAD')
+    },
+
+    /** What completing the card would lose; null when it has no git worktree of its own. Local only. */
+    'git:getUnsavedWork': (taskId) => {
+      const task = requireTask(taskId)
+      const worktree = gitWorktree(task)
+      if (!worktree) return null
+      return readUnsavedWork(worktree, task.baseBranch)
     },
 
     'git:getCommitEntries': (taskId, ref) => {

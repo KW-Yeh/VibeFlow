@@ -19,6 +19,7 @@ import type {
   FinalizeResult,
   GitInfo,
   PrStatus,
+  UnsavedWork,
 } from './git'
 import type { ArtifactContent, TaskArtifact } from './artifacts'
 import type { BranchCommits, CommitDiff, RangeDiff } from './commit-diff'
@@ -311,6 +312,9 @@ export function createBridge(t: BridgeTransport) {
   /** A running card's commits and its uncommitted summary; null without a worktree. */
   listCommits: (taskId: string): Promise<BranchCommits | null> =>
     t.invoke('git:listCommits', taskId),
+  /** Uncommitted files and unpushed commits; null when git does not apply to the card. */
+  getUnsavedWork: (taskId: string): Promise<UnsavedWork | null> =>
+    t.invoke('git:getUnsavedWork', taskId),
   /** Files of one branch commit, or of `'working'` (the uncommitted changes). */
   getCommitEntries: (taskId: string, ref: string): Promise<DiffEntry[] | null> =>
     t.invoke('git:getCommitEntries', taskId, ref),

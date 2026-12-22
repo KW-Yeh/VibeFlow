@@ -26,6 +26,7 @@ import {
   type GridArea,
   type GridGroup,
 } from '@/lib/workspace-grid'
+import { UnsavedWorkNote } from '@/components/unsaved-work-note'
 import { WorkspaceTaskRail } from '@/components/workspace-task-rail'
 import { ViewTabs, type BoardView } from '@/components/ui/view-tabs'
 import { Button } from '@/components/ui/button'
@@ -43,6 +44,7 @@ import { useSetCardBusy } from '@/lib/card-busy'
 import { markStopSeen, pruneSeenStops } from '@/lib/seen-stops'
 import { pruneSeenPrComments } from '@/lib/seen-pr-comments'
 import { createEnterVariants } from '@/lib/motion'
+import { canLoseWork } from '@/lib/unsaved-work'
 import { cn } from '@/lib/utils'
 import {
   readWorkspaceRailCollapsed,
@@ -75,7 +77,7 @@ interface KanbanBoardProps {
   selectedTaskId?: string | null
   /** Select a task and show its workspace. */
   onSelectTask: (taskId: string) => void
-  /** A click on a board card: its sheet, not the workspace. */
+  /** A click on a board card that is not running, or that waits on the person: its sheet. */
   onOpenTaskSheet: (taskId: string) => void
   /** A Backlog card to start, staying on the current page; null once taken. */
   startRequest: string | null
@@ -506,6 +508,16 @@ export function KanbanBoard({
       ?.scrollIntoView({ block: 'start', behavior: 'smooth' })
   }
 
+  // A waiting card opens its sheet, whose decision bar can settle it without leaving the board.
+  const openBoardCard = (taskId: string) => {
+    if (waitingOnPerson.has(taskId) || !board.in_progress.some((t) => t.id === taskId)) {
+      onOpenTaskSheet(taskId)
+      return
+    }
+    onSelectTask(taskId)
+    if (multiCard) requestAnimationFrame(() => scrollToPane(taskId))
+  }
+
   const measureOnScreen = () => {
     const main = workspaceMainRef.current
     if (!main) return
@@ -548,7 +560,7 @@ export function KanbanBoard({
             board={board}
             progress={progress}
             selectedTaskId={selectedTaskId ?? null}
-            onSelectTask={onOpenTaskSheet}
+            onSelectTask={openBoardCard}
             onDropCard={dropCard}
             onMoveTask={onMoveTask}
             onEditTask={onEditTask}
@@ -803,19 +815,22 @@ export function KanbanBoard({
                     完成「{confirmDone.title}」？
                   </h2>
                   <p className="text-base leading-6 text-muted-foreground">
-                    {confirmDone.inPlace ? (
+                    {confirmDone.role === 'master' ? (
+                      <>這會結束這張 Master 的工作階段。Master 沒有 worktree 與分支，它的專屬資料夾會留在原處。</>
+                    ) : confirmDone.inPlace ? (
                       <>這會結束這張卡的工作階段並刪除 artifacts；資料夾本身不會被改動。</>
                     ) : (
                       <>
-                        這會刪除這張卡的 worktree（尚未 commit 的變更會一起消失）
+                        這會刪除這張卡的 worktree
                         {confirmDone.noBranch ? '' : '、本地分支'}
                         {confirmDone.branch ? `「${confirmDone.branch}」` : ''}與 artifacts，
                         並把專案切回
                         {confirmDone.baseBranch ? `「${confirmDone.baseBranch}」` : '基準分支'}
-                        後更新。此操作無法復原，請先確認要保留的變更都已經 commit 或 push。
+                        後更新。此操作無法復原。
                       </>
                     )}
                   </p>
+                  {canLoseWork(confirmDone) && <UnsavedWorkNote key={confirmDone.id} taskId={confirmDone.id} />}
                 </div>
               </div>
               {(runningSlaves.length > 0 || backlogSlaves.length > 0) && (
@@ -828,9 +843,12 @@ export function KanbanBoard({
                     <>
                       <ul className="max-h-32 space-y-1 overflow-y-auto text-sm">
                         {runningSlaves.map((t) => (
-                          <li key={t.id} className="truncate">
-                            <span className="text-muted-foreground">執行中 · </span>
-                            {t.title}
+                          <li key={t.id}>
+                            <p className="truncate">
+                              <span className="text-muted-foreground">執行中 · </span>
+                              {t.title}
+                            </p>
+                            {canLoseWork(t) && <UnsavedWorkNote taskId={t.id} brief />}
                           </li>
                         ))}
                       </ul>

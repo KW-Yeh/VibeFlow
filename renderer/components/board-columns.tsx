@@ -25,6 +25,7 @@ import { createPortal } from 'react-dom'
 import { AnimatePresence, LayoutGroup, motion, useReducedMotion, type Variants } from 'motion/react'
 import { jevResultLabel, jevRoutingLabel } from '@/lib/jev'
 
+import { Button } from '@/components/ui/button'
 import { SECTION_LABEL } from '@/components/ui/section-label'
 import { IconButton } from '@/components/ui/icon-button'
 import { ViewTabs, type BoardView } from '@/components/ui/view-tabs'
@@ -59,6 +60,7 @@ import {
   UNTAGGED,
   boardFilterOptions,
   hasBoardFilters,
+  isBoardNarrowed,
   liveBoardFilters,
   masterMatch,
   matchesBoardFilters,
@@ -773,6 +775,23 @@ export function BoardColumns({
       if (task.role === 'master') return masterMatch(task, slavesOf(task.id), filters, search).visible
       return matchesBoardFilters(task, filters) && matchesBoardSearch(task, search)
     })
+  const narrowed = isBoardNarrowed(filters, search)
+  const clearNarrowing = () => {
+    setQuery('')
+    setFilters(EMPTY_BOARD_FILTERS)
+  }
+  const shownIn: Record<ColumnId, Task[]> = {
+    backlog: visible('backlog'),
+    in_progress: visible('in_progress'),
+    done: visible('done'),
+  }
+  const hiddenDoneMatches = narrowed && doneCollapsed ? shownIn.done.length : 0
+  const nothingOnScreen =
+    narrowed && allTasks.length > 0 && COLUMNS.every((column) => shownIn[column].length === 0 || (column === 'done' && doneCollapsed))
+  const emptyText = (column: ColumnId) => {
+    if (narrowed && board[column].some((task) => !nested(task))) return '沒有符合的卡片'
+    return column === 'backlog' ? null : '尚無任務'
+  }
   const toggleMaster = (id: string, column: ColumnId) =>
     setMasterFolded((current) => ({ ...current, [id]: !(current[id] ?? column === 'done') }))
 
@@ -783,11 +802,13 @@ export function BoardColumns({
         <AppHeaderActions onNewTask={onNewTask} />
       </div>
       <div className="flex shrink-0 flex-wrap items-center gap-3 border-b border-border px-5 py-2">
-        <label className="flex h-8 w-64 min-w-0 shrink items-center gap-2 rounded-md border border-input bg-glass px-2.5 text-sm focus-within:ring-[3px] focus-within:ring-ring/50">
+        <label title="搜尋卡片（按 / 跳到這裡）" className="flex h-8 w-64 min-w-0 shrink items-center gap-2 rounded-md border border-input bg-glass px-2.5 text-sm focus-within:ring-[3px] focus-within:ring-ring/50">
           <Search aria-hidden="true" className="size-3.5 shrink-0 text-muted-foreground" />
           <span className="sr-only">搜尋卡片</span>
           <input
             type="search"
+            data-board-search=""
+            aria-keyshortcuts="/"
             value={query}
             onChange={(event) => setQuery(event.target.value)}
             onKeyDown={(event) => {
@@ -827,7 +848,7 @@ export function BoardColumns({
         {hasBoardFilters(filters) && (
           <button
             type="button"
-            onClick={() => setFilters(EMPTY_BOARD_FILTERS)}
+            onClick={clearNarrowing}
             className="flex items-center gap-1 rounded-md px-2 py-1 text-xs text-muted-foreground outline-none transition-colors motion-reduce:transition-none hover:bg-accent hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50"
           >
             <X className="size-3" />
@@ -835,6 +856,20 @@ export function BoardColumns({
           </button>
         )}
       </div>
+
+      {nothingOnScreen && (
+        <div role="status" className="flex shrink-0 items-center gap-3 px-5 pt-3 text-sm">
+          <span>{hiddenDoneMatches > 0 ? `符合的 ${hiddenDoneMatches} 張卡片都在收合的「${COLUMN_LABEL.done}」欄` : '沒有符合的卡片'}</span>
+          {hiddenDoneMatches > 0 && (
+            <Button size="sm" variant="outline" className="rounded-full" onClick={() => changeDoneCollapsed(false)}>
+              展開查看
+            </Button>
+          )}
+          <Button size="sm" variant="outline" className="rounded-full" onClick={clearNarrowing}>
+            清除篩選
+          </Button>
+        </div>
+      )}
 
       {/* Hidden columns have no measurable layout. Recreate their animation
           tree on return so workspace updates cannot leave stale projections.
@@ -845,7 +880,7 @@ export function BoardColumns({
         style={{ gridTemplateColumns: doneCollapsed ? 'minmax(0,1fr) minmax(0,1fr) 5rem' : 'repeat(3, minmax(0,1fr))' }}
       >
         {COLUMNS.map((column) => {
-          const shown = visible(column)
+          const shown = shownIn[column]
           const tasks = column === 'in_progress' ? pinWaiting(shown, waitingIds) : shown
           const pinned = column === 'in_progress' ? new Set(tasks.filter((t) => waitingIds.includes(t.id)).map((t) => t.id)) : new Set<string>()
           const folded = column === 'done' && doneCollapsed
@@ -903,6 +938,9 @@ export function BoardColumns({
                   {COLUMN_LABEL[column]}
                 </h2>
                 <AnimatedNumber value={tasks.length} className="text-xs tabular-nums text-muted-foreground/80" />
+                {folded && hiddenDoneMatches > 0 && (
+                  <span className="text-xs font-medium text-primary">張符合</span>
+                )}
                 {column === 'in_progress' && pinned.size > 0 && (
                   <span className="text-xs font-medium text-warning">· {pinned.size} 張等你</span>
                 )}
@@ -1016,6 +1054,10 @@ export function BoardColumns({
                 })}
                 </AnimatePresence>
 
+                {tasks.length === 0 && emptyText(column) && (
+                  <p className="px-2 py-1 text-sm text-muted-foreground">{emptyText(column)}</p>
+                )}
+
                 {column === 'backlog' && (
                   <button
                     type="button"
@@ -1025,10 +1067,6 @@ export function BoardColumns({
                     <Plus className="size-3.5" />
                     新增任務
                   </button>
-                )}
-
-                {tasks.length === 0 && column !== 'backlog' && (
-                  <p className="px-2 py-1 text-sm text-muted-foreground/60">尚無任務</p>
                 )}
               </motion.div>
               )}

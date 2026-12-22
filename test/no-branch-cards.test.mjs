@@ -112,6 +112,7 @@ test('a card without a branch in a non-git folder runs in that folder and never 
   assert.equal(sessions.starts.at(-1).cwd, folder)
   assert.deepEqual(await core.handlers['git:getDiffEntries'](task.id), [])
   assert.equal(await core.handlers['git:listCommits'](task.id), null)
+  assert.equal(await core.handlers['git:getUnsavedWork'](task.id), null)
 
   await core.handlers['vibeflow:resetTaskRun'](task.id)
   assert.equal(await exists(path.join(folder, 'notes.md')), true)

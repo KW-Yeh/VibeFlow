@@ -16,7 +16,7 @@ import type { CanvasDrag } from '@/components/canvas/task-token'
 import { Button } from '@/components/ui/button'
 import { ViewTabs, type BoardView } from '@/components/ui/view-tabs'
 import { canvasApi } from '@/lib/api'
-import { clampZoom, fitViewport, readViewport, waitingTasks, writeViewport, type CanvasDecisions, type Viewport } from '@/lib/canvas-view'
+import { clampZoom, edgePan, FIRST_OPEN_MIN_ZOOM, fitViewport, readViewport, waitingTasks, writeViewport, type CanvasDecisions, type Viewport } from '@/lib/canvas-view'
 import { errorText, useCanvasState, useMinuteClock } from '@/lib/use-canvas'
 import { cn } from '@/lib/utils'
 
@@ -55,19 +55,19 @@ export function CanvasPage({
   const [panning, setPanning] = useState(false)
   const jumpRef = useRef(0)
 
-  const fit = useCallback(() => {
+  const fit = useCallback((minZoom?: number) => {
     const world = worldRef.current
     const box = viewportRef.current
     if (!world || !box || !box.clientWidth) return
-    setViewport(fitViewport(world.offsetWidth, world.offsetHeight, box.clientWidth, box.clientHeight))
+    setViewport(fitViewport(world.offsetWidth, world.offsetHeight, box.clientWidth, box.clientHeight, minZoom))
   }, [])
 
-  // The saved view comes back on reload (AC-12); the first visit fits the whole canvas.
+  // The saved view comes back on reload (AC-12); the first visit starts at the planning area, large enough to read.
   useLayoutEffect(() => {
     if (!state || viewport || !active) return
     const saved = readViewport()
     if (saved) setViewport(saved)
-    else fit()
+    else fit(FIRST_OPEN_MIN_ZOOM)
   }, [state, viewport, active, fit])
 
   useEffect(() => {
@@ -183,6 +183,12 @@ export function CanvasPage({
         }}
         onPointerUp={() => { panRef.current = null; setPanning(false) }}
         onPointerCancel={() => { panRef.current = null; setPanning(false) }}
+        onDragOver={(event) => {
+          if (!drag) return
+          const box = event.currentTarget.getBoundingClientRect()
+          const { dx, dy } = edgePan(event.clientX - box.left, event.clientY - box.top, box.width, box.height)
+          if (dx || dy) setViewport((v) => (v ? { ...v, x: v.x + dx, y: v.y + dy } : v))
+        }}
         className={cn(
           'relative min-h-0 flex-1 overflow-hidden bg-[radial-gradient(color-mix(in_oklab,var(--foreground)_8%,transparent)_1px,transparent_1px)] [background-size:22px_22px]',
           panning ? 'cursor-grabbing' : 'cursor-grab'
@@ -272,7 +278,7 @@ export function CanvasPage({
           <button type="button" aria-label="縮小" onClick={() => zoomBy((z) => z - ZOOM_STEP)} className="size-7 rounded-full text-base outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50">−</button>
           <span aria-live="polite" className="w-11 text-center text-xs tabular-nums">{viewport ? Math.round(viewport.z * 100) : 100}%</span>
           <button type="button" aria-label="放大" onClick={() => zoomBy((z) => z + ZOOM_STEP)} className="size-7 rounded-full text-base outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50">＋</button>
-          <button type="button" onClick={fit} className="rounded-full px-2.5 py-1 text-xs outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50">符合畫面</button>
+          <button type="button" title="縮小到看得見全部" onClick={() => fit()} className="rounded-full px-2.5 py-1 text-xs outline-none hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50">符合畫面</button>
         </div>
 
         {state && (

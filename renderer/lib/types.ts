@@ -31,6 +31,7 @@ export type {
   DiffFile,
   FinalizeResult,
   PrStatus,
+  UnsavedWork,
 } from '../../packages/core/src/git'
 export type {
   BranchCommits,

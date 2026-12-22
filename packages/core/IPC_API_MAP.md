@@ -115,6 +115,7 @@ are.
 | `git:getDiff` | core | `getDiff(id)` | | |
 | `git:getDiffEntries` | core | `getDiffEntries(id, opts)` | | |
 | `git:getDiffFile` | core | `getDiffFile(id, file)` | | `file` is relative to the worktree. Keep the containment check |
+| `git:getUnsavedWork` | core | `getUnsavedWork(id)` | | `{ uncommitted, unpushed }` for the finish confirmation; a count that cannot be read is null; null for a card without its own git worktree; local only |
 | `git:listCommits` | core | `listCommits(id)` | | `base..HEAD` commits (≤50) + uncommitted summary; local only, safe to poll |
 | `git:getCommitEntries` | core | `getCommitEntries(id, ref)` | | `ref` = hex sha of a `base..HEAD` commit, or `'working'`; anything else → null / invalid |
 | `git:getCommitFile` | core | `getCommitFile(id, ref, file)` | | `file` must be one of that commit's entries |

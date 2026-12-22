@@ -6,6 +6,7 @@ import {
   UNTAGGED,
   boardFilterOptions,
   hasBoardFilters,
+  isBoardNarrowed,
   liveBoardFilters,
   masterMatch,
   matchesBoardFilters,
@@ -105,4 +106,10 @@ test('board search — a master shows for a matching card and lists only those',
   assert.deepEqual(hit.slaves.map((s) => s.task.id), ['s1'])
   assert.equal(masterMatch(master, slaves, EMPTY_BOARD_FILTERS, { query: 'triage' }).slaves.length, 2)
   assert.equal(masterMatch(master, slaves, EMPTY_BOARD_FILTERS, { query: 'stripe' }).visible, false)
+})
+
+test('the board is narrowed by a filter or by a search that is more than spaces', () => {
+  assert.equal(isBoardNarrowed(EMPTY_BOARD_FILTERS, { query: '  ' }), false)
+  assert.equal(isBoardNarrowed(EMPTY_BOARD_FILTERS, { query: 'x' }), true)
+  assert.equal(isBoardNarrowed({ projects: ['alpha'], tags: [] }), true)
 })

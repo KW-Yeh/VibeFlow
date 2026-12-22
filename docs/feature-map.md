@@ -24,6 +24,8 @@
 
 元件：`renderer/components/ui/view-tabs.tsx`、`app-header-actions.tsx`、`pages/home.tsx`。
 
+**快捷鍵**（每個頁面，[ux-improvements](features/ux-improvements/spec.md)）：`/` 切到看板並聚焦搜尋框，`n` 打開新增任務。正在輸入、焦點在終端機、輸入法組字、按著修飾鍵，或有對話框、選單打開時不觸發。元件：`lib/shortcuts.ts`。
+
 頁籤上方可能出現兩條提示：
 
 - **更新提示**：npm 有新版時出現，按「更新 VibeFlow」開系統終端機執行更新，只在安裝目錄不可寫入時加 `sudo`。**預期：** 安裝完成後 host 自動重新啟動成新版，頁面自動重新整理。規格：[npm-update-notice](features/npm-update-notice/spec.md)、[tmux-prompt-and-update-sudo](features/tmux-prompt-and-update-sudo/spec.md)。
@@ -33,12 +35,12 @@
 
 **入口：** 頂列「看板」。三欄：待辦、進行中、已完成（名稱來自 `column-labels.ts`）。
 
-- **01.1｜搜尋與篩選** ✅：在搜尋框輸入標題、描述、分支、id 或 PR，再用「專案篩選」「標籤篩選」做多選。**預期：** 三欄同時套用篩選；篩選條件在重新整理後保留。規格：[board-filters](features/board-filters/spec.md)。元件：`board-columns.tsx`。
+- **01.1｜搜尋與篩選** ✅：在搜尋框輸入標題、描述、分支、id 或 PR，再用「專案篩選」「標籤篩選」做多選。**預期：** 三欄同時套用篩選；篩選條件在重新整理後保留（搜尋文字不保留）。被篩空的欄位寫「沒有符合的卡片」；畫面上一張都不剩時，欄位上方有「清除篩選」一次清掉搜尋、專案、標籤；符合的卡片在收合的已完成欄時，窄欄寫「n 張符合」，並可按「展開查看」。規格：[board-filters](features/board-filters/spec.md)、[ux-improvements](features/ux-improvements/spec.md)。元件：`board-columns.tsx`。
 - **01.2｜新增任務** ✅：按頂列或待辦欄底部的「新增任務」→ 選「一般任務」或「Master」→ 填標題、描述（可以直接拖檔案進來當附件）→ 選專案資料夾（從最近使用的清單、資料夾選擇器，或輸入路徑後按 Enter）→「建立分支」開關、Agent、Model（不指定時由 Jev 選擇）、推理強度、Auto Mode → 按「建立任務」。**預期：** 卡片出現在待辦欄最上方，顯示分支名稱，並標註「（開始時建立）」；這時還不會建立 worktree。規格：[task-form-layout](features/task-form-layout/spec.md)、[no-branch-cards](features/no-branch-cards/spec.md)、[jev-routing](features/jev-routing/spec.md)、[master-cards](features/master-cards/spec.md)。元件：`new-task-dialog.tsx`、`task-form-layout.tsx`、`project-folder-picker.tsx`。
 - **01.2a｜品味評分開關**：新增任務、編輯待辦卡的「執行」區有「品味評分」開關（預設開）；進行中卡的任務頁籤與已完成卡的描述頁籤也有，按下立即生效。**預期：** 關閉後這張卡完成時不打分；已排隊但還沒開始的材料被丟掉，正在打的那次跑完。master／造型卡沒有這個開關。規格：[taste-loop](features/taste-loop/spec.md)。元件：`taste-scoring-toggle.tsx`、`task-form-layout.tsx`。
 - **01.3｜開啟待辦卡** ✅：點擊待辦卡 → 右側出現 sheet，可以修改標題、描述、專案、分支、Agent、Model、推理強度、Auto Mode →「儲存變更」或「開始執行」；按住垃圾桶可以刪除。**預期：** 只有待辦卡可以編輯；開始後卡片移到進行中，agent 開始執行。規格：[task-sheet](features/task-sheet/spec.md)。元件：`edit-task-dialog.tsx`。
 - **01.4｜卡片選單** ✅：點卡片上的「⋯」，選項有：編輯任務、排進今晚／取消排進今晚、標籤…、按住刪除（會清理 worktree）。在派工中的進行中卡片上，還會多出「改方向重派…」。**預期：** 排進今晚後卡片出現「準備開工」標籤；完成卡片不會有標籤。按住刪除後（任一入口），看板卡片與工作區清單顯示「刪除中」並不能操作，直到 host 回應；失敗時跳 toast。規格：[time-cost-ux](features/time-cost-ux/spec.md)、[card-tags-reorder](features/card-tags-reorder/spec.md)、[night-shift](features/night-shift/spec.md)。元件：`board-columns.tsx`、`task-tags.tsx`。
-- **01.5｜拖曳與換欄**：抓住卡片的把手，在同一欄內拖曳排序，或拖到其他欄。拖到進行中會建立分支與 worktree，然後啟動 agent；拖到已完成會清理 PTY 與 worktree。**預期：** 欄內順序和任務詳情頁的清單一致；拖到已完成的卡片在清理期間顯示「收尾中」、不能開啟，清理失敗時跳 toast；建立失敗的卡片退回待辦，並在卡片上顯示原因。允許哪些移動：`renderer/lib/board-moves.ts`。規格：[lazy-branch-provisioning](features/lazy-branch-provisioning/spec.md)。
+- **01.5｜拖曳與換欄**：抓住卡片的把手，在同一欄內拖曳排序，或拖到其他欄。拖到進行中會建立分支與 worktree，然後啟動 agent；拖到已完成會先跳確認（列出還沒 commit 的檔案數與還沒推送的 commit 數，讀不到就明說；Master 與直接在資料夾執行的卡片沒有數字），確認後清理 PTY 與 worktree。**預期：** 欄內順序和任務詳情頁的清單一致；拖到已完成的卡片在清理期間顯示「收尾中」、不能開啟，清理失敗時跳 toast；建立失敗的卡片退回待辦，並在卡片上顯示原因。允許哪些移動：`renderer/lib/board-moves.ts`。規格：[lazy-branch-provisioning](features/lazy-branch-provisioning/spec.md)。
 - **01.6｜在專案目錄開 Terminal** ✅（按鈕）：點卡片上的「>_」。**預期：** 在卡片的專案目錄開一個獨立的 Terminal（到終端機頁可以看到）。元件：`board-columns.tsx`、`terminal-grid.tsx`。
 - **01.7｜已完成卡**：點擊已完成卡 → sheet 有「描述／成果」兩個頁籤，還有位置、所屬 Master、用量，以及按 commit 分組的 Git diff。**預期：** 卡片唯讀；diff 先讀本機的 base，讀不到時改用 PR（`gh`），再讀不到就顯示原因。規格：[commit-diff](features/commit-diff/spec.md)。元件：`done-task-sheet.tsx`、`commit-diff.tsx`。
 - **01.8｜Master 卡**：Master 卡在看板上會列出它的 Slave 卡片；它的所有卡片都完成後，把 Master 拖到已完成，會依序清理每張卡片。規格：[master-cards](features/master-cards/spec.md)。
@@ -47,11 +49,11 @@
 - **01.9｜開回溯卡**：按「新增任務」旁的 ⌄ →「開回溯卡…」→ 選專案資料夾、填錯誤描述 →「建立回溯卡」。**預期：** 待辦欄最上方出現「回溯：<錯誤第一行>」，描述要 agent 找出原因並修正，再用 `vibeflow taste add --moment production` 記下能更早抓到它的品味。2026-12-16 在臨時 store 實測。規格：[taste-loop](features/taste-loop/spec.md)。元件：`app-header-actions.tsx`、`retro-card-dialog.tsx`。
 
 - **01.10｜已完成欄收合** ✅：已完成欄預設是一條窄欄（欄名、張數、「展開」）；拖卡片進窄欄就是完成。按「展開」恢復完整欄，「收合」再收起；選擇記在這個瀏覽器，重新整理後保留。規格：[attention-queue](features/attention-queue/spec.md)。元件：`board-columns.tsx`。
-- **01.11｜等你的卡置頂** ✅：進行中欄裡，等你的卡排在最上面，欄名寫「n 張等你」，卡片底部用琥珀色寫原因；置頂只是顯示順序，處理完回到原位，置頂的卡不能在欄內拖曳。元件：`board-columns.tsx`、`lib/attention.ts`。
+- **01.11｜等你的卡置頂** ✅：進行中欄裡，等你的卡排在最上面，欄名寫「n 張等你」，卡片底部用琥珀色寫原因；置頂只是顯示順序，處理完回到原位，置頂的卡不能在欄內拖曳。點這些卡會打開卡片詳情，最上方是決定列；其他進行中的卡直接到任務詳情。元件：`board-columns.tsx`、`lib/attention.ts`。
 
 ## 02｜任務詳情（工作區）
 
-**入口：** 頂列「任務詳情」，或在看板點進行中的卡片。左側是可以收合的清單：上半是進行中，下半是待辦，從待辦往上拖就會開始執行。
+**入口：** 頂列「任務詳情」，或在看板點進行中、沒有等你的事的卡片（有等你的事時先打開卡片詳情，見 01.11）。左側是可以收合的清單：上半是進行中，下半是待辦，從待辦往上拖就會開始執行。
 
 - **02.1｜選一張待辦卡** ✅：在清單點擊待辦卡。**預期：** 右側顯示描述、專案、基準分支、分支（標註「開始時建立」）、Agent，以及「編輯」「開始」按鈕。沒有進行中的卡片時，主區域會顯示空狀態，並提供「新增任務」。元件：`workspace-task-rail.tsx`、`backlog-task-pane.tsx`。
 - **02.2｜進行中卡片的工作區**：點擊進行中的卡片 → 左邊是終端機（上方有一行接續摘要，顯示目前狀態和原因），右邊是可以停靠或收合的 inspector。一般卡的頁籤是「任務／Artifacts／Git diff」，Master 是「Slaves／任務／Artifacts」。任務頁籤裡有 todo 進度、用量和 PR 狀態（CI、留言、合併狀態、Ready for review、手動刷新）。**預期：** 卡片狀態分成執行中、卡住、等待額度、已停止四種；PR 狀態每 60 秒更新一次。規格：[workspace-layout](features/workspace-layout/spec.md)、[workspace-hub](features/workspace-hub/spec.md)、[task-progress](features/task-progress/spec.md)、[pr-status-panel](features/pr-status-panel/spec.md)、[commit-diff](features/commit-diff/spec.md)。元件：`task-workspace-panel.tsx`、`resume-summary.tsx`、`task-progress.tsx`、`pr-status-panel.tsx`。
@@ -79,12 +81,12 @@
 - **02b.1｜新增研究** ✅：「新增研究」→ 選專案、寫想做什麼 →「開始研究」。**預期：** 規劃區多一張研究卡，打開寬版研究側邊欄；研究 session 在研究資料夾裡跑，對專案唯讀，不建 branch。agent 判斷類型並交出 spec、plan、tasks.json（調查交 conclusion.md）後，研究變「等你確認」。
 - **02b.2｜確認研究** ✅：研究側邊欄底部改任務標題、base、相依、建議的閉環、範圍（這張負責哪些部分，會交給執行與驗收的 agent）、拆成多張時每張負責的驗收條件（沒有任務負責的條件會列出來）→「確認，產出 N 張任務」。**預期：** 規劃區出現「已確認 · 可拖曳」的任務。「繼續研究」或在對話裡補充會把研究送回研究中，agent 那一回合結束後自動重新檢查，通過就回到等你確認；研究中也可以按「重新檢查」立刻檢查；調查以結論收尾，可「轉成任務」。確認後 Claude 的研究對話自動關閉，從「已確認的研究」打開後按「追問」接回；按住「刪除」移除研究，任務保留。
 - **02b.3｜接手既有 PR**：新增研究對話框的「接手既有 PR」→ 選 PR →「產生任務」。**預期：** 不做研究，直接產生一張綁那個 PR branch 的已確認任務。
-- **02b.4｜拖到起點** ✅：把已確認的任務拖到閉環第一個節點的「起點」（只有起點接受）。**預期：** 這時才建 branch 與 worktree，節點依序各開一個新 session；超過同時執行上限時排「等空位」；相依沒收工時等著。進行中、還沒改程式的任務可以拖回規劃區。
+- **02b.4｜拖到起點** ✅：把已確認的任務拖到閉環第一個節點的「起點」（只有起點接受；泳道在畫面外時，拖到畫面邊緣停住會自動平移）。**預期：** 這時才建 branch 與 worktree，節點依序各開一個新 session；超過同時執行上限時排「等空位」；相依沒收工時等著。進行中、還沒改程式的任務可以拖回規劃區。
 - **02b.5｜退回與等你** ✅：判定節點沒過時照樣板退回前面的節點，泳道上的虛線標出退回規則與次數；次數用完、檢查沒過、權限、沒回報、等你回覆、等我確認時任務停下來。**預期：** 左下角出現「N 張在等你 · 跳過去」，點了平移到那張任務並打開節點側邊欄，最上方是決定列。agent 結束回合沒回報但留了話（例如問要不要送出 PR 回覆草稿）時是「等你回覆」：決定列顯示那則回覆全文，「回覆…」把文字送進同一個 session，agent 接著做，決定列消失。
 - **02b.6｜節點側邊欄** ✅：點節點上的任務。**預期：** Terminal（關掉側邊欄、切分頁、平移都不重開）、節點設定（這張任務用的樣板版本）、前面節點的產出、歷程；按鈕有重跑這個節點、退回到…、按住停止閉環、按住刪除、回到研究追問（研究還在時）。任務有 PR 或 branch 時，標題下方是跟任務詳情相同的 PR 膠囊（CI、留言、合併狀態、Ready for review、刷新）；在「監看 PR review」等下一輪時按刷新，監看會立刻檢查一次。
 - **02b.7｜收工** ✅：通過最後一個節點。**預期：** 任務停在收工節點（「今天 N」可展開），worktree 移除、branch 保留；打開中的側邊欄變成成品側邊欄。
 - **02b.8｜樣板編輯** ✅：泳道「編輯」或「＋ 新增閉環樣板」。**預期：** 插入（點 ＋ 或拖節點範本）與移除節點、改節點設定、設退回規則與鎖定；「儲存為 vN」存新版本，跑中的任務繼續用開始時的版本；內建閉環可按住「恢復內建」；同時執行上限在這裡改。自訂閉環可按住刪除。
-- **02b.9｜畫板與網址** ✅：拖曳空白處平移、Ctrl／⌘＋滾輪縮放（40%～160%）、右下角縮放與「符合畫面」。**預期：** 重新整理後視角（`localStorage` 的 `vibeflow:canvas-viewport`）、`view=canvas` 與打開的側邊欄都還在；第一次打開時符合畫面。
+- **02b.9｜畫板與網址** ✅：拖曳空白處平移、Ctrl／⌘＋滾輪縮放（40%～160%）、右下角縮放與「符合畫面」。**預期：** 重新整理後視角（`localStorage` 的 `vibeflow:canvas-viewport`）、`view=canvas` 與打開的側邊欄都還在；第一次打開時從規劃區開始，縮放不低於 85%，其餘用平移看；「符合畫面」才縮到看得見全部。
 - **02b.11｜成品區** ✅：畫板右邊的「成品區」，或收工節點「今天 N」裡的任務。**預期：** 收工的任務依專案分組（最近有收工的專案在前、組內最新的在上，每組先顯示 5 個，「顯示全部 N 個」；組可收合，記在 `localStorage` 的 `vibeflow.canvas.outputs.collapsed`）。點開是成品側邊欄，沒有 Terminal：歷程、產出（spec、plan、驗收條件、報告）、Git diff（本機 branch 還在用 git，刪了改讀 PR 的檔案，都沒有時寫原因）、品味（評分狀態、這個任務的候選與提案）。網址 `task=<id>`，重新整理還在。
 - **02b.10｜通知**：工廠任務停下來等你或收工時跳通知（尊重通知設定；正在看那張任務時不跳）。**預期：** 點 toast 或系統通知打開工廠與那張任務的側邊欄。
 

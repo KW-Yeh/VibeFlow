@@ -765,7 +765,6 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
   assert.equal(await page.getByRole('tab', { name: '看板', exact: true }).filter({ visible: true }).getAttribute('aria-selected'), 'true')
   await page.waitForFunction(() => document.querySelectorAll('[aria-label="開啟任務：Drag starts agent"]').length === 1)
   await draggedCard.click()
-  await page.getByRole('dialog', { name: '任務詳情' }).getByRole('button', { name: '前往工作區' }).click()
   await waitForTerminal(page, 'fake-claude ready')
   await page.locator('.xterm-helper-textarea:visible').last().focus()
   await page.keyboard.type('still-the-agent')
@@ -1006,7 +1005,6 @@ test('Web UI: board cards close gaps after completing or deleting in the workspa
   }
   await expectPacked('進行中', tasks.map((task) => task.title))
   await card('Finish second').click()
-  await page.getByRole('dialog', { name: '任務詳情' }).getByRole('button', { name: '前往工作區' }).click()
   await page.getByRole('button', { name: '完成', exact: true }).click()
   await page.getByRole('dialog', { name: '完成任務' }).getByRole('button', { name: '完成並清理', exact: true }).click()
   await page.getByRole('navigation', { name: '進行中的任務' }).getByRole('button', { name: /Finish second/ }).waitFor({ state: 'detached' })
@@ -1017,7 +1015,6 @@ test('Web UI: board cards close gaps after completing or deleting in the workspa
   await expectPacked('已完成', ['Finish second'])
 
   await card('Delete third').click()
-  await page.getByRole('dialog', { name: '任務詳情' }).getByRole('button', { name: '前往工作區' }).click()
   await page.getByRole('button', { name: '更多動作' }).filter({ visible: true }).click()
   await page.getByRole('menuitem', { name: '按住刪除任務' }).click({ delay: 1400 })
   await page.getByText('從左側選一張執行中的卡片。').waitFor()
@@ -1653,6 +1650,162 @@ test('Web UI: waiting cards lead the board and wait in a decision bar, with no �
   await page.getByText(/張等你/).first().waitFor({ state: 'detached' })
 })
 
+test('Web UI: running cards open the workspace, an empty search says so, finishing counts unsaved work, shortcuts, readable canvas', { skip: !hasWeb && 'run npm run build:web first', timeout: 90_000 }, async (t) => {
+  const browser = await launchBrowser()
+  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
+  t.after(() => browser.close())
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-ux-e2e-'))
+  const { projectPath, cleanup } = await makeRepo()
+  setPlatform(createNodePlatform({ userDataDir: tmp }))
+  getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws') })
+  const bus = new EventBus()
+  const sessions = {
+    kind: 'pty', start: async () => ({ pid: 1, scrollback: null }), write() {}, resize() {},
+    kill: async () => {}, isAlive: async () => false, scrollback: () => null,
+    list: async () => [], shutdown() {},
+  }
+  const core = createCore({ sessions, bus, version: '9.9.9' })
+  core.handlers['vibeflow:setBoard']({ backlog: [], in_progress: [], done: [] })
+  const state = () => core.handlers['vibeflow:getState']()
+  const made = {}
+  for (const title of ['Dirty', 'Clean', 'Unreadable', 'Waiting', 'Finished', 'Idea']) {
+    await core.handlers['vibeflow:createTask']({ title, projectPath, baseBranch: 'main' })
+    made[title] = state().board.backlog.find((task) => task.title === title)
+  }
+  const { task: master } = await core.handlers['vibeflow:createTask']({ title: 'Lead', role: 'master' })
+  for (const title of ['Dirty', 'Clean', 'Unreadable']) {
+    await core.handlers['pty:start']({ taskId: made[title].id, launch: {} })
+    made[title] = state().board.backlog.find((task) => task.title === title)
+  }
+  fs.writeFileSync(path.join(made.Dirty.worktreePath, 'committed.txt'), 'c\n')
+  await git(made.Dirty.worktreePath, 'add', '-A')
+  await git(made.Dirty.worktreePath, 'commit', '-m', 'local only')
+  fs.writeFileSync(path.join(made.Dirty.worktreePath, 'draft-1.txt'), '1\n')
+  fs.writeFileSync(path.join(made.Dirty.worktreePath, 'draft-2.txt'), '2\n')
+  fs.rmSync(path.join(made.Unreadable.worktreePath, '.git'))
+  core.handlers['vibeflow:setBoard']({
+    backlog: [made.Idea],
+    in_progress: [made.Dirty, made.Clean, made.Unreadable, made.Waiting, master],
+    done: [made.Finished],
+  })
+  const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'ux-e2e' })
+  t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
+
+  const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  await page.goto(server.loginUrl())
+  const card = (title) => page.getByRole('button', { name: `開啟任務：${title}`, exact: true })
+  const boardTab = page.getByRole('tab', { name: '看板' }).filter({ visible: true })
+  const search = page.getByRole('searchbox', { name: '搜尋卡片' })
+  await card('Dirty').waitFor()
+
+  // A running card with nothing waiting goes straight to its workspace; a waiting or Backlog card opens its sheet.
+  await card('Dirty').click()
+  await page.waitForURL((url) => url.searchParams.get('view') === 'workspace' && url.searchParams.get('task') === made.Dirty.id)
+  assert.equal(await page.getByRole('dialog').count(), 0)
+  await page.getByText(/Claude Code · .+ · effort auto · Auto Mode 依設定/).filter({ visible: true }).waitFor()
+  await boardTab.click()
+  const usage = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, reasoning: 0 }
+  bus.emit('progress:update', {
+    taskId: made.Waiting.id,
+    progress: { todos: null, runUsage: usage, totalUsage: usage, activity: { state: 'waiting', waitingFor: 'permission', at: Date.now() } },
+  })
+  await page.getByText('· 1 張等你').waitFor()
+  await card('Waiting').click()
+  const sheet = page.getByRole('dialog', { name: '任務詳情' })
+  await sheet.getByRole('region', { name: '等你', exact: true }).waitFor()
+  await page.keyboard.press('Escape')
+  await sheet.waitFor({ state: 'detached' })
+  await card('Idea').click()
+  await page.getByRole('dialog', { name: '編輯任務' }).waitFor()
+  await page.keyboard.press('Escape')
+  await page.getByRole('dialog').waitFor({ state: 'detached' })
+
+  // Shortcuts work from any page, and not while typing or with a dialog open.
+  await page.getByRole('tab', { name: '工廠' }).filter({ visible: true }).click()
+  await page.locator('[data-canvas-world]').waitFor()
+  await page.keyboard.press('/')
+  await page.waitForFunction(() => document.activeElement?.matches('[data-board-search]'))
+  assert.equal(await search.inputValue(), '')
+  await page.keyboard.type('n/n')
+  assert.equal(await search.inputValue(), 'n/n')
+  assert.equal(await page.getByRole('dialog').count(), 0)
+
+  // Nothing matches: the board says so, and one action clears search and filters together.
+  await search.fill('')
+  await page.getByRole('button', { name: '專案篩選' }).click()
+  await page.getByRole('menuitemcheckbox', { name: 'project' }).click()
+  await page.keyboard.press('Escape')
+  await search.fill('no such card')
+  const notice = page.getByRole('status').filter({ hasText: '沒有符合的卡片' })
+  await notice.waitFor()
+  assert.equal(await page.getByText('尚無任務').count(), 0)
+  await notice.getByRole('button', { name: '清除篩選' }).click()
+  await card('Dirty').waitFor()
+  assert.equal(await search.inputValue(), '')
+  assert.equal(await page.getByRole('button', { name: '清除篩選' }).count(), 0)
+
+  // A match inside the folded Done column is announced and one click away.
+  await search.fill('Finished')
+  await page.getByText('張符合', { exact: true }).waitFor()
+  await page.getByRole('button', { name: '展開查看' }).click()
+  await card('Finished').waitFor()
+  await search.fill('')
+  await search.blur()
+
+  await page.keyboard.press('Control+n')
+  await page.keyboard.press('Shift+N')
+  assert.equal(await page.getByRole('dialog').count(), 0)
+  await page.getByRole('tab', { name: /更多/ }).filter({ visible: true }).click()
+  await page.keyboard.press('n')
+  assert.equal(await page.getByRole('dialog').count(), 0, 'an open menu keeps the key')
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('n')
+  const form = page.getByRole('dialog', { name: '新增任務' })
+  await form.waitFor()
+  assert.equal(await form.getByLabel('任務標題').inputValue(), '', 'the key itself is not typed')
+  await page.keyboard.press('Escape')
+  await form.waitFor({ state: 'detached' })
+
+  // Finishing says what would be lost, and never shows an unreadable count as none.
+  const finish = page.getByRole('dialog', { name: '完成任務' })
+  const drop = async (title) => {
+    await card(title).getByTitle('拖拉以移動卡片').dragTo(page.locator('section[data-column="done"]'))
+    await finish.waitFor()
+  }
+  const cancel = async () => {
+    await finish.getByRole('button', { name: '取消' }).click()
+    await finish.waitFor({ state: 'detached' })
+  }
+  await drop('Dirty')
+  await finish.locator('[data-unsaved="lost"]').getByText('2 個檔案還沒 commit，1 個 commit 還沒推送').waitFor()
+  await cancel()
+  await drop('Clean')
+  await finish.locator('[data-unsaved="clear"]').getByText('沒有未 commit 的檔案，沒有未推送的 commit').waitFor()
+  await cancel()
+  await drop('Unreadable')
+  await finish.locator('[data-unsaved="unknown"]').getByText('請先確認要保留的變更都已經 commit 或 push').waitFor()
+  await cancel()
+  await drop('Lead')
+  await finish.getByText('Master 沒有 worktree 與分支').waitFor()
+  assert.equal(await finish.locator('[data-unsaved]').count(), 0)
+  await cancel()
+
+  // The factory opens readable, 符合畫面 still shows all of it, and the saved view wins on reload.
+  const first = await browser.newPage({ viewport: { width: 1440, height: 900 } })
+  await first.goto(server.loginUrl())
+  await first.getByRole('tab', { name: '工廠' }).filter({ visible: true }).click()
+  await first.getByText('85%', { exact: true }).waitFor()
+  for (const region of ['planning', 'loops']) {
+    const box = await first.locator(`[data-canvas-region="${region}"]`).boundingBox()
+    assert.ok(box.x >= 0 && box.x < 1440, `${region} starts on screen`)
+  }
+  await first.getByRole('button', { name: '符合畫面' }).click()
+  await first.getByText('60%', { exact: true }).waitFor()
+  await first.reload()
+  await first.getByText('60%', { exact: true }).waitFor()
+  await first.close()
+})
+
 test('Web UI: taste verify waits in the decision bar, a cardless proposal under 更多, a diff file is marked as taste', { skip: !hasWeb && 'run npm run build:web first', timeout: 120_000 }, async (t) => {
   const browser = await launchBrowser()
   if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
@@ -1940,7 +2093,22 @@ test('Web UI: canvas — research, confirm, a custom loop with a send-back and a
   assert.match(await lane.textContent(), /驗收沒過 → 執行 · 3 次/)
 
   // AC-3: only the start node takes the task; it runs 執行, fails 驗收 once, goes back, passes, then waits at 等我確認.
-  await card.dragTo(lane.locator('[data-entry]'))
+  // The new lane is below the first view: holding the card at the bottom edge brings it up.
+  const windowBox = await page.locator('[data-canvas-viewport]').boundingBox()
+  const entry = lane.locator('[data-entry]')
+  const from = await card.boundingBox()
+  assert.ok((await entry.boundingBox()).y > windowBox.y + windowBox.height, 'the fifth lane starts off screen')
+  await page.mouse.move(from.x + 60, from.y + from.height / 2)
+  await page.mouse.down()
+  const edgeY = windowBox.y + windowBox.height - 8
+  await eventually(async () => {
+    await page.mouse.move(600 + Math.random() * 10, edgeY)
+    const box = await entry.boundingBox()
+    return box.y + box.height < edgeY - 40
+  }, 'the view pans while dragging')
+  const target = await entry.boundingBox()
+  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 4 })
+  await page.mouse.up()
   await eventually(() => canvas().tasks[0]?.provisionedAt, 'the task gets a worktree')
   const branch = canvas().tasks[0].branch
   assert.ok((await git(projectPath, 'branch', '--list', branch)).includes(branch))

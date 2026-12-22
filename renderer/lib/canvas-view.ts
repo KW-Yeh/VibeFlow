@@ -194,6 +194,8 @@ export interface Viewport {
 
 export const MIN_ZOOM = 0.4
 export const MAX_ZOOM = 1.6
+/** The first open stays readable instead of showing everything. */
+export const FIRST_OPEN_MIN_ZOOM = 0.85
 const VIEWPORT_KEY = 'vibeflow:canvas-viewport'
 
 export const clampZoom = (z: number) => Math.min(MAX_ZOOM, Math.max(MIN_ZOOM, Math.round(z * 100) / 100))
@@ -217,10 +219,20 @@ export function writeViewport(viewport: Viewport): void {
   }
 }
 
-/** Fit a `w`×`h` world into a `vw`×`vh` window with a margin. */
-export function fitViewport(w: number, h: number, vw: number, vh: number, margin = 24): Viewport {
-  const z = clampZoom(Math.min((vw - margin * 2) / w, (vh - margin * 2) / h))
+/** Fit a `w`×`h` world into a `vw`×`vh` window with a margin; below `minZoom` it overflows right and down instead. */
+export function fitViewport(w: number, h: number, vw: number, vh: number, minZoom = MIN_ZOOM): Viewport {
+  const margin = 24
+  const z = Math.max(minZoom, clampZoom(Math.min((vw - margin * 2) / w, (vh - margin * 2) / h)))
   return { z, x: Math.max(margin, (vw - w * z) / 2), y: margin }
+}
+
+const EDGE = 28
+const EDGE_STEP = 18
+
+/** How far one drag-over moves the view when a carried task is held at the window's edge. */
+export function edgePan(x: number, y: number, vw: number, vh: number): { dx: number; dy: number } {
+  const along = (at: number, size: number) => (at < EDGE ? EDGE_STEP : at > size - EDGE ? -EDGE_STEP : 0)
+  return { dx: along(x, vw), dy: along(y, vh) }
 }
 
 export function isToday(at: number | undefined, now: number): boolean {

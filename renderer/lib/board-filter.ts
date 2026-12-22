@@ -66,6 +66,11 @@ function searching(search: BoardSearch | undefined): boolean {
   return Boolean(search?.query.trim())
 }
 
+/** Whether the board is narrowed at all, so an empty column may be hiding cards. */
+export function isBoardNarrowed(filters: BoardFilters, search?: BoardSearch): boolean {
+  return hasBoardFilters(filters) || searching(search)
+}
+
 /**
  * Whether a master card shows, and which of its cards are listed under it:
  * a master that matches itself keeps all of them; one shown only for its cards lists just those.
@@ -77,7 +82,7 @@ export function masterMatch<T extends { task: Task }>(
   search?: BoardSearch
 ): { visible: boolean; slaves: T[] } {
   const matches = (task: Task) => matchesBoardFilters(task, filters) && matchesBoardSearch(task, search)
-  if ((!hasBoardFilters(filters) && !searching(search)) || matches(master)) return { visible: true, slaves }
+  if (!isBoardNarrowed(filters, search) || matches(master)) return { visible: true, slaves }
   const matching = slaves.filter((s) => matches(s.task))
   return { visible: matching.length > 0, slaves: matching }
 }
