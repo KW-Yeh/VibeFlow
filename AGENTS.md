@@ -78,7 +78,7 @@ sends, the launch environment). The invariants to keep when changing that code:
   `create` / `update` / `tag` / `status` / `report` write the store directly.
 - **Everything handed to an agent goes through `mailbox.ts`**, a person's keys included; a
   message is never sent along with an unsent draft.
-- The launch environment (`boardEnvPrefix` in `launch.ts`) exports `VIBEFLOW_TASK_ID`,
+- The launch environment (`boardEnv` in `launch.ts`) exports `VIBEFLOW_TASK_ID`,
   `VIBEFLOW_STORE_DIR`, `VIBEFLOW_CLI` / `VIBEFLOW_CLI_LOADER`, `VIBEFLOW_ARTIFACTS_DIR`, …;
   `VIBEFLOW_CLI` absent = the board is read-only, and card-writing code must degrade.
 - Library skills reach cards as a session-only plugin (`--plugin-dir`), except those the

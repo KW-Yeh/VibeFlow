@@ -80,6 +80,14 @@ function toShellPath(p: string): string {
   return p.replace(/\\/g, '/')
 }
 
+type LaunchEnv = Array<[string, string]>
+
+function presentEnv(entries: Array<[string, string | undefined]>): LaunchEnv {
+  return entries
+    .filter((entry): entry is [string, string] => Boolean(entry[1]))
+    .map(([key, value]) => [key, toShellPath(value)])
+}
+
 /**
  * Card identity exported into the launch shell: which card is running, and how
  * to reach the board it belongs to. A skill splitting work into sub-cards needs
@@ -92,16 +100,16 @@ function toShellPath(p: string): string {
  * `export …;` rather than a `VAR=v cmd` prefix: a resuming Claude launch is a
  * shell `if` statement, which that prefix form cannot carry.
  */
-function boardEnvPrefix(
+function boardEnv(
   task: Pick<Task, 'id' | 'projectPath' | 'branch' | 'baseBranch' | 'worktreePath' | 'masterId'>,
   opts?: LaunchOptions,
   workspacePath?: string
-): string {
+): LaunchEnv {
   const board = opts?.boardCli
   const artifactsDir = agentArtifactsDir(task.worktreePath, workspacePath)
     ?? (task.worktreePath ? `${toShellPath(task.worktreePath)}/${ARTIFACTS_FALLBACK_DIR}` : undefined)
-  if (!board) return ''
-  const entries: Array<[string, string | undefined]> = [
+  if (!board) return []
+  return presentEnv([
     ['VIBEFLOW_TASK_ID', task.id],
     ['VIBEFLOW_MASTER_ID', task.masterId],
     ['VIBEFLOW_PROJECT_PATH', task.projectPath],
@@ -113,11 +121,19 @@ function boardEnvPrefix(
     ['VIBEFLOW_AUTO_MODE', opts?.autoMode ? '1' : '0'],
     ['VIBEFLOW_ARTIFACTS_DIR', artifactsDir],
     ['VIBEFLOW_SCRATCH_DIR', artifactsDir ? `${artifactsDir}/${SCRATCH_DIR_NAME}` : undefined],
-  ]
-  const exports = entries
-    .filter((entry): entry is [string, string] => Boolean(entry[1]))
-    .map(([key, value]) => `${key}=${shellQuote(toShellPath(value))}`)
-  return exports.length ? `export ${exports.join(' ')}; ` : ''
+  ])
+}
+
+function envPrefix(env: LaunchEnv): string {
+  return env.length ? `export ${env.map(([key, value]) => `${key}=${shellQuote(value)}`).join(' ')}; ` : ''
+}
+
+/**
+ * Codex may run a session's commands in its shared app-server daemon, whose environment is
+ * that of whichever launch started it, so the exports alone can name another card (codex 0.174).
+ */
+function codexEnvFlags(env: LaunchEnv): string[] {
+  return env.map(([key, value]) => `-c ${shellQuote(`shell_environment_policy.set.${key}=${JSON.stringify(value)}`)}`)
 }
 
 /**
@@ -562,7 +578,8 @@ function assembleCommand(
   sessionId?: string,
   workspacePath?: string,
   readDirs: readonly string[] = [],
-  limits: LaunchLimits = {}
+  limits: LaunchLimits = {},
+  env: LaunchEnv = []
 ): string {
   let cmd: string
   const readDirFlags = readDirs.map((dir) => `--add-dir ${shellQuote(toShellPath(dir))}`)
@@ -612,6 +629,7 @@ function assembleCommand(
     const args = [
       sandbox,
       codexEffortFlag.trim(),
+      ...codexEnvFlags(env),
       model ? `--model ${model}` : '',
       ...readDirFlags,
       combined ? shellQuote(combined) : '',
@@ -712,8 +730,9 @@ export function buildAgentCommand(
   const sessionId = agent === 'claude' && includeTaskPrompt
     ? executorSessionId(task.id, task.runId)
     : undefined
+  const env = boardEnv(task, opts, workspacePath)
   return (
-    boardEnvPrefix(task, opts, workspacePath) +
+    envPrefix(env) +
     assembleCommand(
       agent,
       sys,
@@ -724,7 +743,9 @@ export function buildAgentCommand(
       task.worktreePath,
       sessionId,
       workspacePath,
-      [...(task.role === 'master' ? task.projects ?? [] : []), ...(opts?.readDirs ?? [])]
+      [...(task.role === 'master' ? task.projects ?? [] : []), ...(opts?.readDirs ?? [])],
+      {},
+      env
     )
   )
 }
@@ -765,12 +786,9 @@ export interface LaunchSpec extends LaunchLimits {
 
 /** Build the shell command (CR-terminated) for a launch that is not a card's. */
 export function buildLaunchCommand(spec: LaunchSpec): string {
-  const exports = Object.entries(spec.env ?? {})
-    .filter((entry): entry is [string, string] => Boolean(entry[1]))
-    .map(([key, value]) => `${key}=${shellQuote(toShellPath(value))}`)
-  const prefix = exports.length ? `export ${exports.join(' ')}; ` : ''
+  const env = presentEnv(Object.entries(spec.env ?? {}))
   const sys = [spec.library?.promptText?.trim(), spec.systemPrompt].filter(Boolean).join('\n\n')
-  return prefix + assembleCommand(
+  return envPrefix(env) + assembleCommand(
     spec.agent,
     sys,
     spec.resume ? spec.resumePrompt ?? '' : spec.prompt,
@@ -781,6 +799,7 @@ export function buildLaunchCommand(spec: LaunchSpec): string {
     spec.agent === 'claude' ? spec.sessionId : undefined,
     undefined,
     spec.readDirs ?? [],
-    spec
+    spec,
+    env
   )
 }

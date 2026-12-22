@@ -465,3 +465,29 @@ test('buildLaunchCommand — a resumed session gets resumePrompt, never the fres
   assert.match(told, / -- 'CI failed'; else claude --session-id s-1 /)
   assert.ok(!told.includes('the brief'), told)
 })
+
+/** The argv a shell hands `codex` for this launch command. */
+function codexArgv(cmd) {
+  const probe = `codex() { node -e 'console.log(JSON.stringify(process.argv.slice(1)))' -- "$@"; }; `
+  return JSON.parse(execSync(probe + cmd.replace(/\r$/, ''), { encoding: 'utf8', shell: '/bin/sh' }))
+}
+
+test('Codex launches carry their identity as session config, not only as exports', { skip: process.platform === 'win32' }, () => {
+  const card = codexArgv(buildAgentCommand(
+    { ...CODEX_TASK, projectPath: "/Users/dev/it's here", baseBranch: 'main' },
+    '',
+    { boardCli: BOARD_CLI }
+  ))
+  assert.ok(card.includes('shell_environment_policy.set.VIBEFLOW_TASK_ID="abcd1234"'))
+  assert.ok(card.includes(`shell_environment_policy.set.VIBEFLOW_PROJECT_PATH="/Users/dev/it's here"`))
+  assert.ok(card.includes(`shell_environment_policy.set.VIBEFLOW_STORE_DIR="${BOARD_CLI.storeDir}"`))
+
+  const node = codexArgv(buildLaunchCommand({
+    agent: 'codex',
+    systemPrompt: '',
+    prompt: 'verify',
+    cwd: '/tmp/wt',
+    env: { VIBEFLOW_CANVAS_KEY: 'canvas_n_7d09a9df_2', VIBEFLOW_CLI: undefined },
+  }))
+  assert.deepEqual(node, ['-c', 'shell_environment_policy.set.VIBEFLOW_CANVAS_KEY="canvas_n_7d09a9df_2"', 'verify'])
+})
