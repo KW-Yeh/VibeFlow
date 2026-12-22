@@ -185,6 +185,14 @@ export interface NodeRun {
   reportedAt?: number
   usage?: TokenUsage
   transcripts?: string[]
+  /** watch_pr: the PR event in hand, kept until it is handled so a retry can hand it over again. */
+  prEvent?: string
+  /** watch_pr: when that event was handed to the session. */
+  prEventAt?: number
+  /** watch_pr: how many PR events this session has been given. */
+  prEvents?: number
+  /** watch_pr: set while the session waits for the next PR event; it stays open and nothing is asked of it. */
+  idleAt?: number
 }
 
 export interface CanvasLock {

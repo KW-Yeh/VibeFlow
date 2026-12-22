@@ -698,3 +698,120 @@ test('taking over a PR makes a confirmed task on its branch, and the PR loop wat
   assert.equal(h.task(task.id).status, 'done')
   assert.ok(await exists(h.projectPath, '.git'))
 })
+
+/** A task at the PR loop's watch node, whose watcher just reported a review comment. */
+async function watching(t, agent = 'claude') {
+  const h = await harness(t, { templates: [loop('watch', [makeNode('watch_pr', 'w', agent, { checks: [] }), makeNode('finish', 'f')])] })
+  await git(h.projectPath, 'branch', 'fix-it')
+  const { id } = await h.engine.adoptPr(h.projectPath, 7)
+  h.engine.place(id, 'watch')
+  await h.settle()
+  await h.settle()
+  const event = async (e) => {
+    h.log.watching.at(-1).onEvent({ pr: 7, ...e })
+    await h.settle()
+  }
+  const handled = async () => {
+    const key = h.currentKey(id)
+    h.engine.report(key, {})
+    await h.turnEnds(key)
+  }
+  await event({ event: 'comments', count: 1 })
+  return { h, id, key: h.currentKey(id), event, handled, run: () => h.task(id).runs.at(-1) }
+}
+
+test('every PR event goes to the same session, which ends when the PR merges (AC-38)', async (t) => {
+  const { h, id, key, event, handled, run } = await watching(t)
+  await handled()
+  assert.equal(h.task(id).status, 'running')
+  assert.ok(run().idleAt)
+  assert.deepEqual(h.log.killed, [])
+  assert.equal(h.log.watching.length, 2, 'the watcher waits for the next event')
+
+  // The person talks to the agent meanwhile: that turn hands nothing off.
+  h.replies.set(key, '這裡用 useMemo 是因為…')
+  await h.turnEnds(key)
+  assert.equal(h.task(id).waiting, undefined)
+  assert.equal(h.engine.checkPrNow(id), true)
+  await h.settle()
+
+  await event({ event: 'checks' })
+  assert.equal(h.log.starts.length, 1)
+  assert.equal(h.log.delivered.at(-1).key, key)
+  assert.match(h.log.delivered.at(-1).text, /CI 沒過[\s\S]*canvas node done/)
+  assert.equal(h.task(id).runs.length, 1)
+  assert.equal(run().prEvents, 2)
+  assert.equal(run().reportedAt, undefined, 'the earlier report does not answer for this event')
+  assert.equal(h.engine.checkPrNow(id), false)
+  await h.turnEnds(key)
+  assert.equal(h.task(id).waiting.kind, 'question')
+  h.engine.onActivity(key, { state: 'working', at: h.task(id).waiting.at + 5 })
+  await handled()
+  assert.ok(run().idleAt)
+
+  await event({ event: 'merged' })
+  assert.deepEqual(h.log.killed, [key])
+  assert.equal(h.task(id).status, 'done')
+  assert.deepEqual(h.task(id).runs.map((r) => r.nodeId), ['w', 'f'])
+})
+
+test('a PR event after the session ended resumes the Claude conversation; Codex starts a new one (AC-38)', async (t) => {
+  const claude = await watching(t)
+  await claude.handled()
+  claude.h.alive.clear()
+  const before = claude.h.log.watching.length
+  await claude.h.engine.resume()
+  await claude.h.settle()
+  assert.equal(claude.h.task(claude.id).status, 'running', 'an idle watch session that ended is not lost')
+  assert.equal(claude.h.log.watching.length, before + 1)
+  await claude.event({ event: 'base' })
+  const start = claude.h.log.starts.at(-1)
+  const spec = JSON.parse(start.command.slice('agent '.length))
+  assert.equal(start.key, claude.key)
+  assert.equal(spec.resume, true)
+  assert.equal(spec.sessionId, claude.run().sessionId)
+  assert.match(spec.resumePrompt, /衝突/)
+  assert.equal(claude.h.task(claude.id).runs.length, 1)
+
+  const codex = await watching(t, 'codex')
+  await codex.handled()
+  codex.h.alive.clear()
+  await codex.event({ event: 'base' })
+  assert.notEqual(codex.h.currentKey(codex.id), codex.key)
+  assert.equal(codex.h.task(codex.id).runs.length, 2)
+  assert.match(codex.h.log.starts.at(-1).command, /衝突/)
+})
+
+test('a PR event that did not reach the session is kept for the retry (AC-38)', async (t) => {
+  const { h, id, key, event, handled, run } = await watching(t)
+  await handled()
+  const deliver = h.deps.deliver
+  h.deps.deliver = async () => { throw new Error('the input box still holds unsent text') }
+  await event({ event: 'checks' })
+  assert.equal(h.task(id).waiting.kind, 'pr_watch_failed')
+  h.deps.deliver = deliver
+  await h.engine.decide(id, 'retry')
+  assert.equal(h.task(id).status, 'running')
+  assert.match(h.log.delivered.at(-1).text, /CI 沒過/)
+  assert.equal(run().prEvents, 2)
+
+  // The session dies mid-event: retry goes on with the conversation, 重跑 starts a new one; both keep the event.
+  h.alive.clear()
+  await h.engine.resume()
+  assert.equal(h.task(id).waiting.kind, 'session_lost')
+  await h.engine.decide(id, 'retry')
+  assert.equal(h.log.starts.at(-1).key, key)
+  assert.match(h.log.starts.at(-1).command, /"resume":true/)
+  await h.engine.rerun(id)
+  assert.notEqual(h.currentKey(id), key)
+  assert.match(h.log.starts.at(-1).command, /CI 沒過/)
+
+  // The watcher itself failing keeps the idle session.
+  await handled()
+  await event({ event: 'error', message: 'gh signed out' })
+  const killed = h.log.killed.length
+  await h.engine.decide(id, 'retry')
+  await h.settle()
+  assert.equal(h.log.killed.length, killed)
+  assert.equal(h.task(id).status, 'running')
+})

@@ -1,4 +1,4 @@
-import { currentRun, nodeSessionKey, pendingDeps, researchSessionKey } from '../../packages/core/src/canvas'
+import { currentNode, currentRun, nodeSessionKey, pendingDeps, researchSessionKey } from '../../packages/core/src/canvas'
 import type { AttentionAction, AttentionItem } from '@/lib/attention'
 import type { CanvasState, CanvasTask, DecideAction, LoopNode, Research, WaitKind } from '@/lib/types'
 
@@ -36,10 +36,11 @@ export function tokenView(task: CanvasTask, tasks: readonly CanvasTask[], now: n
     return { label: '等空位', tone: 'idle' }
   }
   const run = currentRun(task)
+  if (task.provisionedAt && currentNode(task)?.kind === 'watch_pr' && (!run || run.idleAt)) return { label: '監看中 · 等 PR 的新狀況', tone: 'idle' }
   if (!task.provisionedAt || !run) return { label: '剛送進 · 建立 worktree', tone: 'fresh' }
   const attempt = task.runs.filter((r) => r.nodeId === run.nodeId).length
   if (run.feedback && attempt > 1) return { label: `第 ${attempt} 次 · ${minutes(run.startedAt, now)} 分`, tone: 'retry' }
-  return { label: `執行中 · ${minutes(run.startedAt, now)} 分`, tone: 'run' }
+  return { label: `執行中 · ${minutes(run.prEventAt ?? run.startedAt, now)} 分`, tone: 'run' }
 }
 
 export const TONE_DOT: Record<TokenTone, string> = {

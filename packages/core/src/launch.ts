@@ -775,6 +775,8 @@ export interface LaunchSpec extends LaunchLimits {
   /** Claude's pinned session id. */
   sessionId?: string
   resume?: boolean
+  /** What a resumed conversation is told first; `prompt` is for a fresh one only. */
+  resumePrompt?: string
   readDirs?: string[]
   env?: Record<string, string | undefined>
   library?: LibraryLaunchInfo
@@ -789,7 +791,7 @@ export function buildLaunchCommand(spec: LaunchSpec): string {
   return envPrefix(env) + assembleCommand(
     spec.agent,
     sys,
-    spec.resume ? '' : spec.prompt,
+    spec.resume ? spec.resumePrompt ?? '' : spec.prompt,
     spec.model?.trim() || undefined,
     spec.effort,
     { resume: spec.resume, library: spec.library, autoMode: spec.autoMode, claudeFullscreen: spec.claudeFullscreen },
