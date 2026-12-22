@@ -51,6 +51,7 @@ import {
   criteriaReportFormat,
   kindChangedMessage,
   nodeBrief,
+  prEventMessage,
   researchPrompt,
   researchSystemPrompt,
   runLine,
@@ -664,6 +665,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       ...(sessionId ? { sessionId } : {}),
       ...(startSha ? { startSha } : {}),
       ...(feedback ? { feedback } : {}),
+      ...(prEvent ? { prEvent, prEventAt: deps.now(), prEvents: 1 } : {}),
     }
     patchTask(taskId, (t) => ({ ...t, status: 'running', waiting: undefined, runs: [...t.runs, run] }))
     deps.changed()
@@ -784,8 +786,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
       }))
     }
     if (node.kind === 'watch_pr') {
-      // A watch run handled one round of review; the node waits for the next event.
-      await endRun(taskId, 'done')
+      // One event handled: the session stays for the next one (D30).
+      patchRun(taskId, run.seq, (r) => ({ ...r, prEvent: undefined, idleAt: deps.now() }))
       deps.changed()
       startWatch(taskId)
       return
@@ -834,10 +836,71 @@ export function createCanvasEngine(deps: CanvasDeps) {
     })
   }
 
+  /** Hand a PR event to the node's session: the PR is one continuous piece of work, so every event joins the same conversation (D30). */
+  async function handPrEvent(taskId: string, node: LoopNode, event: string): Promise<void> {
+    const task = findTask(taskId)
+    if (!task?.worktreePath) return
+    const run = currentRun(task)
+    if (!run) return launchRun(taskId, node, undefined, event)
+    const key = nodeSessionKey(taskId, run.seq)
+    const alive = await deps.sessionAlive(key)
+    if (!alive && !run.sessionId) {
+      // Codex has no pinned conversation to resume.
+      await endRun(taskId, 'done')
+      return launchRun(taskId, node, undefined, event)
+    }
+    const startSha = (await deps.git(task.worktreePath, ['rev-parse', 'HEAD']).catch(() => '')).trim() || run.startSha
+    patchTask(taskId, (t) => ({ ...t, status: 'running', waiting: undefined }))
+    patchRun(taskId, run.seq, (r) => ({
+      ...r,
+      startSha,
+      idleAt: undefined,
+      reportedAt: undefined,
+      hasReport: undefined,
+      prEvent: event,
+      prEventAt: deps.now(),
+      // The same event handed over again is not another one.
+      prEvents: (r.prEvents ?? 0) + (r.prEvent === undefined ? 1 : 0),
+    }))
+    deps.changed()
+    try {
+      const message = prEventMessage(event, await deps.canWrite())
+      if (alive) {
+        await deps.deliver(key, message)
+        return
+      }
+      const command = await deps.command({
+        key,
+        projectPath: task.projectPath,
+        agent: node.agent,
+        model: node.model,
+        effort: node.effort,
+        systemPrompt: '',
+        prompt: '',
+        resumePrompt: message,
+        cwd: task.worktreePath,
+        sessionId: run.sessionId,
+        resume: true,
+        allowedTools: node.tools,
+        disallowedTools: node.write === 'none' ? ['Edit', 'Write', 'NotebookEdit'] : undefined,
+      })
+      await deps.startSession(key, task.worktreePath, command)
+      deps.track({ taskId: key, agent: node.agent, worktreePath: task.worktreePath, sessionId: run.sessionId, since: run.startedAt })
+    } catch (err) {
+      wait(taskId, { kind: 'pr_watch_failed', reason: `PR 的新狀況沒有送進「${node.name}」的 session：${(err as Error).message.slice(0, 300)}` })
+    }
+  }
+
+  /** Whether the task's node session is at work, rather than waiting for the next PR event. */
+  function atWork(task: CanvasTask): boolean {
+    const run = currentRun(task)
+    return Boolean(run && !run.idleAt)
+  }
+
   /** The person refreshed the PR: a watch waiting between rounds checks now instead of at its next poll. */
   function checkPrNow(taskId: string): boolean {
     const task = requireTask(taskId)
-    if (task.status !== 'running' || currentNode(task)?.kind !== 'watch_pr' || currentRun(task)) return false
+    if (task.status !== 'running' || currentNode(task)?.kind !== 'watch_pr' || atWork(task)) return false
     startWatch(taskId)
     return true
   }
@@ -845,13 +908,17 @@ export function createCanvasEngine(deps: CanvasDeps) {
   async function onPrEvent(taskId: string, event: PrWatchEvent): Promise<void> {
     const task = findTask(taskId)
     const node = task && currentNode(task)
-    if (!task || node?.kind !== 'watch_pr' || currentRun(task)) return
+    if (!task || node?.kind !== 'watch_pr' || atWork(task)) return
     if (event.event === 'merged' || event.event === 'closed') {
-      const seq = nextSeq(task)
-      patchTask(taskId, (t) => ({
-        ...t,
-        runs: [...t.runs, { seq, nodeId: node.id, nodeName: node.name, startedAt: deps.now(), endedAt: deps.now(), result: 'done' }],
-      }))
+      if (currentRun(task)) {
+        await endRun(taskId, 'done')
+      } else {
+        const seq = nextSeq(task)
+        patchTask(taskId, (t) => ({
+          ...t,
+          runs: [...t.runs, { seq, nodeId: node.id, nodeName: node.name, startedAt: deps.now(), endedAt: deps.now(), result: 'done' }],
+        }))
+      }
       await enterNode(taskId, task.placement!.index + 1)
       return
     }
@@ -864,7 +931,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       : event.event === 'checks'
         ? `PR 的 CI 沒過${event.reason ? `：${event.reason}` : ''}。找出原因並修正。`
         : `PR 跟 base 有衝突${event.reason ? `：${event.reason}` : ''}。合併 base 並解決衝突。`
-    await launchRun(taskId, node, undefined, what)
+    await handPrEvent(taskId, node, what)
   }
 
   // ---------------------------------------------------------------- finish
@@ -912,13 +979,16 @@ export function createCanvasEngine(deps: CanvasDeps) {
   async function rerun(taskId: string, feedback?: string): Promise<void> {
     const task = requireTask(taskId)
     const p = placementOf(task)
+    // A PR event the watcher already reported comes only once: the new session takes it over.
+    const last = task.runs.at(-1)
+    const prEvent = last?.nodeId === p.nodes[p.index]?.id ? last?.prEvent : undefined
     deps.watcher.stop(taskId)
     await endRun(taskId, 'stopped')
     if (!task.worktreePath) {
       patchTask(taskId, (t) => ({ ...t, status: 'running', waiting: undefined }))
       return startTask(taskId)
     }
-    await enterNode(taskId, p.index, feedback)
+    await enterNode(taskId, p.index, feedback, prEvent)
   }
 
   async function goBack(taskId: string, nodeId: string, note?: string): Promise<void> {
@@ -981,6 +1051,14 @@ export function createCanvasEngine(deps: CanvasDeps) {
           if (w.kind === 'check_failed' && run?.reportedAt && key && (await deps.sessionAlive(key))) {
             clear()
             return complete(taskId)
+          }
+          if (node?.kind === 'watch_pr') {
+            // Retrying goes on with the same conversation; 重跑 is how the person asks for a new one.
+            if (run?.prEvent && (w.kind === 'pr_watch_failed' || w.kind === 'session_lost')) return handPrEvent(taskId, node, run.prEvent)
+            if (w.kind === 'pr_watch_failed') {
+              clear()
+              return startWatch(taskId)
+            }
           }
           return rerun(taskId)
         case 'more': {
@@ -1096,15 +1174,16 @@ export function createCanvasEngine(deps: CanvasDeps) {
       deps.changed()
       return
     }
-    if (task.status !== 'running') return
+    // Between PR events a turn is the person talking to the agent: it hands nothing off.
+    if (task.status !== 'running' || run.idleAt) return
     if (activity.state !== 'waiting' || activity.waitingFor !== 'input') return
     // A report is the agent's word that the node is done: a shell it left running must not hold the hand-off.
     if (activity.background && !run.reportedAt) return
-    if (at <= run.startedAt) return
+    if (at <= (run.prEventAt ?? run.startedAt)) return
     void guarded(task.id, async () => {
       const fresh = findTask(task.id)
       const r = fresh && currentRun(fresh)
-      if (!fresh || fresh.status !== 'running' || !r || r.seq !== run.seq) return
+      if (!fresh || fresh.status !== 'running' || !r || r.seq !== run.seq || r.idleAt || r.prEventAt !== run.prEventAt) return
       if (r.reportedAt) return complete(task.id)
       const message = deps.lastReply(nodeSessionKey(task.id, r.seq))?.trim()
       if (message) wait(task.id, { kind: 'question', reason: `「${currentNode(fresh)?.name ?? '節點'}」停下來等你回覆，還沒回報結果`, message })
@@ -1183,7 +1262,11 @@ export function createCanvasEngine(deps: CanvasDeps) {
       const node = currentNode(task)
       if (run && node && !SESSIONLESS.includes(node.kind)) {
         const key = nodeSessionKey(task.id, run.seq)
-        if (await deps.sessionAlive(key)) {
+        if (run.idleAt) {
+          // Between PR events: the next one resumes a session that ended meanwhile.
+          deps.track({ taskId: key, agent: node.agent, worktreePath: task.worktreePath!, sessionId: run.sessionId, since: run.startedAt })
+          if (task.status === 'running') startWatch(task.id)
+        } else if (await deps.sessionAlive(key)) {
           deps.track({ taskId: key, agent: node.agent, worktreePath: task.worktreePath!, sessionId: run.sessionId, since: run.startedAt })
           const a = deps.activity(key)
           if (a) onActivity(key, a)

@@ -256,11 +256,20 @@ export function nodeBrief(input: NodeBriefInput): string {
       ? `  VF canvas node done${verdict} --report - <<'REPORT'\n<報告內容>\nREPORT`
       : '  VF canvas node done',
     VF_NOTE,
-    '換手時這個 session 會結束，不等還在背景執行的指令；還需要它的結果就等它跑完再回報，不需要就先停掉。'
+    node.kind === 'watch_pr'
+      ? '回報後這個 session 會留著等 PR 的下一個狀況，到時候直接送進這個對話，處理完再執行一次。'
+      : '換手時這個 session 會結束，不等還在背景執行的指令；還需要它的結果就等它跑完再回報，不需要就先停掉。'
   )
   if (input.contract) lines.push('', '## 報告格式（不符合會被拒絕）', ...criteriaReportFormat(input.contract))
   else if (node.judge) lines.push('判定 fail 時，報告要寫清楚哪一條沒過、怎麼重現，讓退回的節點照著改。')
   return lines.join('\n')
+}
+
+/** A later PR event, for the session that handled the earlier ones. */
+export function prEventMessage(event: string, canWrite: boolean): string {
+  const lines = ['PR 有新的狀況，在這個對話裡接著處理：', '', event, '', '基本限制、寫入權限與完成條件跟之前一樣。']
+  if (!canWrite) return [...lines, '做完時在最後的回覆說明結果。'].join('\n')
+  return [...lines, '這個狀況處理完，再回報一次：', ...BOARD_CLI_SETUP, '  VF canvas node done', VF_NOTE].join('\n')
 }
 
 /** A one-line summary of a finished run for the retro and the history tab. */

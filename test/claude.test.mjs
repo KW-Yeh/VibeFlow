@@ -6,6 +6,7 @@ import path from 'node:path'
 import { execSync } from 'node:child_process'
 import {
   buildAgentCommand,
+  buildLaunchCommand,
   executorSessionId,
   PROGRESS_EVENTS_DIR,
   resolveSystemPrompt,
@@ -453,4 +454,14 @@ test('buildAgentCommand — Claude inbox hooks hand waiting messages to the agen
   assert.deepEqual(JSON.parse(run(stop, 'Stop')), { decision: 'block', reason: 'keep going' })
   fs.writeFileSync(path.join(inbox, '0004'), 'with your prompt')
   assert.equal(JSON.parse(run(prompt, 'UserPromptSubmit')).hookSpecificOutput.additionalContext, 'with your prompt')
+})
+
+test('buildLaunchCommand — a resumed session gets resumePrompt, never the fresh prompt', () => {
+  const spec = { agent: 'claude', systemPrompt: '', prompt: 'the brief', cwd: '/tmp/w', sessionId: 's-1', resume: true }
+  const silent = buildLaunchCommand(spec)
+  assert.match(silent, /--resume s-1/)
+  assert.ok(!silent.includes('the brief'), silent)
+  const told = buildLaunchCommand({ ...spec, resumePrompt: 'CI failed' })
+  assert.match(told, / -- 'CI failed'; else claude --session-id s-1 /)
+  assert.ok(!told.includes('the brief'), told)
 })

@@ -126,12 +126,13 @@ export function History({ runs, files }: { runs: NodeRun[]; files: CanvasTaskFil
               <span className="text-xs text-muted-foreground">#{run.seq}</span>
               <span className="flex-1" />
               <span className={cn('text-xs', run.result === 'fail' || run.result === 'sent_back' ? 'text-warning' : run.result ? 'text-success' : 'text-primary')}>
-                {run.result ? RESULT_LABELS[run.result] : '進行中'}
+                {run.result ? RESULT_LABELS[run.result] : run.idleAt ? '等 PR 的新狀況' : '進行中'}
               </span>
             </div>
             <div className="text-xs text-muted-foreground">
               {time(run.startedAt)}{run.endedAt ? ` – ${time(run.endedAt)}（${Math.max(1, Math.round((run.endedAt - run.startedAt) / 60000))} 分）` : ''}
               {usage > 0 && ` · ${formatTokens(usage)} tok`}
+              {run.prEvents ? ` · 處理 ${run.prEvents} 次 PR 狀況` : ''}
               {run.feedback && ' · 帶著退回的報告'}
             </div>
             {report && (
