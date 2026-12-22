@@ -44,6 +44,7 @@ import {
 import { MarkdownContent } from '@/components/markdown-content'
 import { DiffEntryRow, DiffFileModal, DiffFileViewer, DiffViewToggles, MAX_DIFF_FILES, useDiffView } from '@/components/diff-file'
 import { CommitDiffContent, DiffGroupToggle } from '@/components/commit-diff'
+import { COLUMN_LABELS } from '@/lib/column-labels'
 import { branchLabel, projectLabel, slaveState, TaskId, todoCount, type SlaveEntry } from '@/components/board-columns'
 import { TaskTerminal } from '@/components/task-terminal'
 import { StatusMark, TaskProgressDetail } from '@/components/task-progress'
@@ -472,7 +473,7 @@ function TaskInfo({
       <div>
         <div className="mb-2 flex flex-wrap items-center gap-1.5">
           <span className="rounded-xs bg-secondary px-1.5 py-0.5 text-xs font-medium text-secondary-foreground">
-            In Progress
+            {COLUMN_LABELS.in_progress}
           </span>
           {isMaster && (
             <span className="flex items-center gap-1 rounded-xs bg-master/15 px-1.5 py-0.5 text-xs font-medium text-master">

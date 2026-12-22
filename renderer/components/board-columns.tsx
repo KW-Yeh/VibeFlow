@@ -794,7 +794,7 @@ export function BoardColumns({
               if (event.key === 'Escape') setQuery('')
             }}
             placeholder="搜尋標題、描述、分支、id、PR"
-            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground"
+            className="min-w-0 flex-1 bg-transparent outline-none placeholder:text-muted-foreground [&::-webkit-search-cancel-button]:hidden"
           />
           {query && (
             <button
