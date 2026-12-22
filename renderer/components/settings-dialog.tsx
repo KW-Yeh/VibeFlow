@@ -33,6 +33,7 @@ import {
   getJiraAuthStatus,
   getJevKeyStatus,
   listAgentModels,
+  loadState,
   logoutGithubAuth,
   logoutJiraAuth,
   removeJevApiKey,
@@ -46,6 +47,7 @@ import {
 import { cn } from '@/lib/utils'
 import { CopyFeedbackIcon } from '@/components/ui/copy-feedback-icon'
 import type {
+  AutonomousSettings,
   NotificationSettings,
   AgentCliId,
   AgentModelList,
@@ -91,14 +93,15 @@ interface SettingsDialogProps {
   /** Applied as soon as it changes: the experimental Agent page tab. */
   saving: boolean
   error: string | null
-  /** Called with the new custom prompt ('' = default), workstation path ('' = default), Auto Mode, notifications, Jira fields and Claude fullscreen. */
+  /** Called with the new custom prompt ('' = default), workstation path ('' = default), Auto Mode, notifications, Jira fields, Claude fullscreen and the night shift's settings (undefined = unchanged). */
   onSave: (
     systemPrompt: string,
     workstationPath: string,
     autoMode: boolean,
     notifications: NotificationSettings,
     jiraStoryPointsFields: string[],
-    claudeFullscreen: boolean
+    claudeFullscreen: boolean,
+    autonomous?: Partial<AutonomousSettings>
   ) => void
   /** Native folder picker — returns the chosen absolute path, or null. */
   onPickFolder: () => Promise<string | null>
@@ -128,6 +131,8 @@ export function SettingsDialog({
   const [auto, setAuto] = useState(true)
   const [fullscreen, setFullscreen] = useState(false)
   const [notif, setNotif] = useState<NotificationSettings>(notifications)
+  const [savedAutonomous, setSavedAutonomous] = useState<Partial<AutonomousSettings> | null>(null)
+  const [autonomous, setAutonomous] = useState<Partial<AutonomousSettings> | null>(null)
   const [pointFieldsText, setPointFieldsText] = useState('')
   const [desktopBlocked, setDesktopBlocked] = useState(false)
   const [modelLists, setModelLists] = useState<Partial<Record<AgentCliId, AgentModelList | null>>>({})
@@ -305,6 +310,22 @@ export function SettingsDialog({
     })
   }, [open])
 
+  useEffect(() => {
+    if (!open) return
+    let active = true
+    setSavedAutonomous(null)
+    setAutonomous(null)
+    void loadState().then((state) => {
+      if (!active) return
+      const current = state?.settings.autonomous ?? {}
+      setSavedAutonomous(current)
+      setAutonomous(current)
+    })
+    return () => {
+      active = false
+    }
+  }, [open])
+
   const [libraryEditing, setLibraryEditing] = useState(false)
   const trimmed = text.trim()
   const isUnset = trimmed === ''
@@ -316,11 +337,12 @@ export function SettingsDialog({
     notifications: JSON.stringify(notif) !== JSON.stringify(notifications),
     accounts: pointFields.join(',') !== jiraStoryPointsFields.join(','),
     models: fullscreen !== claudeFullscreen,
+    autonomous: JSON.stringify(autonomous) !== JSON.stringify(savedAutonomous),
   }
 
   const handleSubmit = () => {
     if (!canSubmit) return
-    onSave(trimmed, workstation.trim(), auto, notif, pointFields, fullscreen)
+    onSave(trimmed, workstation.trim(), auto, notif, pointFields, fullscreen, dirty.autonomous && autonomous ? autonomous : undefined)
   }
 
   const handlePickWorkstation = async () => {
@@ -733,9 +755,7 @@ export function SettingsDialog({
             />
           </section>
     ),
-    autonomous: (
-          <AutonomousSettingsSection />
-    ),
+    autonomous: autonomous && <AutonomousSettingsSection value={autonomous} onChange={setAutonomous} />,
     models: (
         <div className="space-y-6">
           <section className="space-y-2.5 rounded-lg border border-border/50 p-4">

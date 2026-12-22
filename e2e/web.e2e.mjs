@@ -1447,6 +1447,69 @@ test('Web UI: multi-card workspace groups running cards, moves one to a half and
   assert.deepEqual(await groups(), ['第 1 組3 張左一右二', '第 2 組3 張自動'])
 })
 
+test('Web UI: the settings footer saves the night shift section, and the tab underline follows 更多 pages', { skip: !hasWeb && 'run npm run build:web first', timeout: 60_000 }, async (t) => {
+  const browser = await launchBrowser()
+  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
+  t.after(() => browser.close())
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-settings-e2e-'))
+  setPlatform(createNodePlatform({ userDataDir: tmp }))
+  getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws') })
+  const bus = new EventBus()
+  const sessions = {
+    kind: 'pty', start: async () => ({ pid: 1, scrollback: null }), write() {}, resize() {},
+    kill: async () => {}, isAlive: async () => false, scrollback: () => null,
+    list: async () => [], shutdown() {},
+  }
+  const core = createCore({ sessions, bus, version: '9.9.9' })
+  const handlers = { ...core.handlers }
+  const server = await startWebServer({ handlers, bus, staticDir: webDir, token: 'settings-e2e' })
+  t.after(async () => { core.shutdown(); await server.close(); await removeDir(tmp) })
+  const page = await openPage(browser, { viewport: { width: 1280, height: 900 } })
+  await page.goto(server.loginUrl())
+
+  // One save covers every category; a refused save keeps the dialog and the draft.
+  const saved = () => core.handlers['vibeflow:getState']().settings.autonomous
+  const dialog = page.getByRole('dialog', { name: '設定' })
+  const openSettings = async () => {
+    await page.getByRole('button', { name: '設定', exact: true }).filter({ visible: true }).first().click()
+    await dialog.getByRole('button', { name: '下班派工' }).click()
+  }
+  await openSettings()
+  await dialog.getByLabel('concurrency').fill('4')
+  await dialog.getByRole('button', { name: '通知' }).click()
+  await dialog.getByRole('button', { name: '下班派工' }).click()
+  assert.equal(await dialog.getByLabel('concurrency').inputValue(), '4', 'the draft survives a category switch')
+  assert.equal(await dialog.getByRole('button', { name: /^儲存/ }).count(), 1, 'one save button')
+  handlers['vibeflow:setSettings'] = () => { throw new Error('disk is full') }
+  await dialog.getByRole('button', { name: '儲存設定' }).click()
+  await dialog.getByText('disk is full').waitFor()
+  assert.equal(await dialog.getByLabel('concurrency').inputValue(), '4')
+  assert.equal(saved(), undefined)
+  handlers['vibeflow:setSettings'] = core.handlers['vibeflow:setSettings']
+  await dialog.getByRole('button', { name: '儲存設定' }).click()
+  await dialog.waitFor({ state: 'detached' })
+  assert.equal(saved().concurrency, 4)
+  await openSettings()
+  await eventually(async () => await dialog.getByLabel('concurrency').inputValue() === '4', 'the saved value is shown again')
+  await dialog.getByRole('button', { name: '取消' }).click()
+  await dialog.waitFor({ state: 'detached' })
+
+  const underlined = (name) => eventually(async () => {
+    const tab = await page.getByRole('tab', { name, selected: true }).filter({ visible: true }).boundingBox()
+    const line = await page.locator('[role="tablist"][aria-label="檢視"] > span').filter({ visible: true }).boundingBox()
+    return tab && line && Math.abs(tab.x - line.x) < 1.5 && Math.abs(tab.width - line.width) < 1.5
+  }, `the underline sits under ${name}`, 5_000)
+  await underlined('看板')
+  for (const label of ['收件匣', '終端機', '收件匣']) {
+    await goMore(page, label)
+    await underlined(label)
+  }
+  await page.reload()
+  await underlined('收件匣')
+  await page.getByRole('tab', { name: '看板' }).filter({ visible: true }).click()
+  await underlined('看板')
+})
+
 test('Web UI: open a retro card from the new-task menu', { skip: !hasWeb && 'run npm run build:web first', timeout: 60_000 }, async (t) => {
   const browser = await launchBrowser()
   if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
