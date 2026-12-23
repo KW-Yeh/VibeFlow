@@ -776,3 +776,28 @@ test('captureTaskOutcome — uncommitted work still counts as a changed file', a
     await cleanup()
   }
 })
+
+test('provisionWorktree — a name someone else pushed, or one differing only in case, counts as taken', async (t) => {
+  const { root, projectPath, remotePath, cleanup } = await makeRepo()
+  t.after(cleanup)
+  const other = path.join(root, 'other')
+  await git(root, 'clone', '-q', remotePath, other)
+  await git(other, 'push', '-q', 'origin', 'main:refs/heads/feature/login')
+  await git(projectPath, 'branch', 'feature/Dark-Mode')
+  const ws = path.join(root, 'ws')
+  await fs.mkdir(ws)
+  assert.equal((await provisionWorktree(projectPath, ws, 'aaaa1111', 'main', 'feature/login')).branch, 'feature/login-aaaa1111')
+  assert.equal((await provisionWorktree(projectPath, ws, 'bbbb2222', 'main', 'feature/dark-mode')).branch, 'feature/dark-mode-bbbb2222')
+})
+
+test('provisionWorktree — a branch named like the prefix, or below the name, does not stop it', async (t) => {
+  const { root, projectPath, cleanup } = await makeRepo({ withRemote: false })
+  t.after(cleanup)
+  await git(projectPath, 'branch', 'feature')
+  await git(projectPath, 'branch', 'fix/cart/total')
+  const ws = path.join(root, 'ws')
+  await fs.mkdir(ws)
+  assert.equal((await provisionWorktree(projectPath, ws, 'aaaa1111', 'main', 'feature/login')).branch, 'feature-login')
+  assert.equal((await provisionWorktree(projectPath, ws, 'bbbb2222', 'main', 'feature/login')).branch, 'feature-login-bbbb2222')
+  assert.equal((await provisionWorktree(projectPath, ws, 'cccc3333', 'main', 'fix/cart')).branch, 'fix/cart-cccc3333')
+})

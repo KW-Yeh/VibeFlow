@@ -93,7 +93,7 @@ import {
 import { assertMasterRef, createTaskFromInput, moveTaskFromInput, provisionTaskWorktree, resolveProjects } from './tasks'
 import { createTag, deleteTag, updateTag } from './tags'
 import { ensureStatusTags, setTaskStatus, setTaskTagsWithStatus } from './status-tags'
-import type { TitleTranslator } from './branch-name'
+import { generateBranchName, type TitleTranslator } from './branch-name'
 import { listRecentProjects, recordRecentProject } from './recent-projects'
 import { boardCliLaunchInfo } from './board-cli'
 import { decisionsKey, deleteDecisions } from './decisions'
@@ -1108,9 +1108,12 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     provision: async (task) => {
       const workspacePath = projectWorkstationPath(resolveWorkstationPath(getSettings()), task.projectName)
       fs.mkdirSync(workspacePath, { recursive: true })
+      const preferred = task.adoptedBranch
+        ? null
+        : await generateBranchName(task.title, task.kind === 'bug' ? 'bug' : undefined, titleTranslator)
       const made = await inProjectTurn(task.projectPath, () => task.adoptedBranch
         ? provisionExistingBranch(task.projectPath, workspacePath, task.adoptedBranch, task.baseBranch ?? 'main')
-        : provisionWorktree(task.projectPath, workspacePath, task.id, task.baseBranch ?? null))
+        : provisionWorktree(task.projectPath, workspacePath, task.id, task.baseBranch ?? null, preferred))
       return { branch: made.branch, worktreePath: made.worktreePath, workspacePath, baseBranch: made.baseBranch }
     },
     removeWorktree,

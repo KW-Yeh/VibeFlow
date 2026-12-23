@@ -280,8 +280,10 @@ docs/                      everything that is not code (index: docs/README.md)
   being pinned to the bottom of the pane. `settings.claudeFullscreen` (Settings ›
   模型與 Agent, off by default) swaps that for `tui: "fullscreen"` and gives up the
   scrollbar's history (spec: `docs/features/claude-fullscreen/`).
-- **Branch/worktree naming**: branch `vf-<id>`, worktree `<project>/.vibeflow/vf-<id>`,
-  where `<id>` is the first 8 chars of a UUID. `ensureGitignore` adds `.vibeflow/` to
+- **Branch/worktree naming**: `generateBranchName` turns a card's or factory task's title into
+  `feature/<slug>` / `fix/<slug>` (a ticket code wins; a Chinese title is translated), falling
+  back to `vf-<id>`; `resolveBranchName` adds `-<id>` when the name is in use locally or on
+  origin. The worktree folder is the branch with `/` as `-`, under the project's workspace. `ensureGitignore` adds `.vibeflow/` to
   the target project's `.gitignore`.
 - **Dark theme**: the app wraps content in `<div className="dark">`; style with the
   shadcn token classes (`bg-background`, `text-muted-foreground`, etc.), not raw colors.

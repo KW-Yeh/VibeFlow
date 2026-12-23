@@ -232,3 +232,20 @@ test('the planning agent comes from the settings when none is given, and signals
   const { id, nodes } = readCanvas().templates[0]
   assert.throws(() => core.handlers['canvas:template:save']({ templateId: id, nodes, signals: 'x'.repeat(501) }), /signals/)
 })
+
+test('a factory task\'s branch is named after its title, and two alike never share one', async (t) => {
+  const { core, projectPath } = await setup(t, { titleTranslator: async () => 'export-orders' })
+  const { getCanvasStore } = await import('../packages/core/src/canvas-store.ts')
+  const add = (id, title, kind) => getCanvasStore().set('tasks', [...getCanvasStore().get('tasks'), { id, title, kind, projectPath, projectName: 'p', after: [], status: 'confirmed', createdAt: 1, runs: [] }])
+  add('name0001', '匯出訂單', 'feature')
+  add('name0002', '匯出訂單', 'feature')
+  add('name0003', '訂單總額不對', 'bug')
+  const ids = ['name0001', 'name0002', 'name0003']
+  for (const taskId of ids) core.handlers['canvas:task:place']({ taskId, templateId: 'builtin:feature' })
+  const branches = () => ids.map((id) => getCanvasStore().get('tasks').find((x) => x.id === id).branch)
+  for (let i = 0; i < 200 && branches().some((b) => !b); i++) await new Promise((r) => setTimeout(r, 50))
+  const [a, b, c] = branches()
+  assert.equal([a, b].filter((x) => x === 'feature/export-orders').length, 1)
+  assert.equal([a, b].filter((x) => /^feature\/export-orders-name000[12]$/.test(x)).length, 1)
+  assert.equal(c, 'fix/export-orders')
+})
