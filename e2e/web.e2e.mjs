@@ -141,7 +141,7 @@ function waitForLock(storeDir, timeoutMs = 30_000) {
 async function eventually(check, what, timeoutMs = 30_000) {
   const deadline = Date.now() + timeoutMs
   while (!(await check())) {
-    if (Date.now() > deadline) assert.fail(`timed out waiting: ${what}`)
+    if (Date.now() > deadline) assert.fail(`timed out waiting: ${typeof what === 'function' ? what() : what}`)
     await new Promise((r) => setTimeout(r, 100))
   }
 }
@@ -2411,7 +2411,7 @@ test('Web UI: canvas — a node that stops on a question shows it and takes the 
   await nodeDrawer.getByRole('tab', { name: '概覽' }).click()
   await nodeDrawer.getByRole('region', { name: '新版草稿' }).getByText('AC-2').first().waitFor()
   await bar.getByRole('button', { name: '確認新版' }).click()
-  await eventually(() => second().status === 'done', `the task finishes on the new version\n${hostLog.slice(-2000)}`, 60_000)
+  await eventually(() => second().status === 'done', () => `the task finishes on the new version\n${JSON.stringify({ status: second().status, waiting: second().waiting, runs: second().runs })}\n${hostLog.slice(-2000)}`, 60_000)
   assert.equal(second().runs.at(-1).specVersion, 2)
   assert.match(fs.readFileSync(path.join(storeDir, 'canvas', 'tasks', 'adj00001', 'spec.md'), 'utf8'), /AC-2/)
   await nodeDrawer.getByText('規格 v2（使用中）').waitFor()

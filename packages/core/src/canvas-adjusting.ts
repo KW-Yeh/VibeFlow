@@ -94,6 +94,12 @@ export function createAdjusting(c: AdjustContext) {
     }
   }
 
+  // Windows refuses to remove a folder while the agent that worked in it is still going away.
+  // The task goes on either way; what stays behind is removed with the task.
+  function discard(dir: string): void {
+    void fs.promises.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }).catch(() => {})
+  }
+
   function patch(taskId: string, fn: (a: Adjustment) => Adjustment): void {
     c.patchTask(taskId, (t) => (t.adjustment ? { ...t, adjustment: fn(t.adjustment) } : t))
   }
@@ -325,7 +331,7 @@ export function createAdjusting(c: AdjustContext) {
     c.patchTask(taskId, (t) => ({ ...t, adjustment: undefined, waiting: undefined, status: a.paused.status }))
     deps.changed()
     await endSession(taskId, a)
-    fs.rmSync(dirOf(taskId, a.n), { recursive: true, force: true })
+    discard(dirOf(taskId, a.n))
     await goOn(taskId, a.paused, text)
   }
 
@@ -421,7 +427,7 @@ export function createAdjusting(c: AdjustContext) {
         },
       } : {}),
     }))
-    fs.rmSync(dirOf(taskId, a.n), { recursive: true, force: true })
+    discard(dirOf(taskId, a.n))
     deps.changed()
     const next = c.requireTask(taskId)
     if (!next.placement || a.paused.status === 'queued') return c.pump()

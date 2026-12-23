@@ -1572,3 +1572,24 @@ test('a stopped task can be deleted while its branch holds nothing, and not once
   await assert.rejects(h.engine.unplace('worked'), /commit/)
   assert.ok(fs.existsSync(h.task('worked').worktreePath))
 })
+
+test('an assessment folder that cannot be removed never stops the next step', async (t) => {
+  const remove = fs.promises.rm
+  const removeSync = fs.rmSync
+  const locked = (dir) => /[\\/]adjust[\\/]\d+$/.test(String(dir))
+  const busy = () => Object.assign(new Error('EBUSY: resource busy or locked'), { code: 'EBUSY' })
+  t.after(() => { fs.promises.rm = remove; fs.rmSync = removeSync })
+  fs.promises.rm = async (dir, ...rest) => { if (locked(dir)) throw busy(); return remove(dir, ...rest) }
+  fs.rmSync = (dir, ...rest) => { if (locked(dir)) throw busy(); return removeSync(dir, ...rest) }
+
+  for (const action of ['adjust_apply', 'adjust_drop']) {
+    const h = await verifying(t)
+    await h.engine.adjust('a', '也要支援 AC-2')
+    await assessed(h, 'a', 'spec', { spec: SPEC_V2 })
+    const sent = h.log.starts.length + h.log.delivered.length
+    await h.engine.decide('a', action)
+    await h.settle()
+    assert.equal(h.task('a').status, 'running')
+    assert.equal(h.log.starts.length + h.log.delivered.length, sent + 1, `${action}: an agent is told to go on`)
+  }
+})
