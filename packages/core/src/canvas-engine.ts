@@ -20,6 +20,7 @@ import {
   criteriaContract,
   criteriaIds,
   criteriaReportProblems,
+  deliverableProblems,
   BUILTIN_REVISION,
   extractCriteria,
   gatePass,
@@ -59,6 +60,7 @@ import {
 } from './canvas'
 import {
   criteriaReportFormat,
+  deliverableFormat,
   kindChangedMessage,
   nodeBrief,
   prEventMessage,
@@ -835,7 +837,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   function priorReports(task: CanvasTask): PriorReport[] {
     return task.runs
       .filter((r) => r.hasReport && r.endedAt && counts(task, r))
-      .map((r) => ({ nodeName: r.nodeName, seq: r.seq, verdict: r.verdict, text: runReport(task.id, r.seq) }))
+      .map((r) => ({ nodeName: r.nodeName, seq: r.seq, verdict: r.verdict, text: runReport(task.id, r.seq), fromWriter: task.placement?.nodes.find((n) => n.id === r.nodeId)?.write === 'code' }))
       .filter((r) => r.text.trim())
   }
 
@@ -1044,10 +1046,12 @@ export function createCanvasEngine(deps: CanvasDeps) {
       const problems = criteriaReportProblems(contract, input.verdict!, text ?? '')
       if (problems.length) fail('CRITERIA_REPORT', `驗收報告不完整，沒有記下：${problems.join('；')}\n${criteriaReportFormat(contract).join('\n')}`)
     }
+    const missing = deliverableProblems(node.deliverable, text ?? '')
+    if (missing.length) fail('DELIVERABLE', `${node.deliverable!.name}不完整，沒有記下：${missing.join('；')}\n${deliverableFormat(node).join('\n')}`)
     if (text?.trim()) {
       const file = path.join(deps.taskDir(task.id), 'runs', `${run.seq}.md`)
       fs.mkdirSync(path.dirname(file), { recursive: true })
-      fs.writeFileSync(file, text)
+      fs.writeFileSync(file, node.kind === 'watch_pr' ? withEvent(deps.readText(file) ?? '', run.prEvents ?? 1, text) : text)
     }
     patchRun(task.id, run.seq, (r) => ({
       ...r,
@@ -1057,6 +1061,13 @@ export function createCanvasEngine(deps: CanvasDeps) {
     }))
     deps.changed()
     return { taskId: task.id, node: node.name }
+  }
+
+  /** One record per PR event in the same report; reporting an event again replaces only its own. */
+  function withEvent(before: string, n: number, text: string): string {
+    const head = `# 第 ${n} 次狀況\n\n`
+    const at = before.indexOf(head)
+    return `${at === -1 ? before : before.slice(0, at)}${head}${text.trim()}\n\n`
   }
 
   /** The node reported and its turn ended: check it and move on (or not). */
@@ -1191,7 +1202,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     }))
     deps.changed()
     try {
-      const message = prEventMessage(event, await deps.canWrite())
+      const message = prEventMessage(event, await deps.canWrite(), node)
       if (alive) {
         await deps.deliver(key, message)
         return

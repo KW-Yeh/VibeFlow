@@ -24,13 +24,13 @@ export function researchOutputs(kind: ResearchKind): string[] {
   switch (kind) {
     case 'feature':
       return [
-        '- spec.md：問題與目標、行為表（情境｜預期行為）、範圍「包含／不包含」、驗收條件（格式見下）。',
+        '- spec.md：問題與目標、行為表（情境｜預期行為，包含失敗情境）、「## 不能改變的行為」段落、範圍「包含／不包含」、驗收條件（格式見下）。',
         '- plan.md：可以重用的既有元件、受影響的使用端、會留存的資料要不要 migration、實作順序。',
         '- tasks.json：建議拆成的任務（格式見下）。',
       ]
     case 'bug':
       return [
-        '- spec.md：重現步驟、實際行為與預期行為、根因（附 `檔案:行號` 與觸發條件）、驗收條件（格式見下）；第一條驗收條件是「重現案例改為通過」。',
+        '- spec.md：重現步驟、實際行為與預期行為、根因（附 `檔案:行號` 與觸發條件）、「## 不能改變的行為」段落、驗收條件（格式見下）；第一條驗收條件是「重現案例改為通過」。',
         '- plan.md：修法、受影響的範圍、要補的測試。',
         '- tasks.json：建議拆成的任務（格式見下）。',
       ]
@@ -95,6 +95,11 @@ export function researchSystemPrompt(input: ResearchBriefInput): string {
     `- 專案資料夾 ${input.projectPath} 唯讀，不能修改、不能建立 branch、不能 commit。`,
     '- 產出只寫在目前的工作目錄（研究資料夾）。',
     '- 不確定的地方可以直接問使用者。',
+    '',
+    '判斷準則：',
+    '- 只決定分開做會不相容的事，其餘留給實作。',
+    '- 替使用者選的預設值標成假設，寫進 scope.json 的 questions。',
+    '- 調查時，事實和推論分開寫，並列出能推翻結論的證據。',
   ]
   if (!input.canWrite) {
     lines.push('', '這次啟動無法使用 VibeFlow CLI；寫完產出後告訴使用者，由使用者在工廠上處理。')
@@ -209,6 +214,8 @@ export interface PriorReport {
   seq: number
   verdict?: 'pass' | 'fail'
   text: string
+  /** From a step that writes the code: a judge must not be led by it. */
+  fromWriter?: boolean
 }
 
 export interface NodeBriefInput {
@@ -313,6 +320,7 @@ export function nodeBrief(input: NodeBriefInput): string {
     `你在 VibeFlow 工廠「${input.loopName}」閉環的第 ${input.position}/${input.total} 個節點「${node.name}」（${NODE_KIND_LABELS[node.kind]}）。這是一個新的 session，只做這個節點的事。`,
   ]
   if (node.prompt.trim()) lines.push('', '## 基本限制', node.prompt.trim())
+  if (node.principles?.length) lines.push('', '## 判斷準則', ...node.principles.map((p) => `- ${p}`))
   lines.push(...scopeLines(input))
   lines.push('', writeRule(node))
   if (input.unattended) {
@@ -336,7 +344,7 @@ export function nodeBrief(input: NodeBriefInput): string {
   if (input.prEvent) lines.push('', '## PR 狀況', input.prEvent)
   if (input.pr) lines.push('', `PR：#${input.pr.number} ${input.pr.url}`)
   if (input.pr && node.kind === 'open_pr') lines.push('這個 branch 已經有 PR：push 新的 commit 並更新 PR 內文，不要另開一個。')
-  if (node.reads.includes('spec') && input.spec?.trim()) lines.push('', `## spec.md（規格 v${input.specVersion ?? 1}）`, clip(input.spec.trim()), '', '規格的內容互相衝突，或要做的事和規格衝突時，把衝突寫在最後的回覆停下來問使用者，不要自己選一邊，也不要回報完成。')
+  if (node.reads.includes('spec') && input.spec?.trim()) lines.push('', `## spec.md（規格 v${input.specVersion ?? 1}）`, clip(input.spec.trim()), '', '規格的內容互相衝突，或要做的事和規格衝突時，把衝突寫在最後的回覆停下來問使用者，不要自己選一邊，也不要回報完成。使用者在對話裡要求的內容和規格衝突時，指出衝突，請使用者改用工廠的「追加或調整」。')
   if (input.hints?.length && !node.judge) lines.push('', '## 使用者的補充（規格沒有改變）', ...input.hints.map((h) => `- ${h}`))
   if (input.assumptions?.length && (node.reads.includes('spec') || node.reads.includes('plan'))) {
     lines.push(
@@ -348,9 +356,10 @@ export function nodeBrief(input: NodeBriefInput): string {
   }
   if (node.reads.includes('criteria') && input.criteria.trim()) lines.push('', '## 驗收條件', input.criteria.trim())
   if (node.reads.includes('plan') && input.plan?.trim()) lines.push('', '## plan.md', clip(input.plan.trim()))
-  if (node.reads.includes('reports') && input.reports.length) {
+  const reports = input.reports.filter((r) => !(node.judge && r.fromWriter))
+  if (node.reads.includes('reports') && reports.length) {
     lines.push('', '## 前面節點的報告')
-    for (const r of input.reports) {
+    for (const r of reports) {
       lines.push('', `### ${r.nodeName}（第 ${r.seq} 次執行${r.verdict ? `，判定 ${r.verdict}` : ''}）`, clip(r.text.trim()))
     }
   }
@@ -370,7 +379,7 @@ export function nodeBrief(input: NodeBriefInput): string {
     lines.push('', '這次啟動無法使用 VibeFlow CLI；做完時在最後的回覆說明結果，使用者會在工廠上處理。')
     return lines.join('\n')
   }
-  const needsReport = node.judge || node.checks.includes('report')
+  const needsReport = node.judge || node.checks.includes('report') || Boolean(node.deliverable?.sections.length)
   const verdict = node.judge ? ' --verdict pass|fail' : ''
   lines.push(
     '',
@@ -386,14 +395,27 @@ export function nodeBrief(input: NodeBriefInput): string {
   )
   if (input.contract) lines.push('', '## 報告格式（不符合會被拒絕）', ...criteriaReportFormat(input.contract))
   else if (node.judge) lines.push('判定 fail 時，報告要寫清楚哪一條沒過、怎麼重現，讓退回的節點照著改。')
+  lines.push(...deliverableFormat(node))
   return lines.join('\n')
 }
 
+/** How a step's report is laid out; also what a refused report is told. */
+export function deliverableFormat(node: Pick<LoopNode, 'kind' | 'deliverable'>): string[] {
+  const { deliverable } = node
+  if (!deliverable?.sections.length) return []
+  return [
+    '',
+    `## ${deliverable.name}的格式（不符合會被拒絕）`,
+    ...(node.kind === 'open_pr' ? ['PR 內文要有以下段落，回報時把 PR 內文的全文放進報告：'] : ['報告要有以下段落，沒有內容的寫「無」：']),
+    ...deliverable.sections.map((s) => `## ${s}`),
+  ]
+}
+
 /** A later PR event, for the session that handled the earlier ones. */
-export function prEventMessage(event: string, canWrite: boolean): string {
+export function prEventMessage(event: string, canWrite: boolean, node?: Pick<LoopNode, 'kind' | 'deliverable'>): string {
   const lines = ['PR 有新的狀況，在這個對話裡接著處理：', '', event, '', '基本限制、寫入權限與完成條件跟之前一樣。']
   if (!canWrite) return [...lines, '做完時在最後的回覆說明結果。'].join('\n')
-  return [...lines, '這個狀況處理完，再回報一次：', ...BOARD_CLI_SETUP, '  VF canvas node done', VF_NOTE].join('\n')
+  return [...lines, '這個狀況處理完，再回報一次：', ...BOARD_CLI_SETUP, ...(node?.deliverable?.sections.length ? ["  VF canvas node done --report - <<'REPORT'\n<只寫這次狀況的處理紀錄>\nREPORT", VF_NOTE, ...deliverableFormat(node)] : ['  VF canvas node done', VF_NOTE])].join('\n')
 }
 
 /** A one-line summary of a finished run for the retro and the history tab. */

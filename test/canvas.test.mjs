@@ -18,7 +18,7 @@ import {
   validateTemplate,
   writeViolations,
 } from '../packages/core/src/canvas.ts'
-import { gatePass, holdsSlot, parseScope, refreshBuiltins, repeatedFailure, scopeSize } from '../packages/core/src/canvas.ts'
+import { BUILTIN_REVISION, deliverableProblems, gatePass, holdsSlot, parseScope, refreshBuiltins, repeatedFailure, scopeSize } from '../packages/core/src/canvas.ts'
 import { nodeBrief } from '../packages/core/src/canvas-brief.ts'
 
 test('the four built-in loops end in 收工 and send back only to earlier nodes', () => {
@@ -237,9 +237,10 @@ test('the size of a plan is worked out; a missing answer is never small (factory
   assert.equal(scopeSize({ ...small, data: true }, 1), 'large')
   assert.equal(scopeSize({ ...small, reversible: false }, 1), 'large')
 
-  assert.deepEqual(parseScope('{"files":["./a.ts","a.ts"],"contract":"no"}'), { scope: { files: ['a.ts'], questions: [] } })
+  assert.deepEqual(parseScope('{"files":["./a.ts","a.ts"],"contract":"no","checks":[" npm test ",""]}'), { scope: { checks: ['npm test'], files: ['a.ts'], questions: [] } })
+  assert.match(parseScope('{"files":[]}').error, /checks/)
   assert.ok('error' in parseScope('nope'))
-  assert.match(parseScope('{"questions":[{"question":"x"}]}').error, /suggestion/)
+  assert.match(parseScope('{"checks":[],"questions":[{"question":"x"}]}').error, /suggestion/)
 })
 
 test('a gate asks unless every loop agrees not to (factory-autopilot AC-5)', () => {
@@ -275,10 +276,43 @@ test('unedited built-in loops follow a new revision, edited ones and gates stay 
   const [feature, ...rest] = defaultCanvasState(1).templates
   const edited = { ...rest[0], modified: true, nodes: [] }
   assert.equal(refreshBuiltins([feature, ...rest], 9), null)
-  const next = refreshBuiltins([{ ...feature, gate: 'auto', nodes: [] }, edited, ...rest.slice(1)], 9, 2)
+  const next = refreshBuiltins([{ ...feature, gate: 'auto', nodes: [] }, edited, ...rest.slice(1)], 9, BUILTIN_REVISION + 1)
   assert.equal(next[0].version, feature.version + 1)
   assert.ok(next[0].nodes.length)
   assert.equal(next[0].gate, 'auto')
   assert.deepEqual(next[1], edited)
   assert.equal(refreshBuiltins(rest, 9).length, 4)
+})
+
+test('a report answers every section of its deliverable (factory-autopilot AC-8)', () => {
+  const { deliverable } = makeNode('implement', 'i')
+  const full = deliverable.sections.map((s) => `## ${s}\n無\n`).join('\n')
+  assert.deepEqual(deliverableProblems(deliverable, full), [])
+  assert.deepEqual(deliverableProblems(deliverable, full.replace('## 沒做或沒驗證\n無\n', '')), ['缺少「沒做或沒驗證」'])
+  assert.deepEqual(deliverableProblems(deliverable, full.replace('## 完成對照\n無', '## 完成對照：\r\n')), ['「完成對照」沒有內容，沒有就寫「無」'])
+  assert.equal(deliverableProblems(deliverable, '').length, deliverable.sections.length)
+  assert.deepEqual(deliverableProblems(undefined, ''), [], 'an older loop asks for none')
+})
+
+test('a step keeps at most three principles, without blank ones (factory-autopilot AC-20)', () => {
+  const node = makeNode('review', 'r')
+  const parse = (over) => parseNodes([{ ...node, ...over }])[0]
+  assert.deepEqual(parse({}).principles, node.principles)
+  assert.deepEqual(parse({}).deliverable, node.deliverable)
+  assert.deepEqual(parse({ principles: ['a', '  ', ' b '] }).principles, ['a', 'b'])
+  assert.equal(parse({ principles: [' '] }).principles, undefined)
+  assert.throws(() => parse({ principles: ['a', 'b', 'c', 'd'] }), /at most 3/)
+  assert.throws(() => parse({ deliverable: { name: 'x', sections: ['a\nb'] } }), /one line/)
+})
+
+test('a judge never sees the report of the step that wrote the code (factory-autopilot AC-9)', () => {
+  const reports = [{ nodeName: '實作', seq: 1, text: 'TRUST-ME', fromWriter: true }, { nodeName: '驗收', seq: 2, text: 'CHECKED' }]
+  const brief = (kind, over = {}) => nodeBrief({ taskTitle: 't', loopName: 'l', node: makeNode(kind, 'n', 'claude', { reads: ['reports'], ...over }), position: 1, total: 3, spec: null, plan: null, criteria: '', reports, locks: [], lockNames: {}, canWrite: true })
+  for (const kind of ['verify', 'review']) {
+    assert.doesNotMatch(brief(kind), /TRUST-ME/)
+    assert.match(brief(kind), /CHECKED/)
+  }
+  assert.match(brief('open_pr'), /TRUST-ME[\s\S]*PR 內文的全文[\s\S]*## 沒驗證與風險/)
+  assert.match(brief('implement'), /## 判斷準則\n- 規格是約束/)
+  assert.doesNotMatch(brief('implement', { principles: undefined }), /判斷準則/)
 })

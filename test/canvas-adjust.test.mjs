@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 import { adjustActions, adjustProblems, currentVersion, mergeTexts, nextCriteria, parseAdjustPlan, restartAt } from '../packages/core/src/canvas-adjust.ts'
 import { adjustSessionKey, isCanvasKey, makeNode, parseCanvasKey } from '../packages/core/src/canvas.ts'
 
-const SPEC = '# x\n| 情境 | 預期 |\n|---|---|\n| a | b |\n包含：a\n不包含：b\n## 驗收條件\n- AC-1 one\n- AC-3 three\n'
-const SCOPE = '{"files":["a.ts"],"contract":false,"data":false,"deps":false,"reversible":true,"questions":[]}'
+const SPEC = '# x\n| 情境 | 預期 |\n|---|---|\n| a | b |\n包含：a\n不包含：b\n## 不能改變的行為\n無\n## 驗收條件\n- AC-1 one\n- AC-3 three\n'
+const SCOPE = '{"files":["a.ts"],"contract":false,"data":false,"deps":false,"reversible":true,"checks":[],"questions":[]}'
 const files = (spec, plan = 'plan') => ({ spec, plan, tasks: null, conclusion: null, scope: SCOPE })
 const plan = (over = {}) => ({ plan: { changes: ['x'], keeps: [], tests: false, affects: [], ...over } })
 

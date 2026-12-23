@@ -30,7 +30,10 @@ test('upgrading keeps the old file, the tasks and the edited loops as they were 
   const next = readCanvas()
   assert.equal(next.version, CANVAS_STATE_VERSION)
   assert.deepEqual(next.tasks, old.tasks)
-  assert.deepEqual(next.templates, old.templates)
+  const [feature, edited] = next.templates
+  assert.deepEqual(edited, old.templates[1], 'an edited loop stays as it was')
+  assert.equal(feature.version, 2)
+  assert.ok(feature.nodes[0].deliverable.sections.length, 'an untouched one takes the new content')
   assert.ok(next.templates.every((x) => x.gate === undefined))
   assert.equal(fs.readFileSync(path.join(dir, 'canvas-state.v1.json'), 'utf8'), text)
 })

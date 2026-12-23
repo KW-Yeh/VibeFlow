@@ -5,7 +5,7 @@ import path from 'node:path'
 import fs from 'node:fs'
 import { nightReport } from '../packages/core/src/canvas-night.ts'
 import { createCanvasEngine, REMIND_MESSAGE } from '../packages/core/src/canvas-engine.ts'
-import { defaultCanvasState, makeNode, nodeSessionKey } from '../packages/core/src/canvas.ts'
+import { currentNode, defaultCanvasState, makeNode, nodeSessionKey, parseCanvasKey } from '../packages/core/src/canvas.ts'
 import { deleteBranch, provisionExistingBranch, provisionWorktree, removeWorktree, runGit } from '../packages/core/src/git.ts'
 import { exists, git, makeRepo, writeFile } from './support/repo.mjs'
 
@@ -102,18 +102,25 @@ async function harness(t, { templates } = {}) {
   function addTask(id, extra = {}) {
     state.tasks.push({ id, title: `task ${id}`, projectPath, projectName: 'project', after: [], status: 'confirmed', createdAt: 0, runs: [], ...extra })
     fs.mkdirSync(deps.taskDir(id), { recursive: true })
-    fs.writeFileSync(path.join(deps.taskDir(id), 'spec.md'), '# spec\n## 驗收條件\n- AC-1 works\n')
+    fs.writeFileSync(path.join(deps.taskDir(id), 'spec.md'), '# spec\n## 不能改變的行為\n無\n## 驗收條件\n- AC-1 works\n')
   }
-  return { engine, deps, log, state: () => state, task, turnEnds, settle, currentKey, addTask, projectPath, root, alive, activity, replies, setNow: (at) => (now = at), setState: (s) => (state = s) }
+  /** What the current step owes, every section answered. */
+  function filled(key) {
+    const parsed = parseCanvasKey(key)
+    const node = parsed?.kind === 'node' ? currentNode(task(parsed.taskId)) : null
+    return node?.deliverable?.sections.map((s) => `## ${s}\n無\n`).join('') || undefined
+  }
+  const reporting = { ...engine, report: (key, input) => engine.report(key, { report: filled(key), ...input }) }
+  return { engine: reporting, bare: engine, deps, log, state: () => state, task, turnEnds, settle, currentKey, addTask, projectPath, root, alive, activity, replies, setNow: (at) => (now = at), setState: (s) => (state = s) }
 }
 
-const SMALL = { files: ['src/a.ts', 'test/a.test.ts'], contract: false, data: false, deps: false, reversible: true, questions: [] }
+const SMALL = { files: ['src/a.ts', 'test/a.test.ts'], contract: false, data: false, deps: false, reversible: true, checks: [], questions: [] }
 
 function writeScope(h, researchId, scope = SMALL) {
   fs.writeFileSync(path.join(h.deps.researchDir(researchId), 'scope.json'), JSON.stringify(scope))
 }
 
-const FEATURE_SPEC = '# Export\n| 情境 | 預期 |\n|---|---|\n| a | b |\n## 範圍\n包含：csv\n不包含：xlsx\n## 驗收條件\n- AC-1 csv\n'
+const FEATURE_SPEC = '# Export\n| 情境 | 預期 |\n|---|---|\n| a | b |\n## 範圍\n包含：csv\n不包含：xlsx\n## 不能改變的行為\n無\n## 驗收條件\n- AC-1 csv\n'
 
 /** A feature research that has written everything it owes, not reported yet. */
 async function plannedFeature(h, { scope = SMALL, tasks = [{ key: 'a', title: 'export', criteria: ['AC-1'] }] } = {}) {
@@ -153,7 +160,7 @@ test('research: outputs are checked on report, confirmed into tasks, and the pro
   assert.ok(result.problems.includes('缺少 spec.md'))
 
   const dir = h.deps.researchDir(r.id)
-  fs.writeFileSync(path.join(dir, 'spec.md'), '# Export\n| 情境 | 預期 |\n|---|---|\n| a | b |\n## 範圍\n包含：csv\n不包含：xlsx\n## 驗收條件\n- AC-1 csv\n')
+  fs.writeFileSync(path.join(dir, 'spec.md'), '# Export\n| 情境 | 預期 |\n|---|---|\n| a | b |\n## 範圍\n包含：csv\n不包含：xlsx\n## 不能改變的行為\n無\n## 驗收條件\n- AC-1 csv\n')
   fs.writeFileSync(path.join(dir, 'plan.md'), '# plan')
   fs.writeFileSync(path.join(dir, 'tasks.json'), JSON.stringify({ tasks: [{ key: 'a', title: 'backend', criteria: ['AC-1'] }, { key: 'b', title: 'ui', after: ['a'], criteria: ['AC-1'] }] }))
   assert.deepEqual((await h.engine.researchDone(r.id)).problems, ['缺少 scope.json（這次改動的範圍）'])
@@ -193,7 +200,7 @@ test('talking to a reported research reopens it, and the end of that turn checks
   assert.equal(research().status, 'researching')
   assert.equal(research().problems, undefined, 'a research that never reported is not checked on its own')
 
-  fs.writeFileSync(path.join(dir, 'spec.md'), '# Export\n| 情境 | 預期 |\n|---|---|\n| a | b |\n## 範圍\n包含：csv\n不包含：xlsx\n## 驗收條件\n- AC-1 csv\n')
+  fs.writeFileSync(path.join(dir, 'spec.md'), '# Export\n| 情境 | 預期 |\n|---|---|\n| a | b |\n## 範圍\n包含：csv\n不包含：xlsx\n## 不能改變的行為\n無\n## 驗收條件\n- AC-1 csv\n')
   fs.writeFileSync(path.join(dir, 'plan.md'), '# plan')
   tasks('backend')
   writeScope(h, r.id)
@@ -918,7 +925,7 @@ test('a gate that lets a plan through waits for the reporting turn to end (facto
   assert.equal(h.state().researches.find((r) => r.id === asks.id).status, 'awaiting_confirm', 'an open question is never small')
 
   h.engine.setGate('builtin:feature', 'auto')
-  const auto = await plannedFeature(h, { scope: { files: [], questions: [{ question: '欄位？', suggestion: '全部' }] } })
+  const auto = await plannedFeature(h, { scope: { files: [], checks: [], questions: [{ question: '欄位？', suggestion: '全部' }] } })
   await h.engine.researchDone(auto.id)
   await h.turnEnds(auto.key)
   const last = h.state().tasks.at(-1)
@@ -1092,7 +1099,7 @@ async function assessed(h, id, effect, { spec, scope = SMALL, plan = {}, kind } 
   return result
 }
 
-const SPEC_V2 = '# spec\n## 驗收條件\n- AC-1 works\n- AC-2 also\n'
+const SPEC_V2 = '# spec\n## 不能改變的行為\n無\n## 驗收條件\n- AC-1 works\n- AC-2 also\n'
 const specOf = (h, id) => fs.readFileSync(path.join(h.deps.taskDir(id), 'spec.md'), 'utf8')
 
 test('a hint that leaves the spec alone goes into the same session (factory-autopilot AC-14)', async (t) => {
@@ -1217,7 +1224,7 @@ test('a separate piece opens its own plan and leaves the task going', async (t) 
 })
 
 test('another flow needs an untouched branch (factory-autopilot AC-10)', async (t) => {
-  const bug = '# x\n## 重現\n1\n實際 a 預期 b\n## 根因\n`a.ts:1` 觸發\n## 驗收條件\n- AC-1 重現案例改為通過\n'
+  const bug = '# x\n## 重現\n1\n實際 a 預期 b\n## 根因\n`a.ts:1` 觸發\n## 不能改變的行為\n無\n## 驗收條件\n- AC-1 重現案例改為通過\n'
   const h = await harness(t)
   h.addTask('q', { kind: 'feature', suggestedLoop: 'builtin:feature' })
   h.engine.place('q', 'builtin:feature')
@@ -1466,4 +1473,30 @@ test('the plan\'s own schedule decides where confirmed tasks go, and a moved bas
   h.engine.night.start()
   await h.settle()
   assert.match(h.log.starts.at(-1).command, /先核對規格/)
+})
+
+test('a report without its sections is refused at once, and PR records add up in one report (factory-autopilot AC-8)', async (t) => {
+  const h = await harness(t, { templates: [loop('one', FLOW()), loop('watch', [makeNode('watch_pr', 'w', 'claude', { checks: [] }), makeNode('finish', 'f')])] })
+  h.addTask('a')
+  h.engine.place('a', 'one')
+  await h.settle()
+  assert.throws(() => h.bare.report(h.currentKey('a'), {}), (e) => e.code === 'DELIVERABLE' && /完成對照[\s\S]*沒做或沒驗證/.test(e.message))
+  assert.equal(h.task('a').runs[0].reportedAt, undefined)
+
+  h.addTask('b', { pr: { number: 7, url: 'u' } })
+  h.engine.place('b', 'watch')
+  await h.settle()
+  const record = (what) => `## 每則狀況的處置與理由\n${what}\n## 對應的 commit\n無\n`
+  const event = async (what, ...reports) => {
+    h.log.watching.filter((w) => w.key === 'b').at(-1).onEvent({ event: 'checks', pr: 7, reason: what })
+    await h.settle()
+    for (const r of reports) h.bare.report(h.currentKey('b'), { report: record(r) })
+    await h.turnEnds(h.currentKey('b'))
+  }
+  await event('one', 'first')
+  await event('two', 'draft', 'second')
+  const text = fs.readFileSync(path.join(h.deps.taskDir('b'), 'runs', '1.md'), 'utf8')
+  assert.match(text, /# 第 1 次狀況\n[\s\S]*first[\s\S]*# 第 2 次狀況\n[\s\S]*second/)
+  assert.doesNotMatch(text, /draft/)
+  assert.match(h.log.delivered.at(-1).text, /--report -[\s\S]*對應的 commit/)
 })

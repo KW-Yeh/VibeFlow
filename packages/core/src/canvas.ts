@@ -190,10 +190,22 @@ export interface LoopNode {
   /** What counts as a test for `write: 'tests'`. */
   testPatterns?: string[]
   checks: NodeCheck[]
+  /** What the step holds to when its instructions leave room; at most MAX_PRINCIPLES. */
+  principles?: string[]
+  /** What the step hands over; a report without one of its sections is refused. */
+  deliverable?: Deliverable
   /** Reports pass or fail. */
   judge?: boolean
   sendBack?: SendBack
 }
+
+export interface Deliverable {
+  name: string
+  /** Headings the report must have; one with nothing to say says 無. */
+  sections: string[]
+}
+
+export const MAX_PRINCIPLES = 3
 
 export interface LoopTemplate {
   id: string
@@ -471,6 +483,11 @@ export const NODE_TEMPLATE_KINDS: readonly Exclude<NodeKind, 'finish'>[] = [
 
 type NodeDefaults = Omit<LoopNode, 'id' | 'agent' | 'name' | 'kind'>
 
+const TEST_STEP: Pick<LoopNode, 'principles' | 'deliverable'> = {
+  principles: ['測試對應規格描述的行為，不綁實作細節。', '遇到衝突就停下。'],
+  deliverable: { name: '測試說明', sections: ['測了哪些行為', '執行指令與結果', '沒辦法測的部分'] },
+}
+
 const NODE_DEFAULTS: Record<NodeKind, NodeDefaults> = {
   blank: { prompt: '', write: 'code', reads: ['spec', 'plan'], checks: [] },
   implement: {
@@ -478,6 +495,8 @@ const NODE_DEFAULTS: Record<NodeKind, NodeDefaults> = {
     write: 'code',
     reads: ['spec', 'plan', 'criteria', 'reports'],
     checks: ['commit', 'clean'],
+    principles: ['規格是約束，計畫是建議。', '範圍外的發現只記錄。', '遇到衝突就停下，不繞過也不重試。'],
+    deliverable: { name: '實作報告', sections: ['完成對照', '偏離計畫的地方', '沒做或沒驗證', '範圍外的發現'] },
   },
   reproduce: {
     prompt: '寫一個因為這個 bug 而失敗的測試，先跑一次確認它失敗，然後 commit。不要修 bug。',
@@ -486,6 +505,7 @@ const NODE_DEFAULTS: Record<NodeKind, NodeDefaults> = {
     reads: ['spec', 'criteria'],
     testPatterns: DEFAULT_TEST_PATTERNS,
     checks: ['commit', 'clean', 'report'],
+    ...TEST_STEP,
   },
   characterize: {
     prompt: '為要重構的範圍補特徵測試，記錄目前的輸出，先跑過再 commit。不要改產品程式碼。',
@@ -494,12 +514,15 @@ const NODE_DEFAULTS: Record<NodeKind, NodeDefaults> = {
     reads: ['spec', 'plan'],
     testPatterns: DEFAULT_TEST_PATTERNS,
     checks: ['commit', 'clean'],
+    ...TEST_STEP,
   },
   verify: {
     prompt: '跑專案的檢查，逐條對照驗收條件；有 UI 時在實際頁面驗收。不改程式碼，只寫報告。',
     write: 'none',
     reads: ['spec', 'criteria', 'diff'],
     checks: ['report'],
+    principles: ['試著推翻，不只是確認；行為表也要逐列檢查。', '沒辦法驗證的不算通過。'],
+    deliverable: { name: '驗收報告', sections: [] },
     judge: true,
   },
   review: {
@@ -507,6 +530,8 @@ const NODE_DEFAULTS: Record<NodeKind, NodeDefaults> = {
     write: 'none',
     reads: ['spec', 'diff'],
     checks: ['report'],
+    principles: ['寫得出具體失敗情境才算不通過，偏好只列建議。'],
+    deliverable: { name: '審查報告', sections: ['判定', '失敗情境與位置', '建議'] },
     judge: true,
   },
   open_pr: {
@@ -514,18 +539,24 @@ const NODE_DEFAULTS: Record<NodeKind, NodeDefaults> = {
     write: 'none',
     reads: ['spec', 'reports'],
     checks: ['pushed', 'pr_open'],
+    principles: ['沒驗證的部分要寫進 PR。'],
+    deliverable: { name: 'Draft PR', sections: ['變更與原因', '驗證結果', '沒驗證與風險'] },
   },
   watch_pr: {
     prompt: '處理這個 PR 新的 review comment、CI 失敗或 base 衝突，commit 並 push 後回報。需要使用者確認的事（例如要發到 PR 上的回覆草稿），把問題和草稿完整寫在最後的回覆裡停下，不要先回報；使用者回答後照答覆處理完再回報。',
     write: 'code',
     reads: ['spec'],
     checks: ['clean', 'pushed'],
+    principles: ['先查證留言再改。', '每則都要擬回覆。'],
+    deliverable: { name: '處理紀錄', sections: ['每則狀況的處置與理由', '對應的 commit'] },
   },
   retro: {
     prompt: '讀這次各節點的歷程與報告，把值得以後照做的做法寫成品味候選（vibeflow taste add）。不改程式碼。',
     write: 'none',
     reads: ['reports'],
     checks: [],
+    principles: ['沒有值得記的就不記。'],
+    deliverable: { name: '品味候選', sections: [] },
   },
   confirm: { prompt: '', write: 'none', reads: ['reports'], checks: [] },
   finish: { prompt: '', write: 'none', reads: [], checks: [] },
@@ -614,7 +645,7 @@ export function builtinNodes(id: BuiltinLoopId): LoopNode[] {
 }
 
 /** Raise it whenever `builtinNodes` changes: loops nobody edited then take the new content. */
-export const BUILTIN_REVISION = 1
+export const BUILTIN_REVISION = 2
 
 /** Built-in loops missing from a file come back, and unedited ones follow what this version ships; null = nothing to do. */
 export function refreshBuiltins(templates: readonly LoopTemplate[], now: number, revision = BUILTIN_REVISION): LoopTemplate[] | null {
@@ -911,7 +942,8 @@ export function parseScope(text: string): { scope: PlanScope } | { error: string
     if (!question || !suggestion) return { error: 'scope.json 的每個 questions 都要有 question 和 suggestion' }
     questions.push({ question: question.slice(0, 1000), suggestion: suggestion.slice(0, 1000) })
   }
-  const checks = Array.isArray(o.checks) ? o.checks.filter((c): c is string => typeof c === 'string' && Boolean(c.trim())).map((c) => c.trim().slice(0, 500)).slice(0, 10) : []
+  if (!Array.isArray(o.checks)) return { error: 'scope.json 要有 checks（執行前檢查的指令），沒有就寫 []' }
+  const checks = o.checks.filter((c): c is string => typeof c === 'string' && Boolean(c.trim())).map((c) => c.trim().slice(0, 500)).slice(0, 10)
   return { scope: { ...(checks.length ? { checks } : {}), ...(files ? { files } : {}), ...answer('contract'), ...answer('data'), ...answer('deps'), ...answer('reversible'), questions } }
 }
 
@@ -1059,6 +1091,14 @@ export function criteriaReportProblems(contract: CriteriaContract, verdict: 'pas
   return out
 }
 
+/** Which of its required sections a report lacks, or left empty. */
+export function deliverableProblems(deliverable: Deliverable | undefined, text: string): string[] {
+  return (deliverable?.sections ?? []).flatMap((name) => {
+    const body = section(text, new RegExp(`^#+\\s+${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[：:]?\\s*$`))
+    return body === null ? [`缺少「${name}」`] : body ? [] : [`「${name}」沒有內容，沒有就寫「無」`]
+  })
+}
+
 export interface ResearchFiles {
   spec: string | null
   plan: string | null
@@ -1104,6 +1144,7 @@ export function researchProblems(kind: ResearchKind | undefined, files: Research
       if (!/覆蓋/.test(spec + (files.plan ?? ''))) out.push('缺少受影響範圍的測試覆蓋盤點')
     }
   }
+  if (spec !== null && kind !== 'refactor' && files.scope !== undefined && !section(spec, /不能改變的行為/)) out.push('spec.md 缺少「不能改變的行為」段落，沒有就寫「無」')
   if (files.plan !== null && kind === 'refactor' && !/呼叫端/.test(files.plan)) out.push('plan.md 要列出所有呼叫端')
   if (files.tasks === null) out.push('缺少 tasks.json（建議拆分的任務）')
   else {
@@ -1169,6 +1210,16 @@ export function parseNodes(value: unknown): LoopNode[] {
     const tools = asStringList(o.tools, 'tools')
     const skills = asStringList(o.skills, 'skills')
     const testPatterns = asStringList(o.testPatterns, 'testPatterns')
+    const principles = asStringList(o.principles, 'principles').map((p) => str(p, 'principle', 300).trim()).filter(Boolean)
+    if (principles.length > MAX_PRINCIPLES) throw new Error(`node ${i + 1}: at most ${MAX_PRINCIPLES} principles`)
+    let deliverable: Deliverable | undefined
+    if (o.deliverable !== undefined && o.deliverable !== null) {
+      const d = o.deliverable as Record<string, unknown>
+      const sections = asStringList(d.sections, 'sections').map((s) => str(s, 'section', 60).trim()).filter(Boolean)
+      if (sections.length > 10) throw new Error(`node ${i + 1}: at most 10 sections`)
+      if (sections.some((s) => /[\n#]/.test(s))) throw new Error(`node ${i + 1}: a section is one line without #`)
+      deliverable = { name: str(d.name, 'deliverable name', 60).trim(), sections }
+    }
     return {
       id,
       kind,
@@ -1184,6 +1235,8 @@ export function parseNodes(value: unknown): LoopNode[] {
       ...(tools.length ? { tools } : {}),
       ...(testPatterns.length ? { testPatterns } : {}),
       checks,
+      ...(principles.length ? { principles } : {}),
+      ...(deliverable ? { deliverable } : {}),
       ...(o.judge === true ? { judge: true } : {}),
       ...(sendBack ? { sendBack } : {}),
     }

@@ -66,6 +66,10 @@ function research() {
     '',
     '包含：匯出按鈕。不包含：PDF。',
     '',
+    '## 不能改變的行為',
+    '',
+    '無',
+    '',
     '## 驗收條件',
     '',
     '- AC-1：按匯出下載 CSV',
@@ -73,7 +77,7 @@ function research() {
   ].join('\n'))
   fs.writeFileSync('plan.md', '# Plan\n\n- 加一個匯出按鈕\n')
   fs.writeFileSync('tasks.json', JSON.stringify({ tasks: [{ key: 'export', title: '匯出按鈕', loop: 'feature' }] }))
-  fs.writeFileSync('scope.json', JSON.stringify({ files: ['src/export.ts'], contract: false, data: false, deps: false, reversible: true, questions: [] }))
+  fs.writeFileSync('scope.json', JSON.stringify({ files: ['src/export.ts'], contract: false, data: false, deps: false, reversible: true, checks: [], questions: [] }))
   vf(['canvas', 'research', 'kind', 'feature', '--reason', '要新增匯出按鈕'])
   vf(['canvas', 'research', 'done'])
 }
@@ -90,16 +94,18 @@ function node() {
     return
   }
   reply = 'done'
+  const filled = (current.deliverable?.sections ?? []).map((s) => `## ${s}\n\n無\n`).join('\n')
   if (current.judge) {
     const earlier = task.runs.filter((r) => r.nodeId === run.nodeId && r.seq < run.seq).length
     const verdict = earlier === 0 ? 'fail' : 'pass'
-    vf(['canvas', 'node', 'done', '--verdict', verdict, '--report', '-'], `# 驗收\n\nAC-1: ${verdict}｜按匯出後檢查下載的檔案\n`)
+    vf(['canvas', 'node', 'done', '--verdict', verdict, '--report', '-'], `# 驗收\n\nAC-1: ${verdict}｜按匯出後檢查下載的檔案\n\n${filled}`)
     return
   }
   fs.writeFileSync(`canvas-work-${seq}.txt`, `round ${seq}\n`)
   execFileSync('git', ['add', '-A'], { stdio: 'ignore' })
   execFileSync('git', ['-c', 'user.name=fake', '-c', 'user.email=fake@example.com', 'commit', '-m', `canvas round ${seq}`], { stdio: 'ignore' })
-  vf(['canvas', 'node', 'done'])
+  if (filled) vf(['canvas', 'node', 'done', '--report', '-'], filled)
+  else vf(['canvas', 'node', 'done'])
 }
 
 /** Every change adds one criterion, except a hint (提示). */

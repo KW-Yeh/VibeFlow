@@ -303,7 +303,8 @@ agent's turn ends. A 驗收 node whose spec numbers its criteria (`AC-1`) must a
 criteria on its own line, `AC-1: pass｜<evidence>` or `AC-1: fail｜<evidence>`, with `其他: fail｜<reason>`
 for anything else; a report that misses one, has no evidence or contradicts the verdict is refused at
 once with `CRITERIA_REPORT` and nothing is recorded. A judging node must pass `--verdict`; `--report -` reads the report from stdin,
-which is how a read-only node hands one in.
+which is how a read-only node hands one in. A node with a deliverable refuses a report that lacks one of its
+sections or leaves it empty (`DELIVERABLE`; 無 is an answer); a 監看 PR node keeps one record per PR event in the same report.
 
 ## What a launch sends
 
