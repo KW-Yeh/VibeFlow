@@ -32,12 +32,12 @@ function lineOf(task: CanvasTask, state: CanvasState, list: readonly CanvasTask[
   return out
 }
 
-function NightSettingsForm({ night, run }: { night: NightSettings; run: (work: () => Promise<unknown> | undefined) => void }) {
+export function NightSettingsForm({ night, run }: { night: NightSettings; run: (work: () => Promise<unknown> | undefined) => void }) {
   const [draft, setDraft] = useState(night)
   useEffect(() => setDraft(night), [night.start, night.end, night.concurrency])
   const save = (patch: Partial<Omit<NightSettings, 'autoSince'>>) => run(() => canvasApi()?.nightSettings(patch))
   return (
-    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 border-t border-border pt-2 text-sm">
+    <div className="flex flex-wrap items-center gap-x-5 gap-y-2 text-sm">
       <label className="flex items-center gap-2">
         <input type="checkbox" checked={night.auto} onChange={(e) => save({ auto: e.target.checked })} />每天自動開始
       </label>
@@ -68,13 +68,14 @@ function NightSettingsForm({ night, run }: { night: NightSettings; run: (work: (
   )
 }
 
-export function NightSection({ state, selected, onOpen, run }: { state: CanvasState; selected: string | null; onOpen: (id: string) => void; run: (work: () => Promise<unknown> | undefined) => void }) {
+export function NightSection({ state, selected, onOpen, run, connected }: { state: CanvasState; selected: string | null; onOpen: (id: string) => void; run: (work: () => Promise<unknown> | undefined) => void; connected: boolean }) {
   const [settingsOpen, setSettingsOpen] = useState(false)
   const night = resolveNightSettings(state.settings)
   const list = nightTasks(state)
   const joining = state.tasks.filter((t) => t.night?.afterStep)
   const unconfirmed = state.researches.filter((r) => r.schedule === 'night' && r.status !== 'confirmed' && r.status !== 'concluded').length
   const open = shiftOpen(state)
+  if (!list.length && !joining.length && !night.auto && !open) return null
   const move = (index: number, by: number) => {
     const ids = list.map((t) => t.id)
     const [id] = ids.splice(index, 1)
@@ -83,38 +84,38 @@ export function NightSection({ state, selected, onOpen, run }: { state: CanvasSt
   }
 
   return (
-    <section aria-label="夜班" data-canvas-night className="flex max-h-[40%] shrink-0 flex-col gap-2 overflow-auto border-b border-border px-5 py-2">
+    <section aria-label="夜班" data-canvas-night className="flex flex-col gap-2">
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-        <span className="text-sm font-semibold">夜班</span>
-        <span className="text-xs text-muted-foreground">{list.length} 張</span>
-        <span className={cn('min-w-0 flex-1 text-xs', state.shift?.stopped && open ? 'text-warning' : 'text-muted-foreground')}>{headline(state, night)}</span>
+        <h2 className="text-base font-semibold">夜班 <span className="font-normal text-muted-foreground">{list.length}</span></h2>
+        <span className={cn('min-w-0 flex-[1_1_200px] text-sm', state.shift?.stopped && open ? 'text-warning' : 'text-muted-foreground')}>{headline(state, night)}</span>
         <IconButton aria-label="夜班設定" aria-expanded={settingsOpen} onClick={() => setSettingsOpen((v) => !v)}><Settings2 className="size-4" /></IconButton>
         {open ? (
-          <Button size="sm" variant="outline" onClick={() => run(() => canvasApi()?.nightEnd())}>結束夜班</Button>
+          <Button size="sm" variant="outline" disabled={!connected} onClick={() => run(() => canvasApi()?.nightEnd())}>結束夜班</Button>
         ) : (
-          <Button size="sm" variant="outline" disabled={!list.length} title={list.length ? undefined : '清單是空的，先把任務排進夜班'} onClick={() => run(() => canvasApi()?.nightStart())}>開始夜班</Button>
+          <Button size="sm" variant="outline" disabled={!connected || !list.length} title={list.length ? undefined : '清單是空的，先把任務排進夜班'} onClick={() => run(() => canvasApi()?.nightStart())}>開始夜班</Button>
         )}
       </div>
-      {!open && !list.length && <p className="text-xs text-muted-foreground">清單是空的。在任務或規格確認時選「排進夜班」，才能開始。</p>}
+      {!open && !list.length && <p className="text-xs text-muted-foreground">清單是空的。交辦任務或確認規格時選「排進夜班」，才能開始。</p>}
       {unconfirmed > 0 && <p className="text-xs text-warning">還有 {unconfirmed} 張沒確認，今晚不會開始</p>}
       {joining.length > 0 && <p className="text-xs text-muted-foreground">做完目前這一步後加入：{joining.map((t) => `「${t.title}」`).join('、')}</p>}
       {list.length > 0 && (
-        <ol className="flex flex-col gap-1">
+        <ol className="flex flex-col">
           {list.map((task, i) => (
-            <li key={task.id} data-canvas-night-task={task.id} className={cn('flex items-center gap-2 rounded-md border px-2 py-1', selected === task.id ? 'border-primary bg-accent' : 'border-border')}>
-              <button type="button" onClick={() => onOpen(task.id)} className="min-w-0 flex-1 rounded-sm text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
-                <span className="block truncate text-sm">{task.title}<span className="ml-2 text-xs text-muted-foreground">{task.projectName}</span></span>
+            <li key={task.id} data-canvas-night-task={task.id} className={cn('flex flex-wrap items-center gap-2 border-t border-border px-3 py-2.5', selected === task.id && 'bg-accent')}>
+              <span aria-hidden="true" className="w-4 text-sm text-muted-foreground">{i + 1}</span>
+              <button type="button" data-canvas-open={task.id} onClick={() => onOpen(task.id)} className="min-w-0 flex-[1_1_220px] rounded-sm text-left outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
+                <span className="block break-words text-[15px] font-semibold">{task.title}<span className="ml-2 text-xs font-normal text-muted-foreground">{task.projectName}</span></span>
                 {lineOf(task, state, list).map((l) => <span key={l.text} className={cn('block text-xs', l.warn ? 'text-warning' : 'text-muted-foreground')}>{l.text}</span>)}
               </button>
-              <IconButton aria-label={`「${task.title}」往前`} disabled={i === 0} onClick={() => move(i, -1)}><ChevronUp className="size-4" /></IconButton>
-              <IconButton aria-label={`「${task.title}」往後`} disabled={i === list.length - 1} onClick={() => move(i, 1)}><ChevronDown className="size-4" /></IconButton>
-              <Button size="sm" variant="ghost" onClick={() => run(() => canvasApi()?.nightStartNow(task.id))}>現在開始</Button>
-              <Button size="sm" variant="ghost" onClick={() => run(() => canvasApi()?.nightRemove(task.id))}>移出</Button>
+              <IconButton aria-label={`「${task.title}」往前`} disabled={!connected || i === 0} onClick={() => move(i, -1)}><ChevronUp className="size-4" /></IconButton>
+              <IconButton aria-label={`「${task.title}」往後`} disabled={!connected || i === list.length - 1} onClick={() => move(i, 1)}><ChevronDown className="size-4" /></IconButton>
+              <Button size="sm" variant="ghost" disabled={!connected} onClick={() => run(() => canvasApi()?.nightStartNow(task.id))}>現在開始</Button>
+              <Button size="sm" variant="ghost" disabled={!connected} onClick={() => run(() => canvasApi()?.nightRemove(task.id))}>移出</Button>
             </li>
           ))}
         </ol>
       )}
-      {settingsOpen && <NightSettingsForm night={night} run={run} />}
+      {settingsOpen && <fieldset disabled={!connected} className="rounded-md border border-border px-3 py-2"><NightSettingsForm night={night} run={run} /></fieldset>}
     </section>
   )
 }

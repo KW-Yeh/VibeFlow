@@ -130,7 +130,7 @@ import { createCanvasEngine, CanvasError, type DecideAction } from './canvas-eng
 import { mutateCanvas, readCanvas, readText, researchDir, taskDir } from './canvas-store'
 import { pendingToolCall } from './canvas-checks'
 import { ADJUST_EFFECTS, type AdjustEffect } from './canvas-adjust'
-import { extractCriteria, isCanvasKey, parseCanvasKey, parseNodes, parseProposalInput, PLAN_GATES, RESEARCH_KINDS, validateTemplate, type PlanGate, type PlanSchedule, type ResearchKind } from './canvas'
+import { extractCriteria, isCanvasKey, MAX_SIGNALS, parseCanvasKey, parseNodes, parseProposalInput, PLAN_GATES, RESEARCH_KINDS, validateTemplate, type PlanGate, type PlanSchedule, type ResearchKind } from './canvas'
 import { buildLaunchCommand } from './launch'
 import { runPreflight } from './canvas-preflight'
 import { shiftOpen } from './canvas-night'
@@ -1236,6 +1236,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   }
 
   function planningAgent(p: { agent?: unknown; model?: unknown; effort?: unknown }): { agent: 'claude' | 'codex'; model?: string; effort?: Task['effort'] } {
+    const saved = readCanvas().settings.planning
+    if (p.agent === undefined && saved) return { ...saved }
     const agent = p.agent === undefined ? 'claude' : str(p.agent, 'agent')
     if (agent !== 'claude' && agent !== 'codex') invalid('agent must be claude or codex')
     const model = p.model === undefined || p.model === null || p.model === '' ? undefined : str(p.model, 'model').slice(0, 100)
@@ -2870,9 +2872,11 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     'canvas:task:rangeDiff': (taskId) => getRangeDiff(finishedRange(taskId)),
     'canvas:task:rangeFile': (taskId, filePath) => getRangeFile(finishedRange(taskId), str(filePath, 'filePath')),
     'canvas:template:save': (payload) => {
-      const p = obj<{ templateId: unknown; name?: unknown; nodes: unknown }>(payload, 'payload')
+      const p = obj<{ templateId: unknown; name?: unknown; nodes: unknown; signals?: unknown }>(payload, 'payload')
       const name = p.name === undefined ? undefined : str(p.name, 'name').slice(0, 60)
-      return canvas.saveTemplate(str(p.templateId, 'templateId'), { name, nodes: checked(() => parseNodes(p.nodes)) })
+      const signals = p.signals === undefined ? undefined : str(p.signals, 'signals')
+      if (signals && signals.length > MAX_SIGNALS) invalid(`signals must be at most ${MAX_SIGNALS} characters`)
+      return canvas.saveTemplate(str(p.templateId, 'templateId'), { name, signals, nodes: checked(() => parseNodes(p.nodes)) })
     },
     'canvas:template:gate': (payload) => {
       const p = obj<{ templateId: unknown; gate: unknown }>(payload, 'payload')
@@ -2910,9 +2914,11 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       })
     },
     'canvas:settings:save': (payload) => {
-      const p = obj<{ maxRunning: unknown }>(payload, 'payload')
-      if (p.maxRunning !== null && typeof p.maxRunning !== 'number') invalid('maxRunning must be a number or null')
-      canvas.setMaxRunning(p.maxRunning as number | null)
+      const p = obj<{ maxRunning?: unknown; planning?: unknown }>(payload, 'payload')
+      if (p.maxRunning !== undefined && p.maxRunning !== null && typeof p.maxRunning !== 'number') invalid('maxRunning must be a number or null')
+      const planning = p.planning === undefined ? null : obj<{ agent: unknown; model?: unknown; effort?: unknown }>(p.planning, 'planning')
+      if (planning) canvas.setPlanning(planningAgent({ ...planning, agent: str(planning.agent, 'planning.agent') }))
+      if (p.maxRunning !== undefined) canvas.setMaxRunning(p.maxRunning as number | null)
       return readCanvas().settings
     },
     // Attach to a canvas session core started; never starts an agent itself.

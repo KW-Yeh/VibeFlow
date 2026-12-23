@@ -3,6 +3,7 @@ import { useState } from 'react'
 import { AttentionItemView } from '@/components/attention-item-view'
 import type { AttentionAction, AttentionActions, AttentionItem } from '@/lib/attention'
 import { errorText } from '@/lib/use-canvas'
+import { cn } from '@/lib/utils'
 
 const NO_PAGE_ACTIONS: AttentionActions = {
   openTerminal: () => undefined,
@@ -16,7 +17,7 @@ const NO_PAGE_ACTIONS: AttentionActions = {
  * The decision bar of a waiting canvas task: the card's bar (#142) fed from the
  * canvas. A task waits on one thing at a time, so there is no 下一件 here.
  */
-export function CanvasDecisionBar({ item, message, onOpenTerminal }: { item: AttentionItem; message?: string; onOpenTerminal: () => void }) {
+export function CanvasDecisionBar({ item, message, card = false, onOpenTerminal }: { item: AttentionItem; message?: string; card?: boolean; onOpenTerminal: () => void }) {
   const [sending, setSending] = useState<string | null>(null)
   const [failure, setFailure] = useState<{ key: string; message: string; retry: () => void } | null>(null)
 
@@ -36,10 +37,11 @@ export function CanvasDecisionBar({ item, message, onOpenTerminal }: { item: Att
   }
 
   return (
-    <section aria-label="等你" className="flex shrink-0 flex-col gap-1 border-b border-warning/40 bg-warning/10 px-4 py-2">
+    <section aria-label="等你" className={cn('flex shrink-0 flex-col gap-1', !card && 'max-h-[50%] overflow-y-auto border-b border-warning/40 bg-warning/10 px-4 py-2')}>
       <AttentionItemView
         item={item}
-        compact
+        compact={!card}
+        wrap
         locked={sending === item.key}
         onPerform={perform}
         className="min-w-0"

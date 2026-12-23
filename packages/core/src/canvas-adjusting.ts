@@ -474,20 +474,24 @@ export function createAdjusting(c: AdjustContext) {
     }
   }
 
+  async function flowBlocker(task: CanvasTask): Promise<string | null> {
+    if (task.status === 'done') return '任務已經完成'
+    if (!deps.readText(path.join(deps.taskDir(task.id), 'spec.md'))) return '這張任務沒有規格'
+    return task.worktreePath ? c.workBlocker(task) : null
+  }
+
   /** Only a task whose branch holds none of its work can take another flow. */
   async function changeFlow(taskId: string, kind: ResearchKind): Promise<CanvasTask> {
     const task = c.requireTask(taskId)
     if (!LOOP_FOR_KIND[kind]) fail('INVALID_KIND', '只能改成新功能、Bug 修正或重構')
-    if (task.status === 'done') fail('TASK_DONE', '已完成的任務不能改流程')
     if (kindOf(task) === kind) fail('SAME_FLOW', '已經是這個流程')
-    if (!deps.readText(path.join(deps.taskDir(taskId), 'spec.md'))) fail('NO_SPEC', '這張任務沒有規格，不能改流程')
-    const blocker = task.worktreePath ? await c.workBlocker(task) : null
+    const blocker = await flowBlocker(task)
     if (blocker) fail('HAS_CHANGES', `不能改流程：${blocker}`)
     return adjust(taskId, `使用者要把流程改成「${RESEARCH_KIND_LABELS[kind]}」。用 --effect flow --kind ${kind} 回報，並補齊這個類型需要的規格段落。`, kind)
   }
 
   /** Every version's files, the latest last, and the draft in hand. */
-  function versions(taskId: string) {
+  async function versions(taskId: string) {
     const task = c.requireTask(taskId)
     const latest = currentVersion(task)
     const list = Array.from({ length: latest }, (_, i) => {
@@ -498,7 +502,7 @@ export function createAdjusting(c: AdjustContext) {
     })
     const a = task.adjustment
     const files = a && a.effect !== 'none' && a.effect !== 'separate' && a.reportedAt ? read(dirOf(taskId, a.n)) : null
-    return { versions: list, draft: files ? { spec: files.spec, plan: files.plan } : null }
+    return { versions: list, draft: files ? { spec: files.spec, plan: files.plan } : null, flowBlocker: await flowBlocker(task) }
   }
 
   /** After a host restart. */

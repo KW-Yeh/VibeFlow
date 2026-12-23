@@ -5,7 +5,7 @@ import { clock } from '@/lib/canvas-view'
 import type { CanvasState } from '@/lib/types'
 
 /** 昨晚的結果, until the person has read it; also says when a night went by without VibeFlow. */
-export function NightReportPanel({ state, onOpen, run }: { state: CanvasState; onOpen: (id: string) => void; run: (work: () => Promise<unknown> | undefined) => void }) {
+export function NightReportPanel({ state, onOpen, run, connected }: { state: CanvasState; onOpen: (id: string) => void; run: (work: () => Promise<unknown> | undefined) => void; connected: boolean }) {
   const { shift, nightMissed } = state
   const ended = shift?.endedAt && !shift.seen ? shift : null
   const missed = nightMissed && !nightMissed.seen ? nightMissed : null
@@ -15,12 +15,12 @@ export function NightReportPanel({ state, onOpen, run }: { state: CanvasState; o
     state.tasks.some((t) => t.id === id) ? <button type="button" onClick={() => onOpen(id)} className="rounded-sm text-left outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50">{text}</button> : <span>{text}</span>
 
   return (
-    <section aria-label="昨晚的結果" data-canvas-night-report className="flex max-h-[40%] shrink-0 flex-col gap-2 overflow-auto border-b border-primary/40 bg-primary/10 px-5 py-3 text-sm">
-      <div className="flex items-center gap-3">
-        <span className="font-semibold">昨晚的結果</span>
+    <section aria-label="昨晚的結果" data-canvas-night-report className="flex flex-col gap-2 rounded-xl border border-border bg-card px-4 py-4 text-sm sm:px-5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <h2 className="text-base font-semibold">昨晚的結果</h2>
         {ended && <span className="text-xs text-muted-foreground">{clock(ended.startedAt)} 到 {clock(ended.endedAt!)}，開始了 {ended.started.length} 張</span>}
         <span className="flex-1" />
-        <Button size="sm" variant="outline" onClick={() => run(() => canvasApi()?.nightSeen())}>看完了</Button>
+        <Button size="sm" variant="outline" disabled={!connected} onClick={() => run(() => canvasApi()?.nightSeen())}>看完了</Button>
       </div>
       {missed && <p className="text-warning">{new Date(missed.start).toLocaleDateString('zh-TW', { month: 'numeric', day: 'numeric' })} {clock(missed.start)} 的夜班沒有執行：那段時間電腦在睡眠，或 VibeFlow 沒有開著。任務還在清單裡。</p>}
       {ended?.stopped && <p className="text-warning">夜班中途停止啟動新任務：{ended.stopped}</p>}

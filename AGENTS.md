@@ -119,7 +119,7 @@ packages/                  npm workspaces (see packages/core/IPC_API_MAP.md)
 │   ├── heartbeat.ts / quota-probe.ts  per-card usage-limit timers and the provider probe
 │   ├── release.ts / report.ts  release slots and order; batch reports (table, narrative, retention)
 │   ├── progress-tracker.ts finds and tails each running card's transcripts + hook events
-│   ├── canvas.ts / canvas-engine.ts / canvas-store.ts  the canvas (工廠): types and rules, the node engine, its own state file
+│   ├── canvas.ts / canvas-engine.ts / canvas-store.ts  the factory (工廠): types and rules, the step engine, its own state file
 │   └── artifacts.ts, decisions.ts, recent-projects.ts, library.ts, subagents.ts, …
 ├── core/builtin-skills/   skills VibeFlow ships (copied to dist/builtin-skills by build:npm)
 ├── cli/src/               `vibeflow` command: main.ts (dispatch), host.ts (lock+core+server),
@@ -146,7 +146,7 @@ renderer/                  Next.js app (Pages Router)
 │   ├── workspace-task-rail.tsx   the workspace page's foldable list: running cards, then Backlog (drag up to start)
 │   ├── resume-summary.tsx        one line above a running card's terminal: its state and the reason behind it
 │   ├── backlog-task-pane.tsx     a Backlog card picked in the workspace: its content, 編輯 and 開始
-│   ├── canvas/                   the canvas page: planning region, loop lanes, drawers, template editor
+│   ├── canvas/                   the factory page: task box, lists, the one task drawer, flow settings
 │   └── ui/button.tsx      shadcn button
 ├── lib/
 │   ├── types.ts           re-exports domain types FROM core (single source of truth)
@@ -254,13 +254,17 @@ docs/                      everything that is not code (index: docs/README.md)
   CLI's `task update` is the exception). Editing a Backlog card's project, base or
   branch only rewrites the store; one that already has a clean worktree gives it
   (and its local branch) up, one with changes is refused.
-- **The canvas (工廠) is not the board** (spec: `docs/features/agent-canvas/`). Its state is
+- **The factory (工廠, `canvas` in code) is not the board** (specs: `docs/features/agent-canvas/`,
+  `docs/features/factory-autopilot/`; the latter wins). Its state is
   `<userData>/canvas-state.json` + `<userData>/canvas/` (`canvas-store.ts`), driven by
   `canvas-engine.ts`; the board's store never reads it, and canvas tasks never appear on the
   board, in the workspace or in the board's attention list (the renderer builds the canvas's
   decision bar itself in `lib/canvas-view.ts`). Sessions are keyed `canvas_r_<id>` /
   `canvas_n_<taskId>_<seq>` and started by core; the renderer only attaches
-  (`TaskTerminal attach`), and must never `pty:kill` them. `canvas.ts` is renderer-safe.
+  (`TaskTerminal attach`), and must never `pty:kill` them. One `TaskDrawer` serves plans and tasks and stays mounted, so
+  closing it, switching tabs or widening it never remounts a terminal. `canvas.ts`,
+  `canvas-adjust.ts` and `canvas-night.ts` are renderer-safe. Changing `builtinNodes` needs a
+  higher `BUILTIN_REVISION`.
 - **Terminal layouts / multi-card workspace**: see [architecture notes](docs/architecture-notes.md). Switching modes must never remount a terminal.
 - **Each Task carries its own `projectPath`/`projectName`.** Anything touching a
   worktree (cleanup, delete, diff, terminal cwd) resolves it from the task, not a global.

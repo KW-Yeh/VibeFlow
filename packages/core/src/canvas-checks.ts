@@ -36,7 +36,7 @@ export async function checkNode(input: NodeCheckInput): Promise<NodeCheckResult>
   const changed = [...new Set([...facts.changed, ...facts.dirty])].sort()
   const violations = writeViolations(node, changed)
   if (violations.length) {
-    problems.push(node.write === 'none' ? '唯讀節點改了檔案' : '只改測試的節點改了測試以外的檔案')
+    problems.push(node.write === 'none' ? '唯讀步驟改了檔案' : '只改測試的步驟改了測試以外的檔案')
     violations.forEach((f) => files.add(f))
   }
   const lockedChanged: string[] = []
@@ -48,7 +48,7 @@ export async function checkNode(input: NodeCheckInput): Promise<NodeCheckResult>
     problems.push('改到了鎖定的檔案')
     lockedChanged.forEach((f) => files.add(f))
   }
-  if (node.checks.includes('commit') && facts.commits === 0) problems.push('這個節點沒有 commit')
+  if (node.checks.includes('commit') && facts.commits === 0) problems.push('這個步驟沒有 commit')
   if (node.checks.includes('clean') && facts.dirty.length) {
     problems.push('worktree 還有沒 commit 的變更')
     facts.dirty.forEach((f) => files.add(f))

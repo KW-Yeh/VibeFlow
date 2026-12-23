@@ -425,7 +425,7 @@ test('a read-only node that changes files stops with the files (AC-8)', async (t
   await h.turnEnds(h.currentKey('t2'))
   const task = h.task('t2')
   assert.equal(task.waiting.kind, 'check_failed')
-  assert.match(task.waiting.reason, /唯讀節點改了檔案/)
+  assert.match(task.waiting.reason, /唯讀步驟改了檔案/)
   assert.deepEqual(task.waiting.files, ['src/sneaky.ts'])
 })
 
@@ -1118,7 +1118,7 @@ test('a hint that leaves the spec alone goes into the same session (factory-auto
   assert.equal(h.task('a').runs.length, runs)
   assert.equal(h.log.delivered.at(-1).key, node)
   assert.match(h.log.delivered.at(-1).text, /先看 log/)
-  assert.equal(h.engine.versions('a').versions.length, 1)
+  assert.equal((await h.engine.versions('a')).versions.length, 1)
   assert.equal(h.task('a').adjustments[0].effect, 'none')
   assert.ok(h.log.killed.includes('canvas_a_a_1'))
 
@@ -1141,7 +1141,7 @@ test('a new version goes back to coding, and older reviews stop counting (factor
   assert.equal(h.task('a').waiting.kind, 'adjust')
   assert.match(h.task('a').waiting.reason, /AC-2 新增/)
   assert.ok(!specOf(h, 'a').includes('AC-2'), 'nothing changes before the person says so')
-  assert.ok(h.engine.versions('a').draft.spec.includes('AC-2'))
+  assert.ok((await h.engine.versions('a')).draft.spec.includes('AC-2'))
 
   await h.engine.decide('a', 'adjust_apply')
   await h.settle()
@@ -1154,7 +1154,7 @@ test('a new version goes back to coding, and older reviews stop counting (factor
   assert.equal(await git(task.worktreePath, 'rev-parse', 'HEAD'), head)
   assert.match(h.log.starts.at(-1).command, /規格 v2/)
   assert.match(h.log.starts.at(-1).command, /AC-2 also/)
-  assert.deepEqual(h.engine.versions('a').versions.map((v) => v.spec.includes('AC-2')), [false, true])
+  assert.deepEqual((await h.engine.versions('a')).versions.map((v) => v.spec.includes('AC-2')), [false, true])
 
   await commitIn(task.worktreePath, 'src/b.ts', '2')
   h.engine.report(h.currentKey('a'), {})
@@ -1195,7 +1195,7 @@ test('text sent during an assessment joins it (factory-autopilot AC-18)', async 
   assert.equal(h.task('a').status, 'running')
   assert.match(h.log.delivered.at(-1).text, /第三段/)
   await assessed(h, 'a', 'spec', { spec: SPEC_V2 })
-  assert.equal(h.engine.versions('a').versions.length, 1)
+  assert.equal((await h.engine.versions('a')).versions.length, 1)
   assert.equal(h.task('a').waiting.kind, 'adjust')
 })
 
@@ -1499,4 +1499,76 @@ test('a report without its sections is refused at once, and PR records add up in
   assert.match(text, /# 第 1 次狀況\n[\s\S]*first[\s\S]*# 第 2 次狀況\n[\s\S]*second/)
   assert.doesNotMatch(text, /draft/)
   assert.match(h.log.delivered.at(-1).text, /--report -[\s\S]*對應的 commit/)
+})
+
+test('a flow of one\'s own is offered to the planner by its signals, and an unknown flow falls back to the kind (factory-autopilot AC-2)', async (t) => {
+  const h = await harness(t)
+  const own = h.engine.createTemplate('文案')
+  h.engine.saveTemplate('builtin:bug', { nodes: h.state().templates.find((x) => x.id === 'builtin:bug').nodes, signals: '線上出錯時' })
+  await h.engine.createResearch({ title: 'silent', background: '', projectPath: h.projectPath, agent: 'claude' })
+  assert.ok(!h.log.starts.at(-1).command.includes(own.id), 'without signals it is only picked by hand')
+  assert.match(h.log.starts.at(-1).command, /Bug 修正（bug）：線上出錯時/)
+
+  h.engine.saveTemplate(own.id, { nodes: own.nodes, signals: '只改文案' })
+  const r = await h.engine.createResearch({ title: 'copy', background: '', projectPath: h.projectPath, agent: 'claude' })
+  const { command } = h.log.starts.at(-1)
+  assert.ok(command.includes(own.id) && command.includes('只改文案'))
+
+  const dir = h.deps.researchDir(r.id)
+  h.engine.reportKind(r.id, 'feature')
+  fs.writeFileSync(path.join(dir, 'spec.md'), FEATURE_SPEC)
+  fs.writeFileSync(path.join(dir, 'plan.md'), '# plan')
+  fs.writeFileSync(path.join(dir, 'tasks.json'), JSON.stringify({ tasks: [{ key: 'a', title: 'mine', loop: own.id, criteria: ['AC-1'] }, { key: 'b', title: 'gone', loop: 'loop-gone', criteria: ['AC-1'] }] }))
+  writeScope(h, r.id)
+  assert.deepEqual(await h.engine.researchDone(r.id), { ok: true, problems: [] })
+  assert.deepEqual(h.state().researches.find((x) => x.id === r.id).proposals.map((p) => p.loop), [own.id, 'builtin:feature'])
+})
+
+test('changing only the signals does not cut a built-in off from later versions; restoring clears them', async (t) => {
+  const h = await harness(t)
+  const { nodes } = h.state().templates.find((x) => x.id === 'builtin:feature')
+  const saved = h.engine.saveTemplate('builtin:feature', { nodes, signals: ' 新畫面 ' })
+  assert.equal(saved.signals, '新畫面')
+  assert.ok(!saved.modified)
+  assert.equal(h.engine.saveTemplate('builtin:feature', { nodes: nodes.map((n, i) => (i ? n : { ...n, principles: ['一條'] })) }).modified, true)
+  const restored = h.engine.restoreTemplate('builtin:feature')
+  assert.equal(restored.signals, undefined)
+  assert.deepEqual(restored.nodes[0].principles, nodes[0].principles)
+})
+
+test('every stop is counted, and a task says why it cannot change its flow (factory-autopilot AC-10)', async (t) => {
+  const h = await harness(t, { templates: [loop('ask', [makeNode('confirm', 'c-1'), makeNode('confirm', 'c-2'), makeNode('finish', 'c-3')])] })
+  h.addTask('a')
+  h.engine.place('a', 'ask')
+  await h.settle()
+  assert.equal(h.task('a').stops, 1)
+  await h.engine.decide('a', 'pass')
+  await h.settle()
+  assert.equal(h.task('a').stops, 2)
+
+  const v = await verifying(t)
+  fs.mkdirSync(v.deps.taskDir('a'), { recursive: true })
+  fs.writeFileSync(path.join(v.deps.taskDir('a'), 'spec.md'), FEATURE_SPEC)
+  assert.match((await v.engine.versions('a')).flowBlocker, /commit|變動/)
+  fs.rmSync(path.join(v.deps.taskDir('a'), 'spec.md'))
+  assert.match((await v.engine.versions('a')).flowBlocker, /沒有規格/)
+})
+
+test('a stopped task can be deleted while its branch holds nothing, and not once it does', async (t) => {
+  const h = await harness(t)
+  for (const id of ['clean', 'worked']) {
+    h.addTask(id)
+    h.engine.place(id, 'builtin:feature')
+  }
+  await h.settle()
+  await commitIn(h.task('worked').worktreePath, 'src/a.ts', '1')
+  const { worktreePath } = h.task('clean')
+  for (const id of ['clean', 'worked']) await h.engine.stopLoop(id)
+  assert.equal(h.task('clean').worktreePath, worktreePath)
+  assert.throws(() => h.engine.deleteTask('clean'), /worktree/)
+  await h.engine.unplace('clean')
+  h.engine.deleteTask('clean')
+  assert.ok(!fs.existsSync(worktreePath))
+  await assert.rejects(h.engine.unplace('worked'), /commit/)
+  assert.ok(fs.existsSync(h.task('worked').worktreePath))
 })

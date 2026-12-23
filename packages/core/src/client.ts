@@ -42,7 +42,7 @@ export interface TerminalForkedPayload {
 }
 import type { SubAgentRun } from './subagents'
 import type { AdjustEffect } from './canvas-adjust'
-import type { AdjustmentRecord, CanvasSettings, CanvasState, CanvasTask, LoopNode, LoopTemplate, NightSettings, PlanGate, PlanSchedule, Research, ResearchKind, TaskProposal, TemplateProblems } from './canvas'
+import type { AdjustmentRecord, CanvasSettings, CanvasState, CanvasTask, LoopNode, LoopTemplate, NightSettings, PlanGate, PlanningAgent, PlanSchedule, Research, ResearchKind, TaskProposal, TemplateProblems } from './canvas'
 import type { DecideAction } from './canvas-engine'
 import type { DeliveryVia } from './mailbox'
 import type { ProgressNotification, TaskProgress } from './progress'
@@ -475,13 +475,13 @@ export function createBridge(t: BridgeTransport) {
     markPrReady: (taskId: string): Promise<void> => t.invoke('canvas:task:markPrReady', taskId),
     /** A task watching its PR checks it now; false when it is not between watch rounds. */
     checkPr: (taskId: string): Promise<boolean> => t.invoke('canvas:task:checkPr', taskId),
-    saveTemplate: (input: { templateId: string; name?: string; nodes: LoopNode[] }): Promise<LoopTemplate> => t.invoke('canvas:template:save', input),
+    saveTemplate: (input: { templateId: string; name?: string; nodes: LoopNode[]; signals?: string }): Promise<LoopTemplate> => t.invoke('canvas:template:save', input),
     setGate: (input: { templateId: string; gate: PlanGate }): Promise<LoopTemplate> => t.invoke('canvas:template:gate', input),
     validateTemplate: (nodes: LoopNode[]): Promise<TemplateProblems> => t.invoke('canvas:template:validate', nodes),
     restoreTemplate: (templateId: string): Promise<LoopTemplate> => t.invoke('canvas:template:restore', templateId),
     createTemplate: (input: { name?: string }): Promise<LoopTemplate> => t.invoke('canvas:template:create', input),
     deleteTemplate: (templateId: string): Promise<void> => t.invoke('canvas:template:delete', templateId),
-    saveSettings: (input: { maxRunning: number | null }): Promise<CanvasSettings> => t.invoke('canvas:settings:save', input),
+    saveSettings: (input: { maxRunning?: number | null; planning?: PlanningAgent }): Promise<CanvasSettings> => t.invoke('canvas:settings:save', input),
     /** Join a session core started; null when it is not running. */
     attach: (input: { sessionKey: string; cols?: number; rows?: number }): Promise<{ pid: number; scrollback: string | null; attached?: boolean } | null> => t.invoke('canvas:attach', input),
     progress: (sessionKey: string): Promise<TaskProgress | null> => t.invoke('canvas:progress', sessionKey),
@@ -664,6 +664,8 @@ export interface CanvasSpecVersions {
   versions: { version: number; spec: string | null; plan: string | null; record?: AdjustmentRecord }[]
   /** The version an assessment proposes, not in force yet. */
   draft: { spec: string | null; plan: string | null } | null
+  /** Why it cannot take another flow; null = it can. */
+  flowBlocker: string | null
 }
 
 export interface CanvasTaskFiles {

@@ -12,6 +12,7 @@ export function AttentionItemView({
   showDetails = !compact,
   hideActions = [],
   locked = false,
+  wrap = false,
   onPerform,
   className,
   body,
@@ -23,6 +24,8 @@ export function AttentionItemView({
   hideActions?: readonly string[]
   /** Held while a settling action is being sent. */
   locked?: boolean
+  /** Show the title and evidence in full instead of one line each. */
+  wrap?: boolean
   onPerform: (action: AttentionAction, value?: string) => void
   className?: string
   /** Shown between the evidence and the actions, always open. */
@@ -42,12 +45,12 @@ export function AttentionItemView({
     <section aria-label={`${kind}：${item.title}`} className={cn(compact ? 'space-y-1' : 'space-y-4', className)}>
       <div className={cn('flex min-w-0 flex-wrap items-center gap-x-3 gap-y-1', compact && 'gap-y-0.5')}>
         <span className="shrink-0 rounded-xs bg-warning/15 px-1.5 py-0.5 text-xs font-semibold text-warning">{kind}</span>
-        <h2 className={cn('min-w-0 truncate font-semibold tracking-tight', compact ? 'text-sm' : 'text-xl')}>{item.title}</h2>
+        <h2 className={cn('min-w-0 font-semibold tracking-tight', wrap ? 'break-words' : 'truncate', compact ? 'text-sm' : 'text-xl')}>{item.title}</h2>
       </div>
       {item.evidence.length > 0 && (
         <ul className={cn('space-y-0.5 text-muted-foreground', compact ? 'text-xs' : 'text-sm')}>
           {item.evidence.map((line, i) => (
-            <li key={i} className="truncate" title={line}>{line}</li>
+            <li key={i} className={wrap ? 'whitespace-pre-wrap break-words' : 'truncate'} title={wrap ? undefined : line}>{line}</li>
           ))}
         </ul>
       )}

@@ -217,3 +217,18 @@ test('the factory\'s night and the board\'s 下班派工 never run together, and
   assert.throws(() => night('settings', { auto: 'yes' }), /boolean/)
   assert.throws(() => core.handlers['canvas:submit']({ text: 'x', projectPath, schedule: 'later' }), /schedule/)
 })
+
+test('the planning agent comes from the settings when none is given, and signals are bounded', async (t) => {
+  const { core, projectPath } = await setup(t)
+  t.after(() => mutateCanvas((s) => ({ ...s, settings: { ...s.settings, planning: undefined } })))
+  const save = core.handlers['canvas:settings:save']
+  save({ maxRunning: 3 })
+  save({ planning: { agent: 'codex' } })
+  assert.deepEqual([readCanvas().settings.maxRunning, readCanvas().settings.planning.agent], [3, 'codex'])
+  assert.throws(() => save({ planning: { agent: 'nope' } }))
+  assert.throws(() => save({ planning: {} }))
+  await core.handlers['canvas:submit']({ text: '加上匯出', projectPath })
+  assert.equal(readCanvas().researches.at(-1).agent, 'codex')
+  const { id, nodes } = readCanvas().templates[0]
+  assert.throws(() => core.handlers['canvas:template:save']({ templateId: id, nodes, signals: 'x'.repeat(501) }), /signals/)
+})

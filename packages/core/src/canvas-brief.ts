@@ -7,9 +7,12 @@ import {
   NODE_KIND_LABELS,
   OTHER_RESULT,
   RESEARCH_KIND_LABELS,
+  builtinTemplateId,
+  signalsOf,
   type CanvasLock,
   type CriteriaContract,
   type LoopNode,
+  type LoopTemplate,
   type NodeRun,
   type ResearchKind,
   type ScopeQuestion,
@@ -59,14 +62,28 @@ const TASKS_FORMAT = [
 ]
 
 /** How to tell the kinds apart; the order settles a tie on the safer side. */
-const KIND_SIGNALS = [
-  '判斷類型時依序比對，兩類都像時選排在前面的：',
-  '1. 調查（investigation）：只要答案，沒有要求改東西。',
-  '2. Bug 修正（bug）：現在的行為和應有的行為有落差。',
-  '3. 重構（refactor）：要改結構，外部行為不變。',
-  '4. 新功能（feature）：要新增或改變使用者看得到的行為。',
-  '理由用一句話寫出你依據什麼判斷；兩類都像時，寫出另一個可能的類型。研究途中發現判斷錯了，就重新回報類型並補齊產出。',
-]
+function kindSignals(templates: readonly LoopTemplate[]): string[] {
+  const signal = (id: 'bug' | 'refactor' | 'feature') => signalsOf(templates.find((t) => t.id === builtinTemplateId(id)) ?? { builtin: id })
+  return [
+    '判斷類型時依序比對，兩類都像時選排在前面的：',
+    '1. 調查（investigation）：只要答案，沒有要求改東西。',
+    `2. Bug 修正（bug）：${signal('bug')}`,
+    `3. 重構（refactor）：${signal('refactor')}`,
+    `4. 新功能（feature）：${signal('feature')}`,
+    '理由用一句話寫出你依據什麼判斷；兩類都像時，寫出另一個可能的類型。研究途中發現判斷錯了，就重新回報類型並補齊產出。',
+  ]
+}
+
+/** The person's own loops that say when to use them. */
+function customFlows(templates: readonly LoopTemplate[]): string[] {
+  const own = templates.filter((t) => !t.builtin && signalsOf(t).trim())
+  if (!own.length) return []
+  return [
+    '',
+    '使用者另外設定了這些流程。任務符合其中一個的訊號時，類型仍照上面回報並寫出該類型的產出，但 tasks.json 的 loop 改寫成它的代號：',
+    ...own.map((t) => `- ${t.id}（${t.name}）：${signalsOf(t).trim()}`),
+  ]
+}
 
 const SCOPE_FORMAT = [
   'scope.json 的格式（調查不用寫）：',
@@ -85,13 +102,14 @@ export interface ResearchBriefInput {
   background: string
   projectPath: string
   kind?: ResearchKind
+  templates?: readonly LoopTemplate[]
   canWrite: boolean
 }
 
 /** The research session's system prompt: read-only in the project, outputs in its own folder. */
 export function researchSystemPrompt(input: ResearchBriefInput): string {
   const lines = [
-    '你在 VibeFlow 工廠的規劃區做研究。研究只讀不寫：',
+    '你在 VibeFlow 工廠規劃一個任務。研究只讀不寫：',
     `- 專案資料夾 ${input.projectPath} 唯讀，不能修改、不能建立 branch、不能 commit。`,
     '- 產出只寫在目前的工作目錄（研究資料夾）。',
     '- 不確定的地方可以直接問使用者。',
@@ -129,7 +147,8 @@ export function researchPrompt(input: ResearchBriefInput): string {
       '2. 研究專案、需要時發問，然後依類型寫出產出：'
     )
   }
-  if (!input.kind) lines.push('', ...KIND_SIGNALS)
+  if (!input.kind) lines.push('', ...kindSignals(input.templates ?? []))
+  lines.push(...customFlows(input.templates ?? []))
   lines.push('', '各類型要寫出的檔案：')
   for (const kind of ['feature', 'bug', 'refactor', 'investigation'] as const) {
     lines.push(`${RESEARCH_KIND_LABELS[kind]}（${kind}）：`, ...researchOutputs(kind))

@@ -135,6 +135,7 @@ export type {
   AdjustmentRecord,
   NightSettings,
   PlanGate,
+  PlanningAgent,
   PlanSchedule,
   PlanScope,
   Research,

@@ -21,6 +21,7 @@ import {
   criteriaIds,
   criteriaReportProblems,
   deliverableProblems,
+  parseNodes,
   BUILTIN_REVISION,
   extractCriteria,
   gatePass,
@@ -51,6 +52,7 @@ import {
   type NodeRun,
   type PlanApproval,
   type PlanGate,
+  type PlanningAgent,
   type PlanSchedule,
   type Research,
   type ResearchKind,
@@ -253,7 +255,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   }
 
   function wait(taskId: string, w: Omit<CanvasWaiting, 'at'>): void {
-    const task = patchTask(taskId, (t) => ({ ...t, status: 'waiting', quotaWait: undefined, waiting: { ...w, at: deps.now() } }))
+    const task = patchTask(taskId, (t) => ({ ...t, status: 'waiting', stops: (t.stops ?? 0) + 1, quotaWait: undefined, waiting: { ...w, at: deps.now() } }))
     deps.changed()
     if (task) deps.notify('waiting', task)
     night.noteWait(taskId, w)
@@ -272,7 +274,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const key = researchSessionKey(r.id)
     const cwd = deps.researchDir(r.id)
     fs.mkdirSync(cwd, { recursive: true })
-    const brief = { title: r.title, background: r.background, projectPath: r.projectPath, kind: r.kindByUser ? r.kind : undefined, canWrite: await deps.canWrite() }
+    const brief = { title: r.title, background: r.background, projectPath: r.projectPath, kind: r.kindByUser ? r.kind : undefined, templates: state().templates, canWrite: await deps.canWrite() }
     const command = await deps.command({
       key,
       projectPath: r.projectPath,
@@ -360,8 +362,9 @@ export function createCanvasEngine(deps: CanvasDeps) {
       }
       const parsed = files.tasks && r.kind !== 'investigation' ? parseProposals(files.tasks) : null
       const suggested = r.kind ? LOOP_FOR_KIND[r.kind] : null
+      const known = (loop: string | undefined) => state().templates.some((t) => t.id === loop)
       const proposals = parsed && 'proposals' in parsed
-        ? parsed.proposals.map((p) => ({ ...p, ...(p.loop || !suggested ? {} : { loop: suggested }) }))
+        ? parsed.proposals.map((p) => ({ ...p, ...(known(p.loop) || !suggested ? {} : { loop: suggested }) }))
         : undefined
       const read = files.scope && r.kind !== 'investigation' ? parseScope(files.scope) : null
       const scope = read && 'scope' in read ? read.scope : undefined
@@ -713,7 +716,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   // ------------------------------------------------------------------- tasks
 
   function placementOf(task: CanvasTask) {
-    return task.placement ?? fail('NOT_PLACED', '這張任務不在閉環裡')
+    return task.placement ?? fail('NOT_PLACED', '這張任務不在流程裡')
   }
 
   /** Drop the task on a loop's start node (AC-3): the template's latest version goes with it. */
@@ -728,8 +731,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const ready = entries.map(({ taskId, templateId }) => {
       const task = requireTask(taskId)
       requireSteady(taskId)
-      if (task.status !== 'confirmed' || task.placement) fail('NOT_CONFIRMED', '只有「已確認」的任務可以放進閉環')
-      return { taskId, template: templates.find((t) => t.id === templateId) ?? fail('UNKNOWN_TEMPLATE', `找不到閉環樣板 ${templateId}`) }
+      if (task.status !== 'confirmed' || task.placement) fail('NOT_CONFIRMED', '只有「已確認」的任務可以放進流程')
+      return { taskId, template: templates.find((t) => t.id === templateId) ?? fail('UNKNOWN_TEMPLATE', `找不到流程 ${templateId}`) }
     })
     for (const { taskId, template } of ready) {
       patchTask(taskId, (t) => ({
@@ -879,7 +882,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     if (node.kind === 'confirm') {
       const seq = nextSeq(task)
       patchTask(taskId, (t) => ({ ...t, runs: [...t.runs, { seq, nodeId: node.id, nodeName: node.name, startedAt: deps.now(), ...stamp(task) }] }))
-      wait(taskId, { kind: 'confirm', reason: `「${node.name}」等你確認前一個節點的產出`, report: lastReport(task) })
+      wait(taskId, { kind: 'confirm', reason: `「${node.name}」等你確認前一個步驟的產出`, report: lastReport(task) })
       return
     }
     if (node.kind === 'watch_pr' && !prEvent && !feedback) return startWatch(taskId)
@@ -1031,12 +1034,12 @@ export function createCanvasEngine(deps: CanvasDeps) {
   /** `vibeflow canvas node done`: noted now, acted on once the turn ends. */
   function report(key: string, input: { verdict?: 'pass' | 'fail'; report?: string }): { taskId: string; node: string } {
     const parsed = parseCanvasKey(key)
-    if (!parsed || parsed.kind !== 'node') fail('NOT_A_NODE', '這不是工廠節點的 session')
+    if (!parsed || parsed.kind !== 'node') fail('NOT_A_NODE', '這不是工廠步驟的 session')
     const task = requireTask(parsed.taskId)
     if (task.adjustment) fail('ADJUSTING', '使用者正在調整這張任務，先停下來等通知，不要回報')
     const run = currentRun(task)
     const node = currentNode(task)
-    if (!run || run.seq !== parsed.seq || !node) fail('NOT_CURRENT', '這個 session 已經不是任務目前的節點')
+    if (!run || run.seq !== parsed.seq || !node) fail('NOT_CURRENT', '這個 session 已經不是任務目前的步驟')
     if (node.judge && !input.verdict) fail('MISSING_VERDICT', `「${node.name}」要帶 --verdict pass 或 --verdict fail`)
     if (!node.judge && input.verdict) fail('NO_VERDICT_HERE', `「${node.name}」不需要 --verdict`)
     const text = input.report?.slice(0, REPORT_MAX)
@@ -1352,8 +1355,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const task = requireTask(taskId)
     const p = placementOf(task)
     const target = p.nodes.findIndex((n) => n.id === nodeId)
-    if (target === -1 || target > p.index) fail('INVALID_TARGET', '只能退回到目前或前面的節點')
-    if (SESSIONLESS.includes(p.nodes[target].kind)) fail('INVALID_TARGET', '不能退回到這個節點')
+    if (target === -1 || target > p.index) fail('INVALID_TARGET', '只能退回到目前或前面的步驟')
+    if (SESSIONLESS.includes(p.nodes[target].kind)) fail('INVALID_TARGET', '不能退回到這個步驟')
     deps.watcher.stop(taskId)
     await endRun(taskId, 'sent_back')
     const report = note?.trim() || lastReport(task)
@@ -1391,7 +1394,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
         case 'reply': {
           const text = opts.note?.trim()
           if (!text) fail('MISSING_NOTE', '回覆不能是空的')
-          if (!key || !(await deps.sessionAlive(key))) fail('SESSION_LOST', '這個節點的 session 已經結束，改用重跑或停止')
+          if (!key || !(await deps.sessionAlive(key))) fail('SESSION_LOST', '這個步驟的 session 已經結束，改用重跑或停止')
           clear()
           await deps.deliver(key, text)
           return
@@ -1428,7 +1431,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
         }
         case 'back': {
           const nodeId = opts.nodeId ?? (node?.sendBack?.to)
-          if (!nodeId) fail('MISSING_TARGET', '要指定退回到哪個節點')
+          if (!nodeId) fail('MISSING_TARGET', '要指定退回到哪個步驟')
           return goBack(taskId, nodeId, opts.note ?? (w.kind === 'scope_exceeded' ? `${w.reason}：\n${(w.files ?? []).map((f) => `- ${f}`).join('\n')}` : undefined))
         }
         case 'pass': {
@@ -1447,16 +1450,16 @@ export function createCanvasEngine(deps: CanvasDeps) {
     })
   }
 
-  /** 拖回規劃區 (AC-5): only while nothing on the branch is the task's work. */
+  /** Out of its loop (AC-5): only while nothing on the branch is the task's work. */
   async function unplace(taskId: string): Promise<CanvasTask> {
     return guarded(taskId, async () => {
       const task = requireTask(taskId)
       requireSteady(taskId)
-      if (!task.placement) fail('NOT_PLACED', '這張任務不在閉環裡')
-      if (task.status === 'done') fail('TASK_DONE', '已經收工的任務不能拖回')
+      if (!task.placement && !task.worktreePath) fail('NOT_PLACED', '這張任務不在流程裡')
+      if (task.status === 'done') fail('TASK_DONE', '已經收工的任務不能移出流程')
       if (task.worktreePath) {
         const reason = await unplaceBlocker(task)
-        if (reason) fail('HAS_CHANGES', `${reason}，不能拖回規劃區`)
+        if (reason) fail('HAS_CHANGES', `${reason}，不能移出流程`)
       }
       deps.watcher.stop(taskId)
       await endRun(taskId, 'stopped')
@@ -1498,7 +1501,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   function deleteTask(taskId: string): void {
     const task = requireTask(taskId)
     requireSteady(taskId)
-    if (task.placement || task.worktreePath) fail('TASK_IN_LOOP', '任務還在閉環裡或還有 worktree，先停止或拖回規劃區')
+    if (task.placement || task.worktreePath) fail('TASK_IN_LOOP', '任務還在流程裡或還有 worktree，先停止或移出流程')
     deps.mutate((s) => ({ ...s, tasks: s.tasks.filter((t) => t.id !== taskId) }))
     fs.rmSync(deps.taskDir(taskId), { recursive: true, force: true })
     deps.changed()
@@ -1507,7 +1510,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
 
   function editTask(taskId: string, patch: { title?: string; baseBranch?: string; after?: string[] }): CanvasTask {
     const task = requireTask(taskId)
-    if (task.status !== 'confirmed' || task.placement) fail('NOT_CONFIRMED', '只有規劃區裡「已確認」的任務可以修改')
+    if (task.status !== 'confirmed' || task.placement) fail('NOT_CONFIRMED', '只有還沒開始的任務可以修改')
     const ids = new Set(state().tasks.map((t) => t.id))
     const next = patchTask(taskId, (t) => ({
       ...t,
@@ -1557,24 +1560,25 @@ export function createCanvasEngine(deps: CanvasDeps) {
       if (!fresh || fresh.status !== 'running' || fresh.adjustment || !r || r.resumedAt !== run.resumedAt || r.seq !== run.seq || r.idleAt || r.prEventAt !== run.prEventAt) return
       if (r.reportedAt) return complete(task.id)
       const message = deps.lastReply(nodeSessionKey(task.id, r.seq))?.trim()
-      if (message) wait(task.id, { kind: 'question', reason: `「${currentNode(fresh)?.name ?? '節點'}」停下來等你回覆，還沒回報結果`, message })
-      else wait(task.id, { kind: 'no_report', reason: '沒有回報節點結果' })
+      if (message) wait(task.id, { kind: 'question', reason: `「${currentNode(fresh)?.name ?? '步驟'}」停下來等你回覆，還沒回報結果`, message })
+      else wait(task.id, { kind: 'no_report', reason: '沒有回報步驟結果' })
     })
   }
 
   // -------------------------------------------------------------- templates
 
-  function saveTemplate(id: string, input: { name?: string; nodes: LoopNode[] }): LoopTemplate {
-    const template = state().templates.find((t) => t.id === id) ?? fail('UNKNOWN_TEMPLATE', `找不到閉環樣板 ${id}`)
+  function saveTemplate(id: string, input: { name?: string; nodes: LoopNode[]; signals?: string }): LoopTemplate {
+    const template = state().templates.find((t) => t.id === id) ?? fail('UNKNOWN_TEMPLATE', `找不到流程 ${id}`)
     const problems = validateTemplate(input.nodes)
     if (problems.errors.length) fail('INVALID_TEMPLATE', problems.errors.join('；'))
     const next: LoopTemplate = {
       ...template,
       name: input.name?.trim() || template.name,
       nodes: structuredClone(input.nodes),
+      ...(input.signals === undefined ? {} : { signals: input.signals.trim() || undefined }),
       version: template.version + 1,
       updatedAt: deps.now(),
-      ...(template.builtin ? { modified: true } : {}),
+      ...(template.builtin && JSON.stringify(parseNodes(input.nodes)) !== JSON.stringify(parseNodes(template.nodes)) ? { modified: true } : {}),
     }
     deps.mutate((s) => ({ ...s, templates: s.templates.map((t) => (t.id === id ? next : t)) }))
     deps.changed()
@@ -1582,7 +1586,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   }
 
   function setGate(id: string, gate: PlanGate): LoopTemplate {
-    const template = state().templates.find((t) => t.id === id) ?? fail('UNKNOWN_TEMPLATE', `找不到閉環樣板 ${id}`)
+    const template = state().templates.find((t) => t.id === id) ?? fail('UNKNOWN_TEMPLATE', `找不到流程 ${id}`)
     if (id === builtinTemplateId('pr')) fail('NO_GATE', 'PR 照護沒有規格，不需要關卡')
     const next: LoopTemplate = { ...template, gate }
     deps.mutate((s) => ({ ...s, templates: s.templates.map((t) => (t.id === id ? next : t)) }))
@@ -1591,9 +1595,9 @@ export function createCanvasEngine(deps: CanvasDeps) {
   }
 
   function restoreTemplate(id: string): LoopTemplate {
-    const template = state().templates.find((t) => t.id === id) ?? fail('UNKNOWN_TEMPLATE', `找不到閉環樣板 ${id}`)
-    if (!template.builtin) fail('NOT_BUILTIN', '只有內建閉環可以恢復內建')
-    const next: LoopTemplate = { ...template, nodes: builtinNodes(template.builtin as BuiltinLoopId), version: template.version + 1, modified: false, builtinRevision: BUILTIN_REVISION, updatedAt: deps.now() }
+    const template = state().templates.find((t) => t.id === id) ?? fail('UNKNOWN_TEMPLATE', `找不到流程 ${id}`)
+    if (!template.builtin) fail('NOT_BUILTIN', '只有內建流程可以恢復內建')
+    const next: LoopTemplate = { ...template, nodes: builtinNodes(template.builtin as BuiltinLoopId), signals: undefined, version: template.version + 1, modified: false, builtinRevision: BUILTIN_REVISION, updatedAt: deps.now() }
     deps.mutate((s) => ({ ...s, templates: s.templates.map((t) => (t.id === id ? next : t)) }))
     deps.changed()
     return next
@@ -1601,19 +1605,24 @@ export function createCanvasEngine(deps: CanvasDeps) {
 
   function createTemplate(name: string): LoopTemplate {
     const id = `loop-${randomUUID().slice(0, 8)}`
-    const template: LoopTemplate = { id, name: name.trim() || '新的閉環', version: 1, nodes: newTemplateNodes(id), updatedAt: deps.now() }
+    const template: LoopTemplate = { id, name: name.trim() || '新的流程', version: 1, nodes: newTemplateNodes(id), updatedAt: deps.now() }
     deps.mutate((s) => ({ ...s, templates: [...s.templates, template] }))
     deps.changed()
     return template
   }
 
   function deleteTemplate(id: string): void {
-    const template = state().templates.find((t) => t.id === id) ?? fail('UNKNOWN_TEMPLATE', `找不到閉環樣板 ${id}`)
-    if (template.builtin) fail('BUILTIN_TEMPLATE', '內建閉環不能刪除')
+    const template = state().templates.find((t) => t.id === id) ?? fail('UNKNOWN_TEMPLATE', `找不到流程 ${id}`)
+    if (template.builtin) fail('BUILTIN_TEMPLATE', '內建流程不能刪除')
     if (state().tasks.some((t) => t.placement?.templateId === id && t.status !== 'done')) {
-      fail('TEMPLATE_IN_USE', '還有任務在這個閉環裡執行或排隊，不能刪除')
+      fail('TEMPLATE_IN_USE', '還有任務在這個流程裡執行或排隊，不能刪除')
     }
     deps.mutate((s) => ({ ...s, templates: s.templates.filter((t) => t.id !== id) }))
+    deps.changed()
+  }
+
+  function setPlanning(planning: PlanningAgent): void {
+    deps.mutate((s) => ({ ...s, settings: { ...s.settings, planning } }))
     deps.changed()
   }
 
@@ -1748,6 +1757,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     onActivity,
     saveTemplate,
     setGate,
+    setPlanning,
     restoreTemplate,
     createTemplate,
     deleteTemplate,

@@ -141,7 +141,7 @@ export const READ_LABELS: Record<NodeRead, string> = {
   spec: 'spec.md',
   plan: 'plan.md',
   criteria: '驗收條件',
-  reports: '前面節點的報告',
+  reports: '前面步驟的報告',
   diff: '這個任務的 diff',
 }
 
@@ -149,7 +149,7 @@ export const READ_LABELS: Record<NodeRead, string> = {
 export type NodeCheck = 'commit' | 'clean' | 'report' | 'pushed' | 'pr_open'
 export const NODE_CHECKS: readonly NodeCheck[] = ['commit', 'clean', 'report', 'pushed', 'pr_open']
 export const CHECK_LABELS: Record<NodeCheck, string> = {
-  commit: '這個節點至少有一個 commit',
+  commit: '這個步驟至少有一個 commit',
   clean: 'worktree 沒有沒 commit 的變更',
   report: '交了報告',
   pushed: 'commit 都已 push',
@@ -220,6 +220,8 @@ export interface LoopTemplate {
   nodes: LoopNode[]
   /** Absent = always. */
   gate?: PlanGate
+  /** When the planning agent should pick it; a loop of one's own without any is only picked by hand. */
+  signals?: string
   updatedAt: number
 }
 
@@ -338,6 +340,8 @@ export interface CanvasTask {
   scopeAccepted?: string[]
   /** The current run stopped on a usage limit; it holds no slot and carries on by itself. */
   quotaWait?: QuotaWait
+  /** How many times it stopped for the person. */
+  stops?: number
   status: CanvasTaskStatus
   createdAt: number
   placement?: CanvasPlacement
@@ -399,9 +403,17 @@ export interface CanvasAdjustment {
 
 export type CanvasTasteScoring = 'queued' | 'running' | 'done' | 'failed' | 'skipped'
 
+export interface PlanningAgent {
+  agent: AgentCliId
+  model?: string
+  effort?: EffortLevel
+}
+
 export interface CanvasSettings {
   /** How many tasks run at once; null = no limit. */
   maxRunning: number | null
+  /** Who writes the plans; absent = Claude with its own defaults. */
+  planning?: PlanningAgent
   /** Read through resolveNightSettings. */
   night?: NightSettings
 }
@@ -463,7 +475,7 @@ export const DEFAULT_MAX_RUNNING = 5
 export const DEFAULT_TEST_PATTERNS = ['**/*.test.*', '**/*.spec.*', 'test/**', 'tests/**', '__tests__/**', 'e2e/**']
 
 export const NODE_KIND_LABELS: Record<NodeKind, string> = {
-  blank: '空白節點',
+  blank: '空白步驟',
   implement: '實作',
   reproduce: '重現',
   characterize: '補特徵測試',
@@ -644,6 +656,17 @@ export function builtinNodes(id: BuiltinLoopId): LoopNode[] {
   }
 }
 
+export const MAX_SIGNALS = 500
+
+export const BUILTIN_SIGNALS: Record<BuiltinLoopId, string> = {
+  feature: '要新增或改變使用者看得到的行為。',
+  bug: '現在的行為和應有的行為有落差。',
+  refactor: '要改結構，外部行為不變。',
+  pr: '貼上的是自己開的 PR 連結。',
+}
+
+export const signalsOf = (t: Pick<LoopTemplate, 'builtin' | 'signals'>): string => t.signals ?? (t.builtin ? BUILTIN_SIGNALS[t.builtin] : '')
+
 /** Raise it whenever `builtinNodes` changes: loops nobody edited then take the new content. */
 export const BUILTIN_REVISION = 2
 
@@ -691,13 +714,13 @@ export interface TemplateProblems {
 export function validateTemplate(nodes: readonly LoopNode[]): TemplateProblems {
   const errors: string[] = []
   const warnings: string[] = []
-  if (!nodes.length || nodes[nodes.length - 1].kind !== 'finish') errors.push('最後一個節點必須是「收工」')
-  if (nodes.filter((n) => n.kind === 'finish').length > 1) errors.push('只能有一個「收工」節點')
+  if (!nodes.length || nodes[nodes.length - 1].kind !== 'finish') errors.push('最後一個步驟必須是「收工」')
+  if (nodes.filter((n) => n.kind === 'finish').length > 1) errors.push('只能有一個「收工」步驟')
   const ids = new Set<string>()
   nodes.forEach((node, i) => {
-    if (ids.has(node.id)) errors.push(`節點 id 重複：${node.id}`)
+    if (ids.has(node.id)) errors.push(`步驟 id 重複：${node.id}`)
     ids.add(node.id)
-    if (!node.name.trim()) errors.push(`第 ${i + 1} 個節點沒有名稱`)
+    if (!node.name.trim()) errors.push(`第 ${i + 1} 個步驟沒有名稱`)
     if (!SESSIONLESS.includes(node.kind) && !node.agent) errors.push(`「${node.name}」沒有設定 CLI`)
     if (node.sendBack) {
       const target = nodes.findIndex((n) => n.id === node.sendBack!.to)
