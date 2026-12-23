@@ -1998,6 +1998,7 @@ test('Web UI: canvas — plan, confirm, a custom flow with a send-back and a con
   // AC-1, AC-2: a plan from the box, by keyboard alone; the fake agent writes spec, plan and tasks and reports done.
   await composer.focus()
   await page.keyboard.type('匯出月報')
+  await page.getByText('會先判斷類型並寫好規格').waitFor()
   await page.keyboard.press('Control+Enter')
   const waitingCards = page.getByRole('region', { name: '等你決定' })
   await waitingCards.getByText('規格好了，請你確認').waitFor({ timeout: 30_000 })
