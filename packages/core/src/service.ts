@@ -7,6 +7,7 @@ import {
   findTask,
   getSettings,
   getState,
+  stateRevision,
   getStore,
   getStorePath,
   isMasterTask,
@@ -2857,6 +2858,10 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   }
 
   let storeWatcher: fs.FSWatcher | null = null
+  let broadcastRevision: string | undefined
+  const stopRevisionWatch = bus.on((channel, payload) => {
+    if (channel === 'state:changed') broadcastRevision = stateRevision(payload)
+  })
 
   return {
     handlers,
@@ -2872,7 +2877,9 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         if (debounce) clearTimeout(debounce)
         debounce = setTimeout(() => {
           try {
-            bus.emit('state:changed', getState() satisfies VibeFlowState)
+            // Not every write is broadcast by its handler, so skip by revision, not by writer.
+            const state: VibeFlowState = getState()
+            if (stateRevision(state) !== broadcastRevision) bus.emit('state:changed', state)
           } catch {
             // A half-visible rename on some filesystems; the next event retries.
           }
@@ -2887,6 +2894,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     },
     shutdown() {
       stopReleaseWatch()
+      stopRevisionWatch()
       reporter.stop()
       heartbeat.stop()
       taste.stop()

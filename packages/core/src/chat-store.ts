@@ -67,9 +67,11 @@ export function appendMessage(taskId: string, message: ChatMessage): void {
     messages: [],
     updatedAt: 0,
   }
-  existing.messages.push(message)
-  existing.updatedAt = Date.now()
-  setConversation(taskId, existing)
+  setConversation(taskId, {
+    ...existing,
+    messages: [...existing.messages, message],
+    updatedAt: Date.now(),
+  })
 }
 
 export function clearConversation(taskId: string): void {

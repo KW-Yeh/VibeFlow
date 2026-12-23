@@ -709,9 +709,17 @@ function migrateStore(store: JsonStore<VibeFlowState>): void {
   }
 }
 
+const stateRevisions = new WeakMap<object, string>()
+
+/** The store revision a `getState()` result was read from; undefined for any other object. */
+export function stateRevision(state: unknown): string | undefined {
+  return state && typeof state === 'object' ? stateRevisions.get(state) : undefined
+}
+
 export function getState(): VibeFlowState {
   const store = getStore()
-  return {
+  const revision = store.revision
+  const state: VibeFlowState = {
     version: store.get('version'),
     projectPath: store.get('projectPath'),
     board: normalizeBoard(store.get('board')),
@@ -726,6 +734,8 @@ export function getState(): VibeFlowState {
     batches: store.get('batches') ?? [],
     reports: store.get('reports') ?? [],
   }
+  stateRevisions.set(state, revision)
+  return state
 }
 
 export function listTerminals(): StandaloneTerminalEntry[] {

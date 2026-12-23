@@ -21,19 +21,29 @@ function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
+function deepFreeze<V>(value: V): V {
+  if (value && typeof value === 'object' && !Object.isFrozen(value)) {
+    Object.freeze(value)
+    for (const child of Object.values(value)) deepFreeze(child)
+  }
+  return value
+}
+
 /**
  * A JSON file of top-level keys, drop-in for the subset of electron-store
  * VibeFlow used — and reading the same file, so state written by earlier
  * versions is picked up with no migration step.
  *
- * Like electron-store, every read goes to disk: the board CLI writes the same
- * file while the app runs, and a cached copy would overwrite its changes.
+ * The board CLI writes the same file while the app runs, so every read checks
+ * the file on disk and parses it again when it is not the one last read. Values
+ * read are shared with later reads and therefore frozen: copy before changing.
  * Writes go to a temp file that is then renamed over the original, so a crash
  * mid-write never leaves half a JSON document behind.
  */
 export class JsonStore<T extends object> {
   readonly path: string
   private readonly defaults: T
+  private cached: { revision: string; data: Record<string, unknown> } | null = null
 
   constructor(options: JsonStoreOptions<T>) {
     const dir = options.cwd ?? getPlatform().userDataDir()
@@ -49,6 +59,12 @@ export class JsonStore<T extends object> {
   /** The whole document, with defaults filled in for missing keys. */
   get store(): T {
     return { ...this.defaults, ...this.read() } as T
+  }
+
+  /** Identifies the file's current content; '' while there is no file. */
+  get revision(): string {
+    this.read()
+    return this.cached?.revision ?? ''
   }
 
   get<K extends keyof T>(key: K): T[K]
@@ -82,10 +98,19 @@ export class JsonStore<T extends object> {
 
   private read(): Record<string, unknown> {
     let text: string
+    let revision: string
     try {
+      // Taken before the content: a write in between leaves an older revision,
+      // so the next read parses again instead of trusting stale data.
+      const stat = fs.statSync(this.path, { bigint: true })
+      revision = `${stat.ino}:${stat.size}:${stat.mtimeNs}`
+      if (this.cached?.revision === revision) return { ...this.cached.data }
       text = fs.readFileSync(this.path, 'utf8')
     } catch (err) {
-      if ((err as NodeJS.ErrnoException).code === 'ENOENT') return {}
+      if ((err as NodeJS.ErrnoException).code === 'ENOENT') {
+        this.cached = null
+        return {}
+      }
       throw err
     }
     // A corrupt file throws rather than reading as empty: the next write would
@@ -94,7 +119,9 @@ export class JsonStore<T extends object> {
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
       throw new Error(`${this.path} does not hold a JSON object`)
     }
-    return parsed as Record<string, unknown>
+    const data = deepFreeze(parsed as Record<string, unknown>)
+    this.cached = { revision, data }
+    return { ...data }
   }
 
   private write(data: Record<string, unknown>): void {

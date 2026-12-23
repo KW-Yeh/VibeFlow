@@ -7,7 +7,7 @@ import { fileURLToPath } from 'node:url'
 import { createCore } from '../packages/core/src/service.ts'
 import { EventBus } from '../packages/core/src/events.ts'
 import { createNodePlatform, setPlatform } from '../packages/core/src/platform.ts'
-import { findTask, getStore, listTerminals, setBoard, updateTask } from '../packages/core/src/store.ts'
+import { findTask, getStore, getStoreAtPath, listTerminals, setBoard, updateTask } from '../packages/core/src/store.ts'
 import { createTaskFromInput } from '../packages/core/src/tasks.ts'
 import { executorSessionId } from '../packages/core/src/launch.ts'
 import { agentArtifactsPath } from '../packages/core/src/artifacts.ts'
@@ -1437,4 +1437,30 @@ test('cleanup captures taste material before the worktree is removed', async (t)
   assert.ok(prompts[0].includes('JSON.parse(stdout)'), 'the diff was read while the worktree existed')
   for (let i = 0; i < 50 && findTask(task.id).tasteScoring !== 'done'; i++) await new Promise((r) => setTimeout(r, 20))
   assert.equal(findTask(task.id).tasteScoring, 'done')
+})
+
+test('watchStore announces each change once, whoever wrote it', async (t) => {
+  const { core, bus, task } = await coreWithTask(t)
+  const settle = () => new Promise((resolve) => setTimeout(resolve, 800))
+  const stop = core.watchStore()
+  t.after(stop)
+  await settle()
+  let states = []
+  t.after(bus.on((channel, payload) => { if (channel === 'state:changed') states.push(payload) }))
+
+  await core.handlers['vibeflow:setTaskStatus']({ taskId: task.id, status: 'running' })
+  await settle()
+  assert.equal(states.length, 1, 'a handler that broadcasts is not announced again')
+
+  states = []
+  await core.handlers['tags:create']({ name: 'watched', color: 'blue' })
+  await settle()
+  assert.equal(states.length, 1, 'a handler that does not broadcast still reaches the other frontends')
+  assert.ok(states[0].tags.some((tag) => tag.name === 'watched'))
+
+  states = []
+  getStoreAtPath(storeDir).set('projectPath', '/from/the/cli')
+  await settle()
+  assert.equal(states.length, 1, 'a write by another process is announced')
+  assert.equal(states[0].projectPath, '/from/the/cli')
 })

@@ -66,6 +66,8 @@ Details live in [docs/cli-reference.md](docs/cli-reference.md) (CLI flags, tags,
 tags and the night shift, master cards, `task send` / mailbox, artifacts, what a launch
 sends, the launch environment). The invariants to keep when changing that code:
 
+- Values read from a `JsonStore` are shared and frozen; copy before changing them. The store
+  watcher skips a revision already broadcast, so a write that emits nothing still reaches every frontend.
 - Every board write goes through `writeBoard` / `setBoard`, never `store.set('board', …)`
   (it strips tags from Done and keeps `workspaceGrid` matched).
 - A `backlog` card is provisioned at first launch (`ensureProvisioned`), never at creation;
