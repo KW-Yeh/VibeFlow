@@ -1,7 +1,7 @@
 import { adjustActions } from '../../packages/core/src/canvas-adjust'
 import { currentNode, currentRun, nodeSessionKey, pendingDeps, researchSessionKey } from '../../packages/core/src/canvas'
 import type { AttentionAction, AttentionItem } from '@/lib/attention'
-import type { CanvasState, CanvasTask, DecideAction, LoopNode, Research, WaitKind } from '@/lib/types'
+import type { CanvasState, CanvasTask, DecideAction, LoopNode, PlanSchedule, Research, WaitKind } from '@/lib/types'
 
 export type TokenTone = 'run' | 'wait' | 'idle' | 'retry' | 'fresh' | 'done'
 
@@ -26,9 +26,10 @@ const WAIT_SHORT: Record<WaitKind, string> = {
   repeated_failure: '同一條件重複失敗',
   scope_exceeded: '超出規格範圍',
   adjust: '調整等你決定',
+  preflight: '入夜檢查沒過',
 }
 
-const clock = (at: number) => new Date(at).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false })
+export const clock = (at: number) => new Date(at).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false })
 
 export const quotaLine = (wait: { resetsAt?: number }) => (wait.resetsAt ? `等額度 · ${clock(wait.resetsAt)} 重置` : '等額度恢復')
 
@@ -38,6 +39,8 @@ export function tokenView(task: CanvasTask, tasks: readonly CanvasTask[], now: n
   if (task.status === 'waiting' && task.waiting) return { label: `卡住 · ${WAIT_SHORT[task.waiting.kind]}`, tone: 'wait' }
   if (task.adjustment) return { label: task.adjustment.quotaWait ? quotaLine(task.adjustment.quotaWait) : '正在評估調整', tone: 'run' }
   if (task.status === 'queued') {
+    if (task.night) return { label: '夜班', tone: 'idle' }
+    if (task.placement?.queued === 'held') return { label: '待開始', tone: 'idle' }
     if (task.placement?.queued === 'deps') {
       const names = pendingDeps(task, tasks).map((t) => `「${t.title}」`)
       return { label: names.length ? `等${names.join('、')}收工` : '等相依收工', tone: 'idle' }
@@ -131,6 +134,7 @@ const ACTIONS: Record<WaitKind, DecideAction[]> = {
   repeated_failure: ['more', 'back', 'stop'],
   scope_exceeded: ['pass', 'back', 'stop'],
   adjust: [],
+  preflight: ['retry', 'start', 'stop'],
 }
 
 const PRIMARY: Partial<Record<WaitKind, DecideAction>> = {
@@ -146,7 +150,10 @@ const PRIMARY: Partial<Record<WaitKind, DecideAction>> = {
   pr_watch_failed: 'retry',
   repeated_failure: 'back',
   scope_exceeded: 'pass',
+  preflight: 'retry',
 }
+
+const PREFLIGHT_LABELS: Partial<Record<DecideAction, string>> = { retry: '重新檢查', start: '現在開始', stop: '移出夜班' }
 
 /**
  * A waiting task as the decision bar's item, so the canvas draws the same bar
@@ -163,7 +170,7 @@ export function canvasAttentionItem(task: CanvasTask, decisions: CanvasDecisions
   const actions: AttentionAction[] = offered
     .filter((id) => id !== 'back' || targets.length > 0)
     .map((id): AttentionAction => {
-      const base = { id, label: w.kind === 'scope_exceeded' && id === 'pass' ? '接受這些改動' : ACTION_LABELS[id], primary: w.kind === 'adjust' ? offered[0] === id : PRIMARY[w.kind] === id, settles: true }
+      const base = { id, label: w.kind === 'scope_exceeded' && id === 'pass' ? '接受這些改動' : (w.kind === 'preflight' && PREFLIGHT_LABELS[id]) || ACTION_LABELS[id], primary: w.kind === 'adjust' ? offered[0] === id : PRIMARY[w.kind] === id, settles: true }
       if (id === 'deny') {
         return {
           ...base,
@@ -208,6 +215,24 @@ export function canvasAttentionItem(task: CanvasTask, decisions: CanvasDecisions
 export const CANVAS_KIND_LABELS: Record<string, string> = Object.fromEntries(
   (Object.keys(WAIT_SHORT) as WaitKind[]).map((kind) => [`canvas_${kind}`, WAIT_SHORT[kind]])
 )
+
+const SCHEDULE_KEY = 'vibeflow:canvas-schedule'
+
+export function readSchedule(): PlanSchedule {
+  try {
+    return window.localStorage.getItem(SCHEDULE_KEY) === 'night' ? 'night' : 'now'
+  } catch {
+    return 'now'
+  }
+}
+
+export function writeSchedule(schedule: PlanSchedule): void {
+  try {
+    window.localStorage.setItem(SCHEDULE_KEY, schedule)
+  } catch {
+    // Blocked storage: the next dialog just starts from 現在開始.
+  }
+}
 
 export interface Viewport {
   x: number

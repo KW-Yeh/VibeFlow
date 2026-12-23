@@ -7,6 +7,8 @@ import { AppHeaderActions } from '@/components/app-header-actions'
 import { LoopEditor } from '@/components/canvas/loop-editor'
 import { LoopLane } from '@/components/canvas/loop-lane'
 import { NewResearchDialog } from '@/components/canvas/new-research-dialog'
+import { NightReportPanel } from '@/components/canvas/night-report'
+import { NightSection } from '@/components/canvas/night-section'
 import { NodeDrawer } from '@/components/canvas/node-drawer'
 import { OutputDrawer } from '@/components/canvas/output-drawer'
 import { OutputRegion } from '@/components/canvas/output-region'
@@ -165,6 +167,8 @@ export function CanvasPage({
           <AppHeaderActions onNewTask={onNewTask} />
         </div>
       </div>
+      {state && <NightReportPanel state={state} onOpen={onSelect} run={run} />}
+      {state && <NightSection state={state} selected={selected} onOpen={onSelect} run={run} />}
       <div
         ref={viewportRef}
         data-canvas-viewport

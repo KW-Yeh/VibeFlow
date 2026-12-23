@@ -3,6 +3,7 @@ import assert from 'node:assert/strict'
 import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
+import { nightReport } from '../packages/core/src/canvas-night.ts'
 import { createCanvasEngine, REMIND_MESSAGE } from '../packages/core/src/canvas-engine.ts'
 import { defaultCanvasState, makeNode, nodeSessionKey } from '../packages/core/src/canvas.ts'
 import { deleteBranch, provisionExistingBranch, provisionWorktree, removeWorktree, runGit } from '../packages/core/src/git.ts'
@@ -19,7 +20,7 @@ async function harness(t, { templates } = {}) {
   let now = 1000
   let state = defaultCanvasState(0)
   if (templates) state.templates.push(...templates)
-  const log = { starts: [], killed: [], delivered: [], keys: [], notes: [], tracked: [], scored: [], watching: [], scoreResult: true }
+  const log = { starts: [], killed: [], delivered: [], keys: [], notes: [], tracked: [], scored: [], watching: [], scoreResult: true, pushProblem: null, preflights: [], preflightResult: { ok: true }, boardShift: false, awake: [] }
   const alive = new Set()
   const activity = new Map()
   const replies = new Map()
@@ -59,6 +60,13 @@ async function harness(t, { templates } = {}) {
     prStatus: async () => ({ number: 7, url: 'https://github.com/o/r/pull/7', state: 'OPEN' }),
     lookUpPr: async (_p, number) => ({ number, url: `https://github.com/o/r/pull/${number}`, title: 'Fix it', branch: 'fix-it', base: 'main', repo: 'o/r', mine: true }),
     quotaChanged() {},
+    pushProblem: async () => log.pushProblem,
+    preflight: async (task, commands) => {
+      log.preflights.push({ id: task.id, commands })
+      return log.preflightResult
+    },
+    boardShift: () => log.boardShift,
+    keepAwake: (on) => log.awake.push(on),
     watcher: {
       start: (key, target, onEvent) => log.watching.push({ key, target, onEvent }),
       stop() {},
@@ -96,7 +104,7 @@ async function harness(t, { templates } = {}) {
     fs.mkdirSync(deps.taskDir(id), { recursive: true })
     fs.writeFileSync(path.join(deps.taskDir(id), 'spec.md'), '# spec\n## 驗收條件\n- AC-1 works\n')
   }
-  return { engine, deps, log, state: () => state, task, turnEnds, settle, currentKey, addTask, projectPath, root, alive, activity, replies, setState: (s) => (state = s) }
+  return { engine, deps, log, state: () => state, task, turnEnds, settle, currentKey, addTask, projectPath, root, alive, activity, replies, setNow: (at) => (now = at), setState: (s) => (state = s) }
 }
 
 const SMALL = { files: ['src/a.ts', 'test/a.test.ts'], contract: false, data: false, deps: false, reversible: true, questions: [] }
@@ -1258,4 +1266,204 @@ test('a queued task keeps its place and starts on the new version', async (t) =>
   await h.settle()
   assert.equal(h.task('b').status, 'running')
   assert.match(h.log.starts.at(-1).command, /規格 v2/)
+})
+
+const HOUR = 3_600_000
+const nightAt = (h, day = 5) => new Date(1970, 0, day, h).getTime()
+
+/** Tasks a, b, c… on tonight's list, checked. */
+async function tonight(t, ids, { extra = {}, nodes = [makeNode('implement', 'i'), makeNode('finish', 'f')], add = true } = {}) {
+  const h = await harness(t, { templates: [loop('one', nodes)] })
+  h.setNow(nightAt(12))
+  for (const id of ids) h.addTask(id, { suggestedLoop: 'one', ...extra })
+  if (add) for (const id of ids) await h.engine.night.add(id)
+  await h.engine.night.checksDone()
+  await h.settle()
+  return h
+}
+
+test('tonight\'s tasks touch nothing until the shift, then run in order within its limit (factory-autopilot AC-24, AC-25)', async (t) => {
+  const h = await tonight(t, ['a', 'b', 'c'], { extra: { scope: { ...SMALL, checks: ['npm test'] } } })
+  assert.deepEqual(h.log.preflights.map((p) => p.id), ['a', 'b', 'c'])
+  assert.equal(h.log.starts.length, 0)
+  assert.equal(await git(h.projectPath, 'branch', '--list'), '* main')
+  h.engine.night.order(['c', 'a', 'b'])
+  h.engine.night.start()
+  await h.settle()
+  assert.deepEqual(h.state().shift.started, ['c', 'a'])
+  assert.equal(h.task('b').status, 'queued')
+  assert.equal(h.log.awake.at(-1), true)
+  assert.match(h.log.starts[0].command, /現在是夜班/)
+  assert.throws(() => h.engine.night.start(), /已經在進行/)
+
+  h.replies.set(h.currentKey('c'), '要用哪一種？')
+  await h.turnEnds(h.currentKey('c'))
+  assert.equal(h.task('c').waiting.kind, 'question')
+  assert.equal(h.task('b').status, 'running', 'the slot goes to the next one (AC-27)')
+
+  h.engine.night.end()
+  assert.equal(h.log.awake.at(-1), false)
+  const report = nightReport(h.state().shift, h.state().tasks)
+  assert.deepEqual(report.aside.map((x) => x.id), ['c'])
+  assert.deepEqual(report.others.map((x) => x.id), ['a', 'b'])
+})
+
+test('at the end time nothing more starts, running tasks go on and the rest stay listed (factory-autopilot AC-29, AC-31)', async (t) => {
+  const h = await tonight(t, ['a', 'b', 'c'])
+  h.engine.night.settings({ auto: true, concurrency: 1 })
+  h.setNow(nightAt(22, 5) + 1000)
+  h.engine.night.tick()
+  await h.settle()
+  assert.equal(h.state().shift.by, 'auto')
+  assert.equal(h.state().shift.endsAt, nightAt(7, 6))
+  h.setNow(nightAt(7, 6))
+  h.engine.night.tick()
+  await h.settle()
+  assert.equal(h.task('a').status, 'running')
+  assert.ok(h.alive.has(h.currentKey('a')))
+  assert.deepEqual(Object.keys(h.state().shift.notStarted), ['b', 'c'])
+  assert.ok(h.task('b').night)
+  await commitIn(h.task('a').worktreePath, 'a.txt', '1')
+  h.engine.report(h.currentKey('a'), {})
+  await h.turnEnds(h.currentKey('a'))
+  assert.equal(h.task('a').status, 'done')
+  assert.equal(h.task('b').status, 'queued')
+  h.setNow(nightAt(22, 6) + HOUR)
+  h.engine.night.tick()
+  await h.settle()
+  assert.deepEqual(h.state().shift.started, ['b'], 'the next night takes them up')
+})
+
+test('a check that fails goes to the person, who can check again or start anyway (factory-autopilot AC-26)', async (t) => {
+  const h = await tonight(t, ['a'], { add: false, extra: { scope: { ...SMALL, checks: ['npm test'] } } })
+  h.log.preflightResult = { ok: false, command: 'npm test', output: '1 failing' }
+  await h.engine.night.add('a')
+  await h.engine.night.checksDone()
+  assert.equal(h.task('a').waiting.kind, 'preflight')
+  assert.equal(h.task('a').waiting.command, 'npm test')
+  assert.equal(h.task('a').waiting.report, '1 failing')
+  h.engine.night.start()
+  await h.settle()
+  assert.equal(h.log.starts.length, 0)
+  h.log.preflightResult = { ok: true }
+  await h.engine.decide('a', 'retry')
+  await h.engine.night.checksDone()
+  await h.settle()
+  assert.equal(h.task('a').status, 'running')
+
+  const g = await tonight(t, ['x'], { nodes: [makeNode('implement', 'i'), makeNode('open_pr', 'p'), makeNode('finish', 'f')], add: false })
+  g.log.pushProblem = 'gh 沒有登入'
+  await g.engine.night.add('x')
+  await g.engine.night.checksDone()
+  assert.match(g.task('x').waiting.reason, /gh 沒有登入/)
+  await g.engine.decide('x', 'start')
+  await g.settle()
+  assert.equal(g.task('x').status, 'running')
+  assert.equal(g.task('x').night, undefined)
+})
+
+test('a running task joins the list after its step and goes on from the next (夜班)', async (t) => {
+  const h = await harness(t, { templates: [loop('one', FLOW())] })
+  h.addTask('a')
+  h.engine.place('a', 'one')
+  await h.settle()
+  await h.engine.night.add('a')
+  assert.equal(h.task('a').status, 'running')
+  await commitIn(h.task('a').worktreePath, 'a.txt', '1')
+  h.engine.report(h.currentKey('a'), {})
+  await h.turnEnds(h.currentKey('a'))
+  assert.equal(h.task('a').status, 'queued')
+  assert.equal(h.task('a').placement.index, 1)
+  assert.equal(h.log.starts.length, 1)
+  await h.engine.night.remove('a')
+  assert.equal(h.task('a').placement.queued, 'held')
+  await h.settle()
+  assert.equal(h.log.starts.length, 1, 'taken off the list, it waits for 開始')
+  await h.engine.night.startNow('a')
+  await h.settle()
+  assert.equal(h.log.starts.length, 2)
+  assert.equal(h.task('a').placement.index, 1)
+})
+
+test('a restart keeps the shift: nothing runs twice, a lost session runs again once (factory-autopilot AC-30)', async (t) => {
+  const h = await tonight(t, ['a', 'b'])
+  h.engine.night.start()
+  await h.settle()
+  const starts = h.log.starts.length
+  await h.engine.resume()
+  await h.settle()
+  assert.equal(h.log.starts.length, starts, 'sessions still there go on')
+  h.alive.delete(h.currentKey('a'))
+  await h.engine.resume()
+  await h.settle()
+  assert.equal(h.log.starts.length, starts + 1)
+  assert.equal(h.task('a').status, 'running')
+  h.alive.delete(h.currentKey('a'))
+  await h.engine.resume()
+  await h.settle()
+  assert.equal(h.task('a').waiting.kind, 'session_lost')
+  assert.deepEqual(h.state().shift.started, ['a', 'b'])
+})
+
+test('review comments wait for the morning, CI does not (factory-autopilot AC-32)', async (t) => {
+  const h = await tonight(t, ['z'], { nodes: [makeNode('watch_pr', 'w', 'claude', { checks: [] }), makeNode('finish', 'f')] })
+  h.addTask('a', { pr: { number: 7, url: 'u' } })
+  h.engine.place('a', 'one')
+  await h.settle()
+  h.engine.night.start()
+  await h.settle()
+  const watch = () => h.log.watching.filter((w) => w.key === 'a').at(-1)
+  watch().onEvent({ event: 'comments', pr: 7, count: 2 })
+  await h.settle()
+  assert.equal(h.task('a').runs.length, 0)
+  assert.equal(h.task('a').heldPrEvents.length, 1)
+  watch().onEvent({ event: 'checks', pr: 7 })
+  await h.settle()
+  assert.equal(h.task('a').runs.length, 1)
+  h.engine.report(h.currentKey('a'), {})
+  await h.turnEnds(h.currentKey('a'))
+  assert.equal(h.task('a').heldPrEvents.length, 1)
+  assert.equal(h.task('a').status, 'running', JSON.stringify(h.task('a').waiting))
+  h.engine.night.end()
+  await h.settle()
+  assert.equal(h.task('a').heldPrEvents, undefined)
+  assert.match(h.log.delivered.at(-1).text, /2 則新的 review comment/)
+})
+
+test('the same trouble three times stops the starting, and the list stays (夜班)', async (t) => {
+  const h = await tonight(t, ['a', 'b', 'c', 'd'])
+  h.engine.night.settings({ concurrency: 1 })
+  h.deps.provision = async () => { throw new Error('ENOSPC: no space left on device') }
+  h.engine.night.start()
+  await h.settle()
+  assert.equal(h.state().shift.stopped, '磁碟空間不足')
+  assert.deepEqual(h.state().shift.started, ['a', 'b', 'c'])
+  assert.equal(h.task('d').status, 'queued')
+  h.engine.night.end()
+  assert.match(h.state().shift.notStarted.d, /磁碟空間不足/)
+})
+
+test('the plan\'s own schedule decides where confirmed tasks go, and a moved base is checked first (夜班)', async (t) => {
+  const h = await harness(t)
+  h.engine.setGate('builtin:feature', 'auto')
+  const r = await h.engine.submit({ text: 'Add export', projectPath: h.projectPath, agent: 'claude', schedule: 'night' })
+  h.engine.reportKind(r.id, 'feature', 'x')
+  const dir = h.deps.researchDir(r.id)
+  fs.writeFileSync(path.join(dir, 'spec.md'), FEATURE_SPEC)
+  fs.writeFileSync(path.join(dir, 'plan.md'), '# plan')
+  fs.writeFileSync(path.join(dir, 'tasks.json'), JSON.stringify({ tasks: [{ key: 'a', title: 'export', criteria: ['AC-1'] }] }))
+  writeScope(h, r.id)
+  await h.engine.researchDone(r.id)
+  await h.turnEnds(`canvas_r_${r.id}`)
+  await h.engine.night.checksDone()
+  const [task] = h.state().tasks
+  assert.equal(task.placement.queued, 'night')
+  assert.ok(task.night)
+  await commitIn(h.projectPath, 'src/a.ts', 'moved')
+  h.log.boardShift = true
+  assert.throws(() => h.engine.night.start(), /下班派工/)
+  h.log.boardShift = false
+  h.engine.night.start()
+  await h.settle()
+  assert.match(h.log.starts.at(-1).command, /先核對規格/)
 })

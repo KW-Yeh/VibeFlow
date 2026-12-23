@@ -152,6 +152,13 @@ export function History({ runs, files, version = 1 }: { runs: NodeRun[]; files: 
   )
 }
 
+function canJoinNight(task: CanvasTask, node: LoopNode | null, state: CanvasState): boolean {
+  if (task.adjustment) return false
+  if (task.status === 'confirmed') return state.templates.some((t) => t.id === task.suggestedLoop)
+  if (task.status === 'running') return Boolean(node && node.kind !== 'watch_pr' && node.kind !== 'finish')
+  return task.status === 'queued'
+}
+
 export const TAB_BUTTON = 'rounded-sm px-2 py-1 text-sm outline-none'
 
 export function NodeDrawer({
@@ -339,6 +346,14 @@ export function NodeDrawer({
             )}
             {task.status === 'confirmed' && !task.adjustment && state.templates.some((t) => t.id === task.suggestedLoop) && (
               <Button size="sm" disabled={busy} onClick={() => act(() => canvasApi()?.place({ taskId: task.id, templateId: task.suggestedLoop! }))}>開始</Button>
+            )}
+            {(task.night && !task.night.afterStep || task.placement?.queued === 'held') && !task.adjustment && (
+              <Button size="sm" disabled={busy} onClick={() => act(() => canvasApi()?.nightStartNow(task.id))}>{task.night ? '現在開始' : '開始'}</Button>
+            )}
+            {task.night ? (
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => act(() => canvasApi()?.nightRemove(task.id))}>{task.night.afterStep ? '取消排進夜班' : '移出夜班'}</Button>
+            ) : canJoinNight(task, node, state) && (
+              <Button size="sm" variant="outline" disabled={busy} onClick={() => act(() => canvasApi()?.nightAdd({ taskId: task.id }))}>{task.status === 'running' ? '做完這一步後排進夜班' : '排進夜班'}</Button>
             )}
             {state.researches.some((r) => r.id === task.researchId) && (
               <Button size="sm" variant="ghost" onClick={() => onOpenResearch(task.researchId!)}>回到研究追問</Button>

@@ -42,7 +42,7 @@ export interface TerminalForkedPayload {
 }
 import type { SubAgentRun } from './subagents'
 import type { AdjustEffect } from './canvas-adjust'
-import type { AdjustmentRecord, CanvasSettings, CanvasState, CanvasTask, LoopNode, LoopTemplate, PlanGate, Research, ResearchKind, TaskProposal, TemplateProblems } from './canvas'
+import type { AdjustmentRecord, CanvasSettings, CanvasState, CanvasTask, LoopNode, LoopTemplate, NightSettings, PlanGate, PlanSchedule, Research, ResearchKind, TaskProposal, TemplateProblems } from './canvas'
 import type { DecideAction } from './canvas-engine'
 import type { DeliveryVia } from './mailbox'
 import type { ProgressNotification, TaskProgress } from './progress'
@@ -435,12 +435,12 @@ export function createBridge(t: BridgeTransport) {
     onNotify: (callback: (payload: CanvasNotifyPayload) => void): (() => void) => t.on('canvas:notify', (p) => callback(p as CanvasNotifyPayload)),
     createResearch: (input: { title: string; background?: string; projectPath: string; agent?: AgentCliId; model?: string; effort?: AgentEffort }): Promise<Research> => t.invoke('canvas:research:create', input),
     /** One text: a link to the person's own PR goes to PR 照護, anything else is planned first. Answers the id of what it made. */
-    submit: (input: { text: string; projectPath: string; agent?: AgentCliId; model?: string; effort?: AgentEffort }): Promise<{ id: string }> => t.invoke('canvas:submit', input),
+    submit: (input: { text: string; projectPath: string; agent?: AgentCliId; model?: string; effort?: AgentEffort; schedule?: PlanSchedule }): Promise<{ id: string }> => t.invoke('canvas:submit', input),
     setResearchKind: (input: { researchId: string; kind: ResearchKind }): Promise<Research> => t.invoke('canvas:research:kind', input),
     continueResearch: (input: { researchId: string; text?: string }): Promise<Research> => t.invoke('canvas:research:continue', input),
     recheckResearch: (researchId: string): Promise<{ ok: boolean; problems: string[]; files?: string[] }> => t.invoke('canvas:research:recheck', researchId),
     saveProposals: (input: { researchId: string; proposals: TaskProposal[] }): Promise<Research> => t.invoke('canvas:research:proposals', input),
-    confirmResearch: (input: { researchId: string; proposals: TaskProposal[]; start?: boolean }): Promise<CanvasTask[]> => t.invoke('canvas:research:confirm', input),
+    confirmResearch: (input: { researchId: string; proposals: TaskProposal[]; start?: boolean; schedule?: PlanSchedule }): Promise<CanvasTask[]> => t.invoke('canvas:research:confirm', input),
     deleteResearch: (researchId: string): Promise<void> => t.invoke('canvas:research:delete', researchId),
     researchFiles: (researchId: string): Promise<CanvasResearchFiles> => t.invoke('canvas:research:files', researchId),
     place: (input: { taskId: string; templateId: string }): Promise<CanvasTask> => t.invoke('canvas:task:place', input),
@@ -451,6 +451,14 @@ export function createBridge(t: BridgeTransport) {
     decide: (input: { taskId: string; action: DecideAction; note?: string; nodeId?: string }): Promise<void> => t.invoke('canvas:task:decide', input),
     editTask: (input: { taskId: string; title?: string; baseBranch?: string; after?: string[] }): Promise<CanvasTask> => t.invoke('canvas:task:edit', input),
     deleteTask: (taskId: string): Promise<void> => t.invoke('canvas:task:delete', taskId),
+    nightAdd: (input: { taskId: string; templateId?: string }): Promise<void> => t.invoke('canvas:night:add', input),
+    nightRemove: (taskId: string): Promise<void> => t.invoke('canvas:night:remove', taskId),
+    nightStartNow: (taskId: string): Promise<void> => t.invoke('canvas:night:startNow', taskId),
+    nightOrder: (taskIds: string[]): Promise<void> => t.invoke('canvas:night:order', taskIds),
+    nightStart: (): Promise<void> => t.invoke('canvas:night:start'),
+    nightEnd: (): Promise<void> => t.invoke('canvas:night:end'),
+    nightSeen: (): Promise<void> => t.invoke('canvas:night:seen'),
+    nightSettings: (input: Partial<Omit<NightSettings, 'autoSince'>>): Promise<void> => t.invoke('canvas:night:settings', input),
     adjust: (input: { taskId: string; text: string }): Promise<CanvasTask> => t.invoke('canvas:task:adjust', input),
     changeFlow: (input: { taskId: string; kind: ResearchKind }): Promise<CanvasTask> => t.invoke('canvas:task:flow', input),
     versions: (taskId: string): Promise<CanvasSpecVersions> => t.invoke('canvas:task:versions', taskId),

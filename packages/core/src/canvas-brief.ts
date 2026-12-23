@@ -70,12 +70,13 @@ const KIND_SIGNALS = [
 
 const SCOPE_FORMAT = [
   'scope.json 的格式（調查不用寫）：',
-  '{ "files": ["<預計修改的檔案，從專案根目錄算起>"], "contract": false, "data": false, "deps": false, "reversible": true, "questions": [ { "question": "<要使用者決定的事>", "suggestion": "<你建議的選項>" } ] }',
+  '{ "files": ["<預計修改的檔案，從專案根目錄算起>"], "contract": false, "data": false, "deps": false, "reversible": true, "checks": ["<執行前檢查的指令>"], "questions": [ { "question": "<要使用者決定的事>", "suggestion": "<你建議的選項>" } ] }',
   '- files 列出全部預計新增、修改或刪除的檔案，包含測試、lock 檔與 migration。開 PR 前會用實際的 diff 核對。',
   '- contract：會不會改到其他程式或使用者依賴的介面。',
   '- data：會不會改到重新啟動後仍會留存的資料。',
   '- deps：會不會新增、升級或移除相依套件。',
   '- reversible：能不能用一個 commit 還原。',
+  '- checks：開始前在乾淨的 base 上應該要通過的指令，例如安裝、型別檢查、測試。只能用專案文件或設定檔裡已經有的指令，會在臨時的 worktree 從頭執行，需要先安裝就把安裝列在第一個。沒有就寫 []。',
   '- 不確定的那一項不要寫，不要猜。沒有要使用者決定的事時，questions 寫 []。',
 ]
 
@@ -243,6 +244,10 @@ export interface NodeBriefInput {
   prEvent?: string
   /** Absent = 1. */
   specVersion?: number
+  /** A night shift: nobody is there to answer. */
+  unattended?: boolean
+  /** Planned files the base changed since; the first step checks the plan still holds. */
+  baseMoved?: string[]
   /** What the person added on the way without changing the spec. */
   hints?: string[]
   /** retro: one line per earlier run. */
@@ -310,6 +315,18 @@ export function nodeBrief(input: NodeBriefInput): string {
   if (node.prompt.trim()) lines.push('', '## 基本限制', node.prompt.trim())
   lines.push(...scopeLines(input))
   lines.push('', writeRule(node))
+  if (input.unattended) {
+    lines.push(
+      '',
+      '## 現在是夜班，沒有人在線',
+      '- 需要使用者決定時，把問題完整寫在最後的回覆停下來，不要回報完成。使用者早上會回答。',
+      '- 有兩種可行的做法，而且選錯可以用一個 commit 還原時，選比較保守的那一種，寫進報告和 PR 的「假設」。會改變規格的行為或驗收條件時不適用，要停下來。',
+      '- 不要 merge、force push、推到共用分支或送出 PR 回覆，也不要改規格沒寫的 lock 檔與 migration。'
+    )
+  }
+  if (input.baseMoved?.length) {
+    lines.push('', '## 先核對規格', `規格寫好之後，base 上這些檔案已經變了：${input.baseMoved.join('、')}。先看改了什麼，確認規格仍然成立再動手；不成立就把原因寫在最後的回覆停下來，不要回報完成。`)
+  }
   if (input.locks.length) {
     lines.push('', '## 鎖定的檔案（不能修改）')
     for (const lock of input.locks) lines.push(`- 「${input.lockNames[lock.nodeId] ?? lock.nodeId}」節點：${lock.files.join('、')}`)

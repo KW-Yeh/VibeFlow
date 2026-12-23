@@ -50,6 +50,7 @@ import {
   type NodeRun,
   type PlanApproval,
   type PlanGate,
+  type PlanSchedule,
   type Research,
   type ResearchKind,
   type RunResult,
@@ -69,6 +70,9 @@ import {
 import { checkNode, researchChanges, workingFiles } from './canvas-checks'
 import { currentVersion, type AdjustAction, type AdjustEffect } from './canvas-adjust'
 import { createAdjusting } from './canvas-adjusting'
+import { nightOpenings } from './canvas-night'
+import type { PreflightResult } from './canvas-preflight'
+import { createShift } from './canvas-shift'
 import { scopeViolations, taskChanges } from './canvas-scope'
 import type { AgentCliId } from './agents'
 import type { AgentEffort } from './effort'
@@ -141,6 +145,13 @@ export interface CanvasDeps {
   lookUpPr(projectPath: string, pr: number): Promise<{ number: number; url: string; title: string; branch: string; base: string; repo: string; mine: boolean }>
   /** A session began or ended a wait on a usage limit. */
   quotaChanged(): void
+  /** Why the project's pull requests cannot be opened from here; null = they can. */
+  pushProblem(projectPath: string): Promise<string | null>
+  /** The plan's own checks on a throwaway worktree of the task's base. */
+  preflight(task: CanvasTask, commands: string[], signal: AbortSignal): Promise<PreflightResult>
+  /** The board's 下班派工 is on: the two never run together. */
+  boardShift(): boolean
+  keepAwake(on: boolean): void
   watcher: PrWatcher
   /** The PR watcher's state file for the task. */
   watchStateFile(taskId: string): string
@@ -155,6 +166,7 @@ export interface CreateResearchInput {
   agent: AgentCliId
   model?: string
   effort?: AgentEffort
+  schedule?: PlanSchedule
 }
 
 export interface SubmitInput {
@@ -163,6 +175,7 @@ export interface SubmitInput {
   agent: AgentCliId
   model?: string
   effort?: AgentEffort
+  schedule?: PlanSchedule
 }
 
 export type DecideAction =
@@ -184,6 +197,7 @@ const ACTIONS: Record<WaitKind, readonly DecideAction[]> = {
   repeated_failure: ['more', 'back', 'stop'],
   scope_exceeded: ['pass', 'back', 'stop'],
   adjust: ['adjust_apply', 'adjust_apply_all', 'adjust_separate', 'adjust_merge', 'adjust_drop', 'adjust_retry'],
+  preflight: ['retry', 'start', 'stop'],
 }
 
 export const REMIND_MESSAGE = '這個節點還沒回報結果。做完了請執行 VF canvas node done（判定節點加 --verdict 與 --report）；還沒做完就繼續。如果你在等使用者回答，就把問題寫在最後的回覆裡停下，不要回報完成。'
@@ -240,6 +254,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const task = patchTask(taskId, (t) => ({ ...t, status: 'waiting', quotaWait: undefined, waiting: { ...w, at: deps.now() } }))
     deps.changed()
     if (task) deps.notify('waiting', task)
+    night.noteWait(taskId, w)
     pump()
   }
 
@@ -278,6 +293,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   async function createResearch(input: CreateResearchInput, seed?: (dir: string) => void): Promise<Research> {
     const id = randomUUID().slice(0, 8)
     seed?.(deps.researchDir(id))
+    const planSha = (await deps.git(input.projectPath, ['rev-parse', 'HEAD']).catch(() => '')).trim()
     const research: Research = {
       id,
       title: input.title.trim(),
@@ -291,6 +307,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
       createdAt: deps.now(),
       sessionId: randomUUID(),
       asksScope: true,
+      ...(input.schedule === 'night' ? { schedule: 'night' as const } : {}),
+      ...(planSha ? { planSha } : {}),
       baseline: await workingFiles(input.projectPath),
     }
     deps.mutate((s) => ({ ...s, researches: [...s.researches, research] }))
@@ -375,7 +393,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const r = findResearch(id)
     if (r?.status !== 'awaiting_confirm' || !r.autoPass || !r.proposals?.length) return
     try {
-      await confirmResearch(id, r.proposals, { start: true, auto: r.autoPass.reason })
+      await confirmResearch(id, r.proposals, { start: true, auto: r.autoPass.reason, schedule: r.schedule })
     } catch {
       patchResearch(id, (q) => ({ ...q, autoPass: undefined }))
       deps.changed()
@@ -461,7 +479,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   }
 
   /** 確認，產出 N 張任務 (AC-2). */
-  async function confirmResearch(id: string, proposals: TaskProposal[], opts: { start?: boolean; auto?: string } = {}): Promise<CanvasTask[]> {
+  async function confirmResearch(id: string, proposals: TaskProposal[], opts: { start?: boolean; auto?: string; schedule?: PlanSchedule } = {}): Promise<CanvasTask[]> {
     const r = requireResearch(id)
     if (r.status !== 'awaiting_confirm') fail('NOT_AWAITING', '研究還沒到「等你確認」')
     if (!proposals.length) fail('NO_TASKS', '至少要產出一張任務')
@@ -490,6 +508,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       ...(kindReason ? { kindReason } : {}),
       ...(r.kind ? { kind: r.kind } : {}),
       ...(r.scope ? { scope: r.scope } : {}),
+      ...(r.planSha ? { planSha: r.planSha } : {}),
       approval,
       status: 'confirmed',
       createdAt: now,
@@ -507,7 +526,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       researches: s.researches.map((q) => (q.id === id ? { ...q, status: 'confirmed', proposals, taskIds: tasks.map((t) => t.id), confirmedAt: now } : q)),
     }))
     deps.changed()
-    if (opts.start) startOnSuggested(tasks)
+    if (opts.start) startOnSuggested(tasks, opts.schedule === 'night')
     await closeResearchSession(id)
     return tasks.map((t) => findTask(t.id) ?? t)
   }
@@ -524,7 +543,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   }
 
   /** Every task with a known loop goes in, except one that waits on a task left out. */
-  function startOnSuggested(tasks: readonly CanvasTask[]): void {
+  function startOnSuggested(tasks: readonly CanvasTask[], tonight: boolean): void {
     const templates = state().templates
     let going = tasks.filter((t) => templates.some((x) => x.id === t.suggestedLoop))
     for (;;) {
@@ -532,7 +551,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       if (next.length === going.length) break
       going = next
     }
-    placeAll(going.map((t) => ({ taskId: t.id, templateId: t.suggestedLoop! })))
+    placeAll(going.map((t) => ({ taskId: t.id, templateId: t.suggestedLoop! })), tonight)
   }
 
   /** One text says what to get done: a link to the person's own PR goes straight to PR 照護, the rest is planned first. */
@@ -702,7 +721,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   }
 
   /** Placed together, then started: a task whose dependency comes later in the list must find it in the loop. */
-  function placeAll(entries: readonly { taskId: string; templateId: string }[]): void {
+  function placeAll(entries: readonly { taskId: string; templateId: string }[], tonight = false): void {
     const templates = state().templates
     const ready = entries.map(({ taskId, templateId }) => {
       const task = requireTask(taskId)
@@ -716,6 +735,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
         status: 'queued',
         launchError: undefined,
         waiting: undefined,
+        ...(tonight ? { night: { at: deps.now() } } : {}),
         placement: {
           templateId: template.id,
           templateName: template.name,
@@ -723,7 +743,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
           nodes: structuredClone(template.nodes),
           index: 0,
           placedAt: deps.now(),
-          queued: 'deps',
+          queued: tonight ? 'night' : 'deps',
           rounds: {},
           locks: [],
         },
@@ -736,7 +756,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   /** Start what can start; queued tasks learn why they wait. */
   function pump(): void {
     const s = state()
-    const plan = startable(s)
+    const plan = startable(s, nightOpenings(s))
     let touched = false
     for (const task of s.tasks.filter((t) => t.status === 'queued' && t.placement && !t.adjustment)) {
       if (plan.deps.includes(task.id)) {
@@ -752,16 +772,27 @@ export function createCanvasEngine(deps: CanvasDeps) {
       }
       const queued = plan.deps.includes(task.id) ? 'deps' : plan.slot.includes(task.id) ? 'slot' : plan.quota.includes(task.id) ? 'quota' : undefined
       if (queued && task.placement!.queued !== queued) {
-        patchTask(task.id, (t) => ({ ...t, placement: { ...t.placement!, queued } }))
-        touched = true
+        if (!task.night) {
+          patchTask(task.id, (t) => ({ ...t, placement: { ...t.placement!, queued } }))
+          touched = true
+        }
       }
     }
     for (const id of plan.start) {
-      patchTask(id, (t) => ({ ...t, status: 'running', placement: { ...t.placement!, queued: undefined } }))
+      // One write: a restart must never find a task started but still on the night list.
+      deps.mutate((x) => {
+        const starting = x.tasks.find((t) => t.id === id)!
+        return {
+          ...x,
+          tasks: x.tasks.map((t) => (t.id === id ? { ...t, status: 'running' as const, night: undefined, placement: { ...t.placement!, queued: undefined } } : t)),
+          ...(starting.night && x.shift ? { shift: { ...x.shift, started: [...x.shift.started, id], titles: { ...x.shift.titles, [id]: starting.title } } } : {}),
+        }
+      })
       touched = true
       void guarded(id, () => startTask(id))
     }
     if (touched) deps.changed()
+    night.sync()
   }
 
   async function startTask(taskId: string): Promise<void> {
@@ -771,14 +802,24 @@ export function createCanvasEngine(deps: CanvasDeps) {
       try {
         const made = await deps.provision(task)
         const baseSha = (await deps.git(made.worktreePath, ['rev-parse', 'HEAD']).catch(() => '')).trim() || undefined
-        task = patchTask(taskId, (t) => ({ ...t, ...made, ...(baseSha ? { baseSha } : {}), provisionedAt: deps.now() }))!
+        const baseMoved = await movedSince(task, made.worktreePath, baseSha)
+        task = patchTask(taskId, (t) => ({ ...t, ...made, ...(baseSha ? { baseSha } : {}), ...(baseMoved.length ? { baseMoved } : {}), provisionedAt: deps.now() }))!
       } catch (err) {
         wait(taskId, { kind: 'launch_failed', reason: `建立 worktree 失敗：${(err as Error).message.slice(0, 500)}` })
         return
       }
       deps.changed()
     }
-    await enterNode(taskId, task.placement!.index)
+    const { index, feedback } = task.placement!
+    if (feedback) patchTask(taskId, (t) => ({ ...t, placement: { ...t.placement!, feedback: undefined } }))
+    await enterNode(taskId, index, feedback)
+  }
+
+  async function movedSince(task: CanvasTask, worktree: string, baseSha: string | undefined): Promise<string[]> {
+    const files = task.scope?.files ?? []
+    if (!task.planSha || !baseSha || task.planSha === baseSha || !files.length) return []
+    const changed = (await deps.git(worktree, ['diff', '--name-only', '-z', task.planSha, baseSha]).catch(() => '')).split('\0')
+    return files.filter((f) => changed.includes(f))
   }
 
   function stamp(task: CanvasTask): Pick<NodeRun, 'specVersion'> {
@@ -828,6 +869,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
     if (!task?.placement) return
     const node = task.placement.nodes[index]
     if (!node) return finish(taskId)
+    if (night.parks(task, index)) return night.park(taskId, index, feedback)
+    if (task.night) patchTask(taskId, (t) => ({ ...t, night: index === t.placement!.index ? t.night : undefined }))
     patchTask(taskId, (t) => ({ ...t, status: 'running', waiting: undefined, placement: { ...t.placement!, index } }))
     deps.changed()
     if (node.kind === 'finish') return finish(taskId)
@@ -897,6 +940,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
       prEvent,
       specVersion: currentVersion(task),
       hints: task.hints,
+      unattended: night.onDuty(taskId),
+      baseMoved: task.runs.some((r) => r.result === 'done' || r.result === 'pass') ? undefined : task.baseMoved,
       assumptions: task.scope?.questions,
       assumptionsConfirmed: task.approval?.by === 'user',
       history: node.kind === 'retro' ? task.runs.filter((r) => r.endedAt).map((r) => runLine(r, p.rounds[r.nodeId])) : undefined,
@@ -1095,6 +1140,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
   function startWatch(taskId: string): void {
     const task = findTask(taskId)
     if (!task?.worktreePath || task.adjustment) return
+    const held = night.nextHeld(taskId)
+    if (held) return void guarded(taskId, () => onPrEvent(taskId, held))
     void guarded(`watch:${taskId}`, async () => {
       let pr = task.pr
       if (!pr) {
@@ -1190,6 +1237,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       wait(taskId, { kind: 'pr_watch_failed', reason: `PR 監看失敗：${event.message ?? '未知的錯誤'}` })
       return
     }
+    if (night.holds(taskId, event)) return startWatch(taskId)
     const what = event.event === 'comments'
       ? `PR #${event.pr ?? task.pr?.number} 有 ${event.count ?? ''} 則新的 review comment。用 address-review skill 讀取並處理。skill 要你確認時，把問題和回覆草稿完整寫在最後的回覆裡停下，不要回報完成；使用者會在工廠上回答，回答後照答覆發出回覆再回報。`
       : event.event === 'checks'
@@ -1236,7 +1284,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     if (task.adjustment) await adjusting.endSession(taskId, task.adjustment)
     deps.watcher.stop(taskId)
     await endRun(taskId, 'stopped')
-    patchTask(taskId, (t) => ({ ...t, status: 'confirmed', placement: undefined, waiting: undefined, adjustment: undefined }))
+    patchTask(taskId, (t) => ({ ...t, status: 'confirmed', placement: undefined, waiting: undefined, adjustment: undefined, night: undefined }))
     deps.changed()
     pump()
   }
@@ -1308,6 +1356,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       const w = task.waiting
       if (!w) fail('NOT_WAITING', '這張任務沒有在等你')
       if (!ACTIONS[w.kind].includes(action)) fail('INVALID_ACTION', `「${action}」不適用於這個狀況`)
+      if (w.kind === 'preflight') return action === 'retry' ? night.recheck(taskId) : action === 'start' ? night.begin(taskId) : night.take(taskId)
       const run = currentRun(task)
       const key = run ? nodeSessionKey(taskId, run.seq) : null
       const node = currentNode(task)
@@ -1409,6 +1458,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
         status: 'confirmed',
         placement: undefined,
         waiting: undefined,
+        night: undefined,
+        baseMoved: undefined,
         branch: undefined,
         worktreePath: undefined,
         workspacePath: undefined,
@@ -1566,6 +1617,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
 
   /** After a host restart: re-follow live sessions, flag the ones that died, restart PR watches. */
   async function resume(): Promise<void> {
+    night.expire()
     const s = state()
     for (const r of s.researches) {
       const key = researchSessionKey(r.id)
@@ -1595,13 +1647,18 @@ export function createCanvasEngine(deps: CanvasDeps) {
           const a = deps.activity(key)
           if (a) onActivity(key, a)
         } else if (task.status === 'running' && !(task.quotaWait && run.sessionId)) {
-          wait(task.id, { kind: 'session_lost', reason: `「${node.name}」的 session 已經結束（VibeFlow 重新啟動過）` })
+          if (night.mayRerun(task.id)) await guarded(task.id, () => rerun(task.id))
+          else wait(task.id, { kind: 'session_lost', reason: `「${node.name}」的 session 已經結束（VibeFlow 重新啟動過）` })
         }
       } else if (node?.kind === 'watch_pr' && task.status === 'running') {
         startWatch(task.id)
+      } else if (!run && task.status === 'running') {
+        // The last host ended while making its worktree.
+        await guarded(task.id, () => startTask(task.id))
       }
     }
     pump()
+    night.tick()
     deps.quotaChanged()
   }
 
@@ -1629,7 +1686,24 @@ export function createCanvasEngine(deps: CanvasDeps) {
     handPrEvent, reopenRun, endRun, stopLoop, workBlocker: unplaceBlocker, siblingsOf, gateOf, newTask: newTaskFrom,
   })
 
+  const night = createShift({
+    deps, fail, state, guarded, findTask, requireTask, requireSteady, patchTask, wait, pump, startWatch,
+    placeForNight: (taskId, templateId) => placeAll([{ taskId, templateId }], true),
+  })
+
   return {
+    night: {
+      add: night.add,
+      remove: night.remove,
+      startNow: night.startNow,
+      order: night.order,
+      start: () => night.start('user'),
+      end: () => night.end('user'),
+      tick: night.tick,
+      settings: night.settings,
+      seen: night.seen,
+      checksDone: night.checksDone,
+    },
     adjust: adjusting.adjust,
     changeFlow: adjusting.changeFlow,
     versions: adjusting.versions,
@@ -1680,7 +1754,10 @@ export function createCanvasEngine(deps: CanvasDeps) {
       deps.changed()
       return true
     },
-    stopAll: () => deps.watcher.stopAll(),
+    stopAll: () => {
+      night.stopChecks()
+      deps.watcher.stopAll()
+    },
     /** Resolves once no task or research has an operation in flight. */
     async idle(): Promise<void> {
       while (busy.size) await Promise.all([...busy.values()])

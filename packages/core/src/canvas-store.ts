@@ -60,7 +60,15 @@ export function readCanvas(): CanvasState {
 export function mutateCanvas(fn: (state: CanvasState) => CanvasState): CanvasState {
   const s = getCanvasStore()
   const next = fn(s.store)
-  s.merge({ researches: next.researches, tasks: next.tasks, templates: next.templates, settings: next.settings })
+  s.merge({
+    researches: next.researches,
+    tasks: next.tasks,
+    templates: next.templates,
+    settings: next.settings,
+    ...(next.shift ? { shift: next.shift } : {}),
+    ...(next.nightOrder ? { nightOrder: next.nightOrder } : {}),
+    ...(next.nightMissed !== undefined ? { nightMissed: next.nightMissed } : {}),
+  })
   return next
 }
 

@@ -133,6 +133,9 @@ function ScopeSummary({ scope, tasks }: { scope: PlanScope; tasks: number }) {
         <span className="font-semibold text-foreground">範圍：{SCOPE_LABELS[scopeSize(scope, tasks)]}</span>
         {` · ${tasks} 張任務 · 預計改 ${scope.files?.length ?? '？'} 個檔案 · 動到契約：${answer(scope.contract)} · 動到留存資料：${answer(scope.data)} · 改相依套件：${answer(scope.deps)} · 一個 commit 可還原：${scope.reversible === undefined ? '沒有回答' : scope.reversible ? '可以' : '不行'}`}
       </p>
+      {scope.checks && (
+        <p>執行前檢查：{scope.checks.map((c, i) => <span key={c}>{i > 0 && '、'}<code>{c}</code></span>)}</p>
+      )}
       {scope.questions.length > 0 && (
         <div>
           <p className="text-warning">待確認事項（確認後就照建議執行；要改的話按「繼續研究」）</p>
@@ -318,13 +321,17 @@ export function ResearchDrawer({
               )}
               <div className="flex justify-end gap-2">
                 <Button size="sm" variant="outline" disabled={busy} onClick={() => act(() => canvasApi()?.continueResearch({ researchId: research.id }))}>繼續研究</Button>
-                <Button
-                  size="sm"
-                  disabled={busy || proposals.length === 0 || proposals.some((p) => !p.title.trim())}
-                  onClick={() => act(() => canvasApi()?.confirmResearch({ researchId: research.id, proposals, start: true }))}
-                >
-                  {startable > 0 ? `確認並開始 ${startable} 張任務` : `確認，產出 ${proposals.length} 張任務`}
-                </Button>
+                {(startable === 0 ? ['now' as const] : research.schedule === 'night' ? ['now' as const, 'night' as const] : ['night' as const, 'now' as const]).map((schedule, i, all) => (
+                  <Button
+                    key={schedule}
+                    size="sm"
+                    variant={i === all.length - 1 ? 'default' : 'outline'}
+                    disabled={busy || proposals.length === 0 || proposals.some((p) => !p.title.trim())}
+                    onClick={() => act(() => canvasApi()?.confirmResearch({ researchId: research.id, proposals, start: true, schedule }))}
+                  >
+                    {startable === 0 ? `確認，產出 ${proposals.length} 張任務` : schedule === 'night' ? `確認並排進夜班 ${startable} 張` : `確認並開始 ${startable} 張任務`}
+                  </Button>
+                ))}
               </div>
             </div>
           )}

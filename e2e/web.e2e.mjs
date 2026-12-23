@@ -2004,7 +2004,7 @@ test('Web UI: canvas — research, confirm, a custom loop with a send-back and a
   await waitForTerminal(page, 'got:hello-research')
 
   // AC-31: talking to it again reopens it; the end of that turn checks the outputs without a report.
-  const confirmButton = drawer.getByRole('button', { name: /^確認/ })
+  const confirmButton = drawer.getByRole('button', { name: /^確認(並開始|，)/ })
   const research = () => canvas().researches[0]
   const settled = () => eventually(() => research().status === 'awaiting_confirm' && research().settledAt && Date.now() > research().reportedAt + 1200, 'the research is waiting to be confirmed')
   const say = async (text) => {
@@ -2190,6 +2190,37 @@ test('Web UI: canvas — research, confirm, a custom loop with a send-back and a
   await jump.click()
   await nodeDrawer.getByText(/規格自動通過/).waitFor()
   await nodeDrawer.getByRole('button', { name: '接受這些改動' }).waitFor()
+  await nodeDrawer.getByRole('button', { name: '關閉側邊欄' }).click()
+
+  // factory-autopilot AC-24, AC-26, AC-31: a plan for the night waits on the list, is checked at once, runs in the shift and is reported after it.
+  const nightPanel = page.locator('[data-canvas-night]')
+  assert.ok(await nightPanel.getByRole('button', { name: '開始夜班' }).isDisabled(), 'nothing on the list')
+  await page.getByRole('button', { name: '交給工廠' }).click()
+  await dialog.locator('textarea[name="canvas-submit-text"]').fill('晚上匯出')
+  await chooseOption(dialog.getByRole('combobox', { name: '規格通過後' }), 'night')
+  await dialog.getByRole('button', { name: '開始', exact: true }).click()
+  const third = () => canvas().tasks[2]
+  await eventually(() => third()?.waiting?.kind === 'preflight', `no GitHub remote, so the check fails\n${hostLog.slice(-2000)}`, 60_000)
+  assert.match(third().waiting.reason, /沒有 GitHub remote/)
+  assert.equal(third().branch, undefined, 'nothing is made before the night')
+  await nightPanel.locator('[data-canvas-night-task] button').first().click()
+  await nodeDrawer.getByRole('button', { name: '重新檢查' }).waitFor()
+  await nodeDrawer.getByRole('button', { name: '移出夜班' }).first().click()
+  await eventually(() => third().status === 'confirmed' && !third().night, 'off the list')
+  await page.evaluate(([taskId, templateId]) => window.vibeflow.canvas.nightAdd({ taskId, templateId }), [third().id, canvas().templates.find((x) => !x.builtin).id])
+  await nightPanel.getByText('入夜檢查通過').waitFor()
+  await nodeDrawer.getByRole('button', { name: '關閉側邊欄' }).click()
+  await nightPanel.getByRole('button', { name: '開始夜班' }).click()
+  await eventually(() => third().waiting?.kind === 'confirm', `the night runs it\n${hostLog.slice(-2000)}`, 90_000)
+  await page.reload()
+  await nightPanel.getByRole('button', { name: '結束夜班' }).click()
+  const nightResults = page.locator('[data-canvas-night-report]')
+  await nightResults.getByText('等你決定').waitFor()
+  await page.reload()
+  await nightResults.getByRole('button', { name: '看完了' }).click()
+  await nightResults.waitFor({ state: 'detached' })
+  await page.getByRole('button', { name: '交給工廠' }).click()
+  await dialog.getByRole('combobox', { name: '規格通過後' }).getByText('排進夜班').waitFor()
 })
 
 test('Web UI: canvas — a node that stops on a question shows it and takes the answer from the decision bar, with the PR chip (AC-22, AC-24)', { skip: !hasWeb && 'run npm run build:web first', timeout: 120_000 }, async (t) => {

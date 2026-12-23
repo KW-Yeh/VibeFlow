@@ -9,6 +9,7 @@ import type { AgentEffort as EffortLevel } from './effort'
 import type { TokenUsage } from './progress'
 import type { QuotaWait } from './store'
 import type { AdjustEffect, AdjustPlan } from './canvas-adjust'
+import type { PrWatchEvent } from './pr-watcher'
 
 export const CANVAS_STATE_VERSION = 2
 
@@ -56,6 +57,8 @@ export interface PlanScope {
   deps?: boolean
   /** One commit reverts it. */
   reversible?: boolean
+  /** Commands that must already pass on the base before a night shift takes the task. */
+  checks?: string[]
   questions: ScopeQuestion[]
 }
 
@@ -100,6 +103,10 @@ export interface Research {
   /** The gate let the plan through: confirmed once the reporting turn ends. */
   autoPass?: { reason: string }
   quotaWait?: QuotaWait
+  /** Where its tasks go once the plan is through; absent = now. */
+  schedule?: PlanSchedule
+  /** The project's HEAD the plan was written against. */
+  planSha?: string
   status: ResearchStatus
   createdAt: number
   /** Claude's pinned conversation, which a follow-up resumes after `sessionClosed`. */
@@ -121,6 +128,8 @@ export interface Research {
   /** Confirmed, and its session ended to free it; 追問 starts it again. */
   sessionClosed?: boolean
 }
+
+export type PlanSchedule = 'now' | 'night'
 
 export type WriteAccess = 'code' | 'tests' | 'none'
 export const WRITE_LABELS: Record<WriteAccess, string> = { code: '可改程式碼', tests: '只改測試', none: '唯讀' }
@@ -207,7 +216,7 @@ export type CanvasTaskStatus = 'confirmed' | 'queued' | 'running' | 'waiting' | 
 export type WaitKind =
   | 'permission' | 'check_failed' | 'rounds_exhausted' | 'no_report' | 'question' | 'confirm'
   | 'deps_stopped' | 'launch_failed' | 'session_lost' | 'pr_watch_failed'
-  | 'repeated_failure' | 'scope_exceeded' | 'adjust'
+  | 'repeated_failure' | 'scope_exceeded' | 'adjust' | 'preflight'
 
 export interface CanvasWaiting {
   kind: WaitKind
@@ -270,7 +279,10 @@ export interface CanvasPlacement {
   index: number
   placedAt: number
   /** Why it waits at the start node. */
-  queued?: 'deps' | 'slot' | 'quota'
+  /** `night`: on the night list; `held`: 待開始, taken off it with work already on the branch. */
+  queued?: 'deps' | 'slot' | 'quota' | 'night' | 'held'
+  /** What the step it waits to start was sent back with. */
+  feedback?: string
   /** Rounds used per judging node. */
   rounds: Record<string, number>
   locks: CanvasLock[]
@@ -303,6 +315,13 @@ export interface CanvasTask {
   adjustments?: AdjustmentRecord[]
   /** What the person added without changing the spec, when no session could take it. */
   hints?: string[]
+  /** On the night list. */
+  night?: TaskNight
+  /** Review comments that came during a night shift, for when it is over. */
+  heldPrEvents?: PrWatchEvent[]
+  planSha?: string
+  /** Planned files the base changed since the plan was written. */
+  baseMoved?: string[]
   /** Files outside the scope the person accepted. */
   scopeAccepted?: string[]
   /** The current run stopped on a usage limit; it holds no slot and carries on by itself. */
@@ -371,6 +390,48 @@ export type CanvasTasteScoring = 'queued' | 'running' | 'done' | 'failed' | 'ski
 export interface CanvasSettings {
   /** How many tasks run at once; null = no limit. */
   maxRunning: number | null
+  /** Read through resolveNightSettings. */
+  night?: NightSettings
+}
+
+export interface NightSettings {
+  /** Start by itself every day. */
+  auto: boolean
+  autoSince?: number
+  /** HH:MM, local time. */
+  start: string
+  end: string
+  concurrency: number
+  keepAwake: boolean
+}
+
+export interface TaskNight {
+  at: number
+  /** It joins the list once the step it is on hands off. */
+  afterStep?: boolean
+  preflight?: { ok: boolean; at: number; /** The spec version it was run for. */ version: number }
+}
+
+/** One night shift, the open one or the last. */
+export interface CanvasShift {
+  id: string
+  by: 'auto' | 'user'
+  startedAt: number
+  endsAt: number
+  endedAt?: number
+  /** Tasks it started, in order. */
+  started: string[]
+  /** Tasks run again once after a restart ended their session. */
+  reran: string[]
+  titles: Record<string, string>
+  /** Why each task left on the list did not begin. */
+  notStarted?: Record<string, string>
+  quota: { agent: AgentCliId; since: number; until?: number }[]
+  /** Causes that may be the machine's rather than the task's. */
+  failures: string[]
+  /** Why it stopped starting tasks. */
+  stopped?: string
+  seen?: boolean
 }
 
 export interface CanvasState {
@@ -379,6 +440,10 @@ export interface CanvasState {
   tasks: CanvasTask[]
   templates: LoopTemplate[]
   settings: CanvasSettings
+  shift?: CanvasShift
+  nightOrder?: string[]
+  /** The last night that passed without VibeFlow running. */
+  nightMissed?: { start: number; seen?: boolean } | null
 }
 
 export const DEFAULT_MAX_RUNNING = 5
@@ -722,10 +787,12 @@ export function limitedAgents(state: Pick<CanvasState, 'tasks' | 'researches'>):
 }
 
 /** Tasks to start now, in the order they were placed, within the running limit. */
-export function startable(state: Pick<CanvasState, 'tasks' | 'settings' | 'researches'>): { start: string[]; slot: string[]; deps: string[]; quota: string[] } {
+export function startable(state: Pick<CanvasState, 'tasks' | 'settings' | 'researches'>, night: { ids: string[]; free: number } = { ids: [], free: 0 }): { start: string[]; slot: string[]; deps: string[]; quota: string[] } {
   const queued = state.tasks
-    .filter((t) => t.status === 'queued' && t.placement && !t.adjustment)
+    .filter((t) => t.status === 'queued' && t.placement && !t.adjustment && !t.night && t.placement.queued !== 'held')
     .sort((a, b) => a.placement!.placedAt - b.placement!.placedAt)
+    .concat(night.ids.flatMap((id) => state.tasks.find((t) => t.id === id) ?? []))
+  let nightFree = night.free
   let running = state.tasks.filter(holdsSlot).length
   const limit = state.settings.maxRunning
   const limited = limitedAgents(state)
@@ -740,10 +807,11 @@ export function startable(state: Pick<CanvasState, 'tasks' | 'settings' | 'resea
       out.quota.push(task.id)
       continue
     }
-    if (limit !== null && running >= limit) {
+    if ((limit !== null && running >= limit) || (task.night && nightFree <= 0)) {
       out.slot.push(task.id)
       continue
     }
+    if (task.night) nightFree -= 1
     running += 1
     out.start.push(task.id)
   }
@@ -843,7 +911,8 @@ export function parseScope(text: string): { scope: PlanScope } | { error: string
     if (!question || !suggestion) return { error: 'scope.json 的每個 questions 都要有 question 和 suggestion' }
     questions.push({ question: question.slice(0, 1000), suggestion: suggestion.slice(0, 1000) })
   }
-  return { scope: { ...(files ? { files } : {}), ...answer('contract'), ...answer('data'), ...answer('deps'), ...answer('reversible'), questions } }
+  const checks = Array.isArray(o.checks) ? o.checks.filter((c): c is string => typeof c === 'string' && Boolean(c.trim())).map((c) => c.trim().slice(0, 500)).slice(0, 10) : []
+  return { scope: { ...(checks.length ? { checks } : {}), ...(files ? { files } : {}), ...answer('contract'), ...answer('data'), ...answer('deps'), ...answer('reversible'), questions } }
 }
 
 export function isTestFile(file: string): boolean {

@@ -8,6 +8,7 @@ import { EventBus } from '../packages/core/src/events.ts'
 import { createNodePlatform, setPlatform } from '../packages/core/src/platform.ts'
 import { getState, getStore } from '../packages/core/src/store.ts'
 import { makeNode } from '../packages/core/src/canvas.ts'
+import { mutateCanvas, readCanvas } from '../packages/core/src/canvas-store.ts'
 import { git, makeRepo } from './support/repo.mjs'
 import { removeSync } from './support/tmp.mjs'
 
@@ -183,4 +184,36 @@ test('the gate handler takes only known gates and keeps the version (factory-aut
   const after = set({ templateId: 'builtin:bug', gate: 'small' })
   assert.equal(after.gate, 'small')
   assert.equal(after.version, before.version)
+})
+
+test('the factory\'s night and the board\'s 下班派工 never run together, and night settings are checked (factory-autopilot 夜班)', async (t) => {
+  const { core, projectPath } = await setup(t)
+  t.after(() => {
+    getStore().set('release', { enabled: false })
+    mutateCanvas((s) => ({ ...s, tasks: [], shift: { ...s.shift, endedAt: 1 } }))
+  })
+  const night = (name, ...args) => core.handlers[`canvas:night:${name}`](...args)
+  assert.throws(() => night('start'), (e) => e.code === 'NOTHING_TONIGHT')
+  const nodes = [makeNode('confirm', 'c'), makeNode('finish', 'f')]
+  mutateCanvas((s) => ({
+    ...s,
+    tasks: [{ id: 'n1', title: 'N', projectPath, projectName: 'p', baseBranch: 'main', after: [], status: 'queued', createdAt: 1, runs: [], night: { at: 1 }, placement: { templateId: 'x', templateName: 'x', version: 1, nodes, index: 0, rounds: {}, locks: [], placedAt: 1, queued: 'night' } }],
+  }))
+  getStore().set('release', { enabled: true })
+  assert.throws(() => night('start'), /下班派工/)
+  getStore().set('release', { enabled: false })
+  night('start')
+  assert.ok(readCanvas().shift.startedAt)
+  assert.throws(() => core.handlers['vibeflow:setRelease']({ enabled: true }), /工廠的夜班正在進行/)
+  night('end')
+  assert.ok(readCanvas().shift.endedAt)
+  night('seen')
+  assert.equal(readCanvas().shift.seen, true)
+
+  night('settings', { start: '23:00', concurrency: 3 })
+  assert.equal(readCanvas().settings.night.start, '23:00')
+  assert.throws(() => night('settings', { end: '23:00' }), /不能相同/)
+  assert.throws(() => night('settings', { start: '9' }), /HH:MM/)
+  assert.throws(() => night('settings', { auto: 'yes' }), /boolean/)
+  assert.throws(() => core.handlers['canvas:submit']({ text: 'x', projectPath, schedule: 'later' }), /schedule/)
 })

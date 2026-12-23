@@ -725,6 +725,12 @@ export async function provisionDetachedWorktree(
   return { worktreePath, pushed: false, baseBranch: base }
 }
 
+/** What a new task branch would start from now. */
+export async function taskStartPoint(projectPath: string, baseBranch?: string): Promise<string> {
+  const info = await getGitInfo(projectPath)
+  return freshStartPoint(projectPath, baseBranch || info.defaultBase || info.currentBranch || 'HEAD', info.hasRemote)
+}
+
 export async function provisionWorktree(
   projectPath: string,
   workspacePath: string,

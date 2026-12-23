@@ -71,6 +71,7 @@ import {
   initRepository,
   provisionExistingBranch,
   provisionWorktree,
+  taskStartPoint,
   removeWorktree,
   resetWorktreeToBase,
   runGit,
@@ -129,8 +130,11 @@ import { createCanvasEngine, CanvasError, type DecideAction } from './canvas-eng
 import { mutateCanvas, readCanvas, readText, researchDir, taskDir } from './canvas-store'
 import { pendingToolCall } from './canvas-checks'
 import { ADJUST_EFFECTS, type AdjustEffect } from './canvas-adjust'
-import { extractCriteria, isCanvasKey, parseCanvasKey, parseNodes, parseProposalInput, PLAN_GATES, RESEARCH_KINDS, validateTemplate, type PlanGate, type ResearchKind } from './canvas'
+import { extractCriteria, isCanvasKey, parseCanvasKey, parseNodes, parseProposalInput, PLAN_GATES, RESEARCH_KINDS, validateTemplate, type PlanGate, type PlanSchedule, type ResearchKind } from './canvas'
 import { buildLaunchCommand } from './launch'
+import { runPreflight } from './canvas-preflight'
+import { shiftOpen } from './canvas-night'
+import { createKeepAwake } from './keep-awake'
 import { builtinPrScripts, createPrWatcher } from './pr-watcher'
 import { headlessArgs, readHeadlessOutput, readTurns } from './headless-answer'
 import type { CatchMoment, TasteLayer } from './taste/types'
@@ -288,6 +292,7 @@ export class InvalidRequestError extends Error {
 const STANDALONE_KEY = /^terminal_[0-9a-f-]{36}$/
 
 const MAX_MESSAGE_LENGTH = 20_000
+const NIGHT_CLOCK_MS = 15_000
 
 function coded(code: string, message: string): Error {
   return Object.assign(new Error(message), { code })
@@ -855,6 +860,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return getState()
     }
     if (enabled) {
+      if (shiftOpen(readCanvas())) throw coded('CANVAS_SHIFT', '工廠的夜班正在進行，先結束夜班再開始下班派工')
       if (dispatchable(getState().board).length === 0) throw coded('NOTHING_READY', '沒有可以派出的卡片：先把卡片標成「準備開工」（排進今晚）')
       const batchId = randomUUID().slice(0, 8)
       store.set('batches', [...(store.get('batches') ?? []), { id: batchId, startedAt: Date.now(), taskIds: [], titles: {}, events: [] }])
@@ -1039,6 +1045,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     now: () => Date.now(),
   })
 
+  const keepAwake = createKeepAwake()
   const canvasWatcher = createPrWatcher(builtinPrScripts(builtinSkillsDir))
   const canvas = createCanvasEngine({
     now: () => Date.now(),
@@ -1123,6 +1130,23 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       if (pr.state !== 'OPEN') throw new CanvasError('PR_NOT_OPEN', `PR #${number} 不是開著的`)
       return { number: pr.number, url: pr.url, title: pr.title, branch: pr.headRefName, base: pr.baseRefName, repo, mine: Boolean(login) && pr.author?.login === login }
     },
+    pushProblem: async (projectPath) => {
+      const repo = parseGithubRepo((await getGitInfo(projectPath)).remoteUrl)
+      if (!repo) return '這個專案沒有 GitHub remote，開不了 PR'
+      try {
+        const raw = await (ghRunner ?? defaultGhRunner)(['repo', 'view', repo, '--json', 'viewerPermission'])
+        const permission = (JSON.parse(raw) as { viewerPermission?: string }).viewerPermission ?? ''
+        return ['WRITE', 'MAINTAIN', 'ADMIN'].includes(permission) ? null : `gh 登入的帳號不能推送到 ${repo}`
+      } catch (err) {
+        return `gh 沒有登入，或讀不到 ${repo}：${(err as Error).message.slice(0, 300)}`
+      }
+    },
+    preflight: async (task, commands, signal) => {
+      const base = await inProjectTurn(task.projectPath, () => taskStartPoint(task.projectPath, task.baseBranch))
+      return runPreflight({ projectPath: task.projectPath, base, commands, signal })
+    },
+    boardShift: () => getState().release?.enabled === true,
+    keepAwake: (on) => keepAwake.set(on),
     quotaChanged: () => canvasHeartbeat.sync(),
     watcher: canvasWatcher,
     watchStateFile: (taskId) => path.join(taskDir(taskId), 'pr-watch.json'),
@@ -1143,6 +1167,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   queueMicrotask(() => {
     void canvas.resume().catch(() => {})
   })
+  const nightClock = setInterval(() => canvas.night.tick(), NIGHT_CLOCK_MS)
+  nightClock.unref()
 
   // Cards already running when the host starts (tmux kept them alive, or an
   // agent finished while nothing watched) are followed without a frontend.
@@ -1202,6 +1228,11 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     const dir = str(value, 'projectPath')
     if (!path.isAbsolute(dir) || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) invalid('projectPath must be an existing absolute directory')
     return dir
+  }
+
+  function planSchedule(value: unknown): PlanSchedule {
+    if (value !== undefined && value !== 'now' && value !== 'night') invalid('schedule must be now or night')
+    return value === 'night' ? 'night' : 'now'
   }
 
   function planningAgent(p: { agent?: unknown; model?: unknown; effort?: unknown }): { agent: 'claude' | 'codex'; model?: string; effort?: Task['effort'] } {
@@ -2726,12 +2757,12 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return canvas.createResearch({ title, background, projectPath, ...chosen })
     },
     'canvas:submit': (payload) => {
-      const p = obj<{ text: unknown; projectPath: unknown; agent?: unknown; model?: unknown; effort?: unknown }>(payload, 'payload')
+      const p = obj<{ text: unknown; projectPath: unknown; agent?: unknown; model?: unknown; effort?: unknown; schedule?: unknown }>(payload, 'payload')
       const text = str(p.text, 'text').trim()
       if (!text || text.length > 20000) invalid('text must be 1 to 20000 characters')
       const projectPath = canvasProject(p.projectPath)
       recordRecentProject(getStore(), projectPath)
-      return canvas.submit({ text, projectPath, ...planningAgent(p) })
+      return canvas.submit({ text, projectPath, ...planningAgent(p), schedule: planSchedule(p.schedule) })
     },
     'canvas:research:kind': (payload) => {
       const p = obj<{ researchId: unknown; kind: unknown }>(payload, 'payload')
@@ -2749,8 +2780,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return canvas.saveProposals(str(p.researchId, 'researchId'), checked(() => parseProposalInput(p.proposals)))
     },
     'canvas:research:confirm': (payload) => {
-      const p = obj<{ researchId: unknown; proposals: unknown; start?: unknown }>(payload, 'payload')
-      return canvas.confirmResearch(str(p.researchId, 'researchId'), checked(() => parseProposalInput(p.proposals)), { start: p.start === true })
+      const p = obj<{ researchId: unknown; proposals: unknown; start?: unknown; schedule?: unknown }>(payload, 'payload')
+      return canvas.confirmResearch(str(p.researchId, 'researchId'), checked(() => parseProposalInput(p.proposals)), { start: p.start === true, schedule: planSchedule(p.schedule) })
     },
     'canvas:research:delete': (researchId) => canvas.deleteResearch(str(researchId, 'researchId')),
     'canvas:research:files': (researchId) => {
@@ -2855,6 +2886,29 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return canvas.createTemplate(p.name === undefined ? '' : str(p.name, 'name').slice(0, 60))
     },
     'canvas:template:delete': (templateId) => canvas.deleteTemplate(str(templateId, 'templateId')),
+    'canvas:night:add': (payload) => {
+      const p = obj<{ taskId: unknown; templateId?: unknown }>(payload, 'payload')
+      return canvas.night.add(str(p.taskId, 'taskId'), p.templateId === undefined ? undefined : str(p.templateId, 'templateId'))
+    },
+    'canvas:night:remove': (taskId) => canvas.night.remove(str(taskId, 'taskId')),
+    'canvas:night:startNow': (taskId) => canvas.night.startNow(str(taskId, 'taskId')),
+    'canvas:night:order': (taskIds) => canvas.night.order(checked(() => parseIdList(taskIds))),
+    'canvas:night:start': () => canvas.night.start(),
+    'canvas:night:end': () => canvas.night.end(),
+    'canvas:night:seen': () => canvas.night.seen(),
+    'canvas:night:settings': (payload) => {
+      const p = obj<{ auto?: unknown; start?: unknown; end?: unknown; concurrency?: unknown; keepAwake?: unknown }>(payload, 'payload')
+      if (p.auto !== undefined && typeof p.auto !== 'boolean') invalid('auto must be a boolean')
+      if (p.keepAwake !== undefined && typeof p.keepAwake !== 'boolean') invalid('keepAwake must be a boolean')
+      if (p.concurrency !== undefined && typeof p.concurrency !== 'number') invalid('concurrency must be a number')
+      canvas.night.settings({
+        ...(p.auto === undefined ? {} : { auto: p.auto as boolean }),
+        ...(p.start === undefined ? {} : { start: str(p.start, 'start') }),
+        ...(p.end === undefined ? {} : { end: str(p.end, 'end') }),
+        ...(p.concurrency === undefined ? {} : { concurrency: p.concurrency as number }),
+        ...(p.keepAwake === undefined ? {} : { keepAwake: p.keepAwake as boolean }),
+      })
+    },
     'canvas:settings:save': (payload) => {
       const p = obj<{ maxRunning: unknown }>(payload, 'payload')
       if (p.maxRunning !== null && typeof p.maxRunning !== 'number') invalid('maxRunning must be a number or null')
@@ -2947,6 +3001,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       stopRevisionWatch()
       reporter.stop()
       heartbeat.stop()
+      clearInterval(nightClock)
+      keepAwake.set(false)
       canvasHeartbeat.stop()
       taste.stop()
       canvas.stopAll()

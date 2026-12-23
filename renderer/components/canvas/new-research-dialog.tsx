@@ -8,7 +8,8 @@ import { DialogShell } from '@/components/ui/dialog-shell'
 import { fieldClass } from '@/components/ui/field'
 import { Select } from '@/components/ui/select'
 import { canvasApi, detectAgents, listRecentProjects, pickFolder } from '@/lib/api'
-import type { AgentCli, AgentCliId, AgentEffort, RecentProjectEntry } from '@/lib/types'
+import { readSchedule, writeSchedule } from '@/lib/canvas-view'
+import type { AgentCli, AgentCliId, AgentEffort, PlanSchedule, RecentProjectEntry } from '@/lib/types'
 import { errorText } from '@/lib/use-canvas'
 
 const LABEL = 'flex flex-col gap-1.5 text-sm'
@@ -23,6 +24,7 @@ export function NewResearchDialog({ onClose, onCreated }: { onClose: () => void;
   const [effort, setEffort] = useState<AgentEffort>(DEFAULT_TASK_EFFORT)
   const models = useAgentModels(agent)
   const efforts = useModelEfforts(models, agent, model, effort, setEffort)
+  const [schedule, setSchedule] = useState<PlanSchedule>(readSchedule)
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
 
@@ -42,8 +44,9 @@ export function NewResearchDialog({ onClose, onCreated }: { onClose: () => void;
     if (!api || !projectPath) return
     setBusy(true)
     setError(null)
-    api.submit({ text: text.trim(), projectPath, agent, model: model || undefined, effort }).then(
+    api.submit({ text: text.trim(), projectPath, agent, model: model || undefined, effort, schedule }).then(
       (made) => {
+        writeSchedule(schedule)
         onCreated(made.id)
         onClose()
       },
@@ -122,6 +125,16 @@ export function NewResearchDialog({ onClose, onCreated }: { onClose: () => void;
           <TaskEffortSelect value={effort} onChange={setEffort} levels={efforts} disabled={busy} />
         </label>
       </div>
+      <label className={LABEL}>
+        <span className="text-muted-foreground">規格通過後</span>
+        <Select
+          aria-label="規格通過後"
+          value={schedule}
+          disabled={busy}
+          onChange={(next) => setSchedule(next as PlanSchedule)}
+          options={[{ value: 'now', label: '現在開始' }, { value: 'night', label: '排進夜班' }]}
+        />
+      </label>
       <p className="text-xs text-muted-foreground">會自動判斷類型並選擇流程，先寫好規格再開始。貼上你自己的 PR 連結時，直接進入 PR 照護。</p>
     </DialogShell>
   )
