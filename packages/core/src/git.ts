@@ -235,22 +235,6 @@ function worktreeDirName(branch: string): string {
   return branch.replace(/\//g, '-')
 }
 
-/** Whether `branch` already exists locally or on origin. */
-export async function branchExists(
-  projectPath: string,
-  branch: string
-): Promise<boolean> {
-  for (const ref of [`refs/heads/${branch}`, `refs/remotes/origin/${branch}`]) {
-    try {
-      await git(projectPath, ['rev-parse', '--verify', '--quiet', ref])
-      return true
-    } catch {
-      // not this ref — keep checking
-    }
-  }
-  return false
-}
-
 /** Whether `branch` exists as a local ref (an already-checked-out task owns it). */
 async function localBranchExists(
   projectPath: string,
@@ -342,7 +326,8 @@ export async function assertBranchAvailable(
 /**
  * Resolve the branch to create for a task. Prefers the meaningful name from
  * branch-name.ts (validated via `git check-ref-format`); appends `-<taskId>`
- * when the name (or its worktree dir) is already taken; falls back to the
+ * when the name (or its worktree dir) is already taken; joins it with `-` when
+ * a branch holds its prefix (`feature` blocks `feature/x`); falls back to the
  * legacy `vf-<taskId>` when no preferred name was derived or it's invalid.
  */
 async function resolveBranchName(
@@ -358,14 +343,31 @@ async function resolveBranchName(
   } catch {
     return fallback
   }
+  const taken = await takenBranches(projectPath)
+  const parents = preferredBranch.split('/').slice(0, -1).map((_, i, parts) => parts.slice(0, i + 1).join('/').toLowerCase())
+  const branch = parents.some((p) => taken.has(p)) ? worktreeDirName(preferredBranch) : preferredBranch
   const dirTaken = await fs
-    .access(path.join(workspacePath, worktreeDirName(preferredBranch)))
+    .access(path.join(workspacePath, worktreeDirName(branch)))
     .then(() => true)
     .catch(() => false)
-  if (dirTaken || (await branchExists(projectPath, preferredBranch))) {
-    return `${preferredBranch}-${taskId}`
-  }
-  return preferredBranch
+  const name = branch.toLowerCase()
+  const clash = dirTaken || [...taken].some((b) => b === name || b.startsWith(`${name}/`))
+  return clash ? `${branch}-${taskId}` : branch
+}
+
+/**
+ * Every branch name in use, lowercased: names that differ only in case are one
+ * file on macOS and Windows. The remote is asked directly, for branches others
+ * pushed since the last fetch; offline, the cached ones count.
+ */
+async function takenBranches(projectPath: string): Promise<Set<string>> {
+  const [known, remote] = await Promise.all([
+    git(projectPath, ['for-each-ref', '--format=%(refname)', 'refs/heads', 'refs/remotes/origin']).catch(() => ''),
+    git(projectPath, ['ls-remote', '--heads', 'origin']).catch(() => ''),
+  ])
+  const names = [...known.split('\n'), ...remote.split('\n').map((l) => l.split('\t')[1] ?? '')]
+    .map((ref) => ref.trim().replace(/^refs\/(?:heads|remotes\/origin)\//, '').toLowerCase())
+  return new Set(names.filter(Boolean))
 }
 
 /**
@@ -723,6 +725,12 @@ export async function provisionDetachedWorktree(
   const ignoredEntries = await copySmallIgnoredFiles(projectPath, worktreePath)
   copyIgnoredDependenciesInBackground(projectPath, worktreePath, ignoredEntries)
   return { worktreePath, pushed: false, baseBranch: base }
+}
+
+/** What a new task branch would start from now. */
+export async function taskStartPoint(projectPath: string, baseBranch?: string): Promise<string> {
+  const info = await getGitInfo(projectPath)
+  return freshStartPoint(projectPath, baseBranch || info.defaultBase || info.currentBranch || 'HEAD', info.hasRemote)
 }
 
 export async function provisionWorktree(

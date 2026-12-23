@@ -4,14 +4,15 @@
 // transcript whose last line ends the turn, which is how core notices the
 // turn is over.
 //
-// A research writes spec.md, plan.md and tasks.json and reports kind and done.
+// A research writes spec.md, plan.md, tasks.json and scope.json and reports kind and done.
 // Told `retitle-task` or `drop-plan` later, it changes its outputs and, like a
 // real agent that thinks it already reported, does not report again. That turn
 // lasts until `finish-turn`, so a test can see the research reopened.
 // A node looks itself up in the canvas store: an implementing node commits a
 // file; a judging node fails its first round and passes the next. A task whose
 // title has 問問題 ends its first turn on a question without reporting, and does
-// the work once it is answered.
+// the work once it is answered. An assessment of a change (canvas_a_) adds one
+// criterion to the spec and reports it.
 import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -65,6 +66,10 @@ function research() {
     '',
     '包含：匯出按鈕。不包含：PDF。',
     '',
+    '## 不能改變的行為',
+    '',
+    '無',
+    '',
     '## 驗收條件',
     '',
     '- AC-1：按匯出下載 CSV',
@@ -72,7 +77,8 @@ function research() {
   ].join('\n'))
   fs.writeFileSync('plan.md', '# Plan\n\n- 加一個匯出按鈕\n')
   fs.writeFileSync('tasks.json', JSON.stringify({ tasks: [{ key: 'export', title: '匯出按鈕', loop: 'feature' }] }))
-  vf(['canvas', 'research', 'kind', 'feature'])
+  fs.writeFileSync('scope.json', JSON.stringify({ files: ['src/export.ts'], contract: false, data: false, deps: false, reversible: true, checks: [], questions: [] }))
+  vf(['canvas', 'research', 'kind', 'feature', '--reason', '要新增匯出按鈕'])
   vf(['canvas', 'research', 'done'])
 }
 
@@ -88,22 +94,34 @@ function node() {
     return
   }
   reply = 'done'
+  const filled = (current.deliverable?.sections ?? []).map((s) => `## ${s}\n\n無\n`).join('\n')
   if (current.judge) {
     const earlier = task.runs.filter((r) => r.nodeId === run.nodeId && r.seq < run.seq).length
     const verdict = earlier === 0 ? 'fail' : 'pass'
-    vf(['canvas', 'node', 'done', '--verdict', verdict, '--report', '-'], `# 驗收\n\nAC-1: ${verdict}｜按匯出後檢查下載的檔案\n`)
+    vf(['canvas', 'node', 'done', '--verdict', verdict, '--report', '-'], `# 驗收\n\nAC-1: ${verdict}｜按匯出後檢查下載的檔案\n\n${filled}`)
     return
   }
   fs.writeFileSync(`canvas-work-${seq}.txt`, `round ${seq}\n`)
   execFileSync('git', ['add', '-A'], { stdio: 'ignore' })
   execFileSync('git', ['-c', 'user.name=fake', '-c', 'user.email=fake@example.com', 'commit', '-m', `canvas round ${seq}`], { stdio: 'ignore' })
-  vf(['canvas', 'node', 'done'])
+  if (filled) vf(['canvas', 'node', 'done', '--report', '-'], filled)
+  else vf(['canvas', 'node', 'done'])
+}
+
+/** Every change adds one criterion, except a hint (提示). */
+function adjust(text) {
+  if (text.includes('提示：')) return vf(['canvas', 'adjust', 'done', '--effect', 'none', '--reason', '只是提示'])
+  const n = (fs.readFileSync('spec.md', 'utf8').match(/^- AC-/gm) ?? []).length + 1
+  fs.appendFileSync('spec.md', `- AC-${n}：${n} 也要做到\n`)
+  fs.writeFileSync('adjust.json', JSON.stringify({ changes: [`新增 AC-${n}`], keeps: ['已經寫好的部分'], tests: false, affects: [] }))
+  vf(['canvas', 'adjust', 'done', '--effect', 'spec', '--reason', '多了一條驗收條件'])
 }
 
 console.log(`fake-canvas-agent ${key}`)
 startTurn('brief')
 try {
   if (key.startsWith('canvas_r_')) research()
+  else if (key.startsWith('canvas_a_')) adjust(args.join('\n'))
   else node()
 } catch (err) {
   console.log(`fake-canvas-agent failed: ${err.message}`)
@@ -118,6 +136,7 @@ rl.on('line', (text) => {
   if (text.includes('retitle-task')) fs.writeFileSync('tasks.json', JSON.stringify({ tasks: [{ key: 'export', title: '匯出按鈕（改）', loop: 'feature', note: '只做 CSV' }] }))
   if (text.includes('drop-plan')) fs.rmSync('plan.md')
   if (/retitle-task|drop-plan/.test(text)) return
+  if (key.startsWith('canvas_a_')) adjust(text)
   if (asking) {
     asking = false
     try { node() } catch (err) { console.log(`fake-canvas-agent failed: ${err.message}`) }

@@ -71,6 +71,7 @@ import {
   initRepository,
   provisionExistingBranch,
   provisionWorktree,
+  taskStartPoint,
   removeWorktree,
   resetWorktreeToBase,
   runGit,
@@ -92,7 +93,7 @@ import {
 import { assertMasterRef, createTaskFromInput, moveTaskFromInput, provisionTaskWorktree, resolveProjects } from './tasks'
 import { createTag, deleteTag, updateTag } from './tags'
 import { ensureStatusTags, setTaskStatus, setTaskTagsWithStatus } from './status-tags'
-import type { TitleTranslator } from './branch-name'
+import { generateBranchName, type TitleTranslator } from './branch-name'
 import { listRecentProjects, recordRecentProject } from './recent-projects'
 import { boardCliLaunchInfo } from './board-cli'
 import { decisionsKey, deleteDecisions } from './decisions'
@@ -128,8 +129,12 @@ import { createTasteService } from './taste-service'
 import { createCanvasEngine, CanvasError, type DecideAction } from './canvas-engine'
 import { mutateCanvas, readCanvas, readText, researchDir, taskDir } from './canvas-store'
 import { pendingToolCall } from './canvas-checks'
-import { extractCriteria, isCanvasKey, parseCanvasKey, parseNodes, parseProposalInput, RESEARCH_KINDS, validateTemplate, type ResearchKind } from './canvas'
+import { ADJUST_EFFECTS, type AdjustEffect } from './canvas-adjust'
+import { extractCriteria, isCanvasKey, MAX_SIGNALS, parseCanvasKey, parseNodes, parseProposalInput, PLAN_GATES, RESEARCH_KINDS, validateTemplate, type PlanGate, type PlanSchedule, type ResearchKind } from './canvas'
 import { buildLaunchCommand } from './launch'
+import { runPreflight } from './canvas-preflight'
+import { shiftOpen } from './canvas-night'
+import { createKeepAwake } from './keep-awake'
 import { builtinPrScripts, createPrWatcher } from './pr-watcher'
 import { headlessArgs, readHeadlessOutput, readTurns } from './headless-answer'
 import type { CatchMoment, TasteLayer } from './taste/types'
@@ -287,6 +292,7 @@ export class InvalidRequestError extends Error {
 const STANDALONE_KEY = /^terminal_[0-9a-f-]{36}$/
 
 const MAX_MESSAGE_LENGTH = 20_000
+const NIGHT_CLOCK_MS = 15_000
 
 function coded(code: string, message: string): Error {
   return Object.assign(new Error(message), { code })
@@ -854,6 +860,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return getState()
     }
     if (enabled) {
+      if (shiftOpen(readCanvas())) throw coded('CANVAS_SHIFT', '工廠的夜班正在進行，先結束夜班再開始下班派工')
       if (dispatchable(getState().board).length === 0) throw coded('NOTHING_READY', '沒有可以派出的卡片：先把卡片標成「準備開工」（排進今晚）')
       const batchId = randomUUID().slice(0, 8)
       store.set('batches', [...(store.get('batches') ?? []), { id: batchId, startedAt: Date.now(), taskIds: [], titles: {}, events: [] }])
@@ -1038,6 +1045,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     now: () => Date.now(),
   })
 
+  const keepAwake = createKeepAwake()
   const canvasWatcher = createPrWatcher(builtinPrScripts(builtinSkillsDir))
   const canvas = createCanvasEngine({
     now: () => Date.now(),
@@ -1100,9 +1108,12 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     provision: async (task) => {
       const workspacePath = projectWorkstationPath(resolveWorkstationPath(getSettings()), task.projectName)
       fs.mkdirSync(workspacePath, { recursive: true })
+      const preferred = task.adoptedBranch
+        ? null
+        : await generateBranchName(task.title, task.kind === 'bug' ? 'bug' : undefined, titleTranslator)
       const made = await inProjectTurn(task.projectPath, () => task.adoptedBranch
         ? provisionExistingBranch(task.projectPath, workspacePath, task.adoptedBranch, task.baseBranch ?? 'main')
-        : provisionWorktree(task.projectPath, workspacePath, task.id, task.baseBranch ?? null))
+        : provisionWorktree(task.projectPath, workspacePath, task.id, task.baseBranch ?? null, preferred))
       return { branch: made.branch, worktreePath: made.worktreePath, workspacePath, baseBranch: made.baseBranch }
     },
     removeWorktree,
@@ -1112,11 +1123,34 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     lookUpPr: async (projectPath, number) => {
       const repo = parseGithubRepo((await getGitInfo(projectPath)).remoteUrl)
       if (!repo) throw new CanvasError('NOT_GITHUB', '這個專案沒有 GitHub remote')
-      const raw = await (ghRunner ?? defaultGhRunner)(['pr', 'view', String(number), '--repo', repo, '--json', 'number,url,title,headRefName,baseRefName,state'])
-      const pr = JSON.parse(raw) as { number: number; url: string; title: string; headRefName: string; baseRefName: string; state: string }
+      const gh = ghRunner ?? defaultGhRunner
+      const [raw, me] = await Promise.all([
+        gh(['pr', 'view', String(number), '--repo', repo, '--json', 'number,url,title,headRefName,baseRefName,state,author']),
+        gh(['api', 'user']),
+      ])
+      const pr = JSON.parse(raw) as { number: number; url: string; title: string; headRefName: string; baseRefName: string; state: string; author?: { login?: string } }
+      const login = (JSON.parse(me) as { login?: string }).login
       if (pr.state !== 'OPEN') throw new CanvasError('PR_NOT_OPEN', `PR #${number} 不是開著的`)
-      return { number: pr.number, url: pr.url, title: pr.title, branch: pr.headRefName, base: pr.baseRefName }
+      return { number: pr.number, url: pr.url, title: pr.title, branch: pr.headRefName, base: pr.baseRefName, repo, mine: Boolean(login) && pr.author?.login === login }
     },
+    pushProblem: async (projectPath) => {
+      const repo = parseGithubRepo((await getGitInfo(projectPath)).remoteUrl)
+      if (!repo) return '這個專案沒有 GitHub remote，開不了 PR'
+      try {
+        const raw = await (ghRunner ?? defaultGhRunner)(['repo', 'view', repo, '--json', 'viewerPermission'])
+        const permission = (JSON.parse(raw) as { viewerPermission?: string }).viewerPermission ?? ''
+        return ['WRITE', 'MAINTAIN', 'ADMIN'].includes(permission) ? null : `gh 登入的帳號不能推送到 ${repo}`
+      } catch (err) {
+        return `gh 沒有登入，或讀不到 ${repo}：${(err as Error).message.slice(0, 300)}`
+      }
+    },
+    preflight: async (task, commands, signal) => {
+      const base = await inProjectTurn(task.projectPath, () => taskStartPoint(task.projectPath, task.baseBranch))
+      return runPreflight({ projectPath: task.projectPath, base, commands, signal })
+    },
+    boardShift: () => getState().release?.enabled === true,
+    keepAwake: (on) => keepAwake.set(on),
+    quotaChanged: () => canvasHeartbeat.sync(),
     watcher: canvasWatcher,
     watchStateFile: (taskId) => path.join(taskDir(taskId), 'pr-watch.json'),
     scoreTaste: async ({ diff, ...input }, transcripts) => {
@@ -1125,9 +1159,19 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return true
     },
   })
+  const canvasHeartbeat = createHeartbeat({
+    clock: heartbeatClock,
+    waiting: () => canvas.quotaWaits(),
+    probe: quotaProbe,
+    resume: (key) => canvas.resumeQuota(key),
+    reschedule: (key, nextProbeAt) => canvas.deferQuota(key, nextProbeAt),
+    intervalMs: () => resolveAutonomousSettings(getSettings()).heartbeatMinutes * 60_000,
+  })
   queueMicrotask(() => {
     void canvas.resume().catch(() => {})
   })
+  const nightClock = setInterval(() => canvas.night.tick(), NIGHT_CLOCK_MS)
+  nightClock.unref()
 
   // Cards already running when the host starts (tmux kept them alive, or an
   // agent finished while nothing watched) are followed without a frontend.
@@ -1187,6 +1231,22 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     const dir = str(value, 'projectPath')
     if (!path.isAbsolute(dir) || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) invalid('projectPath must be an existing absolute directory')
     return dir
+  }
+
+  function planSchedule(value: unknown): PlanSchedule {
+    if (value !== undefined && value !== 'now' && value !== 'night') invalid('schedule must be now or night')
+    return value === 'night' ? 'night' : 'now'
+  }
+
+  function planningAgent(p: { agent?: unknown; model?: unknown; effort?: unknown }): { agent: 'claude' | 'codex'; model?: string; effort?: Task['effort'] } {
+    const saved = readCanvas().settings.planning
+    if (p.agent === undefined && saved) return { ...saved }
+    const agent = p.agent === undefined ? 'claude' : str(p.agent, 'agent')
+    if (agent !== 'claude' && agent !== 'codex') invalid('agent must be claude or codex')
+    const model = p.model === undefined || p.model === null || p.model === '' ? undefined : str(p.model, 'model').slice(0, 100)
+    const effort = p.effort === undefined || p.effort === null || p.effort === '' ? undefined : str(p.effort, 'effort')
+    if (effort && !['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(effort)) invalid('invalid effort')
+    return { agent, model, effort: effort as Task['effort'] }
   }
 
   function researchKind(value: unknown): ResearchKind {
@@ -2697,13 +2757,17 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       const background = p.background === undefined ? '' : str(p.background, 'background')
       if (background.length > 20000) invalid('background must be at most 20000 characters')
       const projectPath = canvasProject(p.projectPath)
-      const agent = p.agent === undefined ? 'claude' : str(p.agent, 'agent')
-      if (agent !== 'claude' && agent !== 'codex') invalid('agent must be claude or codex')
-      const model = p.model === undefined || p.model === null || p.model === '' ? undefined : str(p.model, 'model').slice(0, 100)
-      const effort = p.effort === undefined || p.effort === null || p.effort === '' ? undefined : str(p.effort, 'effort')
-      if (effort && !['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(effort)) invalid('invalid effort')
+      const chosen = planningAgent(p)
       recordRecentProject(getStore(), projectPath)
-      return canvas.createResearch({ title, background, projectPath, agent, model, effort: effort as Task['effort'] })
+      return canvas.createResearch({ title, background, projectPath, ...chosen })
+    },
+    'canvas:submit': (payload) => {
+      const p = obj<{ text: unknown; projectPath: unknown; agent?: unknown; model?: unknown; effort?: unknown; schedule?: unknown }>(payload, 'payload')
+      const text = str(p.text, 'text').trim()
+      if (!text || text.length > 20000) invalid('text must be 1 to 20000 characters')
+      const projectPath = canvasProject(p.projectPath)
+      recordRecentProject(getStore(), projectPath)
+      return canvas.submit({ text, projectPath, ...planningAgent(p), schedule: planSchedule(p.schedule) })
     },
     'canvas:research:kind': (payload) => {
       const p = obj<{ researchId: unknown; kind: unknown }>(payload, 'payload')
@@ -2721,8 +2785,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return canvas.saveProposals(str(p.researchId, 'researchId'), checked(() => parseProposalInput(p.proposals)))
     },
     'canvas:research:confirm': (payload) => {
-      const p = obj<{ researchId: unknown; proposals: unknown }>(payload, 'payload')
-      return canvas.confirmResearch(str(p.researchId, 'researchId'), checked(() => parseProposalInput(p.proposals)))
+      const p = obj<{ researchId: unknown; proposals: unknown; start?: unknown; schedule?: unknown }>(payload, 'payload')
+      return canvas.confirmResearch(str(p.researchId, 'researchId'), checked(() => parseProposalInput(p.proposals)), { start: p.start === true, schedule: planSchedule(p.schedule) })
     },
     'canvas:research:delete': (researchId) => canvas.deleteResearch(str(researchId, 'researchId')),
     'canvas:research:files': (researchId) => {
@@ -2737,11 +2801,6 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         conclusion: readText(path.join(dir, 'conclusion.md')),
         criteria: extractCriteria(spec),
       }
-    },
-    'canvas:research:fromPr': async (payload) => {
-      const p = obj<{ projectPath: unknown; pr: unknown }>(payload, 'payload')
-      if (typeof p.pr !== 'number' || !Number.isInteger(p.pr) || p.pr < 1) invalid('pr must be a PR number')
-      return canvas.adoptPr(canvasProject(p.projectPath), p.pr)
     },
     'canvas:task:place': (payload) => {
       const p = obj<{ taskId: unknown; templateId: unknown }>(payload, 'payload')
@@ -2760,6 +2819,19 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       const note = p.note === undefined ? undefined : str(p.note, 'note').slice(0, MAX_MESSAGE_LENGTH)
       const nodeId = p.nodeId === undefined ? undefined : str(p.nodeId, 'nodeId')
       return canvas.decide(str(p.taskId, 'taskId'), str(p.action, 'action') as DecideAction, { note, nodeId })
+    },
+    'canvas:task:adjust': (payload) => {
+      const p = obj<{ taskId: unknown; text: unknown }>(payload, 'payload')
+      return canvas.adjust(str(p.taskId, 'taskId'), str(p.text, 'text'))
+    },
+    'canvas:task:flow': (payload) => {
+      const p = obj<{ taskId: unknown; kind: unknown }>(payload, 'payload')
+      return canvas.changeFlow(str(p.taskId, 'taskId'), researchKind(p.kind))
+    },
+    'canvas:task:versions': (taskId) => canvas.versions(str(taskId, 'taskId')),
+    'canvas:task:basedOn': (payload) => {
+      const p = obj<{ taskId: unknown; text: unknown }>(payload, 'payload')
+      return canvas.basedOn(str(p.taskId, 'taskId'), str(p.text, 'text').slice(0, MAX_MESSAGE_LENGTH))
     },
     'canvas:task:edit': (payload) => {
       const p = obj<{ taskId: unknown; title?: unknown; baseBranch?: unknown; after?: unknown }>(payload, 'payload')
@@ -2803,9 +2875,16 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     'canvas:task:rangeDiff': (taskId) => getRangeDiff(finishedRange(taskId)),
     'canvas:task:rangeFile': (taskId, filePath) => getRangeFile(finishedRange(taskId), str(filePath, 'filePath')),
     'canvas:template:save': (payload) => {
-      const p = obj<{ templateId: unknown; name?: unknown; nodes: unknown }>(payload, 'payload')
+      const p = obj<{ templateId: unknown; name?: unknown; nodes: unknown; signals?: unknown }>(payload, 'payload')
       const name = p.name === undefined ? undefined : str(p.name, 'name').slice(0, 60)
-      return canvas.saveTemplate(str(p.templateId, 'templateId'), { name, nodes: checked(() => parseNodes(p.nodes)) })
+      const signals = p.signals === undefined ? undefined : str(p.signals, 'signals')
+      if (signals && signals.length > MAX_SIGNALS) invalid(`signals must be at most ${MAX_SIGNALS} characters`)
+      return canvas.saveTemplate(str(p.templateId, 'templateId'), { name, signals, nodes: checked(() => parseNodes(p.nodes)) })
+    },
+    'canvas:template:gate': (payload) => {
+      const p = obj<{ templateId: unknown; gate: unknown }>(payload, 'payload')
+      if (!PLAN_GATES.includes(p.gate as PlanGate)) invalid(`gate must be one of ${PLAN_GATES.join(', ')}`)
+      return canvas.setGate(str(p.templateId, 'templateId'), p.gate as PlanGate)
     },
     'canvas:template:validate': (nodes) => validateTemplate(checked(() => parseNodes(nodes))),
     'canvas:template:restore': (templateId) => canvas.restoreTemplate(str(templateId, 'templateId')),
@@ -2814,10 +2893,35 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return canvas.createTemplate(p.name === undefined ? '' : str(p.name, 'name').slice(0, 60))
     },
     'canvas:template:delete': (templateId) => canvas.deleteTemplate(str(templateId, 'templateId')),
+    'canvas:night:add': (payload) => {
+      const p = obj<{ taskId: unknown; templateId?: unknown }>(payload, 'payload')
+      return canvas.night.add(str(p.taskId, 'taskId'), p.templateId === undefined ? undefined : str(p.templateId, 'templateId'))
+    },
+    'canvas:night:remove': (taskId) => canvas.night.remove(str(taskId, 'taskId')),
+    'canvas:night:startNow': (taskId) => canvas.night.startNow(str(taskId, 'taskId')),
+    'canvas:night:order': (taskIds) => canvas.night.order(checked(() => parseIdList(taskIds))),
+    'canvas:night:start': () => canvas.night.start(),
+    'canvas:night:end': () => canvas.night.end(),
+    'canvas:night:seen': () => canvas.night.seen(),
+    'canvas:night:settings': (payload) => {
+      const p = obj<{ auto?: unknown; start?: unknown; end?: unknown; concurrency?: unknown; keepAwake?: unknown }>(payload, 'payload')
+      if (p.auto !== undefined && typeof p.auto !== 'boolean') invalid('auto must be a boolean')
+      if (p.keepAwake !== undefined && typeof p.keepAwake !== 'boolean') invalid('keepAwake must be a boolean')
+      if (p.concurrency !== undefined && typeof p.concurrency !== 'number') invalid('concurrency must be a number')
+      canvas.night.settings({
+        ...(p.auto === undefined ? {} : { auto: p.auto as boolean }),
+        ...(p.start === undefined ? {} : { start: str(p.start, 'start') }),
+        ...(p.end === undefined ? {} : { end: str(p.end, 'end') }),
+        ...(p.concurrency === undefined ? {} : { concurrency: p.concurrency as number }),
+        ...(p.keepAwake === undefined ? {} : { keepAwake: p.keepAwake as boolean }),
+      })
+    },
     'canvas:settings:save': (payload) => {
-      const p = obj<{ maxRunning: unknown }>(payload, 'payload')
-      if (p.maxRunning !== null && typeof p.maxRunning !== 'number') invalid('maxRunning must be a number or null')
-      canvas.setMaxRunning(p.maxRunning as number | null)
+      const p = obj<{ maxRunning?: unknown; planning?: unknown }>(payload, 'payload')
+      if (p.maxRunning !== undefined && p.maxRunning !== null && typeof p.maxRunning !== 'number') invalid('maxRunning must be a number or null')
+      const planning = p.planning === undefined ? null : obj<{ agent: unknown; model?: unknown; effort?: unknown }>(p.planning, 'planning')
+      if (planning) canvas.setPlanning(planningAgent({ ...planning, agent: str(planning.agent, 'planning.agent') }))
+      if (p.maxRunning !== undefined) canvas.setMaxRunning(p.maxRunning as number | null)
       return readCanvas().settings
     },
     // Attach to a canvas session core started; never starts an agent itself.
@@ -2843,11 +2947,20 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       const report = p.report === undefined ? undefined : str(p.report, 'report')
       return canvas.report(key, { verdict: p.verdict as 'pass' | 'fail' | undefined, report })
     },
+    'canvas:adjust:report': (payload) => {
+      const p = obj<{ sessionKey: unknown; effect: unknown; kind?: unknown; reason?: unknown }>(payload, 'payload')
+      if (!ADJUST_EFFECTS.includes(p.effect as AdjustEffect)) invalid(`effect must be one of ${ADJUST_EFFECTS.join(', ')}`)
+      return canvas.adjustDone(str(p.sessionKey, 'sessionKey'), {
+        effect: p.effect as AdjustEffect,
+        ...(p.kind === undefined ? {} : { kind: researchKind(p.kind) }),
+        ...(p.reason === undefined ? {} : { reason: str(p.reason, 'reason') }),
+      })
+    },
     'canvas:research:report': (payload) => {
-      const p = obj<{ sessionKey: unknown; kind?: unknown; done?: unknown }>(payload, 'payload')
+      const p = obj<{ sessionKey: unknown; kind?: unknown; reason?: unknown; done?: unknown }>(payload, 'payload')
       const parsed = parseCanvasKey(str(p.sessionKey, 'sessionKey'))
       if (!parsed || parsed.kind !== 'research') throw new CanvasError('NOT_A_RESEARCH', '這不是工廠研究的 session')
-      if (p.kind !== undefined) return canvas.reportKind(parsed.id, researchKind(p.kind))
+      if (p.kind !== undefined) return canvas.reportKind(parsed.id, researchKind(p.kind), p.reason === undefined ? undefined : str(p.reason, 'reason'))
       return canvas.researchDone(parsed.id)
     },
 
@@ -2897,6 +3010,9 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       stopRevisionWatch()
       reporter.stop()
       heartbeat.stop()
+      clearInterval(nightClock)
+      keepAwake.set(false)
+      canvasHeartbeat.stop()
       taste.stop()
       canvas.stopAll()
       cancelJiraLogin()

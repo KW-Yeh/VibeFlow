@@ -496,7 +496,7 @@ export function TaskTerminal({
         return
       }
       // A Done card mounted fresh (e.g. after reload): show a note, no PTY.
-      if (readOnlyRef.current) {
+      if (readOnlyRef.current && !attachRef.current) {
         term.writeln('ℹ️  任務已完成 — 終端為唯讀，僅供查閱訊息。')
         return
       }

@@ -141,9 +141,25 @@ function waitForLock(storeDir, timeoutMs = 30_000) {
 async function eventually(check, what, timeoutMs = 30_000) {
   const deadline = Date.now() + timeoutMs
   while (!(await check())) {
-    if (Date.now() > deadline) assert.fail(`timed out waiting: ${what}`)
+    if (Date.now() > deadline) assert.fail(`timed out waiting: ${typeof what === 'function' ? what() : what}`)
     await new Promise((r) => setTimeout(r, 100))
   }
+}
+
+/** The factory never scrolls sideways, whatever is open (factory-autopilot AC-12). */
+async function assertFactoryFits(page) {
+  const { width, height } = page.viewportSize()
+  for (const w of [375, 768, 1440]) {
+    await page.setViewportSize({ width: w, height: 900 })
+    await page.waitForTimeout(150)
+    const wide = await page.evaluate(() => {
+      const visible = (el) => el.getClientRects().length > 0
+      const roots = [document.scrollingElement, ...document.querySelectorAll('[data-canvas-header], [data-canvas-page], main[aria-label="流程設定"], [data-canvas-drawer] .overflow-y-auto')]
+      return roots.filter((el) => visible(el) && el.scrollWidth > el.clientWidth + 1).map((el) => `${el.tagName} ${el.getAttribute('aria-label') ?? el.className} ${el.scrollWidth}>${el.clientWidth}`)
+    })
+    assert.deepEqual(wide, [], `no sideways scroll at ${w}px`)
+  }
+  await page.setViewportSize({ width, height })
 }
 
 async function waitForTerminal(page, needle, timeout = 30_000) {
@@ -1723,7 +1739,7 @@ test('Web UI: running cards open the workspace, an empty search says so, finishi
 
   // Shortcuts work from any page, and not while typing or with a dialog open.
   await page.getByRole('tab', { name: '工廠' }).filter({ visible: true }).click()
-  await page.locator('[data-canvas-world]').waitFor()
+  await page.locator('[data-canvas-page]').waitFor()
   await page.keyboard.press('/')
   await page.waitForFunction(() => document.activeElement?.matches('[data-board-search]'))
   assert.equal(await search.inputValue(), '')
@@ -1791,19 +1807,16 @@ test('Web UI: running cards open the workspace, an empty search says so, finishi
   assert.equal(await finish.locator('[data-unsaved]').count(), 0)
   await cancel()
 
-  // The factory opens readable, 符合畫面 still shows all of it, and the saved view wins on reload.
+  // An empty factory opens on its box, with examples to try, and fits every width.
   const first = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   await first.goto(server.loginUrl())
   await first.getByRole('tab', { name: '工廠' }).filter({ visible: true }).click()
-  await first.getByText('85%', { exact: true }).waitFor()
-  for (const region of ['planning', 'loops']) {
-    const box = await first.locator(`[data-canvas-region="${region}"]`).boundingBox()
-    assert.ok(box.x >= 0 && box.x < 1440, `${region} starts on screen`)
-  }
-  await first.getByRole('button', { name: '符合畫面' }).click()
-  await first.getByText('60%', { exact: true }).waitFor()
-  await first.reload()
-  await first.getByText('60%', { exact: true }).waitFor()
+  const box = first.getByRole('textbox', { name: '要完成什麼？' })
+  await box.waitFor()
+  assert.ok(await first.getByRole('button', { name: '開始規劃' }).isDisabled())
+  await first.getByRole('button', { name: '匯出報表時，加上目前的篩選條件' }).click()
+  assert.equal(await box.inputValue(), '匯出報表時，加上目前的篩選條件')
+  await assertFactoryFits(first)
   await first.close()
 })
 
@@ -1928,7 +1941,7 @@ test('Web UI: taste verify waits in the decision bar, a cardless proposal under 
   assert.equal(await page.getByRole('menuitem', { name: /品味提案/ }).count(), 0, 'the entry goes once nothing waits')
 })
 
-test('Web UI: canvas — research, confirm, a custom loop with a send-back and a confirm node, jump to the waiting task, reload', { skip: !hasWeb && 'run npm run build:web first', timeout: 180_000 }, async (t) => {
+test('Web UI: canvas — plan, confirm, a custom flow with a send-back and a confirm step, settings, the gate, the night, reload', { skip: !hasWeb && 'run npm run build:web first', timeout: 180_000 }, async (t) => {
   const browser = await launchBrowser()
   if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
   t.after(() => browser.close())
@@ -1978,82 +1991,122 @@ test('Web UI: canvas — research, confirm, a custom loop with a send-back and a
   const page = await openPage(browser, { viewport: { width: 1440, height: 900 } })
   await page.goto(`http://127.0.0.1:${lock.port}/home/?token=${encodeURIComponent(lock.token)}`)
   await page.getByRole('tab', { name: '工廠' }).filter({ visible: true }).click()
-  await page.locator('[data-canvas-lane]').first().waitFor()
-  assert.equal(await page.locator('[data-canvas-lane]').count(), 4, 'four built-in loops')
+  const composer = page.getByRole('textbox', { name: '要完成什麼？' })
+  await composer.waitFor()
   assert.equal(new URL(page.url()).searchParams.get('view'), 'canvas')
 
-  // AC-1, AC-2: a research from the dialog; the fake agent writes spec, plan and tasks and reports done.
-  await page.getByRole('button', { name: '新增研究' }).filter({ visible: true }).click()
-  const dialog = page.getByRole('dialog', { name: '新增研究' })
-  await dialog.locator('input[name="canvas-research-title"]').fill('匯出月報')
-  await dialog.getByRole('button', { name: '開始研究' }).click()
-  const drawer = page.locator('[data-canvas-drawer="research"]')
-  await drawer.getByText('等你確認', { exact: true }).waitFor({ timeout: 30_000 })
+  // AC-1, AC-2: a plan from the box, by keyboard alone; the fake agent writes spec, plan and tasks and reports done.
+  await composer.focus()
+  await page.keyboard.type('匯出月報')
+  await page.keyboard.press('Control+Enter')
+  const waitingCards = page.getByRole('region', { name: '等你決定' })
+  await waitingCards.getByText('規格好了，請你確認').waitFor({ timeout: 30_000 })
+  assert.equal(await composer.inputValue(), '')
   const board = await page.evaluate(() => window.vibeflow.getState())
   assert.equal(board.board.backlog.length + board.board.in_progress.length, 0, 'no board card')
   assert.deepEqual((await git(projectPath, 'branch', '--format=%(refname:short)')).split('\n'), ['main'], 'no branch')
-  await drawer.getByText('spec.md', { exact: true }).waitFor()
-
-  // AC-11: the research terminal takes input and keeps it across closing the drawer.
-  const researchTerm = drawer.locator('.xterm').first()
-  await researchTerm.click()
-  await page.keyboard.type('hello-research\n')
-  await waitForTerminal(page, 'got:hello-research')
-  await drawer.getByRole('button', { name: '關閉研究' }).click()
-  await page.locator('[data-canvas-research]').first().click()
-  await waitForTerminal(page, 'got:hello-research')
-
-  // AC-31: talking to it again reopens it; the end of that turn checks the outputs without a report.
-  const confirmButton = drawer.getByRole('button', { name: '確認，產出 1 張任務' })
   const research = () => canvas().researches[0]
-  const settled = () => eventually(() => research().status === 'awaiting_confirm' && research().settledAt && Date.now() > research().reportedAt + 1200, 'the research is waiting to be confirmed')
+  const openRow = (id) => page.locator(`[data-canvas-open="${id}"]`).first()
+  const planDrawer = page.locator('[data-canvas-drawer="plan"]')
+  await openRow(research().id).focus()
+  await page.keyboard.press('Enter')
+  await planDrawer.getByRole('region', { name: '確認規格' }).waitFor()
+  await planDrawer.locator('[data-canvas-step="plan"] summary').first().click()
+  await planDrawer.locator('summary', { hasText: 'spec.md' }).waitFor()
+  await assertFactoryFits(page)
+
+  // factory-autopilot AC-21, AC-22: its terminal takes input and keeps it across tabs, full screen and closing.
+  const tab = (drawer, name) => drawer.getByRole('tab', { name, exact: true }).click()
+  const planTerm = planDrawer.locator('.xterm').first()
   const say = async (text) => {
-    await researchTerm.click()
+    await tab(planDrawer, 'Terminal')
+    await waitForTerminal(page, 'fake-canvas-agent canvas_r_')
+    await planTerm.click()
     await page.keyboard.type(`${text}\n`)
     await waitForTerminal(page, `got:${text}`)
   }
+  await say('hello-research')
+  await planDrawer.getByText(/目前步驟：規劃/).waitFor()
+  await planTerm.evaluate((el) => { el.dataset.kept = 'yes' })
+  await planDrawer.getByRole('button', { name: '展開全螢幕' }).click()
+  assert.equal((await planDrawer.boundingBox()).width, 1440)
+  await assertFactoryFits(page)
+  await planDrawer.getByRole('button', { name: '縮回側邊欄' }).click()
+  assert.equal((await planDrawer.boundingBox()).width, 960)
+  await planDrawer.getByRole('button', { name: '追加或調整' }).click()
+  await page.waitForFunction(() => document.activeElement?.id === 'canvas-adjust-text')
+  await page.keyboard.press('Escape')
+  await planDrawer.waitFor({ state: 'hidden' })
+  await page.waitForFunction((id) => document.activeElement?.getAttribute('data-canvas-open') === id, research().id)
+  await page.keyboard.press('Enter')
+  await tab(planDrawer, 'Terminal')
+  await waitForTerminal(page, 'got:hello-research')
+  assert.equal(await planTerm.getAttribute('data-kept'), 'yes', 'the same terminal, never mounted again')
+
+  // AC-31: talking to it again reopens it; the end of that turn checks the outputs without a report.
+  const confirmRegion = planDrawer.getByRole('region', { name: '確認規格' })
+  const confirmButton = confirmRegion.getByRole('button', { name: /^確認(並開始|，)/ })
+  const settled = () => eventually(() => research().status === 'awaiting_confirm' && research().settledAt && Date.now() > research().reportedAt + 1200, 'the research is waiting to be confirmed')
   await settled()
   await say('retitle-task')
-  await drawer.getByText('agent 這一回合結束後會自動重新檢查').waitFor()
+  await tab(planDrawer, '概覽')
+  await planDrawer.getByText('這一回合結束後會自動重新檢查').waitFor()
   assert.equal(await confirmButton.count(), 0)
   await say('finish-turn')
   await eventually(() => research().status === 'awaiting_confirm' && research().proposals[0].title === '匯出按鈕（改）', 'the changed tasks are read again')
+  await tab(planDrawer, '概覽')
   await confirmButton.waitFor()
-  assert.equal(await drawer.getByRole('textbox', { name: '任務標題' }).inputValue(), '匯出按鈕（改）')
+  assert.equal(await planDrawer.getByRole('textbox', { name: '任務標題' }).inputValue(), '匯出按鈕（改）')
   await settled()
   await say('drop-plan')
-  await drawer.getByText('agent 這一回合結束後會自動重新檢查').waitFor()
-  await researchTerm.click()
+  await tab(planDrawer, '概覽')
+  await planDrawer.getByText('這一回合結束後會自動重新檢查').waitFor()
+  await tab(planDrawer, 'Terminal')
+  await planTerm.click()
   await page.keyboard.type('finish-turn\n')
-  await drawer.getByText('上次檢查還缺：缺少 plan.md').waitFor()
+  await tab(planDrawer, '概覽')
+  await planDrawer.getByText('上次檢查還缺：缺少 plan.md').waitFor()
   assert.equal(await confirmButton.count(), 0)
   fs.writeFileSync(path.join(storeDir, 'canvas', 'research', research().id, 'plan.md'), '# Plan\n')
-  await drawer.getByRole('button', { name: '重新檢查' }).click()
+  await planDrawer.getByRole('button', { name: '重新檢查' }).click()
 
   // AC-32: the task's scope can be edited here and goes with it.
-  const scope = drawer.getByRole('textbox', { name: '「匯出按鈕（改）」的範圍' })
+  const scope = planDrawer.getByRole('textbox', { name: '「匯出按鈕（改）」的範圍' })
   await scope.waitFor()
   assert.equal(await scope.inputValue(), '只做 CSV')
   await scope.fill('只做 CSV 匯出，對應 AC-1')
+  // factory-autopilot AC-3, AC-4: why this kind, and the size worked out from the agent's answers.
+  assert.match(await planDrawer.locator('[data-canvas-kind-reason]').textContent(), /要新增匯出按鈕/)
+  assert.match(await planDrawer.locator('[data-canvas-scope]').textContent(), /範圍：小/)
+  assert.equal(await confirmButton.textContent(), '確認並開始 1 張任務')
+  // Without a flow the task waits to be started in one of our own below.
+  await chooseOption(planDrawer.getByRole('combobox', { name: '流程', exact: true }), '')
+  assert.equal(await confirmButton.textContent(), '確認，產出 1 張任務')
   await confirmButton.click()
   await eventually(() => canvas().tasks[0]?.note === '只做 CSV 匯出，對應 AC-1', 'the task keeps its scope')
-  const card = page.locator('[data-canvas-task]').first()
-  await card.waitFor()
-  assert.match(await card.textContent(), /已確認 · 可拖曳/)
+  const taskId = canvas().tasks[0].id
+  const row = page.locator(`[data-canvas-row="${taskId}"]`)
+  await row.waitFor()
+  assert.match(await row.textContent(), /待開始，還沒選流程/)
 
   // AC-35: confirming closes the conversation; 追問 brings it back in a terminal that works.
-  await drawer.getByText('研究確認後，對話已關閉').waitFor()
+  await tab(planDrawer, 'Terminal')
+  await planDrawer.getByText('規格確認後，對話已關閉').waitFor()
   assert.equal(research().sessionClosed, true)
-  await drawer.getByRole('button', { name: '追問' }).click()
-  await researchTerm.waitFor()
+  await tab(planDrawer, '概覽')
+  await planDrawer.getByRole('button', { name: '追問' }).click()
+  await planTerm.waitFor()
   await say('follow-up')
   assert.equal(research().status, 'confirmed')
+  await page.keyboard.press('Escape')
+  assert.ok(await planDrawer.isVisible(), 'the agent gets Esc, not the drawer')
 
-  // AC-36: a confirmed research can be deleted; its task stays and no longer offers the way back.
-  const nodeDrawerOfCard = page.locator('[data-canvas-drawer="node"]')
-  const backToResearch = nodeDrawerOfCard.getByRole('button', { name: '回到研究追問' })
-  await drawer.getByRole('button', { name: '匯出按鈕（改）', exact: true }).click()
-  await backToResearch.click()
+  // AC-36: a confirmed plan can be deleted; its task stays and no longer offers the way back.
+  const taskDrawer = page.locator('[data-canvas-drawer="task"]')
+  const backToPlan = taskDrawer.getByRole('button', { name: '看原本的規劃' })
+  await tab(planDrawer, '概覽')
+  await planDrawer.getByRole('button', { name: '匯出按鈕（改）', exact: true }).click()
+  await backToPlan.click()
   // The answer comes late, as it does while Windows still holds the folder.
   await page.evaluate(() => {
     const { canvas } = window.vibeflow
@@ -2064,54 +2117,84 @@ test('Web UI: canvas — research, confirm, a custom loop with a send-back and a
       setTimeout(() => { window.lateDelete = true }, 200)
     }
   })
-  const hold = await drawer.getByRole('button', { name: '刪除', exact: true }).boundingBox()
+  const holdButton = planDrawer.getByRole('button', { name: '刪除規劃' })
+  await holdButton.scrollIntoViewIfNeeded()
+  const hold = await holdButton.boundingBox()
   await page.mouse.move(hold.x + hold.width / 2, hold.y + hold.height / 2)
   await page.mouse.down()
   await eventually(() => canvas().researches.length === 0, 'the research is deleted')
   await page.mouse.up()
   assert.equal(canvas().tasks.length, 1)
-  await card.click()
-  await nodeDrawerOfCard.getByRole('button', { name: '刪除任務' }).waitFor()
-  await backToResearch.waitFor({ state: 'detached' })
+  await page.evaluate((id) => document.querySelector(`[data-canvas-open="${id}"]`).click(), taskId)
+  await taskDrawer.getByRole('button', { name: '刪除任務' }).waitFor()
+  await backToPlan.waitFor({ state: 'detached' })
   await page.waitForFunction(() => window.lateDelete)
-  assert.ok(await nodeDrawerOfCard.getByRole('button', { name: '刪除任務' }).isVisible(), 'a late deletion leaves the task drawer open')
-  await nodeDrawerOfCard.getByRole('button', { name: /^關閉/ }).click()
+  assert.ok(await taskDrawer.getByRole('button', { name: '刪除任務' }).isVisible(), 'a late deletion leaves the task drawer open')
+  await tab(taskDrawer, 'Terminal')
+  await taskDrawer.getByText('還沒開始').first().waitFor()
+  await taskDrawer.getByRole('button', { name: '關閉側邊欄' }).click()
 
-  // AC-6: a loop of our own — 執行 → 驗收 (back to 執行) → 等我確認 → 收工.
-  await page.getByRole('button', { name: '＋ 新增閉環樣板' }).click()
-  const editor = page.locator('[data-canvas-editor]')
+  // AC-6: a flow of our own — 執行 → 驗收 (back to 執行) → 等我確認 → 收工.
+  await page.getByRole('button', { name: '流程設定' }).click()
+  const settings = page.getByRole('main', { name: '流程設定' })
+  assert.equal(await settings.getByRole('navigation', { name: '流程' }).locator('button[aria-current], button:has(span + span)').count(), 5, 'four built-in flows and the shared settings')
+  await settings.getByRole('button', { name: '新增流程' }).click()
+  const editor = settings.locator('[data-canvas-editor^="loop-"]')
   await editor.waitFor()
-  await editor.getByRole('button', { name: '驗收', exact: true }).click()
+  await editor.getByText('沒寫的話，agent 不會選到它').waitFor()
+  await editor.getByRole('textbox', { name: '判斷訊號' }).fill('只改文案')
+  const insert = async (gap, kind) => {
+    await editor.getByRole('button', { name: gap }).click()
+    await editor.getByRole('group', { name: '選要插入的步驟' }).getByRole('button', { name: kind, exact: true }).click()
+  }
+  await insert('在執行和收工之間插入步驟', '驗收')
   const sendBackTo = editor.getByRole('combobox', { name: '退回到' })
   await chooseOption(sendBackTo, (await readOptions(sendBackTo)).find((o) => o.text.includes('執行')).value)
-  await editor.getByRole('button', { name: '等我確認', exact: true }).click()
-  assert.equal(await editor.locator('ol[aria-label="節點"] > li').count(), 4, '執行 → 驗收 → 等我確認 → 收工')
+
+  // factory-autopilot AC-20: up to three principles, never a blank one.
+  const principles = editor.getByRole('group', { name: '判斷準則' })
+  const addPrinciple = principles.getByRole('button', { name: '新增準則' })
+  await principles.getByText('2／3 條').waitFor()
+  await addPrinciple.click()
+  assert.ok(await addPrinciple.isDisabled())
+  await principles.getByRole('textbox', { name: '準則 3' }).fill('先重現再下結論')
+  await principles.getByText('最多 3 條，先刪掉一條才能新增。').waitFor()
+  for (let i = 0; i < 2; i++) await principles.getByRole('button', { name: '刪除準則 1' }).click()
+  await addPrinciple.click()
+  await principles.getByText('先填完空白的那一條。').waitFor()
+  await insert('在驗收和收工之間插入步驟', '等我確認')
+  assert.equal(await editor.locator('ol[aria-label="步驟"] > li').count(), 4, '執行 → 驗收 → 等我確認 → 收工')
+  await assertFactoryFits(page)
   await editor.getByRole('button', { name: '儲存為 v2' }).click()
   await editor.getByText('已存成 v2').waitFor()
-  await editor.getByRole('button', { name: '工廠', exact: true }).click()
-  const lane = page.locator('[data-canvas-lane^="loop-"]')
-  await lane.waitFor()
-  assert.match(await lane.textContent(), /驗收沒過 → 執行 · 3 次/)
+  const own = canvas().templates.find((x) => !x.builtin)
+  assert.equal(own.signals, '只改文案')
+  assert.deepEqual(own.nodes[1].principles, ['先重現再下結論'])
+  assert.deepEqual(own.nodes[1].sendBack, { to: own.nodes[0].id, max: 3 })
 
-  // AC-3: only the start node takes the task; it runs 執行, fails 驗收 once, goes back, passes, then waits at 等我確認.
-  // In a short window the new lane is below the view whatever the platform's fonts: holding the card at the bottom edge brings it up.
-  await page.setViewportSize({ width: 1440, height: 640 })
-  const windowBox = await page.locator('[data-canvas-viewport]').boundingBox()
-  const entry = lane.locator('[data-entry]')
-  const from = await card.boundingBox()
-  assert.ok((await entry.boundingBox()).y > windowBox.y + windowBox.height, 'the fifth lane starts off screen')
-  await page.mouse.move(from.x + 60, from.y + from.height / 2)
-  await page.mouse.down()
-  const edgeY = windowBox.y + windowBox.height - 8
-  await eventually(async () => {
-    await page.mouse.move(600 + Math.random() * 10, edgeY)
-    const box = await entry.boundingBox()
-    return box.y + box.height < edgeY - 40
-  }, 'the view pans while dragging')
-  const target = await entry.boundingBox()
-  await page.mouse.move(target.x + target.width / 2, target.y + target.height / 2, { steps: 4 })
-  await page.mouse.up()
-  await page.setViewportSize({ width: 1440, height: 900 })
+  // Restoring touches this step's principles only.
+  const feature = settings.locator('[data-canvas-editor="builtin:feature"]')
+  await settings.getByRole('button', { name: /^新功能/ }).click()
+  assert.equal(await feature.getByRole('button', { name: '恢復內建準則' }).count(), 0)
+  await feature.getByRole('textbox', { name: '要做的事' }).fill('照規格做')
+  for (let i = 0; i < 3; i++) await feature.getByRole('button', { name: '刪除準則 1' }).click()
+  await feature.getByText('這一步沒有準則，agent 只照流程內容做。').waitFor()
+  await feature.getByRole('button', { name: '恢復內建準則' }).click()
+  await feature.getByText('3／3 條').waitFor()
+  assert.equal(await feature.getByRole('textbox', { name: '要做的事' }).inputValue(), '照規格做')
+  await settings.getByRole('button', { name: '回到工廠' }).click()
+
+  // AC-3: started in that flow, it runs 執行, fails 驗收 once, goes back, passes, then waits at 等我確認.
+  await openRow(taskId).click()
+  await chooseOption(taskDrawer.getByRole('combobox', { name: '用哪個流程開始' }), own.id)
+  await taskDrawer.getByRole('button', { name: '開始', exact: true }).click()
+  await tab(taskDrawer, 'Terminal')
+  await taskDrawer.getByText(/目前步驟：執行/).waitFor()
+  await waitForTerminal(page, `fake-canvas-agent canvas_n_${taskId}_1`)
+  // factory-autopilot AC-22: the next step's session takes over the tab.
+  await taskDrawer.getByText(/目前步驟：驗收/).waitFor({ timeout: 60_000 })
+  await waitForTerminal(page, `fake-canvas-agent canvas_n_${taskId}_2`)
+  await taskDrawer.getByRole('button', { name: '關閉側邊欄' }).click()
   await eventually(() => canvas().tasks[0]?.provisionedAt, 'the task gets a worktree')
   const branch = canvas().tasks[0].branch
   assert.ok((await git(projectPath, 'branch', '--list', branch)).includes(branch))
@@ -2119,51 +2202,95 @@ test('Web UI: canvas — research, confirm, a custom loop with a send-back and a
   const runs = canvas().tasks[0].runs
   assert.deepEqual(runs.map((r) => [r.nodeName, r.verdict ?? null]), [['執行', null], ['驗收', 'fail'], ['執行', null], ['驗收', 'pass'], ['等我確認', null]])
 
-  // AC-10: the jump button opens the waiting task with its decision bar.
-  const jump = page.locator('[data-canvas-jump]')
-  await jump.waitFor()
-  assert.match(await jump.textContent(), /1 張在等你 · 跳過去/)
-  await jump.click()
-  const nodeDrawer = page.locator('[data-canvas-drawer="node"]')
-  await nodeDrawer.getByRole('region', { name: '等你', exact: true }).waitFor()
-  assert.equal(new URL(page.url()).searchParams.get('task'), canvas().tasks[0].id)
+  // AC-10: the waiting task leads the page with its question, and opens with its decision bar.
+  const decision = page.locator(`[data-canvas-decision="${taskId}"]`)
+  await decision.getByText('看過結果後，要通過嗎？').waitFor()
+  await openRow(taskId).click()
+  const bar = taskDrawer.getByRole('region', { name: '等你', exact: true })
+  await bar.waitFor()
+  assert.equal(new URL(page.url()).searchParams.get('task'), taskId)
+  // factory-autopilot AC-10: a branch with commits keeps its flow, and says so.
+  await taskDrawer.getByText(/不能改流程：/).waitFor()
 
-  // AC-12: a reload keeps the view and the open drawer.
-  const before = await page.locator('[data-canvas-world]').getAttribute('style')
+  // AC-12: a reload keeps the open drawer.
   await page.reload()
-  await nodeDrawer.getByRole('region', { name: '等你', exact: true }).waitFor()
-  assert.equal(await page.locator('[data-canvas-world]').getAttribute('style'), before)
+  await bar.waitFor()
 
   // AC-13: 通過 finishes the task; the worktree goes, the branch stays.
   const worktree = canvas().tasks[0].worktreePath
-  await nodeDrawer.getByRole('button', { name: '通過' }).click()
+  await bar.getByRole('button', { name: '通過' }).click()
   await eventually(() => canvas().tasks[0].status === 'done', 'the task is done')
   assert.ok(!fs.existsSync(worktree), 'worktree removed')
   assert.ok((await git(projectPath, 'branch', '--list', branch)).includes(branch), 'branch kept')
-  await eventually(async () => /今天 1/.test(await lane.textContent()), 'the finish node counts it')
-  assert.equal(await jump.count(), 0)
+  await decision.waitFor({ state: 'detached' })
 
-  // AC-27/28/29/30: the finished task is in 成品區 under its project and opens read-only.
-  const taskId = canvas().tasks[0].id
-  const outputs = page.locator('[data-canvas-region="outputs"]')
-  const product = outputs.locator(`[data-canvas-output="${taskId}"]`)
-  await product.waitFor()
-  assert.equal(await outputs.locator('[data-canvas-output-group]').getAttribute('data-canvas-output-group'), projectPath)
-  const outputDrawer = page.locator('[data-canvas-drawer="output"]')
-  await outputDrawer.getByRole('tab', { name: '歷程' }).waitFor()
-  assert.equal(await nodeDrawer.isVisible(), false, 'the open drawer turns into the 成品 drawer once the task finishes')
-  await outputDrawer.getByRole('button', { name: '關閉側邊欄' }).click()
-  await page.getByRole('button', { name: '符合畫面' }).click()
-  await product.click()
-  await outputDrawer.getByRole('tab', { name: '歷程' }).waitFor()
-  assert.equal(await outputDrawer.getByRole('tab', { name: 'Terminal' }).count(), 0)
+  // AC-27/28/29/30: the finished task is under 已完成 and opens read-only.
+  const doneRow = page.locator(`[data-canvas-done="${taskId}"]`)
+  await doneRow.waitFor()
+  assert.match(await doneRow.textContent(), /沒有 PR · 停下 1 次 · 退回 1 次/)
+  await tab(taskDrawer, 'Terminal')
+  await taskDrawer.getByText('任務已完成，session 都已結束').waitFor()
   await page.reload()
-  await outputDrawer.getByRole('tab', { name: '歷程' }).waitFor()
+  await taskDrawer.getByRole('tab', { name: '歷程' }).waitFor()
   assert.equal(new URL(page.url()).searchParams.get('task'), taskId)
-  await outputDrawer.getByRole('tab', { name: 'Git diff' }).click()
-  await outputDrawer.getByText('來源：本地 git').waitFor()
-  await outputDrawer.getByRole('tab', { name: '品味' }).click()
-  await outputDrawer.locator('[data-canvas-output-scoring]').waitFor()
+  await tab(taskDrawer, 'Git diff')
+  await taskDrawer.getByText('來源：本地 git').waitFor()
+  await tab(taskDrawer, '歷程')
+  await taskDrawer.getByText('#4', { exact: true }).waitFor()
+  await tab(taskDrawer, '品味')
+  await taskDrawer.locator('[data-canvas-output-scoring]').waitFor()
+  await taskDrawer.getByRole('button', { name: '關閉側邊欄' }).click()
+
+  // factory-autopilot AC-5, AC-6: a small plan passes its gate and starts by itself, then stops before the PR for changing more than it said.
+  await page.getByRole('button', { name: '流程設定' }).click()
+  await settings.getByRole('button', { name: /^新功能/ }).click()
+  assert.ok(await feature.getByRole('radio', { name: /每次確認/ }).isChecked())
+  await feature.getByRole('radio', { name: /小任務自動通過/ }).click()
+  await eventually(() => canvas().templates.find((x) => x.id === 'builtin:feature').gate === 'small', 'the gate is saved')
+  await settings.getByRole('button', { name: '回到工廠' }).click()
+  const submit = async (text) => {
+    await composer.fill(text)
+    await page.getByRole('button', { name: '開始規劃' }).click()
+    await eventually(async () => (await composer.inputValue()) === '', 'the box empties')
+  }
+  await submit('再匯出一次')
+  const second = () => canvas().tasks[1]
+  await eventually(() => second()?.provisionedAt, `the plan passes by itself\n${hostLog.slice(-2000)}`, 60_000)
+  assert.equal(second().approval.by, 'auto')
+  await eventually(() => second().waiting, `the task stops for the person\n${hostLog.slice(-2000)}`, 90_000)
+  assert.equal(second().waiting.kind, 'scope_exceeded', JSON.stringify(second().waiting))
+  await openRow(second().id).click()
+  await taskDrawer.getByText(/規格自動通過/).waitFor()
+  await bar.getByRole('button', { name: '接受這些改動' }).waitFor()
+  await taskDrawer.getByRole('button', { name: '關閉側邊欄' }).click()
+
+  // factory-autopilot AC-24, AC-26, AC-31: a plan for the night waits on the list, is checked at once, runs in the shift and is reported after it.
+  const nightPanel = page.locator('[data-canvas-night]')
+  assert.equal(await nightPanel.count(), 0, 'nothing on the list')
+  await chooseOption(page.getByRole('combobox', { name: '規格通過後' }), 'night')
+  await submit('晚上匯出')
+  const third = () => canvas().tasks[2]
+  await eventually(() => third()?.waiting?.kind === 'preflight', `no GitHub remote, so the check fails\n${hostLog.slice(-2000)}`, 60_000)
+  assert.match(third().waiting.reason, /沒有 GitHub remote/)
+  assert.equal(third().branch, undefined, 'nothing is made before the night')
+  await nightPanel.locator('[data-canvas-night-task] button').first().click()
+  await bar.getByRole('button', { name: '重新檢查' }).waitFor()
+  await bar.getByRole('button', { name: '移出夜班' }).click()
+  await eventually(() => third().status === 'confirmed' && !third().night, 'off the list')
+  await page.evaluate(([taskId, templateId]) => window.vibeflow.canvas.nightAdd({ taskId, templateId }), [third().id, own.id])
+  await nightPanel.getByText('入夜檢查通過').waitFor()
+  await taskDrawer.getByRole('button', { name: '關閉側邊欄' }).click()
+  await assertFactoryFits(page)
+  await nightPanel.getByRole('button', { name: '開始夜班' }).click()
+  await eventually(() => third().waiting?.kind === 'confirm', `the night runs it\n${hostLog.slice(-2000)}`, 90_000)
+  await page.reload()
+  await nightPanel.getByRole('button', { name: '結束夜班' }).click()
+  const nightResults = page.locator('[data-canvas-night-report]')
+  await nightResults.getByText('等你決定').waitFor()
+  await page.reload()
+  await nightResults.getByRole('button', { name: '看完了' }).click()
+  await nightResults.waitFor({ state: 'detached' })
+  await page.getByRole('combobox', { name: '規格通過後' }).getByText('排進夜班').waitFor()
 })
 
 test('Web UI: canvas — a node that stops on a question shows it and takes the answer from the decision bar, with the PR chip (AC-22, AC-24)', { skip: !hasWeb && 'run npm run build:web first', timeout: 120_000 }, async (t) => {
@@ -2191,7 +2318,7 @@ test('Web UI: canvas — a node that stops on a question shows it and takes the 
   )
   fs.writeFileSync(
     path.join(storeDir, 'canvas-state.json'),
-    JSON.stringify({ tasks: [{ id: 'ask00001', title: '問問題的任務', projectPath, projectName: path.basename(projectPath), after: [], status: 'confirmed', createdAt: Date.now(), runs: [] }], researches: [] })
+    JSON.stringify({ tasks: [{ id: 'adj00001', title: '問問題再調整', projectPath, projectName: path.basename(projectPath), after: [], status: 'confirmed', createdAt: Date.now(), runs: [] }, { id: 'ask00001', title: '問問題的任務', projectPath, projectName: path.basename(projectPath), after: [], status: 'confirmed', createdAt: Date.now(), runs: [] }], researches: [] })
   )
   const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') ?? 'PATH'
   const host = spawn(
@@ -2217,20 +2344,25 @@ test('Web UI: canvas — a node that stops on a question shows it and takes the 
   })
   const canvas = () => JSON.parse(fs.readFileSync(path.join(storeDir, 'canvas-state.json'), 'utf8'))
 
+  const asked = () => canvas().tasks.find((x) => x.id === 'ask00001')
+
   const lock = await waitForLock(storeDir)
   const page = await openPage(browser, { viewport: { width: 1440, height: 900 } })
   await page.goto(`http://127.0.0.1:${lock.port}/home/?token=${encodeURIComponent(lock.token)}`)
   await page.getByRole('tab', { name: '工廠' }).filter({ visible: true }).click()
-  await page.locator('[data-canvas-lane]').first().waitFor()
+  const composer = page.getByRole('textbox', { name: '要完成什麼？' })
+  await composer.waitFor()
   await page.evaluate(async () => {
     const template = await window.vibeflow.canvas.createTemplate({ name: '問答' })
+    window.__askLoop = template.id
     await window.vibeflow.canvas.place({ taskId: 'ask00001', templateId: template.id })
   })
 
-  await eventually(() => canvas().tasks[0]?.waiting?.kind === 'question', `the node waits on its question\n${hostLog.slice(-2000)}`, 60_000)
-  assert.match(canvas().tasks[0].waiting.message, /要送出這則回覆嗎？/)
-  await page.locator('[data-canvas-jump]').click()
-  const nodeDrawer = page.locator('[data-canvas-drawer="node"]')
+  await eventually(() => asked()?.waiting?.kind === 'question', `the node waits on its question\n${hostLog.slice(-2000)}`, 60_000)
+  assert.match(asked().waiting.message, /要送出這則回覆嗎？/)
+  await page.locator('[data-canvas-decision="ask00001"]').getByText('agent 在等你回答').waitFor()
+  await page.locator('[data-canvas-open="ask00001"]').click()
+  const nodeDrawer = page.locator('[data-canvas-drawer="task"]')
   const bar = nodeDrawer.getByRole('region', { name: '等你', exact: true })
   await bar.waitFor()
   const said = bar.getByRole('region', { name: 'agent 最後的回覆' })
@@ -2252,6 +2384,42 @@ test('Web UI: canvas — a node that stops on a question shows it and takes the 
   await bar.getByRole('textbox').fill('送出')
   await bar.getByRole('button', { name: '送出' }).click()
   await eventually(async () => !(await bar.isVisible()), 'the decision bar goes once answered')
-  await eventually(() => canvas().tasks[0].status === 'done', `the answered node reports and the task finishes\n${hostLog.slice(-2000)}`, 60_000)
-  assert.equal(canvas().tasks[0].runs.filter((r) => r.nodeName === '執行').length, 1, 'answered in the same session, not a rerun')
+  await eventually(() => asked().status === 'done', `the answered node reports and the task finishes\n${hostLog.slice(-2000)}`, 60_000)
+  assert.equal(asked().runs.filter((r) => r.nodeName === '執行').length, 1, 'answered in the same session, not a rerun')
+
+  // factory-autopilot AC-14, AC-15: a change typed in the drawer is assessed, confirmed and picked up.
+  fs.mkdirSync(path.join(storeDir, 'canvas', 'tasks', 'adj00001'), { recursive: true })
+  fs.writeFileSync(path.join(storeDir, 'canvas', 'tasks', 'adj00001', 'spec.md'), '# spec\n\n## 驗收條件\n\n- AC-1：先做到\n')
+  const second = () => canvas().tasks.find((x) => x.id === 'adj00001')
+  await page.evaluate(() => window.vibeflow.canvas.place({ taskId: 'adj00001', templateId: window.__askLoop }))
+  await eventually(() => second().waiting?.kind === 'question', `the second task waits\n${hostLog.slice(-2000)}`, 60_000)
+  await page.locator('[data-canvas-open="adj00001"]').click()
+  await nodeDrawer.getByRole('heading', { name: '問問題再調整' }).waitFor()
+  await nodeDrawer.getByRole('textbox', { name: '追加或調整' }).fill('多一條條件')
+  await nodeDrawer.getByRole('button', { name: '送出調整' }).click()
+  await bar.getByRole('button', { name: '確認新版' }).waitFor({ timeout: 60_000 })
+  assert.match(await bar.textContent(), /新增 AC-2/)
+  // factory-autopilot AC-23: the paused step stays readable without taking input.
+  await nodeDrawer.getByRole('tab', { name: 'Terminal' }).click()
+  await nodeDrawer.getByText(/正在評估調整，「執行」已暫停/).waitFor()
+  await waitForTerminal(page, 'fake-canvas-agent canvas_n_adj00001_1')
+  await nodeDrawer.locator('.xterm:visible').click()
+  await page.keyboard.type('must-not-arrive\n')
+  await nodeDrawer.getByRole('button', { name: '看評估的 session' }).click()
+  await waitForTerminal(page, 'fake-canvas-agent canvas_a_adj00001_1')
+  assert.ok(!(await nodeDrawer.locator('.xterm-rows').allTextContents()).join('').includes('must-not-arrive'))
+  await nodeDrawer.getByRole('tab', { name: '概覽' }).click()
+  await nodeDrawer.getByRole('region', { name: '新版草稿' }).getByText('AC-2').first().waitFor()
+  await bar.getByRole('button', { name: '確認新版' }).click()
+  await eventually(() => second().status === 'done', () => `the task finishes on the new version\n${JSON.stringify({ status: second().status, waiting: second().waiting, runs: second().runs })}\n${hostLog.slice(-2000)}`, 60_000)
+  assert.equal(second().runs.at(-1).specVersion, 2)
+  assert.match(fs.readFileSync(path.join(storeDir, 'canvas', 'tasks', 'adj00001', 'spec.md'), 'utf8'), /AC-2/)
+  await nodeDrawer.getByText('規格 v2（使用中）').waitFor()
+  await nodeDrawer.getByRole('textbox', { name: '以這張為基礎開新任務' }).waitFor()
+
+  // Cut off from core, the page keeps what it last knew and takes no action.
+  host.kill()
+  await page.getByText('已和 VibeFlow 斷線').waitFor()
+  assert.ok(await composer.isDisabled())
+  assert.ok(await nodeDrawer.getByRole('textbox', { name: '以這張為基礎開新任務' }).isDisabled())
 })

@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 
 import { TaskTerminal } from '@/components/task-terminal'
 import { cn } from '@/lib/utils'
@@ -12,22 +12,28 @@ export interface PoolEntry {
 
 /**
  * Every canvas terminal opened since the page loaded stays mounted here, hidden
- * when it is not the one shown: closing a drawer, switching its tab or panning
- * must not remount it (AC-11). Entries go when their session is no longer one
+ * when it is not the one shown: closing the drawer, switching its tab or
+ * widening it must not remount it (AC-11). Entries go when their session is no longer one
  * the canvas holds (`live`).
  */
 export function CanvasTerminals({
   current,
   live,
   visible,
-  empty = '這張任務目前沒有在跑的 session。',
+  empty,
+  toolbar,
+  readOnly = false,
 }: {
   current: PoolEntry | null
   /** Keys whose sessions the canvas still holds. */
   live: ReadonlySet<string>
   visible: boolean
   /** Shown when there is no session to attach to. */
-  empty?: string
+  empty: string
+  /** What it is and what one can do with it, in the terminal's own toolbar. */
+  toolbar?: ReactNode
+  /** The one shown can be watched but not typed into. */
+  readOnly?: boolean
 }) {
   const [pool, setPool] = useState<PoolEntry[]>([])
   useEffect(() => {
@@ -44,7 +50,7 @@ export function CanvasTerminals({
         const shown = visible && entry.key === current?.key
         return (
           <div key={entry.key} className={cn('absolute inset-0 flex flex-col', !shown && 'hidden')} data-canvas-terminal={entry.key}>
-            <TaskTerminal taskId={entry.ownerId} sessionKey={entry.key} cwd={null} attach active={shown} frameless toolbarStart={null} />
+            <TaskTerminal taskId={entry.ownerId} sessionKey={entry.key} cwd={null} attach readOnly={shown && readOnly} active={shown} frameless toolbarStart={entry.key === current?.key ? toolbar ?? null : null} />
           </div>
         )
       })}

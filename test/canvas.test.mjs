@@ -18,6 +18,7 @@ import {
   validateTemplate,
   writeViolations,
 } from '../packages/core/src/canvas.ts'
+import { BUILTIN_REVISION, deliverableProblems, gatePass, holdsSlot, parseScope, refreshBuiltins, repeatedFailure, scopeSize } from '../packages/core/src/canvas.ts'
 import { nodeBrief } from '../packages/core/src/canvas-brief.ts'
 
 test('the four built-in loops end in 收工 and send back only to earlier nodes', () => {
@@ -89,12 +90,12 @@ function placed(at, extra = {}) {
 test('the running limit queues the sixth task; no limit starts everything; deps hold a task', () => {
   const running = [1, 2, 3, 4, 5].map((i) => task(`r${i}`, { status: 'running', ...placed(i) }))
   const sixth = task('six', placed(10))
-  assert.deepEqual(startable({ tasks: [...running, sixth], settings: { maxRunning: 5 } }), { start: [], slot: ['six'], deps: [] })
-  assert.deepEqual(startable({ tasks: [...running, sixth], settings: { maxRunning: null } }).start, ['six'])
+  assert.deepEqual(startable({ researches: [], tasks: [...running, sixth], settings: { maxRunning: 5 } }), { start: [], slot: ['six'], deps: [], quota: [] })
+  assert.deepEqual(startable({ researches: [], tasks: [...running, sixth], settings: { maxRunning: null } }).start, ['six'])
   const dep = task('dep', { status: 'confirmed' })
   const waiting = task('w', { after: ['dep'], ...placed(1) })
-  assert.deepEqual(startable({ tasks: [dep, waiting], settings: { maxRunning: 5 } }).deps, ['w'])
-  assert.deepEqual(startable({ tasks: [{ ...dep, status: 'done' }, waiting], settings: { maxRunning: 5 } }).start, ['w'])
+  assert.deepEqual(startable({ researches: [], tasks: [dep, waiting], settings: { maxRunning: 5 } }).deps, ['w'])
+  assert.deepEqual(startable({ researches: [], tasks: [{ ...dep, status: 'done' }, waiting], settings: { maxRunning: 5 } }).start, ['w'])
 })
 
 test('a bug research needs a root cause; changing the kind changes what is checked (AC-15)', () => {
@@ -218,4 +219,100 @@ test('a split task is told its own share and what its siblings do (AC-32)', () =
   assert.match(nodeBrief({ ...base, note: undefined, node: makeNode('implement', 'i') }), /這張只負責：\nJSON list\n/)
   const alone = nodeBrief({ ...base, siblings: [], node: makeNode('implement', 'i') })
   assert.ok(alone.includes('## 這張任務的範圍\nplan 步驟 1、2') && !alone.includes('其他任務'))
+})
+
+test('the size of a plan is worked out; a missing answer is never small (factory-autopilot AC-4)', () => {
+  const small = { files: ['src/a.ts', 'test/a.test.ts'], contract: false, data: false, deps: false, reversible: true, questions: [] }
+  assert.equal(scopeSize(small, 1), 'small')
+  for (const key of ['files', 'contract', 'data', 'deps', 'reversible']) {
+    const { [key]: _gone, ...rest } = small
+    assert.equal(scopeSize(rest, 1), 'medium', key)
+  }
+  assert.equal(scopeSize(undefined, 1), 'medium')
+  assert.equal(scopeSize({ ...small, files: [] }, 1), 'medium')
+  assert.equal(scopeSize({ ...small, files: ['a.ts', 'b.ts'] }, 1), 'medium')
+  assert.equal(scopeSize({ ...small, contract: true }, 1), 'medium')
+  assert.equal(scopeSize(small, 2), 'medium')
+  assert.equal(scopeSize(small, 3), 'large')
+  assert.equal(scopeSize({ ...small, data: true }, 1), 'large')
+  assert.equal(scopeSize({ ...small, reversible: false }, 1), 'large')
+
+  assert.deepEqual(parseScope('{"files":["./a.ts","a.ts"],"contract":"no","checks":[" npm test ",""]}'), { scope: { checks: ['npm test'], files: ['a.ts'], questions: [] } })
+  assert.match(parseScope('{"files":[]}').error, /checks/)
+  assert.ok('error' in parseScope('nope'))
+  assert.match(parseScope('{"checks":[],"questions":[{"question":"x"}]}').error, /suggestion/)
+})
+
+test('a gate asks unless every loop agrees not to (factory-autopilot AC-5)', () => {
+  const scope = { questions: [] }
+  assert.equal(gatePass([undefined], 'small', scope), null)
+  assert.equal(gatePass(['always'], 'small', scope), null)
+  assert.ok(gatePass(['small'], 'small', scope))
+  assert.equal(gatePass(['small'], 'medium', scope), null)
+  assert.ok(gatePass(['auto'], 'large', scope))
+  assert.equal(gatePass(['auto', 'always'], 'small', scope), null)
+  assert.equal(gatePass(['auto'], 'small', undefined), null)
+  assert.equal(gatePass([], 'small', scope), null)
+})
+
+test('only a task that can move holds a slot', () => {
+  const placement = { index: 0, nodes: [{ id: 'w', kind: 'watch_pr' }], rounds: {}, locks: [] }
+  const base = { status: 'running', placement, provisionedAt: 1, runs: [] }
+  assert.equal(holdsSlot(base), false, 'watching a quiet PR')
+  assert.equal(holdsSlot({ ...base, runs: [{ nodeId: 'w', seq: 1 }] }), true)
+  assert.equal(holdsSlot({ ...base, runs: [{ nodeId: 'w', seq: 1, idleAt: 5 }] }), false)
+  const building = { ...base, placement: { ...placement, nodes: [{ id: 'i', kind: 'implement' }] } }
+  assert.equal(holdsSlot(building), true)
+  assert.equal(holdsSlot({ ...building, status: 'waiting' }), false)
+  assert.equal(holdsSlot({ ...building, quotaWait: { agent: 'claude', phase: 'run', since: 1 } }), false)
+})
+
+test('repeated failures are the criteria that failed both times, not the catch-all', () => {
+  assert.deepEqual(repeatedFailure(['AC-1', 'AC-2'], ['AC-2', 'AC-3']), ['AC-2'])
+  assert.deepEqual(repeatedFailure(['其他'], ['其他']), [])
+})
+
+test('unedited built-in loops follow a new revision, edited ones and gates stay (factory-autopilot AC-11)', () => {
+  const [feature, ...rest] = defaultCanvasState(1).templates
+  const edited = { ...rest[0], modified: true, nodes: [] }
+  assert.equal(refreshBuiltins([feature, ...rest], 9), null)
+  const next = refreshBuiltins([{ ...feature, gate: 'auto', nodes: [] }, edited, ...rest.slice(1)], 9, BUILTIN_REVISION + 1)
+  assert.equal(next[0].version, feature.version + 1)
+  assert.ok(next[0].nodes.length)
+  assert.equal(next[0].gate, 'auto')
+  assert.deepEqual(next[1], edited)
+  assert.equal(refreshBuiltins(rest, 9).length, 4)
+})
+
+test('a report answers every section of its deliverable (factory-autopilot AC-8)', () => {
+  const { deliverable } = makeNode('implement', 'i')
+  const full = deliverable.sections.map((s) => `## ${s}\n無\n`).join('\n')
+  assert.deepEqual(deliverableProblems(deliverable, full), [])
+  assert.deepEqual(deliverableProblems(deliverable, full.replace('## 沒做或沒驗證\n無\n', '')), ['缺少「沒做或沒驗證」'])
+  assert.deepEqual(deliverableProblems(deliverable, full.replace('## 完成對照\n無', '## 完成對照：\r\n')), ['「完成對照」沒有內容，沒有就寫「無」'])
+  assert.equal(deliverableProblems(deliverable, '').length, deliverable.sections.length)
+  assert.deepEqual(deliverableProblems(undefined, ''), [], 'an older loop asks for none')
+})
+
+test('a step keeps at most three principles, without blank ones (factory-autopilot AC-20)', () => {
+  const node = makeNode('review', 'r')
+  const parse = (over) => parseNodes([{ ...node, ...over }])[0]
+  assert.deepEqual(parse({}).principles, node.principles)
+  assert.deepEqual(parse({}).deliverable, node.deliverable)
+  assert.deepEqual(parse({ principles: ['a', '  ', ' b '] }).principles, ['a', 'b'])
+  assert.equal(parse({ principles: [' '] }).principles, undefined)
+  assert.throws(() => parse({ principles: ['a', 'b', 'c', 'd'] }), /at most 3/)
+  assert.throws(() => parse({ deliverable: { name: 'x', sections: ['a\nb'] } }), /one line/)
+})
+
+test('a judge never sees the report of the step that wrote the code (factory-autopilot AC-9)', () => {
+  const reports = [{ nodeName: '實作', seq: 1, text: 'TRUST-ME', fromWriter: true }, { nodeName: '驗收', seq: 2, text: 'CHECKED' }]
+  const brief = (kind, over = {}) => nodeBrief({ taskTitle: 't', loopName: 'l', node: makeNode(kind, 'n', 'claude', { reads: ['reports'], ...over }), position: 1, total: 3, spec: null, plan: null, criteria: '', reports, locks: [], lockNames: {}, canWrite: true })
+  for (const kind of ['verify', 'review']) {
+    assert.doesNotMatch(brief(kind), /TRUST-ME/)
+    assert.match(brief(kind), /CHECKED/)
+  }
+  assert.match(brief('open_pr'), /TRUST-ME[\s\S]*PR 內文的全文[\s\S]*## 沒驗證與風險/)
+  assert.match(brief('implement'), /## 判斷準則\n- 規格是約束/)
+  assert.doesNotMatch(brief('implement', { principles: undefined }), /判斷準則/)
 })

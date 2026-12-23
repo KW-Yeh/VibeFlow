@@ -2,7 +2,6 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import { shortcutFor } from '../renderer/lib/shortcuts.ts'
 import { canLoseWork, describeUnsavedWork } from '../renderer/lib/unsaved-work.ts'
-import { FIRST_OPEN_MIN_ZOOM, MIN_ZOOM, edgePan, fitViewport } from '../renderer/lib/canvas-view.ts'
 
 const body = { closest: () => null }
 const press = (key, extra = {}) => ({
@@ -44,18 +43,4 @@ test('a master and an in-place card have no worktree to lose', () => {
   assert.equal(canLoseWork({}), true)
   assert.equal(canLoseWork({ role: 'master' }), false)
   assert.equal(canLoseWork({ inPlace: true }), false)
-})
-
-test('the first canvas view is readable and starts at the top left; 符合畫面 still fits everything', () => {
-  assert.deepEqual(fitViewport(2320, 856, 1440, 852, FIRST_OPEN_MIN_ZOOM), { z: FIRST_OPEN_MIN_ZOOM, x: 24, y: 24 })
-  assert.equal(fitViewport(2320, 856, 1440, 852).z, 0.6)
-  assert.equal(fitViewport(20000, 856, 1440, 852).z, MIN_ZOOM)
-  assert.ok(fitViewport(1000, 500, 1440, 852, FIRST_OPEN_MIN_ZOOM).z > 1, 'a small canvas still grows to fit')
-})
-
-test('a task held at the edge of the canvas pans toward what is off screen', () => {
-  assert.deepEqual(edgePan(700, 400, 1440, 852), { dx: 0, dy: 0 })
-  const { dx, dy } = edgePan(1435, 848, 1440, 852)
-  assert.ok(dx < 0 && dy < 0)
-  assert.ok(edgePan(2, 400, 1440, 852).dx > 0)
 })

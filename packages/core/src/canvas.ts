@@ -7,8 +7,11 @@
 import type { AgentCliId } from './agents'
 import type { AgentEffort as EffortLevel } from './effort'
 import type { TokenUsage } from './progress'
+import type { QuotaWait } from './store'
+import type { AdjustEffect, AdjustPlan } from './canvas-adjust'
+import type { PrWatchEvent } from './pr-watcher'
 
-export const CANVAS_STATE_VERSION = 1
+export const CANVAS_STATE_VERSION = 2
 
 export type ResearchKind = 'feature' | 'bug' | 'refactor' | 'investigation'
 export const RESEARCH_KINDS: readonly ResearchKind[] = ['feature', 'bug', 'refactor', 'investigation']
@@ -37,6 +40,49 @@ export interface TaskProposal {
   criteria?: string[]
 }
 
+export interface KindChoice {
+  kind: ResearchKind
+  reason?: string
+  by: 'agent' | 'user'
+  at: number
+}
+
+/** What a planned change touches, as the agent answered; an unanswered one is absent, never guessed. */
+export interface PlanScope {
+  files?: string[]
+  /** Changes something other code or people depend on. */
+  contract?: boolean
+  /** Changes the shape of data that outlives a restart. */
+  data?: boolean
+  deps?: boolean
+  /** One commit reverts it. */
+  reversible?: boolean
+  /** Commands that must already pass on the base before a night shift takes the task. */
+  checks?: string[]
+  questions: ScopeQuestion[]
+}
+
+export interface ScopeQuestion {
+  question: string
+  suggestion: string
+}
+
+export type ScopeSize = 'small' | 'medium' | 'large'
+export const SCOPE_LABELS: Record<ScopeSize, string> = { small: '小', medium: '中', large: '大' }
+
+/** Whether a finished plan waits for the person. */
+export type PlanGate = 'always' | 'small' | 'auto'
+export const PLAN_GATES: readonly PlanGate[] = ['always', 'small', 'auto']
+export const GATE_LABELS: Record<PlanGate, string> = { always: '每次確認', small: '小任務自動通過', auto: '全自動' }
+
+export interface PlanApproval {
+  by: 'user' | 'auto'
+  /** Why nobody was asked (`auto`). */
+  reason?: string
+  size?: ScopeSize
+  at: number
+}
+
 export interface Research {
   id: string
   title: string
@@ -49,6 +95,18 @@ export interface Research {
   kind?: ResearchKind
   /** The person chose the kind; the agent's own guess no longer replaces it. */
   kindByUser?: boolean
+  /** Every kind it was given, latest last. */
+  kindHistory?: KindChoice[]
+  /** Its instructions asked for scope.json; researches from before that are not held to it. */
+  asksScope?: boolean
+  scope?: PlanScope
+  /** The gate let the plan through: confirmed once the reporting turn ends. */
+  autoPass?: { reason: string }
+  quotaWait?: QuotaWait
+  /** Where its tasks go once the plan is through; absent = now. */
+  schedule?: PlanSchedule
+  /** The project's HEAD the plan was written against. */
+  planSha?: string
   status: ResearchStatus
   createdAt: number
   /** Claude's pinned conversation, which a follow-up resumes after `sessionClosed`. */
@@ -71,6 +129,8 @@ export interface Research {
   sessionClosed?: boolean
 }
 
+export type PlanSchedule = 'now' | 'night'
+
 export type WriteAccess = 'code' | 'tests' | 'none'
 export const WRITE_LABELS: Record<WriteAccess, string> = { code: '可改程式碼', tests: '只改測試', none: '唯讀' }
 
@@ -81,7 +141,7 @@ export const READ_LABELS: Record<NodeRead, string> = {
   spec: 'spec.md',
   plan: 'plan.md',
   criteria: '驗收條件',
-  reports: '前面節點的報告',
+  reports: '前面步驟的報告',
   diff: '這個任務的 diff',
 }
 
@@ -89,7 +149,7 @@ export const READ_LABELS: Record<NodeRead, string> = {
 export type NodeCheck = 'commit' | 'clean' | 'report' | 'pushed' | 'pr_open'
 export const NODE_CHECKS: readonly NodeCheck[] = ['commit', 'clean', 'report', 'pushed', 'pr_open']
 export const CHECK_LABELS: Record<NodeCheck, string> = {
-  commit: '這個節點至少有一個 commit',
+  commit: '這個步驟至少有一個 commit',
   clean: 'worktree 沒有沒 commit 的變更',
   report: '交了報告',
   pushed: 'commit 都已 push',
@@ -130,10 +190,22 @@ export interface LoopNode {
   /** What counts as a test for `write: 'tests'`. */
   testPatterns?: string[]
   checks: NodeCheck[]
+  /** What the step holds to when its instructions leave room; at most MAX_PRINCIPLES. */
+  principles?: string[]
+  /** What the step hands over; a report without one of its sections is refused. */
+  deliverable?: Deliverable
   /** Reports pass or fail. */
   judge?: boolean
   sendBack?: SendBack
 }
+
+export interface Deliverable {
+  name: string
+  /** Headings the report must have; one with nothing to say says 無. */
+  sections: string[]
+}
+
+export const MAX_PRINCIPLES = 3
 
 export interface LoopTemplate {
   id: string
@@ -143,7 +215,13 @@ export interface LoopTemplate {
   version: number
   /** A built-in loop someone changed. */
   modified?: boolean
+  /** The shipped content it was made from (`BUILTIN_REVISION`); absent = 1. */
+  builtinRevision?: number
   nodes: LoopNode[]
+  /** Absent = always. */
+  gate?: PlanGate
+  /** When the planning agent should pick it; a loop of one's own without any is only picked by hand. */
+  signals?: string
   updatedAt: number
 }
 
@@ -152,6 +230,7 @@ export type CanvasTaskStatus = 'confirmed' | 'queued' | 'running' | 'waiting' | 
 export type WaitKind =
   | 'permission' | 'check_failed' | 'rounds_exhausted' | 'no_report' | 'question' | 'confirm'
   | 'deps_stopped' | 'launch_failed' | 'session_lost' | 'pr_watch_failed'
+  | 'repeated_failure' | 'scope_exceeded' | 'adjust' | 'preflight'
 
 export interface CanvasWaiting {
   kind: WaitKind
@@ -191,6 +270,10 @@ export interface NodeRun {
   prEventAt?: number
   /** watch_pr: how many PR events this session has been given. */
   prEvents?: number
+  /** When it went on after a pause: a turn that ended earlier is not its answer. */
+  resumedAt?: number
+  /** The spec it worked from; absent = 1. */
+  specVersion?: number
   /** watch_pr: set while the session waits for the next PR event; it stays open and nothing is asked of it. */
   idleAt?: number
 }
@@ -210,7 +293,10 @@ export interface CanvasPlacement {
   index: number
   placedAt: number
   /** Why it waits at the start node. */
-  queued?: 'deps' | 'slot'
+  /** `night`: on the night list; `held`: 待開始, taken off it with work already on the branch. */
+  queued?: 'deps' | 'slot' | 'quota' | 'night' | 'held'
+  /** What the step it waits to start was sent back with. */
+  feedback?: string
   /** Rounds used per judging node. */
   rounds: Record<string, number>
   locks: CanvasLock[]
@@ -232,6 +318,30 @@ export interface CanvasTask {
   /** Ids of tasks that must finish first. */
   after: string[]
   suggestedLoop?: string
+  /** Why this kind of work, in the planning agent's words. */
+  kindReason?: string
+  scope?: PlanScope
+  approval?: PlanApproval
+  kind?: ResearchKind
+  adjustment?: CanvasAdjustment
+  /** How many adjustments were started: names the next one's folder and session. */
+  adjusted?: number
+  adjustments?: AdjustmentRecord[]
+  /** What the person added without changing the spec, when no session could take it. */
+  hints?: string[]
+  /** On the night list. */
+  night?: TaskNight
+  /** Review comments that came during a night shift, for when it is over. */
+  heldPrEvents?: PrWatchEvent[]
+  planSha?: string
+  /** Planned files the base changed since the plan was written. */
+  baseMoved?: string[]
+  /** Files outside the scope the person accepted. */
+  scopeAccepted?: string[]
+  /** The current run stopped on a usage limit; it holds no slot and carries on by itself. */
+  quotaWait?: QuotaWait
+  /** How many times it stopped for the person. */
+  stops?: number
   status: CanvasTaskStatus
   createdAt: number
   placement?: CanvasPlacement
@@ -253,11 +363,99 @@ export interface CanvasTask {
   tasteCandidates?: number
 }
 
+/** One finished adjustment, kept as the task's history. */
+export interface AdjustmentRecord {
+  at: number
+  texts: string[]
+  effect: AdjustEffect
+  /** The spec version it made. */
+  version?: number
+  changes?: string[]
+  /** Who let it through. */
+  by: 'user' | 'auto'
+  reason?: string
+  /** The task it opened instead. */
+  madeId?: string
+}
+
+/** A change to the task being assessed; its step is paused meanwhile. */
+export interface CanvasAdjustment {
+  n: number
+  texts: { text: string; at: number }[]
+  status: 'assessing' | 'proposed' | 'failed'
+  agent: AgentCliId
+  model?: string
+  effort?: EffortLevel
+  sessionId: string
+  startedAt: number
+  askedAt?: number
+  reportedAt?: number
+  settledAt?: number
+  effect?: AdjustEffect
+  kind?: ResearchKind
+  reason?: string
+  plan?: AdjustPlan
+  /** effect flow: the branch already holds work, so the flow cannot simply change. */
+  hasWork?: boolean
+  quotaWait?: QuotaWait
+  paused: { status: CanvasTaskStatus; waiting?: CanvasWaiting }
+}
+
 export type CanvasTasteScoring = 'queued' | 'running' | 'done' | 'failed' | 'skipped'
+
+export interface PlanningAgent {
+  agent: AgentCliId
+  model?: string
+  effort?: EffortLevel
+}
 
 export interface CanvasSettings {
   /** How many tasks run at once; null = no limit. */
   maxRunning: number | null
+  /** Who writes the plans; absent = Claude with its own defaults. */
+  planning?: PlanningAgent
+  /** Read through resolveNightSettings. */
+  night?: NightSettings
+}
+
+export interface NightSettings {
+  /** Start by itself every day. */
+  auto: boolean
+  autoSince?: number
+  /** HH:MM, local time. */
+  start: string
+  end: string
+  concurrency: number
+  keepAwake: boolean
+}
+
+export interface TaskNight {
+  at: number
+  /** It joins the list once the step it is on hands off. */
+  afterStep?: boolean
+  preflight?: { ok: boolean; at: number; /** The spec version it was run for. */ version: number }
+}
+
+/** One night shift, the open one or the last. */
+export interface CanvasShift {
+  id: string
+  by: 'auto' | 'user'
+  startedAt: number
+  endsAt: number
+  endedAt?: number
+  /** Tasks it started, in order. */
+  started: string[]
+  /** Tasks run again once after a restart ended their session. */
+  reran: string[]
+  titles: Record<string, string>
+  /** Why each task left on the list did not begin. */
+  notStarted?: Record<string, string>
+  quota: { agent: AgentCliId; since: number; until?: number }[]
+  /** Causes that may be the machine's rather than the task's. */
+  failures: string[]
+  /** Why it stopped starting tasks. */
+  stopped?: string
+  seen?: boolean
 }
 
 export interface CanvasState {
@@ -266,6 +464,10 @@ export interface CanvasState {
   tasks: CanvasTask[]
   templates: LoopTemplate[]
   settings: CanvasSettings
+  shift?: CanvasShift
+  nightOrder?: string[]
+  /** The last night that passed without VibeFlow running. */
+  nightMissed?: { start: number; seen?: boolean } | null
 }
 
 export const DEFAULT_MAX_RUNNING = 5
@@ -273,7 +475,7 @@ export const DEFAULT_MAX_RUNNING = 5
 export const DEFAULT_TEST_PATTERNS = ['**/*.test.*', '**/*.spec.*', 'test/**', 'tests/**', '__tests__/**', 'e2e/**']
 
 export const NODE_KIND_LABELS: Record<NodeKind, string> = {
-  blank: '空白節點',
+  blank: '空白步驟',
   implement: '實作',
   reproduce: '重現',
   characterize: '補特徵測試',
@@ -293,6 +495,11 @@ export const NODE_TEMPLATE_KINDS: readonly Exclude<NodeKind, 'finish'>[] = [
 
 type NodeDefaults = Omit<LoopNode, 'id' | 'agent' | 'name' | 'kind'>
 
+const TEST_STEP: Pick<LoopNode, 'principles' | 'deliverable'> = {
+  principles: ['測試對應規格描述的行為，不綁實作細節。', '遇到衝突就停下。'],
+  deliverable: { name: '測試說明', sections: ['測了哪些行為', '執行指令與結果', '沒辦法測的部分'] },
+}
+
 const NODE_DEFAULTS: Record<NodeKind, NodeDefaults> = {
   blank: { prompt: '', write: 'code', reads: ['spec', 'plan'], checks: [] },
   implement: {
@@ -300,6 +507,8 @@ const NODE_DEFAULTS: Record<NodeKind, NodeDefaults> = {
     write: 'code',
     reads: ['spec', 'plan', 'criteria', 'reports'],
     checks: ['commit', 'clean'],
+    principles: ['規格是約束，計畫是建議。', '範圍外的發現只記錄。', '遇到衝突就停下，不繞過也不重試。'],
+    deliverable: { name: '實作報告', sections: ['完成對照', '偏離計畫的地方', '沒做或沒驗證', '範圍外的發現'] },
   },
   reproduce: {
     prompt: '寫一個因為這個 bug 而失敗的測試，先跑一次確認它失敗，然後 commit。不要修 bug。',
@@ -308,6 +517,7 @@ const NODE_DEFAULTS: Record<NodeKind, NodeDefaults> = {
     reads: ['spec', 'criteria'],
     testPatterns: DEFAULT_TEST_PATTERNS,
     checks: ['commit', 'clean', 'report'],
+    ...TEST_STEP,
   },
   characterize: {
     prompt: '為要重構的範圍補特徵測試，記錄目前的輸出，先跑過再 commit。不要改產品程式碼。',
@@ -316,12 +526,15 @@ const NODE_DEFAULTS: Record<NodeKind, NodeDefaults> = {
     reads: ['spec', 'plan'],
     testPatterns: DEFAULT_TEST_PATTERNS,
     checks: ['commit', 'clean'],
+    ...TEST_STEP,
   },
   verify: {
     prompt: '跑專案的檢查，逐條對照驗收條件；有 UI 時在實際頁面驗收。不改程式碼，只寫報告。',
     write: 'none',
     reads: ['spec', 'criteria', 'diff'],
     checks: ['report'],
+    principles: ['試著推翻，不只是確認；行為表也要逐列檢查。', '沒辦法驗證的不算通過。'],
+    deliverable: { name: '驗收報告', sections: [] },
     judge: true,
   },
   review: {
@@ -329,6 +542,8 @@ const NODE_DEFAULTS: Record<NodeKind, NodeDefaults> = {
     write: 'none',
     reads: ['spec', 'diff'],
     checks: ['report'],
+    principles: ['寫得出具體失敗情境才算不通過，偏好只列建議。'],
+    deliverable: { name: '審查報告', sections: ['判定', '失敗情境與位置', '建議'] },
     judge: true,
   },
   open_pr: {
@@ -336,18 +551,24 @@ const NODE_DEFAULTS: Record<NodeKind, NodeDefaults> = {
     write: 'none',
     reads: ['spec', 'reports'],
     checks: ['pushed', 'pr_open'],
+    principles: ['沒驗證的部分要寫進 PR。'],
+    deliverable: { name: 'Draft PR', sections: ['變更與原因', '驗證結果', '沒驗證與風險'] },
   },
   watch_pr: {
     prompt: '處理這個 PR 新的 review comment、CI 失敗或 base 衝突，commit 並 push 後回報。需要使用者確認的事（例如要發到 PR 上的回覆草稿），把問題和草稿完整寫在最後的回覆裡停下，不要先回報；使用者回答後照答覆處理完再回報。',
     write: 'code',
     reads: ['spec'],
     checks: ['clean', 'pushed'],
+    principles: ['先查證留言再改。', '每則都要擬回覆。'],
+    deliverable: { name: '處理紀錄', sections: ['每則狀況的處置與理由', '對應的 commit'] },
   },
   retro: {
     prompt: '讀這次各節點的歷程與報告，把值得以後照做的做法寫成品味候選（vibeflow taste add）。不改程式碼。',
     write: 'none',
     reads: ['reports'],
     checks: [],
+    principles: ['沒有值得記的就不記。'],
+    deliverable: { name: '品味候選', sections: [] },
   },
   confirm: { prompt: '', write: 'none', reads: ['reports'], checks: [] },
   finish: { prompt: '', write: 'none', reads: [], checks: [] },
@@ -435,8 +656,33 @@ export function builtinNodes(id: BuiltinLoopId): LoopNode[] {
   }
 }
 
+export const MAX_SIGNALS = 500
+
+export const BUILTIN_SIGNALS: Record<BuiltinLoopId, string> = {
+  feature: '要新增或改變使用者看得到的行為。',
+  bug: '現在的行為和應有的行為有落差。',
+  refactor: '要改結構，外部行為不變。',
+  pr: '貼上的是自己開的 PR 連結。',
+}
+
+export const signalsOf = (t: Pick<LoopTemplate, 'builtin' | 'signals'>): string => t.signals ?? (t.builtin ? BUILTIN_SIGNALS[t.builtin] : '')
+
+/** Raise it whenever `builtinNodes` changes: loops nobody edited then take the new content. */
+export const BUILTIN_REVISION = 2
+
+/** Built-in loops missing from a file come back, and unedited ones follow what this version ships; null = nothing to do. */
+export function refreshBuiltins(templates: readonly LoopTemplate[], now: number, revision = BUILTIN_REVISION): LoopTemplate[] | null {
+  const missing = BUILTIN_LOOP_IDS.filter((id) => !templates.some((t) => t.id === builtinTemplateId(id)))
+  const old = (t: LoopTemplate) => Boolean(t.builtin) && !t.modified && (t.builtinRevision ?? 1) < revision
+  if (!missing.length && !templates.some(old)) return null
+  return [
+    ...missing.map((id) => builtinTemplate(id, now)),
+    ...templates.map((t) => (old(t) ? { ...t, nodes: builtinNodes(t.builtin as BuiltinLoopId), version: t.version + 1, builtinRevision: revision, updatedAt: now } : t)),
+  ]
+}
+
 export function builtinTemplate(id: BuiltinLoopId, now: number): LoopTemplate {
-  return { id: builtinTemplateId(id), name: BUILTIN_LOOP_NAMES[id], builtin: id, version: 1, nodes: builtinNodes(id), updatedAt: now }
+  return { id: builtinTemplateId(id), name: BUILTIN_LOOP_NAMES[id], builtin: id, version: 1, builtinRevision: BUILTIN_REVISION, nodes: builtinNodes(id), updatedAt: now }
 }
 
 export function defaultCanvasState(now: number): CanvasState {
@@ -468,13 +714,13 @@ export interface TemplateProblems {
 export function validateTemplate(nodes: readonly LoopNode[]): TemplateProblems {
   const errors: string[] = []
   const warnings: string[] = []
-  if (!nodes.length || nodes[nodes.length - 1].kind !== 'finish') errors.push('最後一個節點必須是「收工」')
-  if (nodes.filter((n) => n.kind === 'finish').length > 1) errors.push('只能有一個「收工」節點')
+  if (!nodes.length || nodes[nodes.length - 1].kind !== 'finish') errors.push('最後一個步驟必須是「收工」')
+  if (nodes.filter((n) => n.kind === 'finish').length > 1) errors.push('只能有一個「收工」步驟')
   const ids = new Set<string>()
   nodes.forEach((node, i) => {
-    if (ids.has(node.id)) errors.push(`節點 id 重複：${node.id}`)
+    if (ids.has(node.id)) errors.push(`步驟 id 重複：${node.id}`)
     ids.add(node.id)
-    if (!node.name.trim()) errors.push(`第 ${i + 1} 個節點沒有名稱`)
+    if (!node.name.trim()) errors.push(`第 ${i + 1} 個步驟沒有名稱`)
     if (!SESSIONLESS.includes(node.kind) && !node.agent) errors.push(`「${node.name}」沒有設定 CLI`)
     if (node.sendBack) {
       const target = nodes.findIndex((n) => n.id === node.sendBack!.to)
@@ -503,9 +749,17 @@ export function currentRun(task: Pick<CanvasTask, 'runs'>): NodeRun | undefined 
   return last && !last.endedAt ? last : undefined
 }
 
-/** A task counts against the running limit once it holds a worktree in a loop and is not finished. */
-export function holdsSlot(task: Pick<CanvasTask, 'status' | 'placement'>): boolean {
-  return Boolean(task.placement) && !task.placement!.queued && (task.status === 'running' || task.status === 'waiting')
+/** At watch_pr with nothing to handle. */
+export function idleWatch(task: Pick<CanvasTask, 'placement' | 'provisionedAt' | 'runs'>): boolean {
+  if (!task.provisionedAt || currentNode(task)?.kind !== 'watch_pr') return false
+  const run = currentRun(task)
+  return !run || Boolean(run.idleAt)
+}
+
+/** A task counts against the running limit only while it can make progress: not while it waits for the person, a usage limit or the PR. */
+export function holdsSlot(task: Pick<CanvasTask, 'status' | 'placement' | 'provisionedAt' | 'runs' | 'quotaWait' | 'adjustment'>): boolean {
+  if (task.adjustment) return task.adjustment.status === 'assessing' && !task.adjustment.quotaWait && Boolean(task.placement) && !task.placement!.queued
+  return Boolean(task.placement) && !task.placement!.queued && task.status === 'running' && !task.quotaWait && !idleWatch(task)
 }
 
 export type JudgeOutcome =
@@ -522,6 +776,11 @@ export function judgeOutcome(placement: Pick<CanvasPlacement, 'nodes' | 'index' 
   if (to === -1 || to >= placement.index) return { kind: 'exhausted', to: Math.max(0, to) }
   if (used >= node.sendBack.max) return { kind: 'exhausted', to }
   return { kind: 'send_back', index: to, round: used + 1 }
+}
+
+/** Criteria that failed in both of a node's last two reports: another round would only repeat them. */
+export function repeatedFailure(previous: readonly string[], now: readonly string[]): string[] {
+  return now.filter((id) => id !== OTHER_RESULT && previous.includes(id))
 }
 
 /**
@@ -576,23 +835,37 @@ export function stoppedDeps(task: Pick<CanvasTask, 'after'>, tasks: readonly Can
   })
 }
 
+/** CLIs a usage limit has stopped. */
+export function limitedAgents(state: Pick<CanvasState, 'tasks' | 'researches'>): Set<AgentCliId> {
+  return new Set([...state.tasks, ...state.researches, ...state.tasks.flatMap((t) => t.adjustment ?? [])].flatMap((x) => (x.quotaWait ? [x.quotaWait.agent] : [])))
+}
+
 /** Tasks to start now, in the order they were placed, within the running limit. */
-export function startable(state: Pick<CanvasState, 'tasks' | 'settings'>): { start: string[]; slot: string[]; deps: string[] } {
+export function startable(state: Pick<CanvasState, 'tasks' | 'settings' | 'researches'>, night: { ids: string[]; free: number } = { ids: [], free: 0 }): { start: string[]; slot: string[]; deps: string[]; quota: string[] } {
   const queued = state.tasks
-    .filter((t) => t.status === 'queued' && t.placement)
+    .filter((t) => t.status === 'queued' && t.placement && !t.adjustment && !t.night && t.placement.queued !== 'held')
     .sort((a, b) => a.placement!.placedAt - b.placement!.placedAt)
+    .concat(night.ids.flatMap((id) => state.tasks.find((t) => t.id === id) ?? []))
+  let nightFree = night.free
   let running = state.tasks.filter(holdsSlot).length
   const limit = state.settings.maxRunning
-  const out = { start: [] as string[], slot: [] as string[], deps: [] as string[] }
+  const limited = limitedAgents(state)
+  const out = { start: [] as string[], slot: [] as string[], deps: [] as string[], quota: [] as string[] }
   for (const task of queued) {
     if (pendingDeps(task, state.tasks).length) {
       out.deps.push(task.id)
       continue
     }
-    if (limit !== null && running >= limit) {
+    const node = currentNode(task)
+    if (node && !SESSIONLESS.includes(node.kind) && limited.has(node.agent)) {
+      out.quota.push(task.id)
+      continue
+    }
+    if ((limit !== null && running >= limit) || (task.night && nightFree <= 0)) {
       out.slot.push(task.id)
       continue
     }
+    if (task.night) nightFree -= 1
     running += 1
     out.start.push(task.id)
   }
@@ -609,14 +882,20 @@ export function nodeSessionKey(taskId: string, seq: number): string {
   return `${KEY_PREFIX}n_${taskId}_${seq}`
 }
 
-export function isCanvasKey(key: string): boolean {
-  return /^canvas_(r_[A-Za-z0-9-]+|n_[A-Za-z0-9-]+_\d+)$/.test(key)
+export function adjustSessionKey(taskId: string, n: number): string {
+  return `${KEY_PREFIX}a_${taskId}_${n}`
 }
 
-export function parseCanvasKey(key: string): { kind: 'research'; id: string } | { kind: 'node'; taskId: string; seq: number } | null {
+export function isCanvasKey(key: string): boolean {
+  return /^canvas_(r_[A-Za-z0-9-]+|[na]_[A-Za-z0-9-]+_\d+)$/.test(key)
+}
+
+export function parseCanvasKey(key: string): { kind: 'research'; id: string } | { kind: 'node'; taskId: string; seq: number } | { kind: 'adjust'; taskId: string; n: number } | null {
   if (!isCanvasKey(key)) return null
   const research = /^canvas_r_(.+)$/.exec(key)
   if (research) return { kind: 'research', id: research[1] }
+  const adjust = /^canvas_a_(.+)_(\d+)$/.exec(key)
+  if (adjust) return { kind: 'adjust', taskId: adjust[1], n: Number(adjust[2]) }
   const node = /^canvas_n_(.+)_(\d+)$/.exec(key)!
   return { kind: 'node', taskId: node[1], seq: Number(node[2]) }
 }
@@ -661,6 +940,55 @@ export function parseProposals(text: string): { proposals: TaskProposal[] } | { 
   for (const p of proposals) p.after = p.after.filter((a) => keys.has(a) && a !== p.key)
   if (!proposals.length) return { error: 'tasks.json 沒有任何任務（每個任務至少要有 title）' }
   return { proposals }
+}
+
+/** The research's scope.json. Unanswered fields stay absent: `scopeSize` treats them as unknown. */
+export function parseScope(text: string): { scope: PlanScope } | { error: string } {
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch (err) {
+    return { error: `scope.json 不是合法的 JSON：${(err as Error).message}` }
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: 'scope.json 要是一個物件' }
+  const o = raw as Record<string, unknown>
+  const answer = (key: 'contract' | 'data' | 'deps' | 'reversible') => (typeof o[key] === 'boolean' ? { [key]: o[key] } : {})
+  const files = Array.isArray(o.files) && o.files.every((f) => typeof f === 'string')
+    ? [...new Set((o.files as string[]).map((f) => f.trim().replace(/^\.\//, '')).filter(Boolean))].slice(0, 200)
+    : undefined
+  const questions: ScopeQuestion[] = []
+  if (o.questions !== undefined && !Array.isArray(o.questions)) return { error: 'scope.json 的 questions 要是陣列' }
+  for (const item of (o.questions as unknown[] | undefined) ?? []) {
+    const q = (item ?? {}) as Record<string, unknown>
+    const question = typeof q.question === 'string' ? q.question.trim() : ''
+    const suggestion = typeof q.suggestion === 'string' ? q.suggestion.trim() : ''
+    if (!question || !suggestion) return { error: 'scope.json 的每個 questions 都要有 question 和 suggestion' }
+    questions.push({ question: question.slice(0, 1000), suggestion: suggestion.slice(0, 1000) })
+  }
+  if (!Array.isArray(o.checks)) return { error: 'scope.json 要有 checks（執行前檢查的指令），沒有就寫 []' }
+  const checks = o.checks.filter((c): c is string => typeof c === 'string' && Boolean(c.trim())).map((c) => c.trim().slice(0, 500)).slice(0, 10)
+  return { scope: { ...(checks.length ? { checks } : {}), ...(files ? { files } : {}), ...answer('contract'), ...answer('data'), ...answer('deps'), ...answer('reversible'), questions } }
+}
+
+export function isTestFile(file: string): boolean {
+  return DEFAULT_TEST_PATTERNS.some((p) => matchesPattern(file, p))
+}
+
+export function scopeSize(scope: PlanScope | undefined, taskCount: number): ScopeSize {
+  if (taskCount >= 3 || scope?.data === true || scope?.reversible === false) return 'large'
+  const oneFile = Boolean(scope?.files?.length) && scope!.files!.filter((f) => !isTestFile(f)).length <= 1
+  const small = taskCount === 1 && oneFile && scope?.contract === false && scope.data === false && scope.deps === false && scope.reversible === true
+  return small ? 'small' : 'medium'
+}
+
+/** Why a plan may go on without the person; null = ask. One plan can feed several loops, so every gate has to agree. */
+export function gatePass(gates: readonly (PlanGate | undefined)[], size: ScopeSize, scope: PlanScope | undefined): { reason: string } | null {
+  if (!gates.length || !scope) return null
+  if (gates.every((g) => g === 'auto')) return { reason: '關卡設定為「全自動」' }
+  if (gates.every((g) => g === 'auto' || g === 'small') && size === 'small' && !scope.questions.length) {
+    return { reason: '範圍是「小」，而且沒有待確認事項' }
+  }
+  return null
 }
 
 const FILE_LINE = /[\w./-]+\.[A-Za-z0-9]+:\d+/
@@ -786,11 +1114,21 @@ export function criteriaReportProblems(contract: CriteriaContract, verdict: 'pas
   return out
 }
 
+/** Which of its required sections a report lacks, or left empty. */
+export function deliverableProblems(deliverable: Deliverable | undefined, text: string): string[] {
+  return (deliverable?.sections ?? []).flatMap((name) => {
+    const body = section(text, new RegExp(`^#+\\s+${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}\\s*[：:]?\\s*$`))
+    return body === null ? [`缺少「${name}」`] : body ? [] : [`「${name}」沒有內容，沒有就寫「無」`]
+  })
+}
+
 export interface ResearchFiles {
   spec: string | null
   plan: string | null
   tasks: string | null
   conclusion: string | null
+  /** Absent = its instructions never asked for one. */
+  scope?: string | null
 }
 
 /** What the research's outputs still lack for its kind; empty = ready to confirm. */
@@ -829,12 +1167,18 @@ export function researchProblems(kind: ResearchKind | undefined, files: Research
       if (!/覆蓋/.test(spec + (files.plan ?? ''))) out.push('缺少受影響範圍的測試覆蓋盤點')
     }
   }
+  if (spec !== null && kind !== 'refactor' && files.scope !== undefined && !section(spec, /不能改變的行為/)) out.push('spec.md 缺少「不能改變的行為」段落，沒有就寫「無」')
   if (files.plan !== null && kind === 'refactor' && !/呼叫端/.test(files.plan)) out.push('plan.md 要列出所有呼叫端')
   if (files.tasks === null) out.push('缺少 tasks.json（建議拆分的任務）')
   else {
     const parsed = parseProposals(files.tasks)
     if ('error' in parsed) out.push(parsed.error)
     else out.push(...assignmentProblems(criteriaIds(spec), parsed.proposals))
+  }
+  if (files.scope === null) out.push('缺少 scope.json（這次改動的範圍）')
+  else if (files.scope !== undefined) {
+    const parsed = parseScope(files.scope)
+    if ('error' in parsed) out.push(parsed.error)
   }
   return out
 }
@@ -889,6 +1233,16 @@ export function parseNodes(value: unknown): LoopNode[] {
     const tools = asStringList(o.tools, 'tools')
     const skills = asStringList(o.skills, 'skills')
     const testPatterns = asStringList(o.testPatterns, 'testPatterns')
+    const principles = asStringList(o.principles, 'principles').map((p) => str(p, 'principle', 300).trim()).filter(Boolean)
+    if (principles.length > MAX_PRINCIPLES) throw new Error(`node ${i + 1}: at most ${MAX_PRINCIPLES} principles`)
+    let deliverable: Deliverable | undefined
+    if (o.deliverable !== undefined && o.deliverable !== null) {
+      const d = o.deliverable as Record<string, unknown>
+      const sections = asStringList(d.sections, 'sections').map((s) => str(s, 'section', 60).trim()).filter(Boolean)
+      if (sections.length > 10) throw new Error(`node ${i + 1}: at most 10 sections`)
+      if (sections.some((s) => /[\n#]/.test(s))) throw new Error(`node ${i + 1}: a section is one line without #`)
+      deliverable = { name: str(d.name, 'deliverable name', 60).trim(), sections }
+    }
     return {
       id,
       kind,
@@ -904,6 +1258,8 @@ export function parseNodes(value: unknown): LoopNode[] {
       ...(tools.length ? { tools } : {}),
       ...(testPatterns.length ? { testPatterns } : {}),
       checks,
+      ...(principles.length ? { principles } : {}),
+      ...(deliverable ? { deliverable } : {}),
       ...(o.judge === true ? { judge: true } : {}),
       ...(sendBack ? { sendBack } : {}),
     }

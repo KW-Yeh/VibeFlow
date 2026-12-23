@@ -29,6 +29,8 @@ test('the canvas CLI checks its arguments before reaching the host', async () =>
     assert.equal(r.json.error.code, 'MISSING_ARGUMENT')
     r = await run(['research', 'kind', 'nope'], { VIBEFLOW_CANVAS_KEY: 'canvas_r_x' })
     assert.equal(r.json.error.code, 'INVALID_ARGUMENT')
+    r = await run(['research', 'kind', 'bug', '--reason', '行為有落差'], { VIBEFLOW_CANVAS_KEY: 'canvas_r_x', VIBEFLOW_STORE_DIR: store })
+    assert.equal(r.json.error.code, 'HOST_NOT_RUNNING')
     r = await run(['node', 'done', '--verdict', 'maybe'], { VIBEFLOW_CANVAS_KEY: 'canvas_n_x_1' })
     assert.equal(r.json.error.code, 'INVALID_ARGUMENT')
     r = await run(['node', 'explode'], { VIBEFLOW_CANVAS_KEY: 'canvas_n_x_1' })

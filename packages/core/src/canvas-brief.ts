@@ -7,11 +7,15 @@ import {
   NODE_KIND_LABELS,
   OTHER_RESULT,
   RESEARCH_KIND_LABELS,
+  builtinTemplateId,
+  signalsOf,
   type CanvasLock,
   type CriteriaContract,
   type LoopNode,
+  type LoopTemplate,
   type NodeRun,
   type ResearchKind,
+  type ScopeQuestion,
 } from './canvas'
 import { BOARD_CLI_SETUP } from './launch'
 import { CATCH_MOMENTS } from './taste/types'
@@ -23,13 +27,13 @@ export function researchOutputs(kind: ResearchKind): string[] {
   switch (kind) {
     case 'feature':
       return [
-        '- spec.md：問題與目標、行為表（情境｜預期行為）、範圍「包含／不包含」、驗收條件（格式見下）。',
+        '- spec.md：問題與目標、行為表（情境｜預期行為，包含失敗情境）、「## 不能改變的行為」段落、範圍「包含／不包含」、驗收條件（格式見下）。',
         '- plan.md：可以重用的既有元件、受影響的使用端、會留存的資料要不要 migration、實作順序。',
         '- tasks.json：建議拆成的任務（格式見下）。',
       ]
     case 'bug':
       return [
-        '- spec.md：重現步驟、實際行為與預期行為、根因（附 `檔案:行號` 與觸發條件）、驗收條件（格式見下）；第一條驗收條件是「重現案例改為通過」。',
+        '- spec.md：重現步驟、實際行為與預期行為、根因（附 `檔案:行號` 與觸發條件）、「## 不能改變的行為」段落、驗收條件（格式見下）；第一條驗收條件是「重現案例改為通過」。',
         '- plan.md：修法、受影響的範圍、要補的測試。',
         '- tasks.json：建議拆成的任務（格式見下）。',
       ]
@@ -57,21 +61,63 @@ const TASKS_FORMAT = [
   'criteria 列出這個任務負責的驗收條件編號。拆成多個任務時每個都要寫，而且 spec 的每一條都要有任務負責；只有一個任務時可以省略，代表全部。',
 ]
 
+/** How to tell the kinds apart; the order settles a tie on the safer side. */
+function kindSignals(templates: readonly LoopTemplate[]): string[] {
+  const signal = (id: 'bug' | 'refactor' | 'feature') => signalsOf(templates.find((t) => t.id === builtinTemplateId(id)) ?? { builtin: id })
+  return [
+    '判斷類型時依序比對，兩類都像時選排在前面的：',
+    '1. 調查（investigation）：只要答案，沒有要求改東西。',
+    `2. Bug 修正（bug）：${signal('bug')}`,
+    `3. 重構（refactor）：${signal('refactor')}`,
+    `4. 新功能（feature）：${signal('feature')}`,
+    '理由用一句話寫出你依據什麼判斷；兩類都像時，寫出另一個可能的類型。研究途中發現判斷錯了，就重新回報類型並補齊產出。',
+  ]
+}
+
+/** The person's own loops that say when to use them. */
+function customFlows(templates: readonly LoopTemplate[]): string[] {
+  const own = templates.filter((t) => !t.builtin && signalsOf(t).trim())
+  if (!own.length) return []
+  return [
+    '',
+    '使用者另外設定了這些流程。任務符合其中一個的訊號時，類型仍照上面回報並寫出該類型的產出，但 tasks.json 的 loop 改寫成它的代號：',
+    ...own.map((t) => `- ${t.id}（${t.name}）：${signalsOf(t).trim()}`),
+  ]
+}
+
+const SCOPE_FORMAT = [
+  'scope.json 的格式（調查不用寫）：',
+  '{ "files": ["<預計修改的檔案，從專案根目錄算起>"], "contract": false, "data": false, "deps": false, "reversible": true, "checks": ["<執行前檢查的指令>"], "questions": [ { "question": "<要使用者決定的事>", "suggestion": "<你建議的選項>" } ] }',
+  '- files 列出全部預計新增、修改或刪除的檔案，包含測試、lock 檔與 migration。開 PR 前會用實際的 diff 核對。',
+  '- contract：會不會改到其他程式或使用者依賴的介面。',
+  '- data：會不會改到重新啟動後仍會留存的資料。',
+  '- deps：會不會新增、升級或移除相依套件。',
+  '- reversible：能不能用一個 commit 還原。',
+  '- checks：開始前在乾淨的 base 上應該要通過的指令，例如安裝、型別檢查、測試。只能用專案文件或設定檔裡已經有的指令，會在臨時的 worktree 從頭執行，需要先安裝就把安裝列在第一個。沒有就寫 []。',
+  '- 不確定的那一項不要寫，不要猜。沒有要使用者決定的事時，questions 寫 []。',
+]
+
 export interface ResearchBriefInput {
   title: string
   background: string
   projectPath: string
   kind?: ResearchKind
+  templates?: readonly LoopTemplate[]
   canWrite: boolean
 }
 
 /** The research session's system prompt: read-only in the project, outputs in its own folder. */
 export function researchSystemPrompt(input: ResearchBriefInput): string {
   const lines = [
-    '你在 VibeFlow 工廠的規劃區做研究。研究只讀不寫：',
+    '你在 VibeFlow 工廠規劃一個任務。研究只讀不寫：',
     `- 專案資料夾 ${input.projectPath} 唯讀，不能修改、不能建立 branch、不能 commit。`,
     '- 產出只寫在目前的工作目錄（研究資料夾）。',
     '- 不確定的地方可以直接問使用者。',
+    '',
+    '判斷準則：',
+    '- 只決定分開做會不相容的事，其餘留給實作。',
+    '- 替使用者選的預設值標成假設，寫進 scope.json 的 questions。',
+    '- 調查時，事實和推論分開寫，並列出能推翻結論的證據。',
   ]
   if (!input.canWrite) {
     lines.push('', '這次啟動無法使用 VibeFlow CLI；寫完產出後告訴使用者，由使用者在工廠上處理。')
@@ -81,7 +127,7 @@ export function researchSystemPrompt(input: ResearchBriefInput): string {
     '',
     ...BOARD_CLI_SETUP,
     '',
-    '回報研究類型：VF canvas research kind <feature|bug|refactor|investigation>',
+    '回報研究類型：VF canvas research kind <feature|bug|refactor|investigation> --reason "<判斷的理由>"',
     `寫完產出：VF canvas research done ${VF_NOTE}`,
     '檢查沒過時 VibeFlow 會告訴你缺什麼，補齊後再回報一次。',
     '回報之後使用者又提問或要你修改時，研究會回到「研究中」。回答或改完檔案後，一定要再執行一次 VF canvas research done，不要因為之前回報過就略過。'
@@ -101,17 +147,85 @@ export function researchPrompt(input: ResearchBriefInput): string {
       '2. 研究專案、需要時發問，然後依類型寫出產出：'
     )
   }
+  if (!input.kind) lines.push('', ...kindSignals(input.templates ?? []))
+  lines.push(...customFlows(input.templates ?? []))
   lines.push('', '各類型要寫出的檔案：')
   for (const kind of ['feature', 'bug', 'refactor', 'investigation'] as const) {
     lines.push(`${RESEARCH_KIND_LABELS[kind]}（${kind}）：`, ...researchOutputs(kind))
   }
-  lines.push('', ...TASKS_FORMAT)
+  lines.push('', ...TASKS_FORMAT, '', ...SCOPE_FORMAT)
   return lines.join('\n')
+}
+
+export interface AdjustBriefInput {
+  title: string
+  text: string
+  /** The flow the person asked for. */
+  kind?: ResearchKind
+  currentKind?: ResearchKind
+  version: number
+  projectPath: string
+  worktreePath?: string
+  baseSha?: string
+  stage?: string
+  ownCriteria?: string[]
+  note?: string
+  siblings: string[]
+  canWrite: boolean
+}
+
+/** The session that weighs a person's change against the spec: read-only outside its own folder. */
+export function adjustSystemPrompt(input: AdjustBriefInput): string {
+  const lines = [
+    '你在 VibeFlow 工廠評估使用者對一張進行中任務的調整。只評估，不寫程式碼：',
+    `- 專案 ${input.projectPath}${input.worktreePath ? ` 與任務的 worktree ${input.worktreePath}` : ''} 唯讀，不能修改、不能 commit。`,
+    '- 產出只寫在目前的工作目錄。裡面的 spec.md、plan.md、scope.json 是目前版本的副本，直接改成新版。',
+  ]
+  if (!input.canWrite) return [...lines, '', '這次啟動無法使用 VibeFlow CLI；評估完在最後的回覆說明結果。'].join('\n')
+  return [
+    ...lines,
+    '',
+    ...BOARD_CLI_SETUP,
+    '',
+    '回報：VF canvas adjust done --effect <none|spec|separate|flow> [--kind <feature|bug|refactor>] [--reason "<理由>"]',
+    VF_NOTE,
+    '檢查沒過時 VibeFlow 會告訴你缺什麼，補齊後再回報一次。使用者再補充時，更新同一份草稿並再回報一次。',
+  ].join('\n')
+}
+
+export function adjustPrompt(input: AdjustBriefInput): string {
+  const kind = input.kind ?? input.currentKind
+  return [
+    `任務：${input.title}（目前規格 v${input.version}${input.stage ? `，進行到「${input.stage}」` : '，還沒開始'}）`,
+    ...(input.note ? [`這張任務的範圍：${input.note}`] : []),
+    ...(input.ownCriteria?.length ? [`這張負責的驗收條件：${input.ownCriteria.join('、')}`] : []),
+    ...(input.siblings.length ? [`同一份規劃的其他任務：${input.siblings.map((t) => `「${t}」`).join('、')}`] : []),
+    ...(input.worktreePath && input.baseSha ? [`目前的改動：git -C '${input.worktreePath}' diff ${input.baseSha}`] : []),
+    '',
+    '## 使用者寫的內容',
+    input.text,
+    '',
+    '## 判斷',
+    '讀 spec.md、plan.md 和目前的改動，選一種：',
+    '- none：沒有改到規格，例如提示做法或補背景。不用寫檔案。',
+    '- spec：改到行為、驗收條件或範圍。更新 spec.md、plan.md、scope.json，並寫 adjust.json。',
+    '- separate：可以獨立完成，和這張任務的目標無關。寫 adjust.json，不改規格。',
+    '- flow：任務的類型變了，應該換流程。更新規格並補齊新類型需要的段落，帶 --kind。',
+    '不確定有沒有改到規格時，選 spec。內容互相矛盾或看不懂時，把問題寫在最後的回覆停下來，不要回報。',
+    '',
+    'adjust.json 的格式：',
+    '{ "changes": ["<規格差異，一條一句>"], "keeps": ["<已完成而且可以保留的部分>"], "tests": false, "affects": ["<也要跟著改的其他任務的標題>"], "separate": "<另開任務時要做什麼>" }',
+    '- tests：已經寫好的測試需要跟著改時寫 true。',
+    '- 驗收條件沿用原本的編號；新增的接著編，刪掉的編號不要再用。',
+    ...(kind && kind !== 'investigation' ? ['', `${RESEARCH_KIND_LABELS[kind]}的規格要包含：`, ...researchOutputs(kind)] : []),
+    '',
+    ...SCOPE_FORMAT,
+  ].join('\n')
 }
 
 /** Sent into a running research when the person changes its kind. */
 export function kindChangedMessage(kind: ResearchKind): string {
-  return [`使用者把這個研究的類型改成「${RESEARCH_KIND_LABELS[kind]}」。依這個類型補齊產出：`, ...researchOutputs(kind), ...(kind === 'investigation' ? [] : ['', ...TASKS_FORMAT])].join('\n')
+  return [`使用者把這個研究的類型改成「${RESEARCH_KIND_LABELS[kind]}」。依這個類型補齊產出：`, ...researchOutputs(kind), ...(kind === 'investigation' ? [] : ['', ...TASKS_FORMAT, '', ...SCOPE_FORMAT])].join('\n')
 }
 
 export interface PriorReport {
@@ -119,6 +233,8 @@ export interface PriorReport {
   seq: number
   verdict?: 'pass' | 'fail'
   text: string
+  /** From a step that writes the code: a judge must not be led by it. */
+  fromWriter?: boolean
 }
 
 export interface NodeBriefInput {
@@ -152,8 +268,20 @@ export interface NodeBriefInput {
   pr?: { number: number; url: string }
   /** watch_pr: what the PR watcher saw. */
   prEvent?: string
+  /** Absent = 1. */
+  specVersion?: number
+  /** A night shift: nobody is there to answer. */
+  unattended?: boolean
+  /** Planned files the base changed since; the first step checks the plan still holds. */
+  baseMoved?: string[]
+  /** What the person added on the way without changing the spec. */
+  hints?: string[]
   /** retro: one line per earlier run. */
   history?: string[]
+  /** Decisions the plan left open, settled the way the research suggested. */
+  assumptions?: ScopeQuestion[]
+  /** The person saw them when confirming the plan. */
+  assumptionsConfirmed?: boolean
   canWrite: boolean
 }
 
@@ -211,8 +339,21 @@ export function nodeBrief(input: NodeBriefInput): string {
     `你在 VibeFlow 工廠「${input.loopName}」閉環的第 ${input.position}/${input.total} 個節點「${node.name}」（${NODE_KIND_LABELS[node.kind]}）。這是一個新的 session，只做這個節點的事。`,
   ]
   if (node.prompt.trim()) lines.push('', '## 基本限制', node.prompt.trim())
+  if (node.principles?.length) lines.push('', '## 判斷準則', ...node.principles.map((p) => `- ${p}`))
   lines.push(...scopeLines(input))
   lines.push('', writeRule(node))
+  if (input.unattended) {
+    lines.push(
+      '',
+      '## 現在是夜班，沒有人在線',
+      '- 需要使用者決定時，把問題完整寫在最後的回覆停下來，不要回報完成。使用者早上會回答。',
+      '- 有兩種可行的做法，而且選錯可以用一個 commit 還原時，選比較保守的那一種，寫進報告和 PR 的「假設」。會改變規格的行為或驗收條件時不適用，要停下來。',
+      '- 不要 merge、force push、推到共用分支或送出 PR 回覆，也不要改規格沒寫的 lock 檔與 migration。'
+    )
+  }
+  if (input.baseMoved?.length) {
+    lines.push('', '## 先核對規格', `規格寫好之後，base 上這些檔案已經變了：${input.baseMoved.join('、')}。先看改了什麼，確認規格仍然成立再動手；不成立就把原因寫在最後的回覆停下來，不要回報完成。`)
+  }
   if (input.locks.length) {
     lines.push('', '## 鎖定的檔案（不能修改）')
     for (const lock of input.locks) lines.push(`- 「${input.lockNames[lock.nodeId] ?? lock.nodeId}」節點：${lock.files.join('、')}`)
@@ -221,12 +362,23 @@ export function nodeBrief(input: NodeBriefInput): string {
   if (input.feedback?.trim()) lines.push('', '## 退回的原因（最優先）', clip(input.feedback.trim()))
   if (input.prEvent) lines.push('', '## PR 狀況', input.prEvent)
   if (input.pr) lines.push('', `PR：#${input.pr.number} ${input.pr.url}`)
-  if (node.reads.includes('spec') && input.spec?.trim()) lines.push('', '## spec.md', clip(input.spec.trim()))
+  if (input.pr && node.kind === 'open_pr') lines.push('這個 branch 已經有 PR：push 新的 commit 並更新 PR 內文，不要另開一個。')
+  if (node.reads.includes('spec') && input.spec?.trim()) lines.push('', `## spec.md（規格 v${input.specVersion ?? 1}）`, clip(input.spec.trim()), '', '規格的內容互相衝突，或要做的事和規格衝突時，把衝突寫在最後的回覆停下來問使用者，不要自己選一邊，也不要回報完成。使用者在對話裡要求的內容和規格衝突時，指出衝突，請使用者改用工廠的「追加或調整」。')
+  if (input.hints?.length && !node.judge) lines.push('', '## 使用者的補充（規格沒有改變）', ...input.hints.map((h) => `- ${h}`))
+  if (input.assumptions?.length && (node.reads.includes('spec') || node.reads.includes('plan'))) {
+    lines.push(
+      '',
+      input.assumptionsConfirmed ? '## 使用者已確認的選擇' : '## 假設（使用者還沒看過）',
+      ...input.assumptions.map((a) => `- ${a.question} → ${a.suggestion}`),
+      ...(node.kind === 'open_pr' && !input.assumptionsConfirmed ? ['把這些假設逐條列在 PR 內文的「假設」段落。'] : [])
+    )
+  }
   if (node.reads.includes('criteria') && input.criteria.trim()) lines.push('', '## 驗收條件', input.criteria.trim())
   if (node.reads.includes('plan') && input.plan?.trim()) lines.push('', '## plan.md', clip(input.plan.trim()))
-  if (node.reads.includes('reports') && input.reports.length) {
+  const reports = input.reports.filter((r) => !(node.judge && r.fromWriter))
+  if (node.reads.includes('reports') && reports.length) {
     lines.push('', '## 前面節點的報告')
-    for (const r of input.reports) {
+    for (const r of reports) {
       lines.push('', `### ${r.nodeName}（第 ${r.seq} 次執行${r.verdict ? `，判定 ${r.verdict}` : ''}）`, clip(r.text.trim()))
     }
   }
@@ -246,7 +398,7 @@ export function nodeBrief(input: NodeBriefInput): string {
     lines.push('', '這次啟動無法使用 VibeFlow CLI；做完時在最後的回覆說明結果，使用者會在工廠上處理。')
     return lines.join('\n')
   }
-  const needsReport = node.judge || node.checks.includes('report')
+  const needsReport = node.judge || node.checks.includes('report') || Boolean(node.deliverable?.sections.length)
   const verdict = node.judge ? ' --verdict pass|fail' : ''
   lines.push(
     '',
@@ -262,14 +414,27 @@ export function nodeBrief(input: NodeBriefInput): string {
   )
   if (input.contract) lines.push('', '## 報告格式（不符合會被拒絕）', ...criteriaReportFormat(input.contract))
   else if (node.judge) lines.push('判定 fail 時，報告要寫清楚哪一條沒過、怎麼重現，讓退回的節點照著改。')
+  lines.push(...deliverableFormat(node))
   return lines.join('\n')
 }
 
+/** How a step's report is laid out; also what a refused report is told. */
+export function deliverableFormat(node: Pick<LoopNode, 'kind' | 'deliverable'>): string[] {
+  const { deliverable } = node
+  if (!deliverable?.sections.length) return []
+  return [
+    '',
+    `## ${deliverable.name}的格式（不符合會被拒絕）`,
+    ...(node.kind === 'open_pr' ? ['PR 內文要有以下段落，回報時把 PR 內文的全文放進報告：'] : ['報告要有以下段落，沒有內容的寫「無」：']),
+    ...deliverable.sections.map((s) => `## ${s}`),
+  ]
+}
+
 /** A later PR event, for the session that handled the earlier ones. */
-export function prEventMessage(event: string, canWrite: boolean): string {
+export function prEventMessage(event: string, canWrite: boolean, node?: Pick<LoopNode, 'kind' | 'deliverable'>): string {
   const lines = ['PR 有新的狀況，在這個對話裡接著處理：', '', event, '', '基本限制、寫入權限與完成條件跟之前一樣。']
   if (!canWrite) return [...lines, '做完時在最後的回覆說明結果。'].join('\n')
-  return [...lines, '這個狀況處理完，再回報一次：', ...BOARD_CLI_SETUP, '  VF canvas node done', VF_NOTE].join('\n')
+  return [...lines, '這個狀況處理完，再回報一次：', ...BOARD_CLI_SETUP, ...(node?.deliverable?.sections.length ? ["  VF canvas node done --report - <<'REPORT'\n<只寫這次狀況的處理紀錄>\nREPORT", VF_NOTE, ...deliverableFormat(node)] : ['  VF canvas node done', VF_NOTE])].join('\n')
 }
 
 /** A one-line summary of a finished run for the retro and the history tab. */

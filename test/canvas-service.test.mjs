@@ -8,6 +8,7 @@ import { EventBus } from '../packages/core/src/events.ts'
 import { createNodePlatform, setPlatform } from '../packages/core/src/platform.ts'
 import { getState, getStore } from '../packages/core/src/store.ts'
 import { makeNode } from '../packages/core/src/canvas.ts'
+import { mutateCanvas, readCanvas } from '../packages/core/src/canvas-store.ts'
 import { git, makeRepo } from './support/repo.mjs'
 import { removeSync } from './support/tmp.mjs'
 
@@ -38,14 +39,14 @@ setPlatform(createNodePlatform({ userDataDir: storeDir }))
 getStore().set('settings', { workstationPath: workstation })
 test.after(() => removeSync(storeDir, workstation))
 
-async function setup(t) {
+async function setup(t, options = {}) {
   const { projectPath, cleanup } = await makeRepo({ withRemote: false })
   t.after(cleanup)
   const sessions = fakeSessions()
   const bus = new EventBus()
   const events = []
   bus.on((channel, payload) => events.push({ channel, payload }))
-  const core = createCore({ sessions, bus, version: '9.9.9', prStatus: async () => null })
+  const core = createCore({ sessions, bus, version: '9.9.9', prStatus: async () => null, ...options })
   t.after(() => core.shutdown())
   return { core, sessions, events, projectPath }
 }
@@ -151,4 +152,100 @@ test('a finished task\'s whole change: local branch, then the PR\'s files, then 
 
   assert.throws(() => core.handlers['canvas:task:rangeDiff']('live0001'), /還沒收工/)
   assert.throws(() => core.handlers['canvas:task:rangeDiff']('zz'), /unknown canvas task/)
+})
+
+test('one text starts planning, or goes to PR 照護 when it links your own PR (factory-autopilot AC-1, AC-2)', async (t) => {
+  const pr = { number: 5, url: 'https://github.com/o/r/pull/5', title: 'Fix', headRefName: 'fix-it', baseRefName: 'main', state: 'OPEN', author: { login: 'me' } }
+  let author = 'me'
+  const ghRunner = async (args) => (args[0] === 'api' ? JSON.stringify({ login: 'me' }) : JSON.stringify({ ...pr, author: { login: author } }))
+  const { core, projectPath } = await setup(t, { ghRunner })
+  await git(projectPath, 'remote', 'add', 'origin', 'https://github.com/o/r.git')
+  await git(projectPath, 'branch', 'fix-it')
+  const submit = core.handlers['canvas:submit']
+  assert.throws(() => submit({ text: '  ', projectPath }), /text/)
+  const planned = await submit({ text: '匯出月報\n只做 CSV', projectPath })
+  const research = core.handlers['canvas:state']().researches.find((r) => r.id === planned.id)
+  assert.equal(research.title, '匯出月報')
+  assert.equal(research.background, '匯出月報\n只做 CSV')
+
+  author = 'someone'
+  await assert.rejects(submit({ text: pr.url, projectPath }), /不是你開的/)
+  author = 'me'
+  const watched = await submit({ text: pr.url, projectPath })
+  assert.equal(core.handlers['canvas:state']().tasks.find((x) => x.id === watched.id).placement.templateId, 'builtin:pr')
+})
+
+test('the gate handler takes only known gates and keeps the version (factory-autopilot AC-5)', async (t) => {
+  const { core } = await setup(t)
+  const set = core.handlers['canvas:template:gate']
+  const before = core.handlers['canvas:state']().templates.find((x) => x.id === 'builtin:bug')
+  assert.equal(before.gate, undefined)
+  assert.throws(() => set({ templateId: 'builtin:bug', gate: 'never' }), /gate/)
+  const after = set({ templateId: 'builtin:bug', gate: 'small' })
+  assert.equal(after.gate, 'small')
+  assert.equal(after.version, before.version)
+})
+
+test('the factory\'s night and the board\'s 下班派工 never run together, and night settings are checked (factory-autopilot 夜班)', async (t) => {
+  const { core, projectPath } = await setup(t)
+  t.after(() => {
+    getStore().set('release', { enabled: false })
+    mutateCanvas((s) => ({ ...s, tasks: [], shift: { ...s.shift, endedAt: 1 } }))
+  })
+  const night = (name, ...args) => core.handlers[`canvas:night:${name}`](...args)
+  assert.throws(() => night('start'), (e) => e.code === 'NOTHING_TONIGHT')
+  const nodes = [makeNode('confirm', 'c'), makeNode('finish', 'f')]
+  mutateCanvas((s) => ({
+    ...s,
+    tasks: [{ id: 'n1', title: 'N', projectPath, projectName: 'p', baseBranch: 'main', after: [], status: 'queued', createdAt: 1, runs: [], night: { at: 1 }, placement: { templateId: 'x', templateName: 'x', version: 1, nodes, index: 0, rounds: {}, locks: [], placedAt: 1, queued: 'night' } }],
+  }))
+  getStore().set('release', { enabled: true })
+  assert.throws(() => night('start'), /下班派工/)
+  getStore().set('release', { enabled: false })
+  night('start')
+  assert.ok(readCanvas().shift.startedAt)
+  assert.throws(() => core.handlers['vibeflow:setRelease']({ enabled: true }), /工廠的夜班正在進行/)
+  night('end')
+  assert.ok(readCanvas().shift.endedAt)
+  night('seen')
+  assert.equal(readCanvas().shift.seen, true)
+
+  night('settings', { start: '23:00', concurrency: 3 })
+  assert.equal(readCanvas().settings.night.start, '23:00')
+  assert.throws(() => night('settings', { end: '23:00' }), /不能相同/)
+  assert.throws(() => night('settings', { start: '9' }), /HH:MM/)
+  assert.throws(() => night('settings', { auto: 'yes' }), /boolean/)
+  assert.throws(() => core.handlers['canvas:submit']({ text: 'x', projectPath, schedule: 'later' }), /schedule/)
+})
+
+test('the planning agent comes from the settings when none is given, and signals are bounded', async (t) => {
+  const { core, projectPath } = await setup(t)
+  t.after(() => mutateCanvas((s) => ({ ...s, settings: { ...s.settings, planning: undefined } })))
+  const save = core.handlers['canvas:settings:save']
+  save({ maxRunning: 3 })
+  save({ planning: { agent: 'codex' } })
+  assert.deepEqual([readCanvas().settings.maxRunning, readCanvas().settings.planning.agent], [3, 'codex'])
+  assert.throws(() => save({ planning: { agent: 'nope' } }))
+  assert.throws(() => save({ planning: {} }))
+  await core.handlers['canvas:submit']({ text: '加上匯出', projectPath })
+  assert.equal(readCanvas().researches.at(-1).agent, 'codex')
+  const { id, nodes } = readCanvas().templates[0]
+  assert.throws(() => core.handlers['canvas:template:save']({ templateId: id, nodes, signals: 'x'.repeat(501) }), /signals/)
+})
+
+test('a factory task\'s branch is named after its title, and two alike never share one', async (t) => {
+  const { core, projectPath } = await setup(t, { titleTranslator: async () => 'export-orders' })
+  const { getCanvasStore } = await import('../packages/core/src/canvas-store.ts')
+  const add = (id, title, kind) => getCanvasStore().set('tasks', [...getCanvasStore().get('tasks'), { id, title, kind, projectPath, projectName: 'p', after: [], status: 'confirmed', createdAt: 1, runs: [] }])
+  add('name0001', '匯出訂單', 'feature')
+  add('name0002', '匯出訂單', 'feature')
+  add('name0003', '訂單總額不對', 'bug')
+  const ids = ['name0001', 'name0002', 'name0003']
+  for (const taskId of ids) core.handlers['canvas:task:place']({ taskId, templateId: 'builtin:feature' })
+  const branches = () => ids.map((id) => getCanvasStore().get('tasks').find((x) => x.id === id).branch)
+  for (let i = 0; i < 200 && branches().some((b) => !b); i++) await new Promise((r) => setTimeout(r, 50))
+  const [a, b, c] = branches()
+  assert.equal([a, b].filter((x) => x === 'feature/export-orders').length, 1)
+  assert.equal([a, b].filter((x) => /^feature\/export-orders-name000[12]$/.test(x)).length, 1)
+  assert.equal(c, 'fix/export-orders')
 })

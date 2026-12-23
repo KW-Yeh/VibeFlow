@@ -41,7 +41,8 @@ export interface TerminalForkedPayload {
   inWorkspace: boolean
 }
 import type { SubAgentRun } from './subagents'
-import type { CanvasSettings, CanvasState, CanvasTask, LoopNode, LoopTemplate, Research, ResearchKind, TaskProposal, TemplateProblems } from './canvas'
+import type { AdjustEffect } from './canvas-adjust'
+import type { AdjustmentRecord, CanvasSettings, CanvasState, CanvasTask, LoopNode, LoopTemplate, NightSettings, PlanGate, PlanningAgent, PlanSchedule, Research, ResearchKind, TaskProposal, TemplateProblems } from './canvas'
 import type { DecideAction } from './canvas-engine'
 import type { DeliveryVia } from './mailbox'
 import type { ProgressNotification, TaskProgress } from './progress'
@@ -433,14 +434,15 @@ export function createBridge(t: BridgeTransport) {
     onChanged: (callback: (state: CanvasState) => void): (() => void) => t.on('canvas:changed', (s) => callback(s as CanvasState)),
     onNotify: (callback: (payload: CanvasNotifyPayload) => void): (() => void) => t.on('canvas:notify', (p) => callback(p as CanvasNotifyPayload)),
     createResearch: (input: { title: string; background?: string; projectPath: string; agent?: AgentCliId; model?: string; effort?: AgentEffort }): Promise<Research> => t.invoke('canvas:research:create', input),
+    /** One text: a link to the person's own PR goes to PR 照護, anything else is planned first. Answers the id of what it made. */
+    submit: (input: { text: string; projectPath: string; agent?: AgentCliId; model?: string; effort?: AgentEffort; schedule?: PlanSchedule }): Promise<{ id: string }> => t.invoke('canvas:submit', input),
     setResearchKind: (input: { researchId: string; kind: ResearchKind }): Promise<Research> => t.invoke('canvas:research:kind', input),
     continueResearch: (input: { researchId: string; text?: string }): Promise<Research> => t.invoke('canvas:research:continue', input),
     recheckResearch: (researchId: string): Promise<{ ok: boolean; problems: string[]; files?: string[] }> => t.invoke('canvas:research:recheck', researchId),
     saveProposals: (input: { researchId: string; proposals: TaskProposal[] }): Promise<Research> => t.invoke('canvas:research:proposals', input),
-    confirmResearch: (input: { researchId: string; proposals: TaskProposal[] }): Promise<CanvasTask[]> => t.invoke('canvas:research:confirm', input),
+    confirmResearch: (input: { researchId: string; proposals: TaskProposal[]; start?: boolean; schedule?: PlanSchedule }): Promise<CanvasTask[]> => t.invoke('canvas:research:confirm', input),
     deleteResearch: (researchId: string): Promise<void> => t.invoke('canvas:research:delete', researchId),
     researchFiles: (researchId: string): Promise<CanvasResearchFiles> => t.invoke('canvas:research:files', researchId),
-    adoptPr: (input: { projectPath: string; pr: number }): Promise<CanvasTask> => t.invoke('canvas:research:fromPr', input),
     place: (input: { taskId: string; templateId: string }): Promise<CanvasTask> => t.invoke('canvas:task:place', input),
     unplace: (taskId: string): Promise<CanvasTask> => t.invoke('canvas:task:unplace', taskId),
     stop: (taskId: string): Promise<void> => t.invoke('canvas:task:stop', taskId),
@@ -449,6 +451,20 @@ export function createBridge(t: BridgeTransport) {
     decide: (input: { taskId: string; action: DecideAction; note?: string; nodeId?: string }): Promise<void> => t.invoke('canvas:task:decide', input),
     editTask: (input: { taskId: string; title?: string; baseBranch?: string; after?: string[] }): Promise<CanvasTask> => t.invoke('canvas:task:edit', input),
     deleteTask: (taskId: string): Promise<void> => t.invoke('canvas:task:delete', taskId),
+    nightAdd: (input: { taskId: string; templateId?: string }): Promise<void> => t.invoke('canvas:night:add', input),
+    nightRemove: (taskId: string): Promise<void> => t.invoke('canvas:night:remove', taskId),
+    nightStartNow: (taskId: string): Promise<void> => t.invoke('canvas:night:startNow', taskId),
+    nightOrder: (taskIds: string[]): Promise<void> => t.invoke('canvas:night:order', taskIds),
+    nightStart: (): Promise<void> => t.invoke('canvas:night:start'),
+    nightEnd: (): Promise<void> => t.invoke('canvas:night:end'),
+    nightSeen: (): Promise<void> => t.invoke('canvas:night:seen'),
+    nightSettings: (input: Partial<Omit<NightSettings, 'autoSince'>>): Promise<void> => t.invoke('canvas:night:settings', input),
+    adjust: (input: { taskId: string; text: string }): Promise<CanvasTask> => t.invoke('canvas:task:adjust', input),
+    changeFlow: (input: { taskId: string; kind: ResearchKind }): Promise<CanvasTask> => t.invoke('canvas:task:flow', input),
+    versions: (taskId: string): Promise<CanvasSpecVersions> => t.invoke('canvas:task:versions', taskId),
+    basedOn: (input: { taskId: string; text: string }): Promise<Research> => t.invoke('canvas:task:basedOn', input),
+    adjustReport: (input: { sessionKey: string; effect: AdjustEffect; kind?: ResearchKind; reason?: string }): Promise<{ ok: boolean; problems: string[] }> =>
+      t.invoke('canvas:adjust:report', input),
     taskFiles: (taskId: string): Promise<CanvasTaskFiles> => t.invoke('canvas:task:files', taskId),
     taskDiff: (taskId: string): Promise<string | null> => t.invoke('canvas:task:diff', taskId),
     /** A finished task's whole change: its local branch, else its PR's files. */
@@ -459,19 +475,20 @@ export function createBridge(t: BridgeTransport) {
     markPrReady: (taskId: string): Promise<void> => t.invoke('canvas:task:markPrReady', taskId),
     /** A task watching its PR checks it now; false when it is not between watch rounds. */
     checkPr: (taskId: string): Promise<boolean> => t.invoke('canvas:task:checkPr', taskId),
-    saveTemplate: (input: { templateId: string; name?: string; nodes: LoopNode[] }): Promise<LoopTemplate> => t.invoke('canvas:template:save', input),
+    saveTemplate: (input: { templateId: string; name?: string; nodes: LoopNode[]; signals?: string }): Promise<LoopTemplate> => t.invoke('canvas:template:save', input),
+    setGate: (input: { templateId: string; gate: PlanGate }): Promise<LoopTemplate> => t.invoke('canvas:template:gate', input),
     validateTemplate: (nodes: LoopNode[]): Promise<TemplateProblems> => t.invoke('canvas:template:validate', nodes),
     restoreTemplate: (templateId: string): Promise<LoopTemplate> => t.invoke('canvas:template:restore', templateId),
     createTemplate: (input: { name?: string }): Promise<LoopTemplate> => t.invoke('canvas:template:create', input),
     deleteTemplate: (templateId: string): Promise<void> => t.invoke('canvas:template:delete', templateId),
-    saveSettings: (input: { maxRunning: number | null }): Promise<CanvasSettings> => t.invoke('canvas:settings:save', input),
+    saveSettings: (input: { maxRunning?: number | null; planning?: PlanningAgent }): Promise<CanvasSettings> => t.invoke('canvas:settings:save', input),
     /** Join a session core started; null when it is not running. */
     attach: (input: { sessionKey: string; cols?: number; rows?: number }): Promise<{ pid: number; scrollback: string | null; attached?: boolean } | null> => t.invoke('canvas:attach', input),
     progress: (sessionKey: string): Promise<TaskProgress | null> => t.invoke('canvas:progress', sessionKey),
     /** The CLI inside a node session. */
     report: (input: { sessionKey: string; verdict?: 'pass' | 'fail'; report?: string }): Promise<{ taskId: string; node: string }> => t.invoke('canvas:report', input),
     /** The CLI inside a research session: its kind, or that it is done. */
-    researchReport: (input: { sessionKey: string; kind?: ResearchKind }): Promise<Research | { ok: boolean; problems: string[]; files?: string[] }> => t.invoke('canvas:research:report', input),
+    researchReport: (input: { sessionKey: string; kind?: ResearchKind; reason?: string }): Promise<Research | { ok: boolean; problems: string[]; files?: string[] }> => t.invoke('canvas:research:report', input),
   },
   usage: {
     /** The Claude plan limits the user's status line last wrote (docs/features/plan-usage). */
@@ -641,6 +658,14 @@ export interface CanvasResearchFiles {
   tasks: string | null
   conclusion: string | null
   criteria: string
+}
+
+export interface CanvasSpecVersions {
+  versions: { version: number; spec: string | null; plan: string | null; record?: AdjustmentRecord }[]
+  /** The version an assessment proposes, not in force yet. */
+  draft: { spec: string | null; plan: string | null } | null
+  /** Why it cannot take another flow; null = it can. */
+  flowBlocker: string | null
 }
 
 export interface CanvasTaskFiles {
