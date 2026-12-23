@@ -2217,7 +2217,7 @@ test('Web UI: canvas — a node that stops on a question shows it and takes the 
   )
   fs.writeFileSync(
     path.join(storeDir, 'canvas-state.json'),
-    JSON.stringify({ tasks: [{ id: 'ask00001', title: '問問題的任務', projectPath, projectName: path.basename(projectPath), after: [], status: 'confirmed', createdAt: Date.now(), runs: [] }], researches: [] })
+    JSON.stringify({ tasks: [{ id: 'adj00001', title: '問問題再調整', projectPath, projectName: path.basename(projectPath), after: [], status: 'confirmed', createdAt: Date.now(), runs: [] }, { id: 'ask00001', title: '問問題的任務', projectPath, projectName: path.basename(projectPath), after: [], status: 'confirmed', createdAt: Date.now(), runs: [] }], researches: [] })
   )
   const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') ?? 'PATH'
   const host = spawn(
@@ -2243,6 +2243,8 @@ test('Web UI: canvas — a node that stops on a question shows it and takes the 
   })
   const canvas = () => JSON.parse(fs.readFileSync(path.join(storeDir, 'canvas-state.json'), 'utf8'))
 
+  const asked = () => canvas().tasks.find((x) => x.id === 'ask00001')
+
   const lock = await waitForLock(storeDir)
   const page = await openPage(browser, { viewport: { width: 1440, height: 900 } })
   await page.goto(`http://127.0.0.1:${lock.port}/home/?token=${encodeURIComponent(lock.token)}`)
@@ -2250,11 +2252,12 @@ test('Web UI: canvas — a node that stops on a question shows it and takes the 
   await page.locator('[data-canvas-lane]').first().waitFor()
   await page.evaluate(async () => {
     const template = await window.vibeflow.canvas.createTemplate({ name: '問答' })
+    window.__askLoop = template.id
     await window.vibeflow.canvas.place({ taskId: 'ask00001', templateId: template.id })
   })
 
-  await eventually(() => canvas().tasks[0]?.waiting?.kind === 'question', `the node waits on its question\n${hostLog.slice(-2000)}`, 60_000)
-  assert.match(canvas().tasks[0].waiting.message, /要送出這則回覆嗎？/)
+  await eventually(() => asked()?.waiting?.kind === 'question', `the node waits on its question\n${hostLog.slice(-2000)}`, 60_000)
+  assert.match(asked().waiting.message, /要送出這則回覆嗎？/)
   await page.locator('[data-canvas-jump]').click()
   const nodeDrawer = page.locator('[data-canvas-drawer="node"]')
   const bar = nodeDrawer.getByRole('region', { name: '等你', exact: true })
@@ -2278,6 +2281,29 @@ test('Web UI: canvas — a node that stops on a question shows it and takes the 
   await bar.getByRole('textbox').fill('送出')
   await bar.getByRole('button', { name: '送出' }).click()
   await eventually(async () => !(await bar.isVisible()), 'the decision bar goes once answered')
-  await eventually(() => canvas().tasks[0].status === 'done', `the answered node reports and the task finishes\n${hostLog.slice(-2000)}`, 60_000)
-  assert.equal(canvas().tasks[0].runs.filter((r) => r.nodeName === '執行').length, 1, 'answered in the same session, not a rerun')
+  await eventually(() => asked().status === 'done', `the answered node reports and the task finishes\n${hostLog.slice(-2000)}`, 60_000)
+  assert.equal(asked().runs.filter((r) => r.nodeName === '執行').length, 1, 'answered in the same session, not a rerun')
+
+  // factory-autopilot AC-14, AC-15: a change typed in the drawer is assessed, confirmed and picked up.
+  fs.mkdirSync(path.join(storeDir, 'canvas', 'tasks', 'adj00001'), { recursive: true })
+  fs.writeFileSync(path.join(storeDir, 'canvas', 'tasks', 'adj00001', 'spec.md'), '# spec\n\n## 驗收條件\n\n- AC-1：先做到\n')
+  const second = () => canvas().tasks.find((x) => x.id === 'adj00001')
+  await page.evaluate(() => window.vibeflow.canvas.place({ taskId: 'adj00001', templateId: window.__askLoop }))
+  await eventually(() => second().waiting?.kind === 'question', `the second task waits\n${hostLog.slice(-2000)}`, 60_000)
+  await page.locator('[data-canvas-jump]').click()
+  await nodeDrawer.getByText('問問題再調整', { exact: true }).first().waitFor()
+  await nodeDrawer.getByRole('textbox', { name: '追加或調整' }).fill('多一條條件')
+  await nodeDrawer.getByRole('button', { name: '送出', exact: true }).click()
+  await bar.getByRole('button', { name: '確認新版' }).waitFor({ timeout: 60_000 })
+  assert.match(await bar.textContent(), /新增 AC-2/)
+  await nodeDrawer.getByRole('tab', { name: '規格版本' }).click()
+  await nodeDrawer.getByRole('region', { name: '新版草稿' }).getByText('AC-2').first().waitFor()
+  await bar.getByRole('button', { name: '確認新版' }).click()
+  await eventually(() => second().status === 'done', `the task finishes on the new version\n${hostLog.slice(-2000)}`, 60_000)
+  assert.equal(second().runs.at(-1).specVersion, 2)
+  assert.match(fs.readFileSync(path.join(storeDir, 'canvas', 'tasks', 'adj00001', 'spec.md'), 'utf8'), /AC-2/)
+  const outputDrawer = page.locator('[data-canvas-drawer="output"]')
+  await outputDrawer.getByRole('tab', { name: '規格版本' }).click()
+  await outputDrawer.getByText('規格 v2（目前）').waitFor()
+  await outputDrawer.getByRole('textbox', { name: '以這張為基礎開新任務' }).waitFor()
 })

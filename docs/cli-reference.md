@@ -292,7 +292,8 @@ shell can unset the variable, so it is not a security boundary.
 
 ## CLI canvas (agent-canvas)
 
-`vibeflow canvas research kind <feature|bug|refactor|investigation> [--reason <text>]`, `vibeflow canvas research done`
+`vibeflow canvas research kind <feature|bug|refactor|investigation> [--reason <text>]`, `vibeflow canvas research done`,
+`vibeflow canvas adjust done --effect none|spec|separate|flow [--kind <kind>] [--reason <text>]`
 and `vibeflow canvas node done [--verdict pass|fail] [--report <file>|-]` are what a canvas session
 reports. They find their session through `VIBEFLOW_CANVAS_KEY`, which every canvas launch exports
 (with `VIBEFLOW_PROJECT_PATH`, `VIBEFLOW_STORE_DIR`, `VIBEFLOW_CLI`, `VIBEFLOW_CLI_LOADER`; no

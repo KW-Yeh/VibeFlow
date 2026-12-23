@@ -1,6 +1,7 @@
 import fs from 'node:fs'
 import { parseArgs } from 'node:util'
 import { RESEARCH_KINDS, type ResearchKind } from '../../core/src/canvas'
+import { ADJUST_EFFECTS, type AdjustEffect } from '../../core/src/canvas-adjust'
 import { liveHost } from '../../core/src/lock'
 import { connectToHost } from './remote'
 import { CliFailure, fail, resolveStorePath } from './task-command'
@@ -15,6 +16,8 @@ Usage:
   vibeflow canvas node done [--verdict pass|fail] [--report <file>|-]
                                     The node is done. A judging node needs --verdict; - reads
                                     the report from stdin. Checked once this turn ends.
+  vibeflow canvas adjust done --effect none|spec|separate|flow [--kind <kind>] [--reason <text>]
+                                    What a change to a task comes to; prints what is missing
 
   The session is found through VIBEFLOW_CANVAS_KEY, which VibeFlow exports in every canvas
   session. Every command needs the running VibeFlow host.
@@ -53,6 +56,8 @@ async function canvasCommand(argv: string[], stdin: () => string): Promise<Recor
         verdict: { type: 'string' },
         report: { type: 'string' },
         reason: { type: 'string' },
+        effect: { type: 'string' },
+        kind: { type: 'string' },
         key: { type: 'string' },
         'store-path': { type: 'string' },
         profile: { type: 'string' },
@@ -68,8 +73,8 @@ async function canvasCommand(argv: string[], stdin: () => string): Promise<Recor
   const [scope, action, arg] = positionals
   if (values.help || !scope) return null
   const command = `${scope} ${action ?? ''}`.trim()
-  if (!['research kind', 'research done', 'node done'].includes(command)) {
-    fail('UNKNOWN_COMMAND', `Unknown command: "canvas ${command}". Use: canvas research kind | canvas research done | canvas node done`)
+  if (!['research kind', 'research done', 'node done', 'adjust done'].includes(command)) {
+    fail('UNKNOWN_COMMAND', `Unknown command: "canvas ${command}". Use: canvas research kind | canvas research done | canvas node done | canvas adjust done`)
   }
   const sessionKey = values.key ?? process.env.VIBEFLOW_CANVAS_KEY
   if (!sessionKey) fail('MISSING_ARGUMENT', 'No canvas session: run this inside a canvas session or pass --key')
@@ -78,6 +83,10 @@ async function canvasCommand(argv: string[], stdin: () => string): Promise<Recor
   }
   if (values.verdict !== undefined && values.verdict !== 'pass' && values.verdict !== 'fail') {
     fail('INVALID_ARGUMENT', '--verdict must be pass or fail')
+  }
+  if (command === 'adjust done') {
+    if (!ADJUST_EFFECTS.includes(values.effect as AdjustEffect)) fail('INVALID_ARGUMENT', `--effect must be one of ${ADJUST_EFFECTS.join(' | ')}`)
+    if (values.kind !== undefined && !RESEARCH_KINDS.includes(values.kind as ResearchKind)) fail('INVALID_ARGUMENT', `--kind must be one of ${RESEARCH_KINDS.join(' | ')}`)
   }
   let report: string | undefined
   if (values.report !== undefined) {
@@ -93,6 +102,15 @@ async function canvasCommand(argv: string[], stdin: () => string): Promise<Recor
     if (command === 'node done') {
       const r = await remote.api.canvas.report({ sessionKey, ...(values.verdict ? { verdict: values.verdict as 'pass' | 'fail' } : {}), ...(report !== undefined ? { report } : {}) })
       return { ...r, note: '已記下，這一回合結束後 VibeFlow 會檢查並換手。' }
+    }
+    if (command === 'adjust done') {
+      const r = await remote.api.canvas.adjustReport({
+        sessionKey,
+        effect: values.effect as AdjustEffect,
+        ...(values.kind ? { kind: values.kind as ResearchKind } : {}),
+        ...(values.reason ? { reason: values.reason } : {}),
+      })
+      return { ...r }
     }
     if (command === 'research kind') {
       const r = await remote.api.canvas.researchReport({ sessionKey, kind: arg as ResearchKind, ...(values.reason ? { reason: values.reason } : {}) })

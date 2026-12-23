@@ -1,3 +1,4 @@
+import { adjustActions } from '../../packages/core/src/canvas-adjust'
 import { currentNode, currentRun, nodeSessionKey, pendingDeps, researchSessionKey } from '../../packages/core/src/canvas'
 import type { AttentionAction, AttentionItem } from '@/lib/attention'
 import type { CanvasState, CanvasTask, DecideAction, LoopNode, Research, WaitKind } from '@/lib/types'
@@ -24,6 +25,7 @@ const WAIT_SHORT: Record<WaitKind, string> = {
   pr_watch_failed: '監看 PR 失敗',
   repeated_failure: '同一條件重複失敗',
   scope_exceeded: '超出規格範圍',
+  adjust: '調整等你決定',
 }
 
 const clock = (at: number) => new Date(at).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false })
@@ -34,6 +36,7 @@ export const quotaLine = (wait: { resetsAt?: number }) => (wait.resetsAt ? `等�
 export function tokenView(task: CanvasTask, tasks: readonly CanvasTask[], now: number): TokenView {
   if (task.status === 'done') return { label: '收工', tone: 'done' }
   if (task.status === 'waiting' && task.waiting) return { label: `卡住 · ${WAIT_SHORT[task.waiting.kind]}`, tone: 'wait' }
+  if (task.adjustment) return { label: task.adjustment.quotaWait ? quotaLine(task.adjustment.quotaWait) : '正在評估調整', tone: 'run' }
   if (task.status === 'queued') {
     if (task.placement?.queued === 'deps') {
       const names = pendingDeps(task, tasks).map((t) => `「${t.title}」`)
@@ -106,6 +109,12 @@ const ACTION_LABELS: Record<DecideAction, string> = {
   pass: '通過',
   start: '照樣開始',
   reply: '回覆…',
+  adjust_apply: '確認新版',
+  adjust_apply_all: '確認，並更新其他任務',
+  adjust_separate: '另開一張任務',
+  adjust_merge: '併入這張',
+  adjust_drop: '放棄調整',
+  adjust_retry: '重試',
 }
 
 const ACTIONS: Record<WaitKind, DecideAction[]> = {
@@ -121,6 +130,7 @@ const ACTIONS: Record<WaitKind, DecideAction[]> = {
   pr_watch_failed: ['retry', 'stop'],
   repeated_failure: ['more', 'back', 'stop'],
   scope_exceeded: ['pass', 'back', 'stop'],
+  adjust: [],
 }
 
 const PRIMARY: Partial<Record<WaitKind, DecideAction>> = {
@@ -149,10 +159,11 @@ export function canvasAttentionItem(task: CanvasTask, decisions: CanvasDecisions
   if (w.command) evidence.push(`指令：${w.command}`)
   if (w.files?.length) evidence.push(`檔案：${w.files.join('、')}`)
   const targets = backTargets(task)
-  const actions: AttentionAction[] = ACTIONS[w.kind]
+  const offered = w.kind === 'adjust' ? (task.adjustment ? adjustActions(task.adjustment) : []) : ACTIONS[w.kind]
+  const actions: AttentionAction[] = offered
     .filter((id) => id !== 'back' || targets.length > 0)
     .map((id): AttentionAction => {
-      const base = { id, label: w.kind === 'scope_exceeded' && id === 'pass' ? '接受這些改動' : ACTION_LABELS[id], primary: PRIMARY[w.kind] === id, settles: true }
+      const base = { id, label: w.kind === 'scope_exceeded' && id === 'pass' ? '接受這些改動' : ACTION_LABELS[id], primary: w.kind === 'adjust' ? offered[0] === id : PRIMARY[w.kind] === id, settles: true }
       if (id === 'deny') {
         return {
           ...base,

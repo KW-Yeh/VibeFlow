@@ -33,6 +33,7 @@ import {
   parseScope,
   repeatedFailure,
   researchProblems,
+  adjustSessionKey,
   researchSessionKey,
   scopeSize,
   startable,
@@ -66,6 +67,8 @@ import {
   type PriorReport,
 } from './canvas-brief'
 import { checkNode, researchChanges, workingFiles } from './canvas-checks'
+import { currentVersion, type AdjustAction, type AdjustEffect } from './canvas-adjust'
+import { createAdjusting } from './canvas-adjusting'
 import { scopeViolations, taskChanges } from './canvas-scope'
 import type { AgentCliId } from './agents'
 import type { AgentEffort } from './effort'
@@ -165,6 +168,7 @@ export interface SubmitInput {
 export type DecideAction =
   | 'allow' | 'deny' | 'retry' | 'force' | 'stop' | 'more' | 'back'
   | 'remind' | 'treat_done' | 'pass' | 'start' | 'reply'
+  | AdjustAction
 
 const ACTIONS: Record<WaitKind, readonly DecideAction[]> = {
   permission: ['allow', 'deny', 'stop'],
@@ -179,6 +183,7 @@ const ACTIONS: Record<WaitKind, readonly DecideAction[]> = {
   pr_watch_failed: ['retry', 'stop'],
   repeated_failure: ['more', 'back', 'stop'],
   scope_exceeded: ['pass', 'back', 'stop'],
+  adjust: ['adjust_apply', 'adjust_apply_all', 'adjust_separate', 'adjust_merge', 'adjust_drop', 'adjust_retry'],
 }
 
 export const REMIND_MESSAGE = '這個節點還沒回報結果。做完了請執行 VF canvas node done（判定節點加 --verdict 與 --report）；還沒做完就繼續。如果你在等使用者回答，就把問題寫在最後的回覆裡停下，不要回報完成。'
@@ -270,8 +275,9 @@ export function createCanvasEngine(deps: CanvasDeps) {
     deps.track({ taskId: key, agent: r.agent, worktreePath: cwd, sessionId: r.agent === 'claude' ? r.sessionId : undefined, since: r.createdAt })
   }
 
-  async function createResearch(input: CreateResearchInput): Promise<Research> {
+  async function createResearch(input: CreateResearchInput, seed?: (dir: string) => void): Promise<Research> {
     const id = randomUUID().slice(0, 8)
+    seed?.(deps.researchDir(id))
     const research: Research = {
       id,
       title: input.title.trim(),
@@ -482,6 +488,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       after: p.after.flatMap((k) => (ids.has(k) && k !== p.key ? [ids.get(k)!] : [])),
       ...(p.loop ? { suggestedLoop: p.loop } : {}),
       ...(kindReason ? { kindReason } : {}),
+      ...(r.kind ? { kind: r.kind } : {}),
       ...(r.scope ? { scope: r.scope } : {}),
       approval,
       status: 'confirmed',
@@ -600,6 +607,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const parsed = parseCanvasKey(key)
     if (!parsed) return undefined
     if (parsed.kind === 'research') return findResearch(parsed.id)?.quotaWait
+    if (parsed.kind === 'adjust') return findTask(parsed.taskId)?.adjustment?.n === parsed.n ? findTask(parsed.taskId)!.adjustment!.quotaWait : undefined
     const task = findTask(parsed.taskId)
     return task && currentRun(task)?.seq === parsed.seq ? task.quotaWait : undefined
   }
@@ -607,6 +615,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   function setQuotaWait(key: string, quotaWait: QuotaWait | undefined): void {
     const parsed = parseCanvasKey(key)
     if (parsed?.kind === 'research') patchResearch(parsed.id, (r) => ({ ...r, quotaWait }))
+    else if (parsed?.kind === 'adjust') patchTask(parsed.taskId, (t) => (t.adjustment ? { ...t, adjustment: { ...t.adjustment, quotaWait } } : t))
     else if (parsed) patchTask(parsed.taskId, (t) => ({ ...t, quotaWait }))
     if (!quotaWait) quotaSettled.set(key, deps.now())
     deps.changed()
@@ -621,7 +630,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     if (activity.state === 'waiting' && activity.waitingFor === 'quota') {
       if (!current && at > (quotaSettled.get(key) ?? 0)) {
         const parsed = parseCanvasKey(key)!
-        const agent = parsed.kind === 'research' ? findResearch(parsed.id)!.agent : currentNode(findTask(parsed.taskId)!)!.agent
+        const agent = parsed.kind === 'research' ? findResearch(parsed.id)!.agent : parsed.kind === 'adjust' ? findTask(parsed.taskId)!.adjustment!.agent : currentNode(findTask(parsed.taskId)!)!.agent
         setQuotaWait(key, { agent, phase: 'run', since: at || deps.now(), ...(activity.resetsAt ? { resetsAt: activity.resetsAt } : {}) })
       }
       return true
@@ -636,7 +645,10 @@ export function createCanvasEngine(deps: CanvasDeps) {
       ...s.researches.flatMap((r) => (r.quotaWait ? [{ taskId: researchSessionKey(r.id), wait: r.quotaWait }] : [])),
       ...s.tasks.flatMap((t) => {
         const run = currentRun(t)
-        return t.quotaWait && run ? [{ taskId: nodeSessionKey(t.id, run.seq), wait: t.quotaWait }] : []
+        return [
+          ...(t.quotaWait && run ? [{ taskId: nodeSessionKey(t.id, run.seq), wait: t.quotaWait }] : []),
+          ...(t.adjustment?.quotaWait ? [{ taskId: adjustSessionKey(t.id, t.adjustment.n), wait: t.adjustment.quotaWait }] : []),
+        ]
       }),
     ]
   }
@@ -645,6 +657,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const parsed = parseCanvasKey(key)
     const put = <T extends { quotaWait?: QuotaWait }>(x: T): T => (x.quotaWait ? { ...x, quotaWait: { ...x.quotaWait, nextProbeAt } } : x)
     if (parsed?.kind === 'research') patchResearch(parsed.id, put)
+    else if (parsed?.kind === 'adjust') patchTask(parsed.taskId, (t) => (t.adjustment ? { ...t, adjustment: put(t.adjustment) } : t))
     else if (parsed) patchTask(parsed.taskId, put)
     deps.changed()
   }
@@ -655,12 +668,18 @@ export function createCanvasEngine(deps: CanvasDeps) {
     if (!parsed) return 'done'
     return guarded(parsed.kind === 'research' ? parsed.id : parsed.taskId, async (): Promise<ResumeResult> => {
       if (!quotaWaitOf(key)) return 'done'
+      if (parsed.kind === 'node' && findTask(parsed.taskId)?.adjustment) {
+        setQuotaWait(key, undefined)
+        return 'done'
+      }
       if (await deps.sessionAlive(key)) {
         const now = deps.activity(key)
         if (!now || now.waitingFor === 'quota') await deps.deliver(key, QUOTA_RESUME_MESSAGE)
       } else if (parsed.kind === 'research') {
         await launchResearch(requireResearch(parsed.id), true)
         await deps.deliver(key, QUOTA_RESUME_MESSAGE)
+      } else if (parsed.kind === 'adjust') {
+        await adjusting.decide(parsed.taskId, 'adjust_retry').catch(() => {})
       } else {
         const task = requireTask(parsed.taskId)
         await reopenRun(task, currentNode(task)!, currentRun(task)!, QUOTA_RESUME_MESSAGE)
@@ -687,6 +706,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const templates = state().templates
     const ready = entries.map(({ taskId, templateId }) => {
       const task = requireTask(taskId)
+      requireSteady(taskId)
       if (task.status !== 'confirmed' || task.placement) fail('NOT_CONFIRMED', '只有「已確認」的任務可以放進閉環')
       return { taskId, template: templates.find((t) => t.id === templateId) ?? fail('UNKNOWN_TEMPLATE', `找不到閉環樣板 ${templateId}`) }
     })
@@ -718,7 +738,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const s = state()
     const plan = startable(s)
     let touched = false
-    for (const task of s.tasks.filter((t) => t.status === 'queued' && t.placement)) {
+    for (const task of s.tasks.filter((t) => t.status === 'queued' && t.placement && !t.adjustment)) {
       if (plan.deps.includes(task.id)) {
         const stopped = stoppedDeps(task, s.tasks)
         if (stopped.length) {
@@ -761,9 +781,19 @@ export function createCanvasEngine(deps: CanvasDeps) {
     await enterNode(taskId, task.placement!.index)
   }
 
+  function stamp(task: CanvasTask): Pick<NodeRun, 'specVersion'> {
+    const version = currentVersion(task)
+    return version > 1 ? { specVersion: version } : {}
+  }
+
+  /** A review of an older spec says nothing about the current one. */
+  function counts(task: CanvasTask, r: NodeRun): boolean {
+    return !r.verdict || (r.specVersion ?? 1) === currentVersion(task)
+  }
+
   function priorReports(task: CanvasTask): PriorReport[] {
     return task.runs
-      .filter((r) => r.hasReport && r.endedAt)
+      .filter((r) => r.hasReport && r.endedAt && counts(task, r))
       .map((r) => ({ nodeName: r.nodeName, seq: r.seq, verdict: r.verdict, text: runReport(task.id, r.seq) }))
       .filter((r) => r.text.trim())
   }
@@ -783,7 +813,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
 
   /** The criteria this node failed the last time it judged the task. */
   function lastFailed(task: CanvasTask, node: LoopNode): string[] {
-    const last = task.runs.filter((r) => r.nodeId === node.id && r.endedAt && r.hasReport).at(-1)
+    const last = task.runs.filter((r) => r.nodeId === node.id && r.endedAt && r.hasReport && counts(task, r)).at(-1)
     if (last?.verdict !== 'fail') return []
     return parseCriteriaReport(runReport(task.id, last.seq)).filter((r) => r.result === 'fail').map((r) => r.id)
   }
@@ -803,7 +833,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     if (node.kind === 'finish') return finish(taskId)
     if (node.kind === 'confirm') {
       const seq = nextSeq(task)
-      patchTask(taskId, (t) => ({ ...t, runs: [...t.runs, { seq, nodeId: node.id, nodeName: node.name, startedAt: deps.now() }] }))
+      patchTask(taskId, (t) => ({ ...t, runs: [...t.runs, { seq, nodeId: node.id, nodeName: node.name, startedAt: deps.now(), ...stamp(task) }] }))
       wait(taskId, { kind: 'confirm', reason: `「${node.name}」等你確認前一個節點的產出`, report: lastReport(task) })
       return
     }
@@ -865,6 +895,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
       lockNames: Object.fromEntries(p.nodes.map((n) => [n.id, n.name])),
       pr: task.pr,
       prEvent,
+      specVersion: currentVersion(task),
+      hints: task.hints,
       assumptions: task.scope?.questions,
       assumptionsConfirmed: task.approval?.by === 'user',
       history: node.kind === 'retro' ? task.runs.filter((r) => r.endedAt).map((r) => runLine(r, p.rounds[r.nodeId])) : undefined,
@@ -875,6 +907,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       nodeId: node.id,
       nodeName: node.name,
       startedAt: deps.now(),
+      ...stamp(task),
       ...(sessionId ? { sessionId } : {}),
       ...(startSha ? { startSha } : {}),
       ...(feedback ? { feedback } : {}),
@@ -953,6 +986,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const parsed = parseCanvasKey(key)
     if (!parsed || parsed.kind !== 'node') fail('NOT_A_NODE', '這不是工廠節點的 session')
     const task = requireTask(parsed.taskId)
+    if (task.adjustment) fail('ADJUSTING', '使用者正在調整這張任務，先停下來等通知，不要回報')
     const run = currentRun(task)
     const node = currentNode(task)
     if (!run || run.seq !== parsed.seq || !node) fail('NOT_CURRENT', '這個 session 已經不是任務目前的節點')
@@ -985,7 +1019,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const task = findTask(taskId)
     const run = task && currentRun(task)
     const node = task && currentNode(task)
-    if (!task?.placement || !run || !node || !task.worktreePath) return
+    if (!task?.placement || !run || !node || !task.worktreePath || task.adjustment) return
     const p = task.placement
     const lockBase = p.handoffSha ?? run.startSha
     const result = await checkNode({
@@ -1060,7 +1094,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
 
   function startWatch(taskId: string): void {
     const task = findTask(taskId)
-    if (!task?.worktreePath) return
+    if (!task?.worktreePath || task.adjustment) return
     void guarded(`watch:${taskId}`, async () => {
       let pr = task.pr
       if (!pr) {
@@ -1138,7 +1172,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   async function onPrEvent(taskId: string, event: PrWatchEvent): Promise<void> {
     const task = findTask(taskId)
     const node = task && currentNode(task)
-    if (!task || node?.kind !== 'watch_pr' || atWork(task)) return
+    if (!task || node?.kind !== 'watch_pr' || atWork(task) || task.adjustment) return
     if (event.event === 'merged' || event.event === 'closed') {
       if (currentRun(task)) {
         await endRun(taskId, 'done')
@@ -1146,7 +1180,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
         const seq = nextSeq(task)
         patchTask(taskId, (t) => ({
           ...t,
-          runs: [...t.runs, { seq, nodeId: node.id, nodeName: node.name, startedAt: deps.now(), endedAt: deps.now(), result: 'done' }],
+          runs: [...t.runs, { seq, nodeId: node.id, nodeName: node.name, startedAt: deps.now(), endedAt: deps.now(), result: 'done', ...stamp(task) }],
         }))
       }
       await enterNode(taskId, task.placement!.index + 1)
@@ -1187,7 +1221,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       doneAt: deps.now(),
       worktreePath: undefined,
       ...(scored ? {} : { tasteScoring: 'skipped' as const }),
-      runs: [...t.runs, { seq, nodeId: node?.id ?? 'finish', nodeName: node?.name ?? '收工', startedAt: deps.now(), endedAt: deps.now(), result: 'done' }],
+      runs: [...t.runs, { seq, nodeId: node?.id ?? 'finish', nodeName: node?.name ?? '收工', startedAt: deps.now(), endedAt: deps.now(), result: 'done', ...stamp(task) }],
     }))
     deps.changed()
     if (done) deps.notify('done', done)
@@ -1199,14 +1233,47 @@ export function createCanvasEngine(deps: CanvasDeps) {
   async function stopLoop(taskId: string): Promise<void> {
     const task = requireTask(taskId)
     if (!task.placement) return
+    if (task.adjustment) await adjusting.endSession(taskId, task.adjustment)
     deps.watcher.stop(taskId)
     await endRun(taskId, 'stopped')
-    patchTask(taskId, (t) => ({ ...t, status: 'confirmed', placement: undefined, waiting: undefined }))
+    patchTask(taskId, (t) => ({ ...t, status: 'confirmed', placement: undefined, waiting: undefined, adjustment: undefined }))
     deps.changed()
     pump()
   }
 
+  /** Everything else waits until the change is settled or dropped. */
+  function requireSteady(taskId: string): void {
+    if (requireTask(taskId).adjustment) fail('ADJUSTING', '正在評估調整，先確認或放棄調整')
+  }
+
+  /** Plan another task from what this one was about. */
+  function newTaskFrom(task: CanvasTask, text: string): Promise<Research> {
+    const origin = findResearch(task.researchId ?? '')
+    const first = text.split('\n')[0].trim()
+    const agent = origin?.agent ?? currentNode(task)?.agent ?? 'claude'
+    return createResearch({
+      title: first.length > TITLE_MAX ? `${first.slice(0, TITLE_MAX - 1)}…` : first,
+      background: `${text}\n\n以任務「${task.title}」為基礎${task.pr ? `（PR ${task.pr.url}）` : ''}。它的規格在工作目錄的 base/，只供參考；這次的產出另外寫。`,
+      projectPath: task.projectPath,
+      agent,
+      ...(origin?.model ? { model: origin.model } : {}),
+      ...(origin?.effort ? { effort: origin.effort } : {}),
+    }, (dir) => {
+      fs.mkdirSync(path.join(dir, 'base'), { recursive: true })
+      for (const name of ['spec.md', 'plan.md']) {
+        const source = path.join(deps.taskDir(task.id), name)
+        if (fs.existsSync(source)) fs.copyFileSync(source, path.join(dir, 'base', name))
+      }
+    })
+  }
+
+  async function basedOn(taskId: string, text: string): Promise<Research> {
+    if (!text.trim()) fail('MISSING_TEXT', '要先寫新任務想完成什麼')
+    return newTaskFrom(requireTask(taskId), text.trim())
+  }
+
   async function rerun(taskId: string, feedback?: string): Promise<void> {
+    requireSteady(taskId)
     const task = requireTask(taskId)
     const p = placementOf(task)
     // A PR event the watcher already reported comes only once: the new session takes it over.
@@ -1222,6 +1289,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   }
 
   async function goBack(taskId: string, nodeId: string, note?: string): Promise<void> {
+    requireSteady(taskId)
     const task = requireTask(taskId)
     const p = placementOf(task)
     const target = p.nodes.findIndex((n) => n.id === nodeId)
@@ -1236,6 +1304,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   async function decide(taskId: string, action: DecideAction, opts: { note?: string; nodeId?: string } = {}): Promise<void> {
     return guarded(taskId, async () => {
       const task = requireTask(taskId)
+      if (action.startsWith('adjust_')) return adjusting.decide(taskId, action as AdjustAction)
       const w = task.waiting
       if (!w) fail('NOT_WAITING', '這張任務沒有在等你')
       if (!ACTIONS[w.kind].includes(action)) fail('INVALID_ACTION', `「${action}」不適用於這個狀況`)
@@ -1322,11 +1391,12 @@ export function createCanvasEngine(deps: CanvasDeps) {
   async function unplace(taskId: string): Promise<CanvasTask> {
     return guarded(taskId, async () => {
       const task = requireTask(taskId)
+      requireSteady(taskId)
       if (!task.placement) fail('NOT_PLACED', '這張任務不在閉環裡')
       if (task.status === 'done') fail('TASK_DONE', '已經收工的任務不能拖回')
       if (task.worktreePath) {
         const reason = await unplaceBlocker(task)
-        if (reason) fail('HAS_CHANGES', reason)
+        if (reason) fail('HAS_CHANGES', `${reason}，不能拖回規劃區`)
       }
       deps.watcher.stop(taskId)
       await endRun(taskId, 'stopped')
@@ -1357,14 +1427,15 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const commits = task.baseSha
       ? Number.parseInt(await deps.git(wt, ['rev-list', '--count', `${task.baseSha}..HEAD`]).catch(() => '0'), 10) || 0
       : 0
-    if (commits) return `branch 上已經有 ${commits} 個 commit，不能拖回規劃區`
+    if (commits) return `branch 上已經有 ${commits} 個 commit`
     const dirty = await workingFiles(wt)
-    if (dirty.length) return `worktree 有變動（${dirty.slice(0, 5).join('、')}${dirty.length > 5 ? '…' : ''}），不能拖回規劃區`
+    if (dirty.length) return `worktree 有變動（${dirty.slice(0, 5).join('、')}${dirty.length > 5 ? '…' : ''}）`
     return null
   }
 
   function deleteTask(taskId: string): void {
     const task = requireTask(taskId)
+    requireSteady(taskId)
     if (task.placement || task.worktreePath) fail('TASK_IN_LOOP', '任務還在閉環裡或還有 worktree，先停止或拖回規劃區')
     deps.mutate((s) => ({ ...s, tasks: s.tasks.filter((t) => t.id !== taskId) }))
     fs.rmSync(deps.taskDir(taskId), { recursive: true, force: true })
@@ -1392,9 +1463,13 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const parsed = parseCanvasKey(key)
     if (!parsed) return
     if (parsed.kind === 'research') return onResearchActivity(parsed.id, activity)
+    if (parsed.kind === 'adjust') {
+      if (findTask(parsed.taskId)?.adjustment?.n === parsed.n && !noteQuota(key, activity)) adjusting.onActivity(parsed.taskId, parsed.n, activity)
+      return
+    }
     const task = findTask(parsed.taskId)
     const run = task && currentRun(task)
-    if (!task || !run || run.seq !== parsed.seq) return
+    if (!task || !run || run.seq !== parsed.seq || task.adjustment) return
     if (noteQuota(key, activity)) return
     const at = activity.at ?? 0
     const w = task.waiting
@@ -1413,11 +1488,11 @@ export function createCanvasEngine(deps: CanvasDeps) {
     if (activity.state !== 'waiting' || activity.waitingFor !== 'input') return
     // A report is the agent's word that the node is done: a shell it left running must not hold the hand-off.
     if (activity.background && !run.reportedAt) return
-    if (at <= (run.prEventAt ?? run.startedAt)) return
+    if (at <= Math.max(run.prEventAt ?? run.startedAt, run.resumedAt ?? 0)) return
     void guarded(task.id, async () => {
       const fresh = findTask(task.id)
       const r = fresh && currentRun(fresh)
-      if (!fresh || fresh.status !== 'running' || !r || r.seq !== run.seq || r.idleAt || r.prEventAt !== run.prEventAt) return
+      if (!fresh || fresh.status !== 'running' || fresh.adjustment || !r || r.resumedAt !== run.resumedAt || r.seq !== run.seq || r.idleAt || r.prEventAt !== run.prEventAt) return
       if (r.reportedAt) return complete(task.id)
       const message = deps.lastReply(nodeSessionKey(task.id, r.seq))?.trim()
       if (message) wait(task.id, { kind: 'question', reason: `「${currentNode(fresh)?.name ?? '節點'}」停下來等你回覆，還沒回報結果`, message })
@@ -1502,6 +1577,10 @@ export function createCanvasEngine(deps: CanvasDeps) {
       if (r.autoPass && (doing?.state === 'waiting' || !(await deps.sessionAlive(key)))) await passGate(r.id)
     }
     for (const task of s.tasks) {
+      if (task.adjustment) {
+        await adjusting.resume(task)
+        continue
+      }
       if (!task.placement || task.status === 'done' || task.status === 'confirmed' || task.status === 'queued') continue
       const run = currentRun(task)
       const node = currentNode(task)
@@ -1532,6 +1611,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     if (!parsed) return false
     if (parsed.kind === 'research') return Boolean(findResearch(parsed.id))
     const task = findTask(parsed.taskId)
+    if (parsed.kind === 'adjust') return task?.adjustment?.n === parsed.n
     return Boolean(task?.runs.some((r) => r.seq === parsed.seq))
   }
 
@@ -1540,10 +1620,25 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const parsed = parseCanvasKey(key)
     if (!parsed) return null
     if (parsed.kind === 'research') return findResearch(parsed.id) ? deps.researchDir(parsed.id) : null
+    if (parsed.kind === 'adjust') return findTask(parsed.taskId) ? adjusting.dirOf(parsed.taskId, parsed.n) : null
     return findTask(parsed.taskId)?.worktreePath ?? null
   }
 
+  const adjusting = createAdjusting({
+    deps, fail, guarded, findTask, requireTask, patchTask, patchRun, wait, pump, enterNode, startTask, startWatch,
+    handPrEvent, reopenRun, endRun, stopLoop, workBlocker: unplaceBlocker, siblingsOf, gateOf, newTask: newTaskFrom,
+  })
+
   return {
+    adjust: adjusting.adjust,
+    changeFlow: adjusting.changeFlow,
+    versions: adjusting.versions,
+    basedOn,
+    adjustDone(key: string, input: { effect: AdjustEffect; kind?: ResearchKind; reason?: string }) {
+      const parsed = parseCanvasKey(key)
+      if (parsed?.kind !== 'adjust') fail('NOT_AN_ADJUSTMENT', '這不是評估調整的 session')
+      return adjusting.report(parsed.taskId, parsed.n, input)
+    },
     submit,
     createResearch,
     reportKind,

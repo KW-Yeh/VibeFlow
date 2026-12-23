@@ -3,6 +3,8 @@ import { useEffect, useState } from 'react'
 
 import { AttentionFailureLine } from '@/components/attention-failure-line'
 import { AttentionItemView } from '@/components/attention-item-view'
+import { currentVersion } from '../../../packages/core/src/canvas-adjust'
+import { AdjustBox, SpecVersions } from '@/components/canvas/adjust-panel'
 import { CanvasPrChip, canvasTaskHasPr } from '@/components/canvas/canvas-pr'
 import { History, Outputs, TAB_BUTTON } from '@/components/canvas/node-drawer'
 import { RangeDiffContent } from '@/components/commit-diff'
@@ -15,10 +17,11 @@ import { TASTE_KINDS, useTasteEntries } from '@/lib/taste-attention'
 import type { CanvasTask, CanvasTaskFiles } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
-type Tab = 'history' | 'outputs' | 'diff' | 'taste'
+type Tab = 'history' | 'outputs' | 'spec' | 'diff' | 'taste'
 const TABS: { id: Tab; label: string }[] = [
   { id: 'history', label: '歷程' },
   { id: 'outputs', label: '產出' },
+  { id: 'spec', label: '規格版本' },
   { id: 'diff', label: 'Git diff' },
   { id: 'taste', label: '品味' },
 ]
@@ -75,7 +78,7 @@ function TastePane({ task }: { task: CanvasTask }) {
 }
 
 /** A finished task (成品): read-only history, outputs, whole diff and taste; no session. */
-export function OutputDrawer({ task, open, onClose }: { task: CanvasTask | null; open: boolean; onClose: () => void }) {
+export function OutputDrawer({ task, open, onClose, onOpenResearch }: { task: CanvasTask | null; open: boolean; onClose: () => void; onOpenResearch: (id: string) => void }) {
   const [tab, setTab] = useState<Tab>('history')
   const [files, setFiles] = useState<CanvasTaskFiles | null>(null)
 
@@ -137,12 +140,16 @@ export function OutputDrawer({ task, open, onClose }: { task: CanvasTask | null;
           </div>
           {open && (
             <div className="min-h-0 flex-1 overflow-y-auto px-4 py-3">
-              {tab === 'history' && <History runs={task.runs} files={files} />}
+              {tab === 'history' && <History runs={task.runs} files={files} version={currentVersion(task)} />}
+              {tab === 'spec' && <SpecVersions task={task} />}
               {tab === 'outputs' && <Outputs task={task} files={files} runs={task.runs} />}
               {tab === 'diff' && <RangeDiffContent key={task.id} taskId={task.id} prNumber={task.pr?.number} />}
               {tab === 'taste' && <TastePane task={task} />}
             </div>
           )}
+          <div className="shrink-0 border-t border-border px-4 py-2.5">
+            <AdjustBox task={task} onOpenResearch={onOpenResearch} />
+          </div>
         </>
       )}
     </aside>

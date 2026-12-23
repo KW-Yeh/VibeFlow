@@ -41,7 +41,8 @@ export interface TerminalForkedPayload {
   inWorkspace: boolean
 }
 import type { SubAgentRun } from './subagents'
-import type { CanvasSettings, CanvasState, CanvasTask, LoopNode, LoopTemplate, PlanGate, Research, ResearchKind, TaskProposal, TemplateProblems } from './canvas'
+import type { AdjustEffect } from './canvas-adjust'
+import type { AdjustmentRecord, CanvasSettings, CanvasState, CanvasTask, LoopNode, LoopTemplate, PlanGate, Research, ResearchKind, TaskProposal, TemplateProblems } from './canvas'
 import type { DecideAction } from './canvas-engine'
 import type { DeliveryVia } from './mailbox'
 import type { ProgressNotification, TaskProgress } from './progress'
@@ -450,6 +451,12 @@ export function createBridge(t: BridgeTransport) {
     decide: (input: { taskId: string; action: DecideAction; note?: string; nodeId?: string }): Promise<void> => t.invoke('canvas:task:decide', input),
     editTask: (input: { taskId: string; title?: string; baseBranch?: string; after?: string[] }): Promise<CanvasTask> => t.invoke('canvas:task:edit', input),
     deleteTask: (taskId: string): Promise<void> => t.invoke('canvas:task:delete', taskId),
+    adjust: (input: { taskId: string; text: string }): Promise<CanvasTask> => t.invoke('canvas:task:adjust', input),
+    changeFlow: (input: { taskId: string; kind: ResearchKind }): Promise<CanvasTask> => t.invoke('canvas:task:flow', input),
+    versions: (taskId: string): Promise<CanvasSpecVersions> => t.invoke('canvas:task:versions', taskId),
+    basedOn: (input: { taskId: string; text: string }): Promise<Research> => t.invoke('canvas:task:basedOn', input),
+    adjustReport: (input: { sessionKey: string; effect: AdjustEffect; kind?: ResearchKind; reason?: string }): Promise<{ ok: boolean; problems: string[] }> =>
+      t.invoke('canvas:adjust:report', input),
     taskFiles: (taskId: string): Promise<CanvasTaskFiles> => t.invoke('canvas:task:files', taskId),
     taskDiff: (taskId: string): Promise<string | null> => t.invoke('canvas:task:diff', taskId),
     /** A finished task's whole change: its local branch, else its PR's files. */
@@ -643,6 +650,12 @@ export interface CanvasResearchFiles {
   tasks: string | null
   conclusion: string | null
   criteria: string
+}
+
+export interface CanvasSpecVersions {
+  versions: { version: number; spec: string | null; plan: string | null; record?: AdjustmentRecord }[]
+  /** The version an assessment proposes, not in force yet. */
+  draft: { spec: string | null; plan: string | null } | null
 }
 
 export interface CanvasTaskFiles {

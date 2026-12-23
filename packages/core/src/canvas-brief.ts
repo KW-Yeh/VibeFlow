@@ -132,6 +132,72 @@ export function researchPrompt(input: ResearchBriefInput): string {
   return lines.join('\n')
 }
 
+export interface AdjustBriefInput {
+  title: string
+  text: string
+  /** The flow the person asked for. */
+  kind?: ResearchKind
+  currentKind?: ResearchKind
+  version: number
+  projectPath: string
+  worktreePath?: string
+  baseSha?: string
+  stage?: string
+  ownCriteria?: string[]
+  note?: string
+  siblings: string[]
+  canWrite: boolean
+}
+
+/** The session that weighs a person's change against the spec: read-only outside its own folder. */
+export function adjustSystemPrompt(input: AdjustBriefInput): string {
+  const lines = [
+    '你在 VibeFlow 工廠評估使用者對一張進行中任務的調整。只評估，不寫程式碼：',
+    `- 專案 ${input.projectPath}${input.worktreePath ? ` 與任務的 worktree ${input.worktreePath}` : ''} 唯讀，不能修改、不能 commit。`,
+    '- 產出只寫在目前的工作目錄。裡面的 spec.md、plan.md、scope.json 是目前版本的副本，直接改成新版。',
+  ]
+  if (!input.canWrite) return [...lines, '', '這次啟動無法使用 VibeFlow CLI；評估完在最後的回覆說明結果。'].join('\n')
+  return [
+    ...lines,
+    '',
+    ...BOARD_CLI_SETUP,
+    '',
+    '回報：VF canvas adjust done --effect <none|spec|separate|flow> [--kind <feature|bug|refactor>] [--reason "<理由>"]',
+    VF_NOTE,
+    '檢查沒過時 VibeFlow 會告訴你缺什麼，補齊後再回報一次。使用者再補充時，更新同一份草稿並再回報一次。',
+  ].join('\n')
+}
+
+export function adjustPrompt(input: AdjustBriefInput): string {
+  const kind = input.kind ?? input.currentKind
+  return [
+    `任務：${input.title}（目前規格 v${input.version}${input.stage ? `，進行到「${input.stage}」` : '，還沒開始'}）`,
+    ...(input.note ? [`這張任務的範圍：${input.note}`] : []),
+    ...(input.ownCriteria?.length ? [`這張負責的驗收條件：${input.ownCriteria.join('、')}`] : []),
+    ...(input.siblings.length ? [`同一份規劃的其他任務：${input.siblings.map((t) => `「${t}」`).join('、')}`] : []),
+    ...(input.worktreePath && input.baseSha ? [`目前的改動：git -C '${input.worktreePath}' diff ${input.baseSha}`] : []),
+    '',
+    '## 使用者寫的內容',
+    input.text,
+    '',
+    '## 判斷',
+    '讀 spec.md、plan.md 和目前的改動，選一種：',
+    '- none：沒有改到規格，例如提示做法或補背景。不用寫檔案。',
+    '- spec：改到行為、驗收條件或範圍。更新 spec.md、plan.md、scope.json，並寫 adjust.json。',
+    '- separate：可以獨立完成，和這張任務的目標無關。寫 adjust.json，不改規格。',
+    '- flow：任務的類型變了，應該換流程。更新規格並補齊新類型需要的段落，帶 --kind。',
+    '不確定有沒有改到規格時，選 spec。內容互相矛盾或看不懂時，把問題寫在最後的回覆停下來，不要回報。',
+    '',
+    'adjust.json 的格式：',
+    '{ "changes": ["<規格差異，一條一句>"], "keeps": ["<已完成而且可以保留的部分>"], "tests": false, "affects": ["<也要跟著改的其他任務的標題>"], "separate": "<另開任務時要做什麼>" }',
+    '- tests：已經寫好的測試需要跟著改時寫 true。',
+    '- 驗收條件沿用原本的編號；新增的接著編，刪掉的編號不要再用。',
+    ...(kind && kind !== 'investigation' ? ['', `${RESEARCH_KIND_LABELS[kind]}的規格要包含：`, ...researchOutputs(kind)] : []),
+    '',
+    ...SCOPE_FORMAT,
+  ].join('\n')
+}
+
 /** Sent into a running research when the person changes its kind. */
 export function kindChangedMessage(kind: ResearchKind): string {
   return [`使用者把這個研究的類型改成「${RESEARCH_KIND_LABELS[kind]}」。依這個類型補齊產出：`, ...researchOutputs(kind), ...(kind === 'investigation' ? [] : ['', ...TASKS_FORMAT, '', ...SCOPE_FORMAT])].join('\n')
@@ -175,6 +241,10 @@ export interface NodeBriefInput {
   pr?: { number: number; url: string }
   /** watch_pr: what the PR watcher saw. */
   prEvent?: string
+  /** Absent = 1. */
+  specVersion?: number
+  /** What the person added on the way without changing the spec. */
+  hints?: string[]
   /** retro: one line per earlier run. */
   history?: string[]
   /** Decisions the plan left open, settled the way the research suggested. */
@@ -248,7 +318,9 @@ export function nodeBrief(input: NodeBriefInput): string {
   if (input.feedback?.trim()) lines.push('', '## 退回的原因（最優先）', clip(input.feedback.trim()))
   if (input.prEvent) lines.push('', '## PR 狀況', input.prEvent)
   if (input.pr) lines.push('', `PR：#${input.pr.number} ${input.pr.url}`)
-  if (node.reads.includes('spec') && input.spec?.trim()) lines.push('', '## spec.md', clip(input.spec.trim()))
+  if (input.pr && node.kind === 'open_pr') lines.push('這個 branch 已經有 PR：push 新的 commit 並更新 PR 內文，不要另開一個。')
+  if (node.reads.includes('spec') && input.spec?.trim()) lines.push('', `## spec.md（規格 v${input.specVersion ?? 1}）`, clip(input.spec.trim()), '', '規格的內容互相衝突，或要做的事和規格衝突時，把衝突寫在最後的回覆停下來問使用者，不要自己選一邊，也不要回報完成。')
+  if (input.hints?.length && !node.judge) lines.push('', '## 使用者的補充（規格沒有改變）', ...input.hints.map((h) => `- ${h}`))
   if (input.assumptions?.length && (node.reads.includes('spec') || node.reads.includes('plan'))) {
     lines.push(
       '',

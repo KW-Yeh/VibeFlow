@@ -8,6 +8,7 @@ import type { AgentCliId } from './agents'
 import type { AgentEffort as EffortLevel } from './effort'
 import type { TokenUsage } from './progress'
 import type { QuotaWait } from './store'
+import type { AdjustEffect, AdjustPlan } from './canvas-adjust'
 
 export const CANVAS_STATE_VERSION = 2
 
@@ -206,7 +207,7 @@ export type CanvasTaskStatus = 'confirmed' | 'queued' | 'running' | 'waiting' | 
 export type WaitKind =
   | 'permission' | 'check_failed' | 'rounds_exhausted' | 'no_report' | 'question' | 'confirm'
   | 'deps_stopped' | 'launch_failed' | 'session_lost' | 'pr_watch_failed'
-  | 'repeated_failure' | 'scope_exceeded'
+  | 'repeated_failure' | 'scope_exceeded' | 'adjust'
 
 export interface CanvasWaiting {
   kind: WaitKind
@@ -246,6 +247,10 @@ export interface NodeRun {
   prEventAt?: number
   /** watch_pr: how many PR events this session has been given. */
   prEvents?: number
+  /** When it went on after a pause: a turn that ended earlier is not its answer. */
+  resumedAt?: number
+  /** The spec it worked from; absent = 1. */
+  specVersion?: number
   /** watch_pr: set while the session waits for the next PR event; it stays open and nothing is asked of it. */
   idleAt?: number
 }
@@ -291,6 +296,13 @@ export interface CanvasTask {
   kindReason?: string
   scope?: PlanScope
   approval?: PlanApproval
+  kind?: ResearchKind
+  adjustment?: CanvasAdjustment
+  /** How many adjustments were started: names the next one's folder and session. */
+  adjusted?: number
+  adjustments?: AdjustmentRecord[]
+  /** What the person added without changing the spec, when no session could take it. */
+  hints?: string[]
   /** Files outside the scope the person accepted. */
   scopeAccepted?: string[]
   /** The current run stopped on a usage limit; it holds no slot and carries on by itself. */
@@ -314,6 +326,44 @@ export interface CanvasTask {
   /** The taste scorer's progress on this task once it finished; `skipped` = nothing to score. Absent on tasks that finished before it was kept. */
   tasteScoring?: CanvasTasteScoring
   tasteCandidates?: number
+}
+
+/** One finished adjustment, kept as the task's history. */
+export interface AdjustmentRecord {
+  at: number
+  texts: string[]
+  effect: AdjustEffect
+  /** The spec version it made. */
+  version?: number
+  changes?: string[]
+  /** Who let it through. */
+  by: 'user' | 'auto'
+  reason?: string
+  /** The task it opened instead. */
+  madeId?: string
+}
+
+/** A change to the task being assessed; its step is paused meanwhile. */
+export interface CanvasAdjustment {
+  n: number
+  texts: { text: string; at: number }[]
+  status: 'assessing' | 'proposed' | 'failed'
+  agent: AgentCliId
+  model?: string
+  effort?: EffortLevel
+  sessionId: string
+  startedAt: number
+  askedAt?: number
+  reportedAt?: number
+  settledAt?: number
+  effect?: AdjustEffect
+  kind?: ResearchKind
+  reason?: string
+  plan?: AdjustPlan
+  /** effect flow: the branch already holds work, so the flow cannot simply change. */
+  hasWork?: boolean
+  quotaWait?: QuotaWait
+  paused: { status: CanvasTaskStatus; waiting?: CanvasWaiting }
 }
 
 export type CanvasTasteScoring = 'queued' | 'running' | 'done' | 'failed' | 'skipped'
@@ -588,7 +638,8 @@ export function idleWatch(task: Pick<CanvasTask, 'placement' | 'provisionedAt' |
 }
 
 /** A task counts against the running limit only while it can make progress: not while it waits for the person, a usage limit or the PR. */
-export function holdsSlot(task: Pick<CanvasTask, 'status' | 'placement' | 'provisionedAt' | 'runs' | 'quotaWait'>): boolean {
+export function holdsSlot(task: Pick<CanvasTask, 'status' | 'placement' | 'provisionedAt' | 'runs' | 'quotaWait' | 'adjustment'>): boolean {
+  if (task.adjustment) return task.adjustment.status === 'assessing' && !task.adjustment.quotaWait && Boolean(task.placement) && !task.placement!.queued
   return Boolean(task.placement) && !task.placement!.queued && task.status === 'running' && !task.quotaWait && !idleWatch(task)
 }
 
@@ -667,13 +718,13 @@ export function stoppedDeps(task: Pick<CanvasTask, 'after'>, tasks: readonly Can
 
 /** CLIs a usage limit has stopped. */
 export function limitedAgents(state: Pick<CanvasState, 'tasks' | 'researches'>): Set<AgentCliId> {
-  return new Set([...state.tasks, ...state.researches].flatMap((x) => (x.quotaWait ? [x.quotaWait.agent] : [])))
+  return new Set([...state.tasks, ...state.researches, ...state.tasks.flatMap((t) => t.adjustment ?? [])].flatMap((x) => (x.quotaWait ? [x.quotaWait.agent] : [])))
 }
 
 /** Tasks to start now, in the order they were placed, within the running limit. */
 export function startable(state: Pick<CanvasState, 'tasks' | 'settings' | 'researches'>): { start: string[]; slot: string[]; deps: string[]; quota: string[] } {
   const queued = state.tasks
-    .filter((t) => t.status === 'queued' && t.placement)
+    .filter((t) => t.status === 'queued' && t.placement && !t.adjustment)
     .sort((a, b) => a.placement!.placedAt - b.placement!.placedAt)
   let running = state.tasks.filter(holdsSlot).length
   const limit = state.settings.maxRunning
@@ -709,14 +760,20 @@ export function nodeSessionKey(taskId: string, seq: number): string {
   return `${KEY_PREFIX}n_${taskId}_${seq}`
 }
 
-export function isCanvasKey(key: string): boolean {
-  return /^canvas_(r_[A-Za-z0-9-]+|n_[A-Za-z0-9-]+_\d+)$/.test(key)
+export function adjustSessionKey(taskId: string, n: number): string {
+  return `${KEY_PREFIX}a_${taskId}_${n}`
 }
 
-export function parseCanvasKey(key: string): { kind: 'research'; id: string } | { kind: 'node'; taskId: string; seq: number } | null {
+export function isCanvasKey(key: string): boolean {
+  return /^canvas_(r_[A-Za-z0-9-]+|[na]_[A-Za-z0-9-]+_\d+)$/.test(key)
+}
+
+export function parseCanvasKey(key: string): { kind: 'research'; id: string } | { kind: 'node'; taskId: string; seq: number } | { kind: 'adjust'; taskId: string; n: number } | null {
   if (!isCanvasKey(key)) return null
   const research = /^canvas_r_(.+)$/.exec(key)
   if (research) return { kind: 'research', id: research[1] }
+  const adjust = /^canvas_a_(.+)_(\d+)$/.exec(key)
+  if (adjust) return { kind: 'adjust', taskId: adjust[1], n: Number(adjust[2]) }
   const node = /^canvas_n_(.+)_(\d+)$/.exec(key)!
   return { kind: 'node', taskId: node[1], seq: Number(node[2]) }
 }

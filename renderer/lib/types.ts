@@ -132,6 +132,7 @@ export type {
   NodeKind,
   NodeRead,
   NodeRun,
+  AdjustmentRecord,
   PlanGate,
   PlanScope,
   Research,
@@ -144,4 +145,4 @@ export type {
   WriteAccess,
 } from '../../packages/core/src/canvas'
 export type { DecideAction } from '../../packages/core/src/canvas-engine'
-export type { CanvasNotifyPayload, CanvasResearchFiles, CanvasTaskFiles } from '../../packages/core/src/client'
+export type { CanvasNotifyPayload, CanvasResearchFiles, CanvasSpecVersions, CanvasTaskFiles } from '../../packages/core/src/client'

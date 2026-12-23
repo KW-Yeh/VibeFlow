@@ -1054,3 +1054,208 @@ test('a task waiting for the person or the PR leaves its slot to the next one', 
   assert.equal(h.task('a').waiting.kind, 'confirm')
   assert.equal(h.task('b').status, 'running')
 })
+
+const FLOW = () => [makeNode('implement', 'i'), makeNode('verify', 'v', 'claude', { sendBack: { to: 'i', max: 3 } }), makeNode('open_pr', 'p'), makeNode('finish', 'f')]
+
+/** A task whose verify step is at work, on one commit. */
+async function verifying(t, extra = {}, gate) {
+  const h = await harness(t, { templates: [{ ...loop('one', FLOW()), ...(gate ? { gate } : {}) }] })
+  h.addTask('a', extra)
+  h.engine.place('a', 'one')
+  await h.settle()
+  await commitIn(h.task('a').worktreePath, 'src/a.ts', '1')
+  h.engine.report(h.currentKey('a'), {})
+  await h.turnEnds(h.currentKey('a'))
+  assert.equal(h.task('a').placement.index, 1)
+  h.activity.set(h.currentKey('a'), { state: 'working', at: h.deps.now() })
+  return h
+}
+
+/** The assessing agent writes its draft and reports. */
+async function assessed(h, id, effect, { spec, scope = SMALL, plan = {}, kind } = {}) {
+  const a = h.task(id).adjustment
+  const key = `canvas_a_${id}_${a.n}`
+  const dir = path.join(h.deps.taskDir(id), 'adjust', String(a.n))
+  if (spec) fs.writeFileSync(path.join(dir, 'spec.md'), spec)
+  if (scope) fs.writeFileSync(path.join(dir, 'scope.json'), JSON.stringify(scope))
+  fs.writeFileSync(path.join(dir, 'adjust.json'), JSON.stringify({ changes: ['AC-2 新增'], keeps: ['src/a.ts'], affects: [], ...plan }))
+  const result = h.engine.adjustDone(key, { effect, kind, reason: '理由' })
+  if (result.ok) await h.turnEnds(key)
+  return result
+}
+
+const SPEC_V2 = '# spec\n## 驗收條件\n- AC-1 works\n- AC-2 also\n'
+const specOf = (h, id) => fs.readFileSync(path.join(h.deps.taskDir(id), 'spec.md'), 'utf8')
+
+test('a hint that leaves the spec alone goes into the same session (factory-autopilot AC-14)', async (t) => {
+  const h = await verifying(t)
+  const node = h.currentKey('a')
+  const runs = h.task('a').runs.length
+  await h.engine.adjust('a', '先看 log')
+  assert.equal(h.task('a').adjustment.status, 'assessing')
+  assert.deepEqual(h.log.keys.at(-1), { key: node, data: '\x1b' })
+  assert.throws(() => h.engine.report(node, { verdict: 'pass', report: 'AC-1: pass｜ok' }), /正在調整/)
+  await h.turnEnds(node)
+  assert.equal(h.task('a').status, 'running', 'the paused turn ending hands nothing off')
+
+  assert.deepEqual(await assessed(h, 'a', 'none'), { ok: true, problems: [] })
+  assert.equal(h.task('a').adjustment, undefined)
+  assert.equal(h.task('a').runs.length, runs)
+  assert.equal(h.log.delivered.at(-1).key, node)
+  assert.match(h.log.delivered.at(-1).text, /先看 log/)
+  assert.equal(h.engine.versions('a').versions.length, 1)
+  assert.equal(h.task('a').adjustments[0].effect, 'none')
+  assert.ok(h.log.killed.includes('canvas_a_a_1'))
+
+  h.engine.onActivity(node, h.activity.get(node))
+  await h.settle()
+  assert.equal(h.task('a').status, 'running', 'the turn that was interrupted is not an answer')
+  h.engine.report(node, { verdict: 'pass', report: 'AC-1: pass｜ok' })
+  await h.turnEnds(node)
+  assert.equal(h.task('a').placement.index, 2)
+})
+
+test('a new version goes back to coding, and older reviews stop counting (factory-autopilot AC-15, AC-17)', async (t) => {
+  const h = await verifying(t, { criteria: ['AC-1'], pr: { number: 7, url: 'u' } })
+  h.engine.report(h.currentKey('a'), { verdict: 'fail', report: 'AC-1: fail｜舊的證據' })
+  await h.turnEnds(h.currentKey('a'))
+  const head = await git(h.task('a').worktreePath, 'rev-parse', 'HEAD')
+  assert.equal(h.task('a').placement.rounds.v, 1)
+  await h.engine.adjust('a', '也要支援 AC-2')
+  await assessed(h, 'a', 'spec', { spec: SPEC_V2 })
+  assert.equal(h.task('a').waiting.kind, 'adjust')
+  assert.match(h.task('a').waiting.reason, /AC-2 新增/)
+  assert.ok(!specOf(h, 'a').includes('AC-2'), 'nothing changes before the person says so')
+  assert.ok(h.engine.versions('a').draft.spec.includes('AC-2'))
+
+  await h.engine.decide('a', 'adjust_apply')
+  await h.settle()
+  const task = h.task('a')
+  assert.equal(task.placement.index, 0)
+  assert.deepEqual(task.placement.rounds, {})
+  assert.deepEqual(task.criteria, ['AC-1', 'AC-2'])
+  assert.equal(task.pr.number, 7)
+  assert.equal(task.runs.at(-1).specVersion, 2)
+  assert.equal(await git(task.worktreePath, 'rev-parse', 'HEAD'), head)
+  assert.match(h.log.starts.at(-1).command, /規格 v2/)
+  assert.match(h.log.starts.at(-1).command, /AC-2 also/)
+  assert.deepEqual(h.engine.versions('a').versions.map((v) => v.spec.includes('AC-2')), [false, true])
+
+  await commitIn(task.worktreePath, 'src/b.ts', '2')
+  h.engine.report(h.currentKey('a'), {})
+  await h.turnEnds(h.currentKey('a'))
+  assert.equal(h.task('a').placement.index, 1)
+  assert.match(h.log.starts.at(-1).command, /規格 v2/)
+  assert.doesNotMatch(h.log.starts.at(-1).command, /舊的證據|上次沒過的條件/)
+})
+
+test('dropping a change puts the spec and the step back (factory-autopilot AC-16)', async (t) => {
+  const h = await verifying(t)
+  const before = specOf(h, 'a')
+  const node = h.currentKey('a')
+  await h.engine.adjust('a', '改掉 AC-1')
+  await assessed(h, 'a', 'spec', { spec: SPEC_V2 })
+  await assert.rejects(h.engine.decide('a', 'stop'), /ADJUST|不適用|放棄/)
+  await h.engine.decide('a', 'adjust_drop')
+  await h.settle()
+  assert.equal(specOf(h, 'a'), before)
+  assert.equal(h.task('a').status, 'running')
+  assert.equal(h.currentKey('a'), node)
+  assert.equal(h.log.delivered.at(-1).key, node)
+  assert.match(h.log.delivered.at(-1).text, /取消了調整/)
+  assert.ok(!fs.existsSync(path.join(h.deps.taskDir('a'), 'adjust', '1')))
+})
+
+test('text sent during an assessment joins it (factory-autopilot AC-18)', async (t) => {
+  const h = await verifying(t)
+  await h.engine.adjust('a', '第一段')
+  h.activity.set('canvas_a_a_1', { state: 'working', at: h.deps.now() })
+  await h.engine.adjust('a', '第二段')
+  assert.equal(h.task('a').adjustment.n, 1)
+  assert.deepEqual(h.task('a').adjustment.texts.map((x) => x.text), ['第一段', '第二段'])
+  assert.match(h.log.starts.at(-1).command, /第一段/)
+  assert.match(h.log.starts.at(-1).command, /第二段/)
+  await assessed(h, 'a', 'spec', { spec: SPEC_V2 })
+  await h.engine.adjust('a', '第三段')
+  assert.equal(h.task('a').status, 'running')
+  assert.match(h.log.delivered.at(-1).text, /第三段/)
+  await assessed(h, 'a', 'spec', { spec: SPEC_V2 })
+  assert.equal(h.engine.versions('a').versions.length, 1)
+  assert.equal(h.task('a').waiting.kind, 'adjust')
+})
+
+test('the gate decides a new version too, unless other tasks are reached (factory-autopilot AC-19)', async (t) => {
+  const h = await verifying(t, {}, 'auto')
+  await h.engine.adjust('a', '加 AC-2')
+  await assessed(h, 'a', 'spec', { spec: SPEC_V2 })
+  assert.equal(h.task('a').status, 'running')
+  assert.equal(h.task('a').adjustments[0].by, 'auto')
+  assert.ok(specOf(h, 'a').includes('AC-2'))
+  await h.engine.adjust('a', '再改')
+  await assessed(h, 'a', 'spec', { spec: `${SPEC_V2}- AC-3 x\n`, plan: { affects: ['task b'] } })
+  assert.equal(h.task('a').waiting.kind, 'adjust')
+})
+
+test('a separate piece opens its own plan and leaves the task going', async (t) => {
+  const h = await verifying(t)
+  await h.engine.adjust('a', '順便做報表')
+  await assessed(h, 'a', 'separate', { plan: { separate: '新增報表' } })
+  await h.engine.decide('a', 'adjust_separate')
+  await h.settle()
+  assert.equal(h.state().researches[0].title, '新增報表')
+  assert.ok(fs.existsSync(path.join(h.deps.researchDir(h.state().researches[0].id), 'base', 'spec.md')))
+  assert.equal(h.task('a').status, 'running')
+  assert.equal(h.task('a').adjustments[0].madeId, h.state().researches[0].id)
+})
+
+test('another flow needs an untouched branch (factory-autopilot AC-10)', async (t) => {
+  const bug = '# x\n## 重現\n1\n實際 a 預期 b\n## 根因\n`a.ts:1` 觸發\n## 驗收條件\n- AC-1 重現案例改為通過\n'
+  const h = await harness(t)
+  h.addTask('q', { kind: 'feature', suggestedLoop: 'builtin:feature' })
+  h.engine.place('q', 'builtin:feature')
+  await h.settle()
+  await h.engine.changeFlow('q', 'bug')
+  assert.match(h.log.starts.at(-1).command, /重現步驟/)
+  fs.writeFileSync(path.join(h.deps.taskDir('q'), 'adjust', '1', 'plan.md'), 'plan')
+  assert.deepEqual(await assessed(h, 'q', 'flow', { spec: bug, kind: 'bug' }), { ok: true, problems: [] })
+  await h.engine.decide('q', 'adjust_apply')
+  await h.settle()
+  assert.equal(h.task('q').placement.templateId, 'builtin:bug')
+  assert.equal(h.task('q').placement.index, 0)
+  assert.equal(h.task('q').kind, 'bug')
+  await commitIn(h.task('q').worktreePath, 'a.ts', '1')
+  await assert.rejects(h.engine.changeFlow('q', 'feature'), /已經有 1 個 commit/)
+})
+
+test('an assessment that stops short keeps the text and can be tried again', async (t) => {
+  const h = await verifying(t)
+  await h.engine.adjust('a', '改一下')
+  h.replies.set('canvas_a_a_1', '哪一個？')
+  await h.turnEnds('canvas_a_a_1')
+  assert.equal(h.task('a').waiting.kind, 'adjust')
+  assert.equal(h.task('a').waiting.message, '哪一個？')
+  await h.engine.decide('a', 'adjust_retry')
+  assert.equal(h.task('a').adjustment.status, 'assessing')
+  assert.equal(h.task('a').adjustment.texts[0].text, '改一下')
+  h.alive.delete('canvas_a_a_1')
+  await h.engine.resume()
+  assert.match(h.task('a').waiting.reason, /重新啟動/)
+})
+
+test('a queued task keeps its place and starts on the new version', async (t) => {
+  const h = await harness(t, { templates: [loop('one', FLOW())] })
+  h.engine.setMaxRunning(1)
+  h.addTask('a')
+  h.addTask('b')
+  h.engine.place('a', 'one')
+  h.engine.place('b', 'one')
+  await h.settle()
+  await h.engine.adjust('b', '加 AC-2')
+  await assessed(h, 'b', 'spec', { spec: SPEC_V2 })
+  await h.engine.decide('b', 'adjust_apply')
+  assert.equal(h.task('b').status, 'queued')
+  await h.engine.stopLoop('a')
+  await h.settle()
+  assert.equal(h.task('b').status, 'running')
+  assert.match(h.log.starts.at(-1).command, /規格 v2/)
+})

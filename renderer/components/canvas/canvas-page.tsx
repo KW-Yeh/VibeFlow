@@ -295,6 +295,7 @@ export function CanvasPage({
               task={task?.status === 'done' ? task : null}
               open={task?.status === 'done' && !editing}
               onClose={closeDrawer}
+              onOpenResearch={onSelect}
             />
             <ResearchDrawer
               research={research}

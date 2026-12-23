@@ -128,6 +128,7 @@ import { createTasteService } from './taste-service'
 import { createCanvasEngine, CanvasError, type DecideAction } from './canvas-engine'
 import { mutateCanvas, readCanvas, readText, researchDir, taskDir } from './canvas-store'
 import { pendingToolCall } from './canvas-checks'
+import { ADJUST_EFFECTS, type AdjustEffect } from './canvas-adjust'
 import { extractCriteria, isCanvasKey, parseCanvasKey, parseNodes, parseProposalInput, PLAN_GATES, RESEARCH_KINDS, validateTemplate, type PlanGate, type ResearchKind } from './canvas'
 import { buildLaunchCommand } from './launch'
 import { builtinPrScripts, createPrWatcher } from './pr-watcher'
@@ -2783,6 +2784,19 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       const nodeId = p.nodeId === undefined ? undefined : str(p.nodeId, 'nodeId')
       return canvas.decide(str(p.taskId, 'taskId'), str(p.action, 'action') as DecideAction, { note, nodeId })
     },
+    'canvas:task:adjust': (payload) => {
+      const p = obj<{ taskId: unknown; text: unknown }>(payload, 'payload')
+      return canvas.adjust(str(p.taskId, 'taskId'), str(p.text, 'text'))
+    },
+    'canvas:task:flow': (payload) => {
+      const p = obj<{ taskId: unknown; kind: unknown }>(payload, 'payload')
+      return canvas.changeFlow(str(p.taskId, 'taskId'), researchKind(p.kind))
+    },
+    'canvas:task:versions': (taskId) => canvas.versions(str(taskId, 'taskId')),
+    'canvas:task:basedOn': (payload) => {
+      const p = obj<{ taskId: unknown; text: unknown }>(payload, 'payload')
+      return canvas.basedOn(str(p.taskId, 'taskId'), str(p.text, 'text').slice(0, MAX_MESSAGE_LENGTH))
+    },
     'canvas:task:edit': (payload) => {
       const p = obj<{ taskId: unknown; title?: unknown; baseBranch?: unknown; after?: unknown }>(payload, 'payload')
       return canvas.editTask(str(p.taskId, 'taskId'), {
@@ -2869,6 +2883,15 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       if (p.verdict !== undefined && p.verdict !== 'pass' && p.verdict !== 'fail') invalid('verdict must be pass or fail')
       const report = p.report === undefined ? undefined : str(p.report, 'report')
       return canvas.report(key, { verdict: p.verdict as 'pass' | 'fail' | undefined, report })
+    },
+    'canvas:adjust:report': (payload) => {
+      const p = obj<{ sessionKey: unknown; effect: unknown; kind?: unknown; reason?: unknown }>(payload, 'payload')
+      if (!ADJUST_EFFECTS.includes(p.effect as AdjustEffect)) invalid(`effect must be one of ${ADJUST_EFFECTS.join(', ')}`)
+      return canvas.adjustDone(str(p.sessionKey, 'sessionKey'), {
+        effect: p.effect as AdjustEffect,
+        ...(p.kind === undefined ? {} : { kind: researchKind(p.kind) }),
+        ...(p.reason === undefined ? {} : { reason: str(p.reason, 'reason') }),
+      })
     },
     'canvas:research:report': (payload) => {
       const p = obj<{ sessionKey: unknown; kind?: unknown; reason?: unknown; done?: unknown }>(payload, 'payload')

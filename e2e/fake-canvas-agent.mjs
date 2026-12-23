@@ -11,7 +11,8 @@
 // A node looks itself up in the canvas store: an implementing node commits a
 // file; a judging node fails its first round and passes the next. A task whose
 // title has 問問題 ends its first turn on a question without reporting, and does
-// the work once it is answered.
+// the work once it is answered. An assessment of a change (canvas_a_) adds one
+// criterion to the spec and reports it.
 import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -101,10 +102,20 @@ function node() {
   vf(['canvas', 'node', 'done'])
 }
 
+/** Every change adds one criterion, except a hint (提示). */
+function adjust(text) {
+  if (text.includes('提示：')) return vf(['canvas', 'adjust', 'done', '--effect', 'none', '--reason', '只是提示'])
+  const n = (fs.readFileSync('spec.md', 'utf8').match(/^- AC-/gm) ?? []).length + 1
+  fs.appendFileSync('spec.md', `- AC-${n}：${n} 也要做到\n`)
+  fs.writeFileSync('adjust.json', JSON.stringify({ changes: [`新增 AC-${n}`], keeps: ['已經寫好的部分'], tests: false, affects: [] }))
+  vf(['canvas', 'adjust', 'done', '--effect', 'spec', '--reason', '多了一條驗收條件'])
+}
+
 console.log(`fake-canvas-agent ${key}`)
 startTurn('brief')
 try {
   if (key.startsWith('canvas_r_')) research()
+  else if (key.startsWith('canvas_a_')) adjust(args.join('\n'))
   else node()
 } catch (err) {
   console.log(`fake-canvas-agent failed: ${err.message}`)
@@ -119,6 +130,7 @@ rl.on('line', (text) => {
   if (text.includes('retitle-task')) fs.writeFileSync('tasks.json', JSON.stringify({ tasks: [{ key: 'export', title: '匯出按鈕（改）', loop: 'feature', note: '只做 CSV' }] }))
   if (text.includes('drop-plan')) fs.rmSync('plan.md')
   if (/retitle-task|drop-plan/.test(text)) return
+  if (key.startsWith('canvas_a_')) adjust(text)
   if (asking) {
     asking = false
     try { node() } catch (err) { console.log(`fake-canvas-agent failed: ${err.message}`) }

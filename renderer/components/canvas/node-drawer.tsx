@@ -1,7 +1,9 @@
 import { X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 
-import { CHECK_LABELS, READ_LABELS, SCOPE_LABELS, SESSIONLESS, WRITE_LABELS, nodeSessionKey } from '../../../packages/core/src/canvas'
+import { CHECK_LABELS, READ_LABELS, SCOPE_LABELS, SESSIONLESS, WRITE_LABELS, adjustSessionKey, nodeSessionKey } from '../../../packages/core/src/canvas'
+import { currentVersion } from '../../../packages/core/src/canvas-adjust'
+import { AdjustBox, SpecVersions } from '@/components/canvas/adjust-panel'
 import { CanvasDecisionBar } from '@/components/canvas/canvas-decision-bar'
 import { CanvasPrChip, canvasTaskHasPr } from '@/components/canvas/canvas-pr'
 import { CanvasTerminals, type PoolEntry } from '@/components/canvas/canvas-terminals'
@@ -18,11 +20,12 @@ import type { CanvasState, CanvasTask, CanvasTaskFiles, LoopNode, NodeRun, RunRe
 import { errorText } from '@/lib/use-canvas'
 import { cn } from '@/lib/utils'
 
-type Tab = 'terminal' | 'settings' | 'outputs' | 'history'
+type Tab = 'terminal' | 'settings' | 'outputs' | 'spec' | 'history'
 const TABS: { id: Tab; label: string }[] = [
   { id: 'terminal', label: 'Terminal' },
   { id: 'settings', label: '節點設定' },
   { id: 'outputs', label: '前面節點的產出' },
+  { id: 'spec', label: '規格版本' },
   { id: 'history', label: '歷程' },
 ]
 
@@ -112,7 +115,7 @@ export function Outputs({ task, files, diff, runs }: { task: CanvasTask; files: 
   )
 }
 
-export function History({ runs, files }: { runs: NodeRun[]; files: CanvasTaskFiles | null }) {
+export function History({ runs, files, version = 1 }: { runs: NodeRun[]; files: CanvasTaskFiles | null; version?: number }) {
   if (runs.length === 0) return <p className="text-sm text-muted-foreground">還沒有節點跑過。</p>
   return (
     <ol className="flex flex-col gap-2 text-sm">
@@ -134,6 +137,7 @@ export function History({ runs, files }: { runs: NodeRun[]; files: CanvasTaskFil
               {usage > 0 && ` · ${formatTokens(usage)} tok`}
               {run.prEvents ? ` · 處理 ${run.prEvents} 次 PR 狀況` : ''}
               {run.feedback && ' · 帶著退回的報告'}
+              {version > 1 && ` · 規格 v${run.specVersion ?? 1}${run.verdict && (run.specVersion ?? 1) < version ? '（舊版，不算數）' : ''}`}
             </div>
             {report && (
               <details className="mt-1">
@@ -196,11 +200,12 @@ export function NodeDrawer({
     for (const t of state.tasks) {
       const run = t.runs[t.runs.length - 1]
       if (run && !run.endedAt) keys.add(nodeSessionKey(t.id, run.seq))
+      if (t.adjustment) keys.add(adjustSessionKey(t.id, t.adjustment.n))
     }
     return keys
   }, [state.tasks])
   const currentRun = task?.runs[task.runs.length - 1]
-  const currentKey = task && currentRun && !currentRun.endedAt ? nodeSessionKey(task.id, currentRun.seq) : null
+  const currentKey = task?.adjustment ? adjustSessionKey(task.id, task.adjustment.n) : task && currentRun && !currentRun.endedAt ? nodeSessionKey(task.id, currentRun.seq) : null
   const taskId = task?.id ?? ''
   const current = useMemo<PoolEntry | null>(() => (currentKey ? { key: currentKey, ownerId: taskId } : null), [currentKey, taskId])
 
@@ -291,11 +296,13 @@ export function NodeDrawer({
         <div className="min-h-0 flex-1 overflow-auto px-4 py-3">
           {tab === 'settings' && <NodeSettings node={node} task={task} />}
           {tab === 'outputs' && <Outputs task={task} files={files} diff={diff} runs={task.runs} />}
-          {tab === 'history' && <History runs={task.runs} files={files} />}
+          {tab === 'history' && <History runs={task.runs} files={files} version={currentVersion(task)} />}
+          {tab === 'spec' && <SpecVersions task={task} />}
         </div>
       )}
       {task && (
         <div className="flex shrink-0 flex-col gap-2 border-t border-border px-4 py-2.5">
+          <AdjustBox task={task} onOpenResearch={onOpenResearch} />
           {backOpen && (
             <form
               className="flex flex-col gap-2"
@@ -326,11 +333,11 @@ export function NodeDrawer({
           <div className="flex flex-wrap items-center gap-2">
             {inLoop && (
               <>
-                <Button size="sm" variant="outline" disabled={busy || task.status === 'queued'} onClick={() => act(() => canvasApi()?.rerun(task.id))}>重跑這個節點</Button>
-                <Button size="sm" variant="outline" disabled={busy || targets.length === 0} onClick={() => setBackOpen((v) => !v)}>退回到…</Button>
+                <Button size="sm" variant="outline" disabled={busy || task.status === 'queued' || Boolean(task.adjustment)} onClick={() => act(() => canvasApi()?.rerun(task.id))}>重跑這個節點</Button>
+                <Button size="sm" variant="outline" disabled={busy || targets.length === 0 || Boolean(task.adjustment)} onClick={() => setBackOpen((v) => !v)}>退回到…</Button>
               </>
             )}
-            {task.status === 'confirmed' && state.templates.some((t) => t.id === task.suggestedLoop) && (
+            {task.status === 'confirmed' && !task.adjustment && state.templates.some((t) => t.id === task.suggestedLoop) && (
               <Button size="sm" disabled={busy} onClick={() => act(() => canvasApi()?.place({ taskId: task.id, templateId: task.suggestedLoop! }))}>開始</Button>
             )}
             {state.researches.some((r) => r.id === task.researchId) && (

@@ -190,3 +190,11 @@
 - 入口按鈕叫「交給工廠」，不叫「新增任務」：同一頁的頂列已經有看板的「新增任務」。
 - `LoopTemplate.signals` 還沒加入。判斷訊號目前寫在 `canvas-brief.ts`，第 5 段做設定頁時再處理。
 - 尚未驗證：真的 agent 從送出描述一路跑到 Draft PR；真的額度用盡與恢復。目前只用假的 session 測過。
+
+### 第 2 段（2026-12-23）
+
+- 引擎的調整流程獨立成 `canvas-adjusting.ts`，規則放在 `canvas-adjust.ts`。決定按鈕沿用 `canvas:task:decide`，沒有另外新增 `adjust:decide`。
+- 評估中的 session 還在回答時又收到補充，會先結束再帶著全部文字重新啟動，避免它用舊的內容回報。
+- 真的 Codex：在測試 repo 執行到一半時送出提示，暫停、評估、回到同一個 session 並完成任務。
+- 真的 Claude：在規劃 session 執行前景指令時送出 Esc，再送文字，1.4 秒後在同一個對話照新的內容回覆。測試 repo 會跳出「Trust this repository?」，這個提示要由使用者決定，所以沒有用 Claude 跑完整的任務流程。
+- 尚未驗證：真的 agent 產生新版規格後重做，以及已開 PR 的任務沿用同一個 PR。兩者目前只用假的 session 測過。
