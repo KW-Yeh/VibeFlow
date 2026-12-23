@@ -4,7 +4,7 @@
 // transcript whose last line ends the turn, which is how core notices the
 // turn is over.
 //
-// A research writes spec.md, plan.md and tasks.json and reports kind and done.
+// A research writes spec.md, plan.md, tasks.json and scope.json and reports kind and done.
 // Told `retitle-task` or `drop-plan` later, it changes its outputs and, like a
 // real agent that thinks it already reported, does not report again. That turn
 // lasts until `finish-turn`, so a test can see the research reopened.
@@ -72,7 +72,8 @@ function research() {
   ].join('\n'))
   fs.writeFileSync('plan.md', '# Plan\n\n- 加一個匯出按鈕\n')
   fs.writeFileSync('tasks.json', JSON.stringify({ tasks: [{ key: 'export', title: '匯出按鈕', loop: 'feature' }] }))
-  vf(['canvas', 'research', 'kind', 'feature'])
+  fs.writeFileSync('scope.json', JSON.stringify({ files: ['src/export.ts'], contract: false, data: false, deps: false, reversible: true, questions: [] }))
+  vf(['canvas', 'research', 'kind', 'feature', '--reason', '要新增匯出按鈕'])
   vf(['canvas', 'research', 'done'])
 }
 

@@ -3,10 +3,12 @@ import { useEffect, useMemo, useState } from 'react'
 
 import {
   CHECK_LABELS,
+  GATE_LABELS,
   NODE_CHECKS,
   NODE_KIND_LABELS,
   NODE_READS,
   NODE_TEMPLATE_KINDS,
+  PLAN_GATES,
   READ_LABELS,
   SESSIONLESS,
   WRITE_LABELS,
@@ -21,7 +23,7 @@ import { HoldButton } from '@/components/ui/hold-button'
 import { Select } from '@/components/ui/select'
 import { canvasApi } from '@/lib/api'
 import { loopLabel } from '@/lib/canvas-view'
-import type { AgentCliId, AgentEffort, CanvasState, LoopNode, LoopTemplate, NodeKind, WriteAccess } from '@/lib/types'
+import type { AgentCliId, AgentEffort, CanvasState, LoopNode, LoopTemplate, NodeKind, PlanGate, WriteAccess } from '@/lib/types'
 import { errorText } from '@/lib/use-canvas'
 import { cn } from '@/lib/utils'
 
@@ -322,10 +324,26 @@ export function LoopEditor({ template, state, onBack }: { template: LoopTemplate
               節點只能一對一往下接，收工固定在最後。會下判定的節點才能設「沒通過時退回」，只能往前退。存檔會存成新版本：跑中的任務繼續用它們開始時的版本，新放進起點的任務用最新版本。
             </p>
           </div>
+          {template.builtin !== 'pr' && (
+            <div className="flex items-center gap-3 rounded-lg border border-border px-4 py-3">
+              <div className="flex min-w-0 flex-1 flex-col">
+                <span className="text-sm font-semibold">規格確認</span>
+                <span className="text-xs text-muted-foreground">「小任務自動通過」只放行範圍是「小」、而且沒有待確認事項的規格；「全自動」會採用 agent 建議的選項，並列在 PR 裡。從下一份規格開始生效</span>
+              </div>
+              <Select
+                aria-label="規格確認"
+                value={template.gate ?? 'always'}
+                disabled={busy}
+                onChange={(gate) => act(() => canvasApi()?.setGate({ templateId: template.id, gate: gate as PlanGate }))}
+                className={cn(ROW_INPUT, 'w-36')}
+                options={PLAN_GATES.map((gate) => ({ value: gate, label: GATE_LABELS[gate] }))}
+              />
+            </div>
+          )}
           <div className="flex items-center gap-3 rounded-lg border border-border px-4 py-3">
             <div className="flex min-w-0 flex-1 flex-col">
               <span className="text-sm font-semibold">工廠設定 · 同時執行上限</span>
-              <span className="text-xs text-muted-foreground">所有閉環共用；達到上限時，新放進起點的任務排隊「等空位」</span>
+              <span className="text-xs text-muted-foreground">所有閉環共用；等你、等額度與等 PR 的任務不占名額；達到上限時，新的任務排隊「等空位」</span>
             </div>
             <Select
               aria-label="同時執行上限"

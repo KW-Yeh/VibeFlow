@@ -6,12 +6,10 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import {
-  BUILTIN_LOOP_IDS,
   CANVAS_STATE_VERSION,
   DEFAULT_MAX_RUNNING,
-  builtinTemplate,
-  builtinTemplateId,
   defaultCanvasState,
+  refreshBuiltins,
   type CanvasState,
 } from './canvas'
 import { JsonStore } from './json-store'
@@ -24,6 +22,7 @@ let storeDir: string | null = null
 export function getCanvasStore(): JsonStore<CanvasState> {
   const dir = getPlatform().userDataDir()
   if (!store || storeDir !== dir) {
+    keepBeforeUpgrade(path.join(dir, 'canvas-state.json'))
     store = new JsonStore<CanvasState>({ name: 'canvas-state', defaults: defaultCanvasState(Date.now()) })
     storeDir = dir
     migrateCanvas(store)
@@ -31,11 +30,24 @@ export function getCanvasStore(): JsonStore<CanvasState> {
   return store
 }
 
+/** An older VibeFlow drops the fields it does not know when it saves, so the file it can read is kept once. */
+function keepBeforeUpgrade(file: string): void {
+  const text = readText(file)
+  if (text === null) return
+  let version: unknown
+  try {
+    version = (JSON.parse(text) as { version?: unknown }).version ?? 0
+  } catch {
+    return
+  }
+  if (typeof version !== 'number' || version >= CANVAS_STATE_VERSION) return
+  const backup = file.replace(/\.json$/, `.v${version}.json`)
+  if (!fs.existsSync(backup)) fs.writeFileSync(backup, text, { flag: 'wx' })
+}
+
 function migrateCanvas(s: JsonStore<CanvasState>): void {
-  const templates = s.get('templates') ?? []
-  // A built-in loop can be changed but never deleted; one missing from the file comes back.
-  const missing = BUILTIN_LOOP_IDS.filter((id) => !templates.some((t) => t.id === builtinTemplateId(id)))
-  if (missing.length) s.set('templates', [...missing.map((id) => builtinTemplate(id, Date.now())), ...templates])
+  const templates = refreshBuiltins(s.get('templates') ?? [], Date.now())
+  if (templates) s.set('templates', templates)
   if (!s.get('settings')) s.set('settings', { maxRunning: DEFAULT_MAX_RUNNING })
   if ((s.get('version') ?? 0) < CANVAS_STATE_VERSION) s.set('version', CANVAS_STATE_VERSION)
 }

@@ -80,7 +80,7 @@ export function PlanningRegion({
       ))}
       {researches.length + tasks.length === 0 && (
         <p className="rounded-lg border border-dashed border-border px-3 py-6 text-center text-xs text-muted-foreground">
-          還沒有研究。按右上角「＋ 新增研究」開始。
+          還沒有任務。按右上角「＋ 交給工廠」開始。
         </p>
       )}
       {confirmedResearches.length > 0 && (

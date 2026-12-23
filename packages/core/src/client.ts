@@ -41,7 +41,7 @@ export interface TerminalForkedPayload {
   inWorkspace: boolean
 }
 import type { SubAgentRun } from './subagents'
-import type { CanvasSettings, CanvasState, CanvasTask, LoopNode, LoopTemplate, Research, ResearchKind, TaskProposal, TemplateProblems } from './canvas'
+import type { CanvasSettings, CanvasState, CanvasTask, LoopNode, LoopTemplate, PlanGate, Research, ResearchKind, TaskProposal, TemplateProblems } from './canvas'
 import type { DecideAction } from './canvas-engine'
 import type { DeliveryVia } from './mailbox'
 import type { ProgressNotification, TaskProgress } from './progress'
@@ -433,14 +433,15 @@ export function createBridge(t: BridgeTransport) {
     onChanged: (callback: (state: CanvasState) => void): (() => void) => t.on('canvas:changed', (s) => callback(s as CanvasState)),
     onNotify: (callback: (payload: CanvasNotifyPayload) => void): (() => void) => t.on('canvas:notify', (p) => callback(p as CanvasNotifyPayload)),
     createResearch: (input: { title: string; background?: string; projectPath: string; agent?: AgentCliId; model?: string; effort?: AgentEffort }): Promise<Research> => t.invoke('canvas:research:create', input),
+    /** One text: a link to the person's own PR goes to PR 照護, anything else is planned first. Answers the id of what it made. */
+    submit: (input: { text: string; projectPath: string; agent?: AgentCliId; model?: string; effort?: AgentEffort }): Promise<{ id: string }> => t.invoke('canvas:submit', input),
     setResearchKind: (input: { researchId: string; kind: ResearchKind }): Promise<Research> => t.invoke('canvas:research:kind', input),
     continueResearch: (input: { researchId: string; text?: string }): Promise<Research> => t.invoke('canvas:research:continue', input),
     recheckResearch: (researchId: string): Promise<{ ok: boolean; problems: string[]; files?: string[] }> => t.invoke('canvas:research:recheck', researchId),
     saveProposals: (input: { researchId: string; proposals: TaskProposal[] }): Promise<Research> => t.invoke('canvas:research:proposals', input),
-    confirmResearch: (input: { researchId: string; proposals: TaskProposal[] }): Promise<CanvasTask[]> => t.invoke('canvas:research:confirm', input),
+    confirmResearch: (input: { researchId: string; proposals: TaskProposal[]; start?: boolean }): Promise<CanvasTask[]> => t.invoke('canvas:research:confirm', input),
     deleteResearch: (researchId: string): Promise<void> => t.invoke('canvas:research:delete', researchId),
     researchFiles: (researchId: string): Promise<CanvasResearchFiles> => t.invoke('canvas:research:files', researchId),
-    adoptPr: (input: { projectPath: string; pr: number }): Promise<CanvasTask> => t.invoke('canvas:research:fromPr', input),
     place: (input: { taskId: string; templateId: string }): Promise<CanvasTask> => t.invoke('canvas:task:place', input),
     unplace: (taskId: string): Promise<CanvasTask> => t.invoke('canvas:task:unplace', taskId),
     stop: (taskId: string): Promise<void> => t.invoke('canvas:task:stop', taskId),
@@ -460,6 +461,7 @@ export function createBridge(t: BridgeTransport) {
     /** A task watching its PR checks it now; false when it is not between watch rounds. */
     checkPr: (taskId: string): Promise<boolean> => t.invoke('canvas:task:checkPr', taskId),
     saveTemplate: (input: { templateId: string; name?: string; nodes: LoopNode[] }): Promise<LoopTemplate> => t.invoke('canvas:template:save', input),
+    setGate: (input: { templateId: string; gate: PlanGate }): Promise<LoopTemplate> => t.invoke('canvas:template:gate', input),
     validateTemplate: (nodes: LoopNode[]): Promise<TemplateProblems> => t.invoke('canvas:template:validate', nodes),
     restoreTemplate: (templateId: string): Promise<LoopTemplate> => t.invoke('canvas:template:restore', templateId),
     createTemplate: (input: { name?: string }): Promise<LoopTemplate> => t.invoke('canvas:template:create', input),
@@ -471,7 +473,7 @@ export function createBridge(t: BridgeTransport) {
     /** The CLI inside a node session. */
     report: (input: { sessionKey: string; verdict?: 'pass' | 'fail'; report?: string }): Promise<{ taskId: string; node: string }> => t.invoke('canvas:report', input),
     /** The CLI inside a research session: its kind, or that it is done. */
-    researchReport: (input: { sessionKey: string; kind?: ResearchKind }): Promise<Research | { ok: boolean; problems: string[]; files?: string[] }> => t.invoke('canvas:research:report', input),
+    researchReport: (input: { sessionKey: string; kind?: ResearchKind; reason?: string }): Promise<Research | { ok: boolean; problems: string[]; files?: string[] }> => t.invoke('canvas:research:report', input),
   },
   usage: {
     /** The Claude plan limits the user's status line last wrote (docs/features/plan-usage). */

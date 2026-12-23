@@ -132,6 +132,8 @@ export type {
   NodeKind,
   NodeRead,
   NodeRun,
+  PlanGate,
+  PlanScope,
   Research,
   ResearchKind,
   ResearchStatus,

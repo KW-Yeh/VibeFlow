@@ -12,6 +12,7 @@ import {
   type LoopNode,
   type NodeRun,
   type ResearchKind,
+  type ScopeQuestion,
 } from './canvas'
 import { BOARD_CLI_SETUP } from './launch'
 import { CATCH_MOMENTS } from './taste/types'
@@ -57,6 +58,27 @@ const TASKS_FORMAT = [
   'criteria 列出這個任務負責的驗收條件編號。拆成多個任務時每個都要寫，而且 spec 的每一條都要有任務負責；只有一個任務時可以省略，代表全部。',
 ]
 
+/** How to tell the kinds apart; the order settles a tie on the safer side. */
+const KIND_SIGNALS = [
+  '判斷類型時依序比對，兩類都像時選排在前面的：',
+  '1. 調查（investigation）：只要答案，沒有要求改東西。',
+  '2. Bug 修正（bug）：現在的行為和應有的行為有落差。',
+  '3. 重構（refactor）：要改結構，外部行為不變。',
+  '4. 新功能（feature）：要新增或改變使用者看得到的行為。',
+  '理由用一句話寫出你依據什麼判斷；兩類都像時，寫出另一個可能的類型。研究途中發現判斷錯了，就重新回報類型並補齊產出。',
+]
+
+const SCOPE_FORMAT = [
+  'scope.json 的格式（調查不用寫）：',
+  '{ "files": ["<預計修改的檔案，從專案根目錄算起>"], "contract": false, "data": false, "deps": false, "reversible": true, "questions": [ { "question": "<要使用者決定的事>", "suggestion": "<你建議的選項>" } ] }',
+  '- files 列出全部預計新增、修改或刪除的檔案，包含測試、lock 檔與 migration。開 PR 前會用實際的 diff 核對。',
+  '- contract：會不會改到其他程式或使用者依賴的介面。',
+  '- data：會不會改到重新啟動後仍會留存的資料。',
+  '- deps：會不會新增、升級或移除相依套件。',
+  '- reversible：能不能用一個 commit 還原。',
+  '- 不確定的那一項不要寫，不要猜。沒有要使用者決定的事時，questions 寫 []。',
+]
+
 export interface ResearchBriefInput {
   title: string
   background: string
@@ -81,7 +103,7 @@ export function researchSystemPrompt(input: ResearchBriefInput): string {
     '',
     ...BOARD_CLI_SETUP,
     '',
-    '回報研究類型：VF canvas research kind <feature|bug|refactor|investigation>',
+    '回報研究類型：VF canvas research kind <feature|bug|refactor|investigation> --reason "<判斷的理由>"',
     `寫完產出：VF canvas research done ${VF_NOTE}`,
     '檢查沒過時 VibeFlow 會告訴你缺什麼，補齊後再回報一次。',
     '回報之後使用者又提問或要你修改時，研究會回到「研究中」。回答或改完檔案後，一定要再執行一次 VF canvas research done，不要因為之前回報過就略過。'
@@ -101,17 +123,18 @@ export function researchPrompt(input: ResearchBriefInput): string {
       '2. 研究專案、需要時發問，然後依類型寫出產出：'
     )
   }
+  if (!input.kind) lines.push('', ...KIND_SIGNALS)
   lines.push('', '各類型要寫出的檔案：')
   for (const kind of ['feature', 'bug', 'refactor', 'investigation'] as const) {
     lines.push(`${RESEARCH_KIND_LABELS[kind]}（${kind}）：`, ...researchOutputs(kind))
   }
-  lines.push('', ...TASKS_FORMAT)
+  lines.push('', ...TASKS_FORMAT, '', ...SCOPE_FORMAT)
   return lines.join('\n')
 }
 
 /** Sent into a running research when the person changes its kind. */
 export function kindChangedMessage(kind: ResearchKind): string {
-  return [`使用者把這個研究的類型改成「${RESEARCH_KIND_LABELS[kind]}」。依這個類型補齊產出：`, ...researchOutputs(kind), ...(kind === 'investigation' ? [] : ['', ...TASKS_FORMAT])].join('\n')
+  return [`使用者把這個研究的類型改成「${RESEARCH_KIND_LABELS[kind]}」。依這個類型補齊產出：`, ...researchOutputs(kind), ...(kind === 'investigation' ? [] : ['', ...TASKS_FORMAT, '', ...SCOPE_FORMAT])].join('\n')
 }
 
 export interface PriorReport {
@@ -154,6 +177,10 @@ export interface NodeBriefInput {
   prEvent?: string
   /** retro: one line per earlier run. */
   history?: string[]
+  /** Decisions the plan left open, settled the way the research suggested. */
+  assumptions?: ScopeQuestion[]
+  /** The person saw them when confirming the plan. */
+  assumptionsConfirmed?: boolean
   canWrite: boolean
 }
 
@@ -222,6 +249,14 @@ export function nodeBrief(input: NodeBriefInput): string {
   if (input.prEvent) lines.push('', '## PR 狀況', input.prEvent)
   if (input.pr) lines.push('', `PR：#${input.pr.number} ${input.pr.url}`)
   if (node.reads.includes('spec') && input.spec?.trim()) lines.push('', '## spec.md', clip(input.spec.trim()))
+  if (input.assumptions?.length && (node.reads.includes('spec') || node.reads.includes('plan'))) {
+    lines.push(
+      '',
+      input.assumptionsConfirmed ? '## 使用者已確認的選擇' : '## 假設（使用者還沒看過）',
+      ...input.assumptions.map((a) => `- ${a.question} → ${a.suggestion}`),
+      ...(node.kind === 'open_pr' && !input.assumptionsConfirmed ? ['把這些假設逐條列在 PR 內文的「假設」段落。'] : [])
+    )
+  }
   if (node.reads.includes('criteria') && input.criteria.trim()) lines.push('', '## 驗收條件', input.criteria.trim())
   if (node.reads.includes('plan') && input.plan?.trim()) lines.push('', '## plan.md', clip(input.plan.trim()))
   if (node.reads.includes('reports') && input.reports.length) {

@@ -1983,10 +1983,10 @@ test('Web UI: canvas — research, confirm, a custom loop with a send-back and a
   assert.equal(new URL(page.url()).searchParams.get('view'), 'canvas')
 
   // AC-1, AC-2: a research from the dialog; the fake agent writes spec, plan and tasks and reports done.
-  await page.getByRole('button', { name: '新增研究' }).filter({ visible: true }).click()
-  const dialog = page.getByRole('dialog', { name: '新增研究' })
-  await dialog.locator('input[name="canvas-research-title"]').fill('匯出月報')
-  await dialog.getByRole('button', { name: '開始研究' }).click()
+  await page.getByRole('button', { name: '交給工廠' }).click()
+  const dialog = page.getByRole('dialog', { name: '交給工廠' })
+  await dialog.locator('textarea[name="canvas-submit-text"]').fill('匯出月報')
+  await dialog.getByRole('button', { name: '開始', exact: true }).click()
   const drawer = page.locator('[data-canvas-drawer="research"]')
   await drawer.getByText('等你確認', { exact: true }).waitFor({ timeout: 30_000 })
   const board = await page.evaluate(() => window.vibeflow.getState())
@@ -2004,7 +2004,7 @@ test('Web UI: canvas — research, confirm, a custom loop with a send-back and a
   await waitForTerminal(page, 'got:hello-research')
 
   // AC-31: talking to it again reopens it; the end of that turn checks the outputs without a report.
-  const confirmButton = drawer.getByRole('button', { name: '確認，產出 1 張任務' })
+  const confirmButton = drawer.getByRole('button', { name: /^確認/ })
   const research = () => canvas().researches[0]
   const settled = () => eventually(() => research().status === 'awaiting_confirm' && research().settledAt && Date.now() > research().reportedAt + 1200, 'the research is waiting to be confirmed')
   const say = async (text) => {
@@ -2035,11 +2035,18 @@ test('Web UI: canvas — research, confirm, a custom loop with a send-back and a
   await scope.waitFor()
   assert.equal(await scope.inputValue(), '只做 CSV')
   await scope.fill('只做 CSV 匯出，對應 AC-1')
+  // factory-autopilot AC-3, AC-4: why this kind, and the size worked out from the agent's answers.
+  await drawer.getByText('判斷為「新功能」的理由：要新增匯出按鈕').waitFor()
+  assert.match(await drawer.locator('[data-canvas-scope]').textContent(), /範圍：小/)
+  assert.equal(await confirmButton.textContent(), '確認並開始 1 張任務')
+  // Without a loop the task stays in planning, to be dragged into one of our own below.
+  await chooseOption(drawer.getByRole('combobox', { name: '建議的閉環' }), '')
+  assert.equal(await confirmButton.textContent(), '確認，產出 1 張任務')
   await confirmButton.click()
   await eventually(() => canvas().tasks[0]?.note === '只做 CSV 匯出，對應 AC-1', 'the task keeps its scope')
   const card = page.locator('[data-canvas-task]').first()
   await card.waitFor()
-  assert.match(await card.textContent(), /已確認 · 可拖曳/)
+  assert.match(await card.textContent(), /待開始 · 可拖曳/)
 
   // AC-35: confirming closes the conversation; 追問 brings it back in a terminal that works.
   await drawer.getByText('研究確認後，對話已關閉').waitFor()
@@ -2164,6 +2171,25 @@ test('Web UI: canvas — research, confirm, a custom loop with a send-back and a
   await outputDrawer.getByText('來源：本地 git').waitFor()
   await outputDrawer.getByRole('tab', { name: '品味' }).click()
   await outputDrawer.locator('[data-canvas-output-scoring]').waitFor()
+  await outputDrawer.getByRole('button', { name: '關閉側邊欄' }).click()
+
+  // factory-autopilot AC-5, AC-6: a small plan passes its gate and starts by itself, then stops before the PR for changing more than it said.
+  await page.locator('[data-canvas-lane="builtin:feature"]').getByRole('button', { name: /編輯/ }).click()
+  await editor.waitFor()
+  await chooseOption(editor.getByRole('combobox', { name: '規格確認' }), 'small')
+  await eventually(() => canvas().templates.find((x) => x.id === 'builtin:feature').gate === 'small', 'the gate is saved')
+  await editor.getByRole('button', { name: '工廠', exact: true }).click()
+  await page.getByRole('button', { name: '交給工廠' }).click()
+  await dialog.locator('textarea[name="canvas-submit-text"]').fill('再匯出一次')
+  await dialog.getByRole('button', { name: '開始', exact: true }).click()
+  const second = () => canvas().tasks[1]
+  await eventually(() => second()?.provisionedAt, `the plan passes by itself\n${hostLog.slice(-2000)}`, 60_000)
+  assert.equal(second().approval.by, 'auto')
+  await eventually(() => second().waiting, `the task stops for the person\n${hostLog.slice(-2000)}`, 90_000)
+  assert.equal(second().waiting.kind, 'scope_exceeded', JSON.stringify(second().waiting))
+  await jump.click()
+  await nodeDrawer.getByText(/規格自動通過/).waitFor()
+  await nodeDrawer.getByRole('button', { name: '接受這些改動' }).waitFor()
 })
 
 test('Web UI: canvas — a node that stops on a question shows it and takes the answer from the decision bar, with the PR chip (AC-22, AC-24)', { skip: !hasWeb && 'run npm run build:web first', timeout: 120_000 }, async (t) => {

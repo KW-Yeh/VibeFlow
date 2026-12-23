@@ -7,8 +7,9 @@
 import type { AgentCliId } from './agents'
 import type { AgentEffort as EffortLevel } from './effort'
 import type { TokenUsage } from './progress'
+import type { QuotaWait } from './store'
 
-export const CANVAS_STATE_VERSION = 1
+export const CANVAS_STATE_VERSION = 2
 
 export type ResearchKind = 'feature' | 'bug' | 'refactor' | 'investigation'
 export const RESEARCH_KINDS: readonly ResearchKind[] = ['feature', 'bug', 'refactor', 'investigation']
@@ -37,6 +38,47 @@ export interface TaskProposal {
   criteria?: string[]
 }
 
+export interface KindChoice {
+  kind: ResearchKind
+  reason?: string
+  by: 'agent' | 'user'
+  at: number
+}
+
+/** What a planned change touches, as the agent answered; an unanswered one is absent, never guessed. */
+export interface PlanScope {
+  files?: string[]
+  /** Changes something other code or people depend on. */
+  contract?: boolean
+  /** Changes the shape of data that outlives a restart. */
+  data?: boolean
+  deps?: boolean
+  /** One commit reverts it. */
+  reversible?: boolean
+  questions: ScopeQuestion[]
+}
+
+export interface ScopeQuestion {
+  question: string
+  suggestion: string
+}
+
+export type ScopeSize = 'small' | 'medium' | 'large'
+export const SCOPE_LABELS: Record<ScopeSize, string> = { small: '小', medium: '中', large: '大' }
+
+/** Whether a finished plan waits for the person. */
+export type PlanGate = 'always' | 'small' | 'auto'
+export const PLAN_GATES: readonly PlanGate[] = ['always', 'small', 'auto']
+export const GATE_LABELS: Record<PlanGate, string> = { always: '每次確認', small: '小任務自動通過', auto: '全自動' }
+
+export interface PlanApproval {
+  by: 'user' | 'auto'
+  /** Why nobody was asked (`auto`). */
+  reason?: string
+  size?: ScopeSize
+  at: number
+}
+
 export interface Research {
   id: string
   title: string
@@ -49,6 +91,14 @@ export interface Research {
   kind?: ResearchKind
   /** The person chose the kind; the agent's own guess no longer replaces it. */
   kindByUser?: boolean
+  /** Every kind it was given, latest last. */
+  kindHistory?: KindChoice[]
+  /** Its instructions asked for scope.json; researches from before that are not held to it. */
+  asksScope?: boolean
+  scope?: PlanScope
+  /** The gate let the plan through: confirmed once the reporting turn ends. */
+  autoPass?: { reason: string }
+  quotaWait?: QuotaWait
   status: ResearchStatus
   createdAt: number
   /** Claude's pinned conversation, which a follow-up resumes after `sessionClosed`. */
@@ -143,7 +193,11 @@ export interface LoopTemplate {
   version: number
   /** A built-in loop someone changed. */
   modified?: boolean
+  /** The shipped content it was made from (`BUILTIN_REVISION`); absent = 1. */
+  builtinRevision?: number
   nodes: LoopNode[]
+  /** Absent = always. */
+  gate?: PlanGate
   updatedAt: number
 }
 
@@ -152,6 +206,7 @@ export type CanvasTaskStatus = 'confirmed' | 'queued' | 'running' | 'waiting' | 
 export type WaitKind =
   | 'permission' | 'check_failed' | 'rounds_exhausted' | 'no_report' | 'question' | 'confirm'
   | 'deps_stopped' | 'launch_failed' | 'session_lost' | 'pr_watch_failed'
+  | 'repeated_failure' | 'scope_exceeded'
 
 export interface CanvasWaiting {
   kind: WaitKind
@@ -210,7 +265,7 @@ export interface CanvasPlacement {
   index: number
   placedAt: number
   /** Why it waits at the start node. */
-  queued?: 'deps' | 'slot'
+  queued?: 'deps' | 'slot' | 'quota'
   /** Rounds used per judging node. */
   rounds: Record<string, number>
   locks: CanvasLock[]
@@ -232,6 +287,14 @@ export interface CanvasTask {
   /** Ids of tasks that must finish first. */
   after: string[]
   suggestedLoop?: string
+  /** Why this kind of work, in the planning agent's words. */
+  kindReason?: string
+  scope?: PlanScope
+  approval?: PlanApproval
+  /** Files outside the scope the person accepted. */
+  scopeAccepted?: string[]
+  /** The current run stopped on a usage limit; it holds no slot and carries on by itself. */
+  quotaWait?: QuotaWait
   status: CanvasTaskStatus
   createdAt: number
   placement?: CanvasPlacement
@@ -435,8 +498,22 @@ export function builtinNodes(id: BuiltinLoopId): LoopNode[] {
   }
 }
 
+/** Raise it whenever `builtinNodes` changes: loops nobody edited then take the new content. */
+export const BUILTIN_REVISION = 1
+
+/** Built-in loops missing from a file come back, and unedited ones follow what this version ships; null = nothing to do. */
+export function refreshBuiltins(templates: readonly LoopTemplate[], now: number, revision = BUILTIN_REVISION): LoopTemplate[] | null {
+  const missing = BUILTIN_LOOP_IDS.filter((id) => !templates.some((t) => t.id === builtinTemplateId(id)))
+  const old = (t: LoopTemplate) => Boolean(t.builtin) && !t.modified && (t.builtinRevision ?? 1) < revision
+  if (!missing.length && !templates.some(old)) return null
+  return [
+    ...missing.map((id) => builtinTemplate(id, now)),
+    ...templates.map((t) => (old(t) ? { ...t, nodes: builtinNodes(t.builtin as BuiltinLoopId), version: t.version + 1, builtinRevision: revision, updatedAt: now } : t)),
+  ]
+}
+
 export function builtinTemplate(id: BuiltinLoopId, now: number): LoopTemplate {
-  return { id: builtinTemplateId(id), name: BUILTIN_LOOP_NAMES[id], builtin: id, version: 1, nodes: builtinNodes(id), updatedAt: now }
+  return { id: builtinTemplateId(id), name: BUILTIN_LOOP_NAMES[id], builtin: id, version: 1, builtinRevision: BUILTIN_REVISION, nodes: builtinNodes(id), updatedAt: now }
 }
 
 export function defaultCanvasState(now: number): CanvasState {
@@ -503,9 +580,16 @@ export function currentRun(task: Pick<CanvasTask, 'runs'>): NodeRun | undefined 
   return last && !last.endedAt ? last : undefined
 }
 
-/** A task counts against the running limit once it holds a worktree in a loop and is not finished. */
-export function holdsSlot(task: Pick<CanvasTask, 'status' | 'placement'>): boolean {
-  return Boolean(task.placement) && !task.placement!.queued && (task.status === 'running' || task.status === 'waiting')
+/** At watch_pr with nothing to handle. */
+export function idleWatch(task: Pick<CanvasTask, 'placement' | 'provisionedAt' | 'runs'>): boolean {
+  if (!task.provisionedAt || currentNode(task)?.kind !== 'watch_pr') return false
+  const run = currentRun(task)
+  return !run || Boolean(run.idleAt)
+}
+
+/** A task counts against the running limit only while it can make progress: not while it waits for the person, a usage limit or the PR. */
+export function holdsSlot(task: Pick<CanvasTask, 'status' | 'placement' | 'provisionedAt' | 'runs' | 'quotaWait'>): boolean {
+  return Boolean(task.placement) && !task.placement!.queued && task.status === 'running' && !task.quotaWait && !idleWatch(task)
 }
 
 export type JudgeOutcome =
@@ -522,6 +606,11 @@ export function judgeOutcome(placement: Pick<CanvasPlacement, 'nodes' | 'index' 
   if (to === -1 || to >= placement.index) return { kind: 'exhausted', to: Math.max(0, to) }
   if (used >= node.sendBack.max) return { kind: 'exhausted', to }
   return { kind: 'send_back', index: to, round: used + 1 }
+}
+
+/** Criteria that failed in both of a node's last two reports: another round would only repeat them. */
+export function repeatedFailure(previous: readonly string[], now: readonly string[]): string[] {
+  return now.filter((id) => id !== OTHER_RESULT && previous.includes(id))
 }
 
 /**
@@ -576,17 +665,28 @@ export function stoppedDeps(task: Pick<CanvasTask, 'after'>, tasks: readonly Can
   })
 }
 
+/** CLIs a usage limit has stopped. */
+export function limitedAgents(state: Pick<CanvasState, 'tasks' | 'researches'>): Set<AgentCliId> {
+  return new Set([...state.tasks, ...state.researches].flatMap((x) => (x.quotaWait ? [x.quotaWait.agent] : [])))
+}
+
 /** Tasks to start now, in the order they were placed, within the running limit. */
-export function startable(state: Pick<CanvasState, 'tasks' | 'settings'>): { start: string[]; slot: string[]; deps: string[] } {
+export function startable(state: Pick<CanvasState, 'tasks' | 'settings' | 'researches'>): { start: string[]; slot: string[]; deps: string[]; quota: string[] } {
   const queued = state.tasks
     .filter((t) => t.status === 'queued' && t.placement)
     .sort((a, b) => a.placement!.placedAt - b.placement!.placedAt)
   let running = state.tasks.filter(holdsSlot).length
   const limit = state.settings.maxRunning
-  const out = { start: [] as string[], slot: [] as string[], deps: [] as string[] }
+  const limited = limitedAgents(state)
+  const out = { start: [] as string[], slot: [] as string[], deps: [] as string[], quota: [] as string[] }
   for (const task of queued) {
     if (pendingDeps(task, state.tasks).length) {
       out.deps.push(task.id)
+      continue
+    }
+    const node = currentNode(task)
+    if (node && !SESSIONLESS.includes(node.kind) && limited.has(node.agent)) {
+      out.quota.push(task.id)
       continue
     }
     if (limit !== null && running >= limit) {
@@ -661,6 +761,53 @@ export function parseProposals(text: string): { proposals: TaskProposal[] } | { 
   for (const p of proposals) p.after = p.after.filter((a) => keys.has(a) && a !== p.key)
   if (!proposals.length) return { error: 'tasks.json 沒有任何任務（每個任務至少要有 title）' }
   return { proposals }
+}
+
+/** The research's scope.json. Unanswered fields stay absent: `scopeSize` treats them as unknown. */
+export function parseScope(text: string): { scope: PlanScope } | { error: string } {
+  let raw: unknown
+  try {
+    raw = JSON.parse(text)
+  } catch (err) {
+    return { error: `scope.json 不是合法的 JSON：${(err as Error).message}` }
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return { error: 'scope.json 要是一個物件' }
+  const o = raw as Record<string, unknown>
+  const answer = (key: 'contract' | 'data' | 'deps' | 'reversible') => (typeof o[key] === 'boolean' ? { [key]: o[key] } : {})
+  const files = Array.isArray(o.files) && o.files.every((f) => typeof f === 'string')
+    ? [...new Set((o.files as string[]).map((f) => f.trim().replace(/^\.\//, '')).filter(Boolean))].slice(0, 200)
+    : undefined
+  const questions: ScopeQuestion[] = []
+  if (o.questions !== undefined && !Array.isArray(o.questions)) return { error: 'scope.json 的 questions 要是陣列' }
+  for (const item of (o.questions as unknown[] | undefined) ?? []) {
+    const q = (item ?? {}) as Record<string, unknown>
+    const question = typeof q.question === 'string' ? q.question.trim() : ''
+    const suggestion = typeof q.suggestion === 'string' ? q.suggestion.trim() : ''
+    if (!question || !suggestion) return { error: 'scope.json 的每個 questions 都要有 question 和 suggestion' }
+    questions.push({ question: question.slice(0, 1000), suggestion: suggestion.slice(0, 1000) })
+  }
+  return { scope: { ...(files ? { files } : {}), ...answer('contract'), ...answer('data'), ...answer('deps'), ...answer('reversible'), questions } }
+}
+
+export function isTestFile(file: string): boolean {
+  return DEFAULT_TEST_PATTERNS.some((p) => matchesPattern(file, p))
+}
+
+export function scopeSize(scope: PlanScope | undefined, taskCount: number): ScopeSize {
+  if (taskCount >= 3 || scope?.data === true || scope?.reversible === false) return 'large'
+  const oneFile = Boolean(scope?.files?.length) && scope!.files!.filter((f) => !isTestFile(f)).length <= 1
+  const small = taskCount === 1 && oneFile && scope?.contract === false && scope.data === false && scope.deps === false && scope.reversible === true
+  return small ? 'small' : 'medium'
+}
+
+/** Why a plan may go on without the person; null = ask. One plan can feed several loops, so every gate has to agree. */
+export function gatePass(gates: readonly (PlanGate | undefined)[], size: ScopeSize, scope: PlanScope | undefined): { reason: string } | null {
+  if (!gates.length || !scope) return null
+  if (gates.every((g) => g === 'auto')) return { reason: '關卡設定為「全自動」' }
+  if (gates.every((g) => g === 'auto' || g === 'small') && size === 'small' && !scope.questions.length) {
+    return { reason: '範圍是「小」，而且沒有待確認事項' }
+  }
+  return null
 }
 
 const FILE_LINE = /[\w./-]+\.[A-Za-z0-9]+:\d+/
@@ -791,6 +938,8 @@ export interface ResearchFiles {
   plan: string | null
   tasks: string | null
   conclusion: string | null
+  /** Absent = its instructions never asked for one. */
+  scope?: string | null
 }
 
 /** What the research's outputs still lack for its kind; empty = ready to confirm. */
@@ -835,6 +984,11 @@ export function researchProblems(kind: ResearchKind | undefined, files: Research
     const parsed = parseProposals(files.tasks)
     if ('error' in parsed) out.push(parsed.error)
     else out.push(...assignmentProblems(criteriaIds(spec), parsed.proposals))
+  }
+  if (files.scope === null) out.push('缺少 scope.json（這次改動的範圍）')
+  else if (files.scope !== undefined) {
+    const parsed = parseScope(files.scope)
+    if ('error' in parsed) out.push(parsed.error)
   }
   return out
 }

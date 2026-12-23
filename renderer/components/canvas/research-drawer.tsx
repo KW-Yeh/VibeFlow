@@ -1,7 +1,7 @@
 import { X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 
-import { RESEARCH_KINDS, RESEARCH_KIND_LABELS, criteriaIds, researchSessionKey, unassignedCriteria } from '../../../packages/core/src/canvas'
+import { RESEARCH_KINDS, RESEARCH_KIND_LABELS, SCOPE_LABELS, criteriaIds, researchSessionKey, scopeSize, unassignedCriteria } from '../../../packages/core/src/canvas'
 import { CanvasTerminals, type PoolEntry } from '@/components/canvas/canvas-terminals'
 import { MarkdownContent } from '@/components/markdown-content'
 import { Button } from '@/components/ui/button'
@@ -10,8 +10,8 @@ import { HoldButton } from '@/components/ui/hold-button'
 import { IconButton } from '@/components/ui/icon-button'
 import { Select } from '@/components/ui/select'
 import { canvasApi } from '@/lib/api'
-import { loopLabel } from '@/lib/canvas-view'
-import type { CanvasResearchFiles, CanvasState, Research, ResearchKind, TaskProposal } from '@/lib/types'
+import { loopLabel, quotaLine } from '@/lib/canvas-view'
+import type { CanvasResearchFiles, CanvasState, Research, PlanScope, ResearchKind, TaskProposal } from '@/lib/types'
 import { errorText } from '@/lib/use-canvas'
 import { cn } from '@/lib/utils'
 
@@ -123,6 +123,28 @@ function ProposalEditor({
   )
 }
 
+const answer = (value: boolean | undefined) => (value === undefined ? '沒有回答' : value ? '會' : '不會')
+
+/** What the size was worked out from, so a person can disagree with it. */
+function ScopeSummary({ scope, tasks }: { scope: PlanScope; tasks: number }) {
+  return (
+    <div data-canvas-scope className="flex flex-col gap-1 text-xs text-muted-foreground">
+      <p>
+        <span className="font-semibold text-foreground">範圍：{SCOPE_LABELS[scopeSize(scope, tasks)]}</span>
+        {` · ${tasks} 張任務 · 預計改 ${scope.files?.length ?? '？'} 個檔案 · 動到契約：${answer(scope.contract)} · 動到留存資料：${answer(scope.data)} · 改相依套件：${answer(scope.deps)} · 一個 commit 可還原：${scope.reversible === undefined ? '沒有回答' : scope.reversible ? '可以' : '不行'}`}
+      </p>
+      {scope.questions.length > 0 && (
+        <div>
+          <p className="text-warning">待確認事項（確認後就照建議執行；要改的話按「繼續研究」）</p>
+          <ul className="list-disc pl-5">
+            {scope.questions.map((q) => <li key={q.question}>{q.question} → {q.suggestion}</li>)}
+          </ul>
+        </div>
+      )}
+    </div>
+  )
+}
+
 export function ResearchDrawer({
   research,
   state,
@@ -176,6 +198,8 @@ export function ResearchDrawer({
   }
 
   const criteria = useMemo(() => criteriaIds(files?.spec ?? null), [files?.spec])
+  const kindReason = research?.kindHistory?.at(-1)?.reason
+  const startable = proposals.filter((p) => p.loop).length
   const investigation = research?.kind === 'investigation'
   const docs: { id: DocTab; label: string; body: string | null | undefined }[] = investigation
     ? [{ id: 'conclusion', label: '結論', body: files?.conclusion }]
@@ -225,6 +249,7 @@ export function ResearchDrawer({
             刪除
           </HoldButton>
           <IconButton aria-label="關閉研究" onClick={onClose}><X className="size-4" /></IconButton>
+          {kindReason && <p data-canvas-kind-reason className="w-full text-xs text-muted-foreground">判斷為「{RESEARCH_KIND_LABELS[research.kind!]}」的理由：{kindReason}</p>}
         </div>
       )}
       <div className="flex min-h-0 flex-1">
@@ -256,6 +281,7 @@ export function ResearchDrawer({
       </div>
       {research && (
         <div className="max-h-[45%] shrink-0 overflow-auto border-t border-border px-4 py-3">
+          {research.quotaWait && <p className="mb-2 text-sm text-warning">{quotaLine(research.quotaWait)}，恢復後會自動繼續。</p>}
           {research.status === 'researching' && (
             <div className="flex flex-wrap items-center gap-3 text-sm text-muted-foreground">
               <div className="flex min-w-0 flex-1 flex-col gap-1">
@@ -282,8 +308,9 @@ export function ResearchDrawer({
             <div className="flex flex-col gap-3">
               <div className="flex items-baseline gap-2">
                 <span className="text-sm font-semibold">確認後產出的任務</span>
-                <span className="text-xs text-muted-foreground">變成規劃區裡可拖曳的卡；拖到哪個閉環的起點就跑哪個閉環</span>
+                <span className="text-xs text-muted-foreground">有指定閉環的會直接開始；不指定的留在規劃區，之後再拖到閉環</span>
               </div>
+              {research.scope && <ScopeSummary scope={research.scope} tasks={proposals.length} />}
               {proposals.length > 0 ? (
                 <ProposalEditor proposals={proposals} criteria={criteria} state={state} onChange={setProposals} />
               ) : (
@@ -294,9 +321,9 @@ export function ResearchDrawer({
                 <Button
                   size="sm"
                   disabled={busy || proposals.length === 0 || proposals.some((p) => !p.title.trim())}
-                  onClick={() => act(() => canvasApi()?.confirmResearch({ researchId: research.id, proposals }))}
+                  onClick={() => act(() => canvasApi()?.confirmResearch({ researchId: research.id, proposals, start: true }))}
                 >
-                  確認，產出 {proposals.length} 張任務
+                  {startable > 0 ? `確認並開始 ${startable} 張任務` : `確認，產出 ${proposals.length} 張任務`}
                 </Button>
               </div>
             </div>

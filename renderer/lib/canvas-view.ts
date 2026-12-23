@@ -22,7 +22,13 @@ const WAIT_SHORT: Record<WaitKind, string> = {
   launch_failed: '啟動失敗',
   session_lost: 'session 中斷',
   pr_watch_failed: '監看 PR 失敗',
+  repeated_failure: '同一條件重複失敗',
+  scope_exceeded: '超出規格範圍',
 }
+
+const clock = (at: number) => new Date(at).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false })
+
+export const quotaLine = (wait: { resetsAt?: number }) => (wait.resetsAt ? `等額度 · ${clock(wait.resetsAt)} 重置` : '等額度恢復')
 
 /** The line under a task's title on its token. */
 export function tokenView(task: CanvasTask, tasks: readonly CanvasTask[], now: number): TokenView {
@@ -33,8 +39,9 @@ export function tokenView(task: CanvasTask, tasks: readonly CanvasTask[], now: n
       const names = pendingDeps(task, tasks).map((t) => `「${t.title}」`)
       return { label: names.length ? `等${names.join('、')}收工` : '等相依收工', tone: 'idle' }
     }
-    return { label: '等空位', tone: 'idle' }
+    return { label: task.placement?.queued === 'quota' ? '等額度恢復' : '等空位', tone: 'idle' }
   }
+  if (task.quotaWait) return { label: quotaLine(task.quotaWait), tone: 'idle' }
   const run = currentRun(task)
   if (task.provisionedAt && currentNode(task)?.kind === 'watch_pr' && (!run || run.idleAt)) return { label: '監看中 · 等 PR 的新狀況', tone: 'idle' }
   if (!task.provisionedAt || !run) return { label: '剛送進 · 建立 worktree', tone: 'fresh' }
@@ -112,6 +119,8 @@ const ACTIONS: Record<WaitKind, DecideAction[]> = {
   launch_failed: ['retry', 'stop'],
   session_lost: ['retry', 'stop'],
   pr_watch_failed: ['retry', 'stop'],
+  repeated_failure: ['more', 'back', 'stop'],
+  scope_exceeded: ['pass', 'back', 'stop'],
 }
 
 const PRIMARY: Partial<Record<WaitKind, DecideAction>> = {
@@ -125,6 +134,8 @@ const PRIMARY: Partial<Record<WaitKind, DecideAction>> = {
   launch_failed: 'retry',
   session_lost: 'retry',
   pr_watch_failed: 'retry',
+  repeated_failure: 'back',
+  scope_exceeded: 'pass',
 }
 
 /**
@@ -141,7 +152,7 @@ export function canvasAttentionItem(task: CanvasTask, decisions: CanvasDecisions
   const actions: AttentionAction[] = ACTIONS[w.kind]
     .filter((id) => id !== 'back' || targets.length > 0)
     .map((id): AttentionAction => {
-      const base = { id, label: ACTION_LABELS[id], primary: PRIMARY[w.kind] === id, settles: true }
+      const base = { id, label: w.kind === 'scope_exceeded' && id === 'pass' ? '接受這些改動' : ACTION_LABELS[id], primary: PRIMARY[w.kind] === id, settles: true }
       if (id === 'deny') {
         return {
           ...base,

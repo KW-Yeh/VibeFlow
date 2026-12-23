@@ -292,12 +292,12 @@ shell can unset the variable, so it is not a security boundary.
 
 ## CLI canvas (agent-canvas)
 
-`vibeflow canvas research kind <feature|bug|refactor|investigation>`, `vibeflow canvas research done`
+`vibeflow canvas research kind <feature|bug|refactor|investigation> [--reason <text>]`, `vibeflow canvas research done`
 and `vibeflow canvas node done [--verdict pass|fail] [--report <file>|-]` are what a canvas session
 reports. They find their session through `VIBEFLOW_CANVAS_KEY`, which every canvas launch exports
 (with `VIBEFLOW_PROJECT_PATH`, `VIBEFLOW_STORE_DIR`, `VIBEFLOW_CLI`, `VIBEFLOW_CLI_LOADER`; no
 `VIBEFLOW_TASK_ID`, since a canvas task is not a card). They need the running host. `research done` is
-checked at once and prints what is missing (exit 1); `node done` is recorded and checked once the
+checked at once and prints what is missing (exit 1), `scope.json` (what the change touches) included; `node done` is recorded and checked once the
 agent's turn ends. A 驗收 node whose spec numbers its criteria (`AC-1`) must answer each of the task's
 criteria on its own line, `AC-1: pass｜<evidence>` or `AC-1: fail｜<evidence>`, with `其他: fail｜<reason>`
 for anything else; a report that misses one, has no evidence or contradicts the verdict is refused at

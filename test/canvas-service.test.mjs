@@ -38,14 +38,14 @@ setPlatform(createNodePlatform({ userDataDir: storeDir }))
 getStore().set('settings', { workstationPath: workstation })
 test.after(() => removeSync(storeDir, workstation))
 
-async function setup(t) {
+async function setup(t, options = {}) {
   const { projectPath, cleanup } = await makeRepo({ withRemote: false })
   t.after(cleanup)
   const sessions = fakeSessions()
   const bus = new EventBus()
   const events = []
   bus.on((channel, payload) => events.push({ channel, payload }))
-  const core = createCore({ sessions, bus, version: '9.9.9', prStatus: async () => null })
+  const core = createCore({ sessions, bus, version: '9.9.9', prStatus: async () => null, ...options })
   t.after(() => core.shutdown())
   return { core, sessions, events, projectPath }
 }
@@ -151,4 +151,36 @@ test('a finished task\'s whole change: local branch, then the PR\'s files, then 
 
   assert.throws(() => core.handlers['canvas:task:rangeDiff']('live0001'), /還沒收工/)
   assert.throws(() => core.handlers['canvas:task:rangeDiff']('zz'), /unknown canvas task/)
+})
+
+test('one text starts planning, or goes to PR 照護 when it links your own PR (factory-autopilot AC-1, AC-2)', async (t) => {
+  const pr = { number: 5, url: 'https://github.com/o/r/pull/5', title: 'Fix', headRefName: 'fix-it', baseRefName: 'main', state: 'OPEN', author: { login: 'me' } }
+  let author = 'me'
+  const ghRunner = async (args) => (args[0] === 'api' ? JSON.stringify({ login: 'me' }) : JSON.stringify({ ...pr, author: { login: author } }))
+  const { core, projectPath } = await setup(t, { ghRunner })
+  await git(projectPath, 'remote', 'add', 'origin', 'https://github.com/o/r.git')
+  await git(projectPath, 'branch', 'fix-it')
+  const submit = core.handlers['canvas:submit']
+  assert.throws(() => submit({ text: '  ', projectPath }), /text/)
+  const planned = await submit({ text: '匯出月報\n只做 CSV', projectPath })
+  const research = core.handlers['canvas:state']().researches.find((r) => r.id === planned.id)
+  assert.equal(research.title, '匯出月報')
+  assert.equal(research.background, '匯出月報\n只做 CSV')
+
+  author = 'someone'
+  await assert.rejects(submit({ text: pr.url, projectPath }), /不是你開的/)
+  author = 'me'
+  const watched = await submit({ text: pr.url, projectPath })
+  assert.equal(core.handlers['canvas:state']().tasks.find((x) => x.id === watched.id).placement.templateId, 'builtin:pr')
+})
+
+test('the gate handler takes only known gates and keeps the version (factory-autopilot AC-5)', async (t) => {
+  const { core } = await setup(t)
+  const set = core.handlers['canvas:template:gate']
+  const before = core.handlers['canvas:state']().templates.find((x) => x.id === 'builtin:bug')
+  assert.equal(before.gate, undefined)
+  assert.throws(() => set({ templateId: 'builtin:bug', gate: 'never' }), /gate/)
+  const after = set({ templateId: 'builtin:bug', gate: 'small' })
+  assert.equal(after.gate, 'small')
+  assert.equal(after.version, before.version)
 })

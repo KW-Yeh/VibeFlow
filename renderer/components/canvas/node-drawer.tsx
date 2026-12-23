@@ -1,7 +1,7 @@
 import { X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 
-import { CHECK_LABELS, READ_LABELS, SESSIONLESS, WRITE_LABELS, nodeSessionKey } from '../../../packages/core/src/canvas'
+import { CHECK_LABELS, READ_LABELS, SCOPE_LABELS, SESSIONLESS, WRITE_LABELS, nodeSessionKey } from '../../../packages/core/src/canvas'
 import { CanvasDecisionBar } from '@/components/canvas/canvas-decision-bar'
 import { CanvasPrChip, canvasTaskHasPr } from '@/components/canvas/canvas-pr'
 import { CanvasTerminals, type PoolEntry } from '@/components/canvas/canvas-terminals'
@@ -237,6 +237,15 @@ export function NodeDrawer({
             </div>
             <IconButton aria-label="關閉側邊欄" onClick={onClose}><X className="size-4" /></IconButton>
           </div>
+          {(task.kindReason || task.approval) && (
+            <p className="text-xs text-muted-foreground">
+              {[
+                task.approval?.size ? `範圍：${SCOPE_LABELS[task.approval.size]}` : null,
+                task.approval?.by === 'auto' ? `規格自動通過（${task.approval.reason}）` : null,
+                task.kindReason ? `選這個流程的理由：${task.kindReason}` : null,
+              ].filter(Boolean).join(' · ')}
+            </p>
+          )}
           {open && canvasTaskHasPr(task) && <CanvasPrChip key={task.id} task={task} />}
           {p && (
             <ol aria-label="節點進度" className="flex flex-wrap gap-1">
@@ -320,6 +329,9 @@ export function NodeDrawer({
                 <Button size="sm" variant="outline" disabled={busy || task.status === 'queued'} onClick={() => act(() => canvasApi()?.rerun(task.id))}>重跑這個節點</Button>
                 <Button size="sm" variant="outline" disabled={busy || targets.length === 0} onClick={() => setBackOpen((v) => !v)}>退回到…</Button>
               </>
+            )}
+            {task.status === 'confirmed' && state.templates.some((t) => t.id === task.suggestedLoop) && (
+              <Button size="sm" disabled={busy} onClick={() => act(() => canvasApi()?.place({ taskId: task.id, templateId: task.suggestedLoop! }))}>開始</Button>
             )}
             {state.researches.some((r) => r.id === task.researchId) && (
               <Button size="sm" variant="ghost" onClick={() => onOpenResearch(task.researchId!)}>回到研究追問</Button>

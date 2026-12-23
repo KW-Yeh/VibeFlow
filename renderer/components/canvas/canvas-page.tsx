@@ -160,7 +160,7 @@ export function CanvasPage({
         <div className="flex items-center gap-2">
           <span className="hidden text-xs text-muted-foreground xl:inline">拖曳空白處平移 · Ctrl／⌘＋滾輪縮放</span>
           <Button size="sm" onClick={() => setNewOpen(true)} disabled={!state}>
-            <Plus className="size-4" />新增研究
+            <Plus className="size-4" />交給工廠
           </Button>
           <AppHeaderActions onNewTask={onNewTask} />
         </div>

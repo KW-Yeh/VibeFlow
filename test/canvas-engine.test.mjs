@@ -57,7 +57,8 @@ async function harness(t, { templates } = {}) {
     deleteBranch,
     git: runGit,
     prStatus: async () => ({ number: 7, url: 'https://github.com/o/r/pull/7', state: 'OPEN' }),
-    lookUpPr: async (_p, number) => ({ number, url: `https://github.com/o/r/pull/${number}`, title: 'Fix it', branch: 'fix-it', base: 'main' }),
+    lookUpPr: async (_p, number) => ({ number, url: `https://github.com/o/r/pull/${number}`, title: 'Fix it', branch: 'fix-it', base: 'main', repo: 'o/r', mine: true }),
+    quotaChanged() {},
     watcher: {
       start: (key, target, onEvent) => log.watching.push({ key, target, onEvent }),
       stop() {},
@@ -98,6 +99,26 @@ async function harness(t, { templates } = {}) {
   return { engine, deps, log, state: () => state, task, turnEnds, settle, currentKey, addTask, projectPath, root, alive, activity, replies, setState: (s) => (state = s) }
 }
 
+const SMALL = { files: ['src/a.ts', 'test/a.test.ts'], contract: false, data: false, deps: false, reversible: true, questions: [] }
+
+function writeScope(h, researchId, scope = SMALL) {
+  fs.writeFileSync(path.join(h.deps.researchDir(researchId), 'scope.json'), JSON.stringify(scope))
+}
+
+const FEATURE_SPEC = '# Export\n| 情境 | 預期 |\n|---|---|\n| a | b |\n## 範圍\n包含：csv\n不包含：xlsx\n## 驗收條件\n- AC-1 csv\n'
+
+/** A feature research that has written everything it owes, not reported yet. */
+async function plannedFeature(h, { scope = SMALL, tasks = [{ key: 'a', title: 'export', criteria: ['AC-1'] }] } = {}) {
+  const r = await h.engine.createResearch({ title: 'Add export', background: '', projectPath: h.projectPath, agent: 'claude' })
+  h.engine.reportKind(r.id, 'feature', '要新增匯出')
+  const dir = h.deps.researchDir(r.id)
+  fs.writeFileSync(path.join(dir, 'spec.md'), FEATURE_SPEC)
+  fs.writeFileSync(path.join(dir, 'plan.md'), '# plan')
+  fs.writeFileSync(path.join(dir, 'tasks.json'), JSON.stringify({ tasks }))
+  if (scope) writeScope(h, r.id, scope)
+  return { id: r.id, key: `canvas_r_${r.id}` }
+}
+
 function loop(id, nodes) {
   return { id, name: id, version: 1, nodes, updatedAt: 0 }
 }
@@ -127,6 +148,8 @@ test('research: outputs are checked on report, confirmed into tasks, and the pro
   fs.writeFileSync(path.join(dir, 'spec.md'), '# Export\n| 情境 | 預期 |\n|---|---|\n| a | b |\n## 範圍\n包含：csv\n不包含：xlsx\n## 驗收條件\n- AC-1 csv\n')
   fs.writeFileSync(path.join(dir, 'plan.md'), '# plan')
   fs.writeFileSync(path.join(dir, 'tasks.json'), JSON.stringify({ tasks: [{ key: 'a', title: 'backend', criteria: ['AC-1'] }, { key: 'b', title: 'ui', after: ['a'], criteria: ['AC-1'] }] }))
+  assert.deepEqual((await h.engine.researchDone(r.id)).problems, ['缺少 scope.json（這次改動的範圍）'])
+  writeScope(h, r.id)
   result = await h.engine.researchDone(r.id)
   assert.deepEqual(result, { ok: true, problems: [] })
   const research = h.state().researches[0]
@@ -165,6 +188,7 @@ test('talking to a reported research reopens it, and the end of that turn checks
   fs.writeFileSync(path.join(dir, 'spec.md'), '# Export\n| 情境 | 預期 |\n|---|---|\n| a | b |\n## 範圍\n包含：csv\n不包含：xlsx\n## 驗收條件\n- AC-1 csv\n')
   fs.writeFileSync(path.join(dir, 'plan.md'), '# plan')
   tasks('backend')
+  writeScope(h, r.id)
   assert.equal((await h.engine.researchDone(r.id)).ok, true)
   await ends()
 
@@ -814,4 +838,219 @@ test('a PR event that did not reach the session is kept for the retry (AC-38)', 
   await h.settle()
   assert.equal(h.log.killed.length, killed)
   assert.equal(h.task(id).status, 'running')
+})
+
+test('a described job stops at the plan, then runs by itself once confirmed (factory-autopilot AC-1, AC-3)', async (t) => {
+  const h = await harness(t)
+  const text = `${'很長的第一行'.repeat(20)}\n其他說明`
+  const { id: submitted } = await h.engine.submit({ text, projectPath: h.projectPath, agent: 'claude' })
+  const made = h.state().researches.find((r) => r.id === submitted)
+  assert.equal(made.title.length, 80)
+  assert.equal(made.background, text)
+
+  const { id, key } = await plannedFeature(h)
+  assert.equal((await h.engine.researchDone(id)).ok, true)
+  await h.turnEnds(key)
+  const research = h.state().researches.find((r) => r.id === id)
+  assert.equal(research.status, 'awaiting_confirm', 'the default gate asks')
+  assert.equal(h.state().tasks.length, 0)
+
+  const [task] = await h.engine.confirmResearch(id, research.proposals, { start: true })
+  await h.settle()
+  assert.equal(h.task(task.id).status, 'running')
+  assert.equal(h.task(task.id).placement.templateId, 'builtin:feature')
+  assert.equal(h.task(task.id).kindReason, '要新增匯出')
+  assert.equal(h.task(task.id).approval.by, 'user')
+  assert.equal(h.task(task.id).approval.size, 'small')
+})
+
+test('each kind of work goes to its own loop (factory-autopilot AC-3)', async (t) => {
+  const h = await harness(t)
+  const confirm = async (kind) => {
+    const { id } = await plannedFeature(h)
+    h.engine.reportKind(id, kind, `理由 ${kind}`)
+    h.setState({ ...h.state(), researches: h.state().researches.map((r) => (r.id === id ? { ...r, status: 'researching' } : r)) })
+    const dir = h.deps.researchDir(id)
+    fs.writeFileSync(path.join(dir, 'spec.md'), `${FEATURE_SPEC}## 重現步驟\n1\n## 實際\nx\n## 預期\ny\n## 根因\nsrc/a.ts:1\n## 動機\nx\n## 不變的行為\n所有既有行為不變\n## 測試覆蓋\nsrc/a.ts 有 test/a.test.ts\n`)
+    fs.writeFileSync(path.join(dir, 'plan.md'), '# plan\n## 呼叫端\n- src/b.ts\n')
+    const result = await h.engine.researchDone(id)
+    assert.deepEqual(result.problems, [], kind)
+    const [task] = await h.engine.confirmResearch(id, h.state().researches.find((r) => r.id === id).proposals)
+    return h.task(task.id)
+  }
+  for (const kind of ['feature', 'bug', 'refactor']) {
+    const task = await confirm(kind)
+    assert.equal(task.suggestedLoop, `builtin:${kind}`)
+    assert.equal(task.kindReason, `理由 ${kind}`)
+  }
+  const r = await h.engine.createResearch({ title: 'why', background: '', projectPath: h.projectPath, agent: 'claude' })
+  h.engine.reportKind(r.id, 'investigation', '只要答案')
+  fs.writeFileSync(path.join(h.deps.researchDir(r.id), 'conclusion.md'), '## 結論\nx\n## 證據\n`a.ts:1`\n## 排除了哪些可能\nx\n## 還不確定的部分\nx\n')
+  assert.equal((await h.engine.researchDone(r.id)).ok, true)
+  assert.equal(h.state().researches.find((q) => q.id === r.id).status, 'concluded')
+})
+
+test('a gate that lets a plan through waits for the reporting turn to end (factory-autopilot AC-5)', async (t) => {
+  const h = await harness(t)
+  h.engine.setGate('builtin:feature', 'small')
+  const { id, key } = await plannedFeature(h)
+  await h.engine.researchDone(id)
+  assert.equal(h.state().tasks.length, 0, 'the agent is still inside its own command')
+  await h.turnEnds(key)
+  const [task] = h.state().tasks
+  assert.equal(task.approval.by, 'auto')
+  assert.match(task.approval.reason, /範圍是「小」/)
+  assert.equal(task.status, 'running')
+  assert.equal(h.state().researches[0].status, 'confirmed')
+  assert.ok(h.log.killed.includes(key))
+
+  const asks = await plannedFeature(h, { scope: { ...SMALL, questions: [{ question: '欄位？', suggestion: '全部' }] } })
+  await h.engine.researchDone(asks.id)
+  await h.turnEnds(asks.key)
+  assert.equal(h.state().researches.find((r) => r.id === asks.id).status, 'awaiting_confirm', 'an open question is never small')
+
+  h.engine.setGate('builtin:feature', 'auto')
+  const auto = await plannedFeature(h, { scope: { files: [], questions: [{ question: '欄位？', suggestion: '全部' }] } })
+  await h.engine.researchDone(auto.id)
+  await h.turnEnds(auto.key)
+  const last = h.state().tasks.at(-1)
+  assert.equal(last.approval.reason, '關卡設定為「全自動」')
+  assert.match(h.log.starts.at(-1).command, /假設（使用者還沒看過）/)
+  assert.match(h.log.starts.at(-1).command, /欄位？ → 全部/)
+  assert.throws(() => h.engine.setGate('builtin:pr', 'auto'), /不需要關卡/)
+})
+
+test('talking to the agent before its turn ends takes the automatic pass back', async (t) => {
+  const h = await harness(t)
+  h.engine.setGate('builtin:feature', 'auto')
+  const { id, key } = await plannedFeature(h)
+  await h.engine.researchDone(id)
+  await h.engine.continueResearch(id, '改一下')
+  await h.settle()
+  assert.equal(h.state().researches[0].autoPass, undefined)
+  assert.equal(h.state().tasks.length, 0)
+  assert.ok(h.alive.has(key))
+})
+
+test('several tasks placed together keep their order (factory-autopilot AC-1)', async (t) => {
+  const h = await harness(t)
+  const { id } = await plannedFeature(h, { tasks: [{ key: 'ui', title: 'ui', after: ['api'], criteria: ['AC-1'] }, { key: 'api', title: 'api', criteria: ['AC-1'] }] })
+  await h.engine.researchDone(id)
+  const [ui, api] = await h.engine.confirmResearch(id, h.state().researches[0].proposals, { start: true })
+  await h.settle()
+  assert.equal(h.task(api.id).status, 'running')
+  assert.equal(h.task(ui.id).status, 'queued')
+  assert.equal(h.task(ui.id).placement.queued, 'deps')
+})
+
+test('a link to your own PR skips planning; anyone else\'s is refused (factory-autopilot AC-2)', async (t) => {
+  const h = await harness(t)
+  await git(h.projectPath, 'branch', 'fix-it')
+  const submit = (text) => h.engine.submit({ text, projectPath: h.projectPath, agent: 'claude' })
+  const { id } = await submit('幫我顧 https://github.com/o/r/pull/42')
+  await h.settle()
+  assert.equal(h.state().researches.length, 0)
+  assert.equal(h.log.starts.length, 0)
+  assert.equal(h.task(id).placement.templateId, 'builtin:pr')
+  assert.equal(h.log.watching[0].target.pr, 42)
+  await assert.rejects(submit('https://github.com/o/r/pull/42'), /已經有處理 PR #42/)
+  await assert.rejects(submit('https://github.com/other/repo/pull/1'), /不是選擇的專案/)
+  const lookUp = h.deps.lookUpPr
+  h.deps.lookUpPr = async (...args) => ({ ...(await lookUp(...args)), mine: false })
+  await assert.rejects(submit('https://github.com/o/r/pull/43'), /不是你開的/)
+  assert.equal(h.state().tasks.length, 1)
+})
+
+test('a small plan that touched two code files stops before the PR; accepting goes on (factory-autopilot AC-6)', async (t) => {
+  const nodes = [makeNode('implement', 'i'), makeNode('open_pr', 'p'), makeNode('finish', 'f')]
+  const h = await harness(t, { templates: [loop('one', nodes)] })
+  h.addTask('s', { scope: SMALL, approval: { by: 'auto', size: 'small', at: 0 } })
+  h.engine.place('s', 'one')
+  await h.settle()
+  await commitIn(h.task('s').worktreePath, 'src/a.ts', 'x')
+  await commitIn(h.task('s').worktreePath, 'src/b.ts', 'x')
+  h.engine.report(h.currentKey('s'), {})
+  await h.turnEnds(h.currentKey('s'))
+  assert.equal(h.task('s').waiting.kind, 'scope_exceeded')
+  assert.deepEqual(h.task('s').waiting.files, ['src/a.ts', 'src/b.ts'])
+  assert.equal(h.log.starts.length, 1, 'no PR session yet')
+  await h.engine.decide('s', 'pass')
+  await h.settle()
+  assert.equal(h.task('s').status, 'running')
+  assert.equal(h.log.starts.length, 2)
+})
+
+test('the same criterion failing twice in a row stops before a third round (factory-autopilot AC-7)', async (t) => {
+  const nodes = [makeNode('implement', 'i'), makeNode('verify', 'v', 'claude', { sendBack: { to: 'i', max: 5 } }), makeNode('finish', 'f')]
+  const h = await harness(t, { templates: [loop('one', nodes)] })
+  h.addTask('r', { criteria: ['AC-1'] })
+  h.engine.place('r', 'one')
+  await h.settle()
+  const implement = async (n) => {
+    await commitIn(h.task('r').worktreePath, 'a.txt', String(n))
+    h.engine.report(h.currentKey('r'), {})
+    await h.turnEnds(h.currentKey('r'))
+  }
+  const fail = async () => {
+    h.engine.report(h.currentKey('r'), { verdict: 'fail', report: 'AC-1: fail｜還是空的' })
+    await h.turnEnds(h.currentKey('r'))
+  }
+  await implement(1)
+  await fail()
+  assert.equal(h.task('r').status, 'running', 'one failure goes back by itself')
+  await implement(2)
+  await fail()
+  assert.equal(h.task('r').waiting.kind, 'repeated_failure')
+  assert.match(h.task('r').waiting.reason, /AC-1/)
+  await h.engine.decide('r', 'more', { note: '看 log' })
+  await h.settle()
+  assert.equal(h.task('r').status, 'running')
+  assert.equal(h.task('r').placement.nodes[h.task('r').placement.index].id, 'i')
+})
+
+test('a usage limit frees the slot, holds back the same CLI and carries on in the same session (factory-autopilot AC-28)', async (t) => {
+  const nodes = (agent) => [makeNode('implement', 'i', agent), makeNode('finish', 'f')]
+  const h = await harness(t, { templates: [loop('one', nodes('claude')), loop('two', nodes('codex'))] })
+  h.engine.setMaxRunning(1)
+  h.addTask('a')
+  h.addTask('b')
+  h.addTask('c')
+  h.engine.place('a', 'one')
+  h.engine.place('b', 'one')
+  h.engine.place('c', 'two')
+  await h.settle()
+  const key = h.currentKey('a')
+  await h.turnEnds(key, { waitingFor: 'quota', resetsAt: 9_000_000 })
+  assert.equal(h.task('a').status, 'running')
+  assert.equal(h.task('a').quotaWait.resetsAt, 9_000_000)
+  assert.equal(h.task('b').placement.queued, 'quota')
+  assert.equal(h.task('c').status, 'running', 'another CLI takes the slot')
+  assert.deepEqual(h.engine.quotaWaits().map((w) => w.taskId), [key])
+
+  assert.equal(await h.engine.resumeQuota(key), 'done')
+  await h.settle()
+  assert.equal(h.task('a').quotaWait, undefined)
+  assert.deepEqual(h.log.delivered.map((d) => d.key), [key])
+  h.engine.onActivity(key, h.activity.get(key))
+  assert.equal(h.task('a').quotaWait, undefined, 'the old reading is not a new limit')
+
+  h.engine.onActivity(key, { state: 'waiting', waitingFor: 'quota', at: 50_000 })
+  h.alive.delete(key)
+  const starts = h.log.starts.length
+  await h.engine.resumeQuota(key)
+  assert.equal(h.log.starts.length, starts + 1)
+  assert.equal(h.log.starts.at(-1).key, key)
+  assert.match(h.log.starts.at(-1).command, /"resume":true/)
+})
+
+test('a task waiting for the person or the PR leaves its slot to the next one', async (t) => {
+  const h = await harness(t, { templates: [loop('ask', [makeNode('confirm', 'c'), makeNode('finish', 'f')]), loop('one', [makeNode('implement', 'i'), makeNode('finish', 'f')])] })
+  h.engine.setMaxRunning(1)
+  h.addTask('a')
+  h.addTask('b')
+  h.engine.place('a', 'ask')
+  h.engine.place('b', 'one')
+  await h.settle()
+  assert.equal(h.task('a').waiting.kind, 'confirm')
+  assert.equal(h.task('b').status, 'running')
 })

@@ -1,5 +1,5 @@
 import { RESEARCH_KIND_LABELS, templateById } from '../../../packages/core/src/canvas'
-import { loopLabel } from '@/lib/canvas-view'
+import { loopLabel, quotaLine } from '@/lib/canvas-view'
 import type { CanvasState, CanvasTask, Research, ResearchStatus } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
@@ -13,6 +13,7 @@ const STATUS: Record<ResearchStatus, { label: string; dot: string; text: string 
 
 function researchLine(r: Research): string {
   if (r.status === 'waiting') return r.waiting?.reason ?? '停下等你'
+  if (r.quotaWait) return quotaLine(r.quotaWait)
   if (r.status === 'researching' && r.problems?.length) return `還缺：${r.problems.join('、')}`
   if (r.status === 'researching') return r.kind ? '研究進行中' : '判斷類型中'
   if (r.status === 'awaiting_confirm') return r.proposals?.length ? `spec · plan · 拆成 ${r.proposals.length} 張` : 'spec · plan 已寫好'
@@ -97,7 +98,7 @@ export function TaskCard({
     >
       <span className="flex items-center gap-2">
         <span aria-hidden="true" className="size-1.5 shrink-0 rounded-full bg-success" />
-        <span className="text-xs font-semibold text-success">已確認 · 可拖曳</span>
+        <span className="text-xs font-semibold text-success">待開始 · 可拖曳</span>
       </span>
       <span className="text-sm font-semibold">{task.title}</span>
       {line && <span className={cn('line-clamp-2 text-xs', task.launchError ? 'text-destructive' : 'text-muted-foreground')}>{line}</span>}

@@ -9,7 +9,7 @@ export const CANVAS_USAGE = `
 VibeFlow canvas — what a research or node session reports
 
 Usage:
-  vibeflow canvas research kind <feature|bug|refactor|investigation>
+  vibeflow canvas research kind <feature|bug|refactor|investigation> [--reason <text>]
                                     The research's kind (ignored once the person chose one)
   vibeflow canvas research done     The research's outputs are written; prints what is missing
   vibeflow canvas node done [--verdict pass|fail] [--report <file>|-]
@@ -52,6 +52,7 @@ async function canvasCommand(argv: string[], stdin: () => string): Promise<Recor
       options: {
         verdict: { type: 'string' },
         report: { type: 'string' },
+        reason: { type: 'string' },
         key: { type: 'string' },
         'store-path': { type: 'string' },
         profile: { type: 'string' },
@@ -94,7 +95,7 @@ async function canvasCommand(argv: string[], stdin: () => string): Promise<Recor
       return { ...r, note: '已記下，這一回合結束後 VibeFlow 會檢查並換手。' }
     }
     if (command === 'research kind') {
-      const r = await remote.api.canvas.researchReport({ sessionKey, kind: arg as ResearchKind })
+      const r = await remote.api.canvas.researchReport({ sessionKey, kind: arg as ResearchKind, ...(values.reason ? { reason: values.reason } : {}) })
       return { kind: 'kind' in r ? r.kind ?? null : null }
     }
     const r = await remote.api.canvas.researchReport({ sessionKey })

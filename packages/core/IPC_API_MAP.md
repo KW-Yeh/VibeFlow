@@ -218,10 +218,10 @@ The canvas keeps its own `<userData>/canvas-state.json` (`CanvasState`, its own 
 | `canvas:research:kind` | core | `canvas.setResearchKind({ researchId, kind })` | The person's choice; tells a running session what its outputs now are |
 | `canvas:research:continue` | core | `canvas.continueResearch({ researchId, text? })` | Back to 研究中 (a confirmed research stays confirmed); one that had passed is checked again when the next turn ends; restarts an ended Claude session with `--resume` and clears `sessionClosed` |
 | `canvas:research:recheck` | core | `canvas.recheckResearch(id)` | 重新檢查: the same check as `research done`, asked by the person. Answers `{ ok, problems, files? }`; passing moves it to 等你確認 |
-| `canvas:research:proposals` / `canvas:research:confirm` | core | `canvas.saveProposals(…)` / `canvas.confirmResearch({ researchId, proposals })` | Only at 等你確認. Confirm creates the tasks (each with its `criteria` ids, unknown ones dropped) and copies spec / plan into each task's folder, then ends a Claude research's session (`sessionClosed`); Codex's stays |
+| `canvas:research:proposals` / `canvas:research:confirm` | core | `canvas.saveProposals(…)` / `canvas.confirmResearch({ researchId, proposals, start? })` | Only at 等你確認. Confirm creates the tasks (each with its `criteria` ids, unknown ones dropped) and copies spec / plan into each task's folder, then ends a Claude research's session (`sessionClosed`); Codex's stays. `start` puts every task with a loop into it at once |
 | `canvas:research:delete` | core | `canvas.deleteResearch(id)` | Ends the session and removes the research folder; its tasks stay |
 | `canvas:research:files` | core | `canvas.researchFiles(id)` | `{ spec, plan, tasks, conclusion, criteria }` |
-| `canvas:research:fromPr` | core | `canvas.adoptPr({ projectPath, pr })` | 接手既有 PR: `gh pr view` → a confirmed task on the PR's branch, suggested loop PR 照護 |
+| `canvas:submit` | core | `canvas.submit({ text, projectPath, agent?, model?, effort? })` | A link to the signed-in user's own PR in this project goes straight to PR 照護 (`NOT_YOUR_PR`, `OTHER_REPO`, `PR_TAKEN` otherwise); any other text starts a research. Answers `{ id }` of the task or research |
 | `canvas:task:place` / `canvas:task:unplace` | core | `canvas.place({ taskId, templateId })` / `canvas.unplace(taskId)` | Place snapshots the template's latest version. Unplace refuses with `HAS_CHANGES` once the branch has a commit of the task's or the worktree is dirty |
 | `canvas:task:stop` / `canvas:task:rerun` / `canvas:task:goBack` | core | `canvas.stop(id)` / `canvas.rerun(id)` / `canvas.goBack({ taskId, nodeId, note? })` | Stop ends the session and returns the task to planning, keeping branch and worktree |
 | `canvas:task:decide` | core | `canvas.decide({ taskId, action, note?, nodeId? })` | Answers what the task waits on; the allowed actions depend on `waiting.kind`. A node whose turn ended without a report waits as `question` (with `waiting.message`, the agent's last reply) or `no_report`; `reply` sends `note` into the node's live session (`SESSION_LOST` once it ended) |
@@ -231,12 +231,13 @@ The canvas keeps its own `<userData>/canvas-state.json` (`CanvasState`, its own 
 | `canvas:task:files` / `canvas:task:diff` | core | `canvas.taskFiles(id)` / `canvas.taskDiff(id)` | Spec, plan, criteria and reports; the task's diff against the commit its worktree started from |
 | `canvas:task:rangeDiff` / `canvas:task:rangeFile` | core | `canvas.rangeDiff(id)` / `canvas.rangeFile(id, path)` | A finished task's whole change (base to branch tip) from the local branch, else its PR's files through `gh`; one file's old/new content. Done tasks only |
 | `canvas:template:save` / `canvas:template:validate` | core | `canvas.saveTemplate({ templateId, name?, nodes })` / `canvas.validateTemplate(nodes)` | Every node field is checked (`parseNodes`); save refuses `errors` and bumps the version |
+| `canvas:template:gate` | core | `canvas.setGate({ templateId, gate })` | `always` / `small` / `auto`: whether a plan for this loop waits for the person. No new version; PR 照護 has none |
 | `canvas:template:create` / `canvas:template:restore` / `canvas:template:delete` | core | | Built-ins cannot be deleted; a template with running or queued tasks cannot be deleted |
 | `canvas:settings:save` | core | `canvas.saveSettings({ maxRunning })` | 1–50, or `null` = no limit |
 | `canvas:attach` | core | `canvas.attach({ sessionKey, cols?, rows? })` | Joins a running canvas session; never starts an agent. `null` when it is not running |
 | `canvas:progress` | core | `canvas.progress(sessionKey)` | The session's progress snapshot |
 | `canvas:report` | core | `canvas.report({ sessionKey, verdict?, report? })` | `vibeflow canvas node done`. Acted on when the turn ends |
-| `canvas:research:report` | core | `canvas.researchReport({ sessionKey, kind? })` | `vibeflow canvas research kind|done`; done is checked at once and answers what is missing |
+| `canvas:research:report` | core | `canvas.researchReport({ sessionKey, kind?, reason? })` | `vibeflow canvas research kind|done`; done is checked at once and answers what is missing |
 
 ## Host-specific
 
