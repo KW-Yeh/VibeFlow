@@ -177,7 +177,7 @@ test('one id runs once, whatever the connection does (AC-15), and every command 
   assert.equal(ledger.outcome('id-1').state, 'done')
   assert.equal(ledger.outcome('never-sent'), null)
   await ledger.run('id-2', { name: 'pty:input', data: 'x' }, push)
-  assert.deepEqual(audit, [{ at: 7, device: 'phone', command: 'message', target: 'card:run', result: 'done' }, { at: 7, device: 'phone', command: 'invalid', result: 'BAD_COMMAND' }])
+  assert.deepEqual(audit, [{ at: 7, device: 'phone', command: 'message', target: 'card:run', title: 'Card run', result: 'done' }, { at: 7, device: 'phone', command: 'invalid', result: 'BAD_COMMAND' }])
   assert.ok(!JSON.stringify(audit).includes('secret words'))
 })
 

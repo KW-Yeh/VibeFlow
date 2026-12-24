@@ -8,6 +8,7 @@ import { syncBuiltinsAtStartup } from '../../core/src/library-builtins'
 import { claudeTitleTranslator } from '../../core/src/branch-name'
 import { createCore, type Core, type CoreHandlers } from '../../core/src/service'
 import { createSessionBackend } from '../../core/src/sessions'
+import { createRemote } from '../../core/src/remote/remote'
 import { startWebServer, type WebServer } from '../../core/src/web-server'
 import { backgroundFile } from '../../core/src/appearance'
 import { getSettings, getStorePath } from '../../core/src/store'
@@ -100,6 +101,7 @@ export async function startHost(options: HostOptions): Promise<HostStart> {
       stateDir: options.userDataDir,
     })
     const core = createCore({ sessions, bus, version: options.version, titleTranslator: claudeTitleTranslator })
+    const remote = createRemote({ userDataDir: options.userDataDir, bus, port: core.remote, version: options.version })
     let updateTimer: ReturnType<typeof setInterval> | null = null
     let installTimer: ReturnType<typeof setInterval> | null = null
     const packageRoot = options.cliEntry ? path.dirname(path.dirname(options.cliEntry)) : null
@@ -119,6 +121,7 @@ export async function startHost(options: HostOptions): Promise<HostStart> {
     let stopping: Promise<void> | null = null
     const handlers: CoreHandlers = {
       ...core.handlers,
+      ...remote.handlers,
       // `vibeflow shutdown`. Replies first, then stops.
       'host:shutdown': () => {
         setTimeout(() => void stop(), 50)
@@ -155,6 +158,7 @@ export async function startHost(options: HostOptions): Promise<HostStart> {
     updateLock(options.userDataDir, lock)
     const stopWatch = core.watchStore()
     core.warmModelCatalog()
+    void remote.start().catch((err) => console.error('[remote] could not start:', (err as Error).message))
     let requestRestart: (version: string) => void = () => {}
     const restartRequested = new Promise<string>((resolve) => { requestRestart = resolve })
     if (updates.supported && options.cliEntry && packageRoot) {
@@ -188,6 +192,7 @@ export async function startHost(options: HostOptions): Promise<HostStart> {
         if (updateTimer) clearInterval(updateTimer)
         if (installTimer) clearInterval(installTimer)
         stopWatch()
+        remote.stop()
         core.shutdown()
         await server.close()
         releaseLock(options.userDataDir)

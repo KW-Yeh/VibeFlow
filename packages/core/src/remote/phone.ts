@@ -120,7 +120,8 @@ export type SendStage = 'sent' | 'accepted' | 'checking'
 export type SendResult =
   | { ok: true; note?: string; item?: ItemKey; text?: string }
   /** `NOT_RECEIVED`: it never reached the computer, so sending again is safe. */
-  | { ok: false; code: RemoteErrorCode | 'OFFLINE' | 'NOT_RECEIVED'; message: string }
+  /** `UNCERTAIN`: VibeFlow restarted on the computer meanwhile, so it may have run. */
+  | { ok: false; code: RemoteErrorCode | 'OFFLINE' | 'NOT_RECEIVED' | 'UNCERTAIN'; message: string }
 
 export interface Screen {
   item: ItemKey
@@ -150,9 +151,12 @@ const OLDEST_HOST = 1
 const PING_MS = 25_000
 const PONG_MS = 8_000
 const HANDSHAKE_MS = 10_000
+const ASLEEP_MS = 15_000
 const RETRY_MS = [500, 1000, 2000, 4000, 8000, 15_000]
 
 interface Pending {
+  /** The host's `run` when it was sent. */
+  run: string
   onStage?: (stage: SendStage) => void
   settle: (result: SendResult) => void
 }
@@ -164,6 +168,7 @@ export class PhoneLink {
   private channel: Channel | null = null
   private outbox: Promise<unknown> = Promise.resolve()
   private rev = -1
+  private run = ''
   private retries = 0
   private retryTimer: ReturnType<typeof setTimeout> | undefined
   private pingTimer: ReturnType<typeof setTimeout> | undefined
@@ -188,7 +193,7 @@ export class PhoneLink {
     if (this.view.phase !== 'online') return Promise.resolve({ ok: false, code: 'OFFLINE', message: '沒有連上電腦，沒有送出' })
     const id = crypto.randomUUID()
     return new Promise((settle) => {
-      this.pending.set(id, { onStage, settle })
+      this.pending.set(id, { run: this.run, onStage, settle })
       onStage?.('sent')
       this.say({ type: 'command', id, command })
     })
@@ -272,7 +277,11 @@ export class PhoneLink {
       if (this.socket !== socket) return
       finish = hello.finish
       clearTimeout(this.deadline)
-      this.deadline = setTimeout(() => this.retry(), HANDSHAKE_MS)
+      // The relay still counts a computer that fell asleep a moment ago as there.
+      this.deadline = setTimeout(() => {
+        away()
+        this.deadline = setTimeout(() => this.retry(), ASLEEP_MS)
+      }, HANDSHAKE_MS)
       socket.send(concat(new Uint8Array([FRAME.start]), hello.message))
     }
     const away = () => {
@@ -308,10 +317,7 @@ export class PhoneLink {
     }
     let turn: Promise<unknown> = Promise.resolve()
     socket.onmessage = (event) => {
-      if (event.data === PONG) {
-        clearTimeout(this.pingTimer)
-        return this.ping(PONG_MS, PING_MS)
-      }
+      if (event.data === PONG) return this.ping(PONG_MS, PING_MS)
       turn = turn
         .then(() => (this.socket !== socket ? undefined : typeof event.data === 'string' ? control(JSON.parse(event.data)) : payload(new Uint8Array(event.data as ArrayBuffer))))
         .catch(() => { if (this.socket === socket) this.retry() })
@@ -329,7 +335,8 @@ export class PhoneLink {
     clearTimeout(this.pingTimer)
     this.pingTimer = setTimeout(() => {
       if (this.socket?.readyState !== WebSocket.OPEN) return
-      this.socket.send(PING)
+      if (this.view.phase === 'online') this.say({ type: 'beat' })
+      else this.socket.send(PING)
       this.pingTimer = setTimeout(() => this.retry(), within)
     }, after)
   }
@@ -355,6 +362,7 @@ export class PhoneLink {
       case 'hello':
         clearTimeout(this.deadline)
         if (m.protocol < OLDEST_HOST) return this.show({ phase: 'outdated', hostVersion: m.version })
+        this.run = m.run
         this.view = { ...this.view, hostVersion: m.version }
         return
       case 'snapshot':
@@ -375,6 +383,8 @@ export class PhoneLink {
           state: { ...state, items, ...(m.lists ? { lists: m.lists } : {}), ...(m.night ? { night: m.night } : {}), ...(m.projects ? { projects: m.projects } : {}) },
         })
       }
+      case 'beat':
+        return this.ping(PONG_MS, PING_MS)
       case 'accepted':
         return this.pending.get(m.id)?.onStage?.('accepted')
       case 'done':
@@ -382,7 +392,9 @@ export class PhoneLink {
       case 'failed':
         return this.finished(m.id, { ok: false, code: m.error.code, message: m.error.message })
       case 'unknown':
-        return this.finished(m.id, { ok: false, code: 'NOT_RECEIVED', message: '電腦沒有收到，可以再送一次' })
+        return this.finished(m.id, this.pending.get(m.id)?.run === this.run
+          ? { ok: false, code: 'NOT_RECEIVED', message: '電腦沒有收到，可以再送一次' }
+          : { ok: false, code: 'UNCERTAIN', message: '電腦上的 VibeFlow 重新啟動過，無法確認有沒有執行。請先看目前的狀態，再決定要不要重送。' })
       case 'detail':
         if (this.watching.get('detail') === m.detail.item) this.options.onDetail(m.detail)
         return

@@ -118,6 +118,9 @@ export class PtyBackend implements SessionBackend {
    */
   private readonly scrollbacks = new Map<string, string>()
 
+  /** Everything ever appended, so a viewer can tell what is new. */
+  private readonly written = new Map<string, number>()
+
   private readonly sink: EventSink
 
   constructor(sink: EventSink) {
@@ -126,6 +129,7 @@ export class PtyBackend implements SessionBackend {
 
   private appendScrollback(key: string, data: string): void {
     const cur = (this.scrollbacks.get(key) ?? '') + data
+    this.written.set(key, (this.written.get(key) ?? 0) + data.length)
     // ponytail: slice from the end to keep the most-recent output
     this.scrollbacks.set(key, cur.length > MAX_SCROLLBACK ? cur.slice(-MAX_SCROLLBACK) : cur)
   }
@@ -232,7 +236,7 @@ export class PtyBackend implements SessionBackend {
     const all = this.scrollbacks.get(key) ?? ''
     // From a line start: cutting inside an escape sequence would print its rest.
     const cut = all.length > MAX_SCREEN ? all.indexOf('\n', all.length - MAX_SCREEN) + 1 : 0
-    return { cols: session.proc.cols, rows: session.proc.rows, data: all.slice(cut) }
+    return { cols: session.proc.cols, rows: session.proc.rows, data: all.slice(cut), total: this.written.get(key) ?? 0 }
   }
 
   scrollback(key: string): string | null {

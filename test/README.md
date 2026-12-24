@@ -78,6 +78,8 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 | `remote-crypto.test.mjs` | `packages/core/src/remote/crypto.ts` | the Noise KK handshake against a second implementation, tampering and replay, the relay's challenge, the pairing number, key storage |
 | `remote-gateway.test.mjs` | `packages/core/src/remote/gateway.ts`, `snapshot.ts` | what a phone may ask for and see: every handler name refused, stale answers, every factory wait answerable, one id runs once, no folders or secrets sent |
 | `remote-core.test.mjs` | `packages/core/src/service.ts` (`remote`) | a permission hook event reaching the phone's view and its answer reaching the terminal, on a real core |
+| `remote-link.test.mjs` | `packages/core/src/remote/remote.ts`, `session.ts`, `phone.ts`, `notifier.ts` | the whole chain on a real core and the real relay in workerd: pairing, allowing, a drop mid-command, revoking, pushes, and no readable text on the wire |
+| `relay.test.mjs` | `packages/relay/src/` | who the relay lets in: registration, listed phones, pairing codes that work once, origins, push endpoints |
 | `platform.test.mjs` | `packages/core/src/platform.ts` | per-OS userData resolution, Node platform defaults |
 | `pty-helper.test.mjs` | `packages/core/src/pty-helper.ts` | node-pty `spawn-helper` executable bit and its fix command |
 | `recent-projects.test.mjs` | `packages/core/src/recent-projects.ts` | recent-project ordering, replacement and lost-folder flags |

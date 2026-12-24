@@ -14,7 +14,7 @@ import {
 import type { TaskProgress } from '../progress'
 import type { BoardState, Task } from '../store'
 import { verifyQueueItem } from '../taste-display'
-import { itemKey, MAX_DONE, type ItemKey, type RemoteAction, type RemoteAsk, type RemoteComposer, type RemoteItem, type RemoteState } from './protocol'
+import { itemKey, MAX_DONE, type RemoteDetail, type RemoteTurn, type ItemKey, type RemoteAction, type RemoteAsk, type RemoteComposer, type RemoteItem, type RemoteState } from './protocol'
 
 export interface SnapshotSource {
   board: BoardState
@@ -255,7 +255,7 @@ const doneFirst = (tasks: readonly Task[]) => [...tasks].sort((a, b) => (b.outco
 export function buildState(source: SnapshotSource): RemoteState {
   const hide = createHider(source)
   const items: Record<ItemKey, RemoteItem> = {}
-  const put = (item: RemoteItem): ItemKey => { items[item.key] = item; return item.key }
+  const put = (item: RemoteItem): ItemKey => { items[item.key] = { ...item, title: hide(item.title).slice(0, 200) }; return item.key }
   const { board, canvas } = source
 
   const todo = board.backlog.map((t) => put({
@@ -284,3 +284,19 @@ export function buildState(source: SnapshotSource): RemoteState {
   }
 }
 
+
+/** An open item: what the list has no room for. */
+export function buildDetail(source: SnapshotSource, target: { kind: 'card'; id: string; card: Task } | FactoryItem, turns: RemoteTurn[]): RemoteDetail {
+  const hide = createHider(source)
+  const description = target.kind === 'card' ? target.card.description : target.kind === 'plan' ? target.plan.background : undefined
+  const said = turns.map((t) => ({ role: t.role, text: hide(t.text) }))
+  if (target.kind === 'card') return { item: itemKey('card', target.id), ...(description ? { description: hide(description) } : {}), turns: said }
+  const reports = target.kind === 'task' ? target.task.runs.filter((r) => r.hasReport).map((r) => ({ seq: r.seq, label: r.nodeName })) : []
+  return {
+    item: itemKey(target.kind, target.id),
+    ...(description ? { description: hide(description) } : {}),
+    steps: stepsOf(target, source.canvas.templates).map((s) => ({ label: s.label, state: s.state })),
+    turns: said,
+    ...(reports.length ? { reports } : {}),
+  }
+}

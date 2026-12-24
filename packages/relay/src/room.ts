@@ -30,11 +30,14 @@ interface Attachment {
   nonce: string
   /** When an unproven socket is closed; absent = proven. */
   until?: number
+  provenAt?: number
 }
 
 const AUTH_MS = 15_000
 const MAX_DEVICES = 20
 const MAX_CONTROL = 16_000
+/** The computer pings every 30 seconds; one that fell asleep never says goodbye. */
+const HOST_SILENT_MS = 80_000
 const PAIRING_MS = 5 * 60_000
 
 const sha256 = async (text: string) => toBase64Url(new Uint8Array(await crypto.subtle.digest('SHA-256', utf8(text))))
@@ -174,6 +177,7 @@ export class Room extends DurableObject<Env> {
     }
     // The list may have changed while the signature was checked.
     if (!(await this.ctx.storage.get(`device:${a.id}`))) return socket.close(CLOSE.revoked, 'revoked')
+    this.dropSilentHost()
     const vapid = await vapidPublicKey(await this.vapid())
     for (const old of this.sockets('device', a.id)) old.close(CLOSE.replaced, 'replaced')
     this.proven(socket, a)
@@ -181,9 +185,17 @@ export class Room extends DurableObject<Env> {
     this.toHost({ t: 'online', device: a.id })
   }
 
+  private dropSilentHost(): void {
+    const host = this.host()
+    if (!host) return
+    const { provenAt } = host.deserializeAttachment() as Attachment
+    const heard = this.ctx.getWebSocketAutoResponseTimestamp(host)?.getTime() ?? 0
+    if (Date.now() - Math.max(heard, provenAt ?? 0) > HOST_SILENT_MS) host.close(CLOSE.timeout, 'silent')
+  }
+
   private proven(socket: WebSocket, a: Attachment): void {
     const { until: _until, ...rest } = a
-    socket.serializeAttachment(rest)
+    socket.serializeAttachment({ ...rest, provenAt: Date.now() })
   }
 
   private async fromHost(a: Attachment, m: HostToRelay): Promise<void> {
@@ -258,6 +270,12 @@ export class Room extends DurableObject<Env> {
   }
 
   async webSocketClose(socket: WebSocket): Promise<void> {
+    // Without an answer the other end waits for a timeout before it knows.
+    try {
+      socket.close(1000)
+    } catch {
+      // Already closed.
+    }
     const a = socket.deserializeAttachment() as Attachment | null
     if (!a) return
     if (a.role === 'pairing') return this.toHost({ t: 'pair-left' })

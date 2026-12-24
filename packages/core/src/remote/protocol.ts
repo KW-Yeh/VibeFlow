@@ -109,7 +109,7 @@ export interface RemoteTurn {
 export interface RemoteDetail {
   item: ItemKey
   description?: string
-  steps?: { label: string; state: StepState; note?: string }[]
+  steps?: { label: string; state: StepState }[]
   turns: RemoteTurn[]
   reports?: { seq: number; label: string }[]
 }
@@ -156,11 +156,15 @@ export type PhoneMessage =
   | { type: 'watch'; what: 'detail' | 'screen'; item: ItemKey }
   | { type: 'unwatch'; what: 'detail' | 'screen' }
   | { type: 'presence'; visible: boolean }
+  /** Answered with the same: the relay's own ping says nothing about the other end. */
+  | { type: 'beat' }
 
 export type HostMessage =
-  | { type: 'hello'; protocol: number; host: string; version: string }
+  /** `run` is new each time the host starts: it remembers commands only while it runs. */
+  | { type: 'hello'; protocol: number; host: string; version: string; run: string }
   | { type: 'snapshot'; rev: number; state: RemoteState }
   | { type: 'patch'; rev: number; set: Record<ItemKey, RemoteItem>; remove: ItemKey[]; lists?: RemoteLists; night?: RemoteNight; projects?: RemoteState['projects'] }
+  | { type: 'beat' }
   | { type: 'accepted'; id: string }
   | { type: 'done'; id: string; note?: string; item?: ItemKey; text?: string }
   | { type: 'failed'; id: string; error: RemoteFailure }

@@ -88,6 +88,8 @@ export interface SessionScreen {
   cols: number
   rows: number
   data: string
+  /** Characters written since the session began; `data` ends there. Absent = `data` is the whole screen. */
+  total?: number
 }
 
 /** `history` lines sit above the live screen of `rows`; `position` of them are scrolled past. */

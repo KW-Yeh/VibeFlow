@@ -252,12 +252,12 @@ export class TmuxBackend implements SessionBackend {
   async screen(key: string): Promise<SessionScreen | null> {
     const target = `=${this.sessionName(key)}:`
     const [size, pane] = await Promise.all([
-      this.tmux('display-message', '-p', '-t', target, '#{pane_width} #{pane_height}'),
+      this.tmux('display-message', '-p', '-t', target, '#{pane_width} #{pane_height} #{cursor_x} #{cursor_y}'),
       this.tmux('capture-pane', '-p', '-e', '-t', target),
     ])
-    const [cols, rows] = size.stdout.trim().split(' ').map(Number)
+    const [cols, rows, x, y] = size.stdout.trim().split(' ').map(Number)
     if (size.code !== 0 || pane.code !== 0 || !cols || !rows) return null
-    return { cols, rows, data: pane.stdout.replace(/\n$/, '').replace(/\n/g, '\r\n') }
+    return { cols, rows, data: `${pane.stdout.replace(/\n$/, '').replace(/\n/g, '\r\n')}\x1b[${(y || 0) + 1};${(x || 0) + 1}H` }
   }
 
   scrollback(): string | null {

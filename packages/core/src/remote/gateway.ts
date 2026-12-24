@@ -39,6 +39,8 @@ export interface AuditEntry {
   command: string
   target?: string
   action?: string
+  /** The title it had. */
+  title?: string
   result: 'done' | RemoteErrorCode
 }
 
@@ -113,9 +115,9 @@ export function parseCommand(value: unknown): RemoteCommand {
 
 // ---------------------------------------------------------------- running it
 
-type Target = { kind: 'card'; id: string; title: string; card: Task; column: 'backlog' | 'in_progress' | 'done' } | FactoryItem
+export type Target = { kind: 'card'; id: string; title: string; card: Task; column: 'backlog' | 'in_progress' | 'done' } | FactoryItem
 
-function find(source: SnapshotSource, item: ItemKey): Target | null {
+export function findTarget(source: SnapshotSource, item: ItemKey): Target | null {
   const [kind, id] = item.split(':')
   if (kind !== 'card') {
     const found = findItem(source.canvas, id)
@@ -127,6 +129,9 @@ function find(source: SnapshotSource, item: ItemKey): Target | null {
   }
   return null
 }
+
+const MAX_READ = 200_000
+const clip = (text: string) => (text.length > MAX_READ ? `${text.slice(0, MAX_READ)}\n\n…（後面略過，完整內容在電腦上）` : text)
 
 type Done = Omit<Extract<Outcome, { state: 'done' }>, 'state'>
 type DeviceCommand = Exclude<RemoteCommand, { name: 'push' }>
@@ -145,7 +150,7 @@ export function createGateway(port: GatewayPort) {
 
   async function look(item: ItemKey): Promise<{ target: Target; shown: RemoteItem; source: SnapshotSource }> {
     const source = await port.source()
-    const target = find(source, item) ?? refuse('UNKNOWN_ITEM', '這一項已經不在了')
+    const target = findTarget(source, item) ?? refuse('UNKNOWN_ITEM', '這一項已經不在了')
     const shown = buildState(source).items[item] ?? refuse('UNKNOWN_ITEM', '手機上看不到這一項')
     return { target, shown, source }
   }
@@ -240,7 +245,7 @@ export function createGateway(port: GatewayPort) {
         const { target, source } = await look(c.item)
         if (target.kind === 'card') return refuse('BAD_COMMAND', '看板卡片沒有規格')
         const found = await port.readItem({ kind: target.kind, id: target.id }, c.what, c.seq)
-        return { text: found === null ? '' : createHider(source)(found) }
+        return { text: found === null ? '' : clip(createHider(source)(found)) }
       }
       case 'create': {
         const projectPath = await project(c.project)
@@ -267,12 +272,16 @@ export function createGateway(port: GatewayPort) {
 
   return {
     /** Runs a parsed command; every way it can fail comes back as a RemoteFailure. */
-    async run(c: DeviceCommand): Promise<{ outcome: Outcome; target?: string }> {
+    async run(c: DeviceCommand): Promise<{ outcome: Outcome; target?: string; title?: string; action?: string }> {
       const name = 'item' in c ? c.item : c.name
+      // As the person saw it, for the log: running it changes both.
+      const seen = 'item' in c ? buildState(await port.source()).items[c.item] : undefined
+      const label = c.name === 'act' ? seen?.ask?.actions.find((a) => a.id === c.action)?.label ?? c.action : c.name === 'key' ? c.key : undefined
+      const log = { target: name, ...(seen ? { title: seen.title } : {}), ...(label ? { action: label } : {}) }
       try {
         // A message may wait for the person at the computer to stop typing; an answer must not wait behind it.
         const turn = c.name === 'message' ? `${name} message` : name
-        return { outcome: { state: 'done', ...(await inTurn(turn, () => execute(c))) }, target: name }
+        return { outcome: { state: 'done', ...(await inTurn(turn, () => execute(c))) }, ...log }
       } catch (err) {
         const hide = createHider(await port.source())
         const coded = err as Error & { code?: string }
@@ -284,7 +293,7 @@ export function createGateway(port: GatewayPort) {
         const said = coded.code === 'TARGET_BLOCKED' ? 'agent 正在等你處理請求，訊息沒有送出'
           : coded.code === 'TIMEOUT' ? '電腦的輸入框裡有還沒送出的文字，訊息沒有送出'
           : coded.message
-        return { outcome: { state: 'failed', error: { code, message: hide(said).slice(0, 500) } }, target: name }
+        return { outcome: { state: 'failed', error: { code, message: hide(said).slice(0, 500) } }, ...log }
       }
     },
   }
@@ -315,24 +324,23 @@ export function createLedger(gateway: Gateway, device: string, audit: (entry: Au
       }
       entry.settled = (async () => {
         let command: RemoteCommand | null = null
-        let target: string | undefined
+        let log: { target?: string; title?: string; action?: string } = {}
         try {
           command = parseCommand(raw)
           if (command.name === 'push') {
             await push(command)
             entry.outcome = { state: 'done' }
           } else {
-            const result = await gateway.run(command)
-            entry.outcome = result.outcome
-            target = result.target
+            const { outcome, ...about } = await gateway.run(command)
+            entry.outcome = outcome
+            log = about
           }
         } catch (err) {
           entry.outcome = { state: 'failed', error: { code: err instanceof RemoteError ? err.code : 'FAILED', message: (err as Error).message.slice(0, 500) } }
         }
         audit({
           at: now(), device, command: command?.name ?? 'invalid',
-          ...(target ? { target } : {}),
-          ...(command?.name === 'act' ? { action: command.action } : command?.name === 'key' ? { action: command.key } : {}),
+          ...log,
           result: entry.outcome.state === 'failed' ? entry.outcome.error.code : 'done',
         })
         return entry.outcome
