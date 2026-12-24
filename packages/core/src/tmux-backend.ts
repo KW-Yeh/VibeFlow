@@ -10,6 +10,7 @@ import {
   type SessionBackend,
   type SessionStartOptions,
   type StartResult,
+  type SessionScreen,
 } from './session-backend'
 
 /** Dedicated server socket, so the user's own tmux sessions and config are never touched. */
@@ -246,6 +247,17 @@ export class TmuxBackend implements SessionBackend {
       void this.onClientExit(key, proc)
     })
     return { pid: proc.pid, scrollback: null, attached: reattach }
+  }
+
+  async screen(key: string): Promise<SessionScreen | null> {
+    const target = `=${this.sessionName(key)}:`
+    const [size, pane] = await Promise.all([
+      this.tmux('display-message', '-p', '-t', target, '#{pane_width} #{pane_height}'),
+      this.tmux('capture-pane', '-p', '-e', '-t', target),
+    ])
+    const [cols, rows] = size.stdout.trim().split(' ').map(Number)
+    if (size.code !== 0 || pane.code !== 0 || !cols || !rows) return null
+    return { cols, rows, data: pane.stdout.replace(/\n$/, '').replace(/\n/g, '\r\n') }
   }
 
   scrollback(): string | null {

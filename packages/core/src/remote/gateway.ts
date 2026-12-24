@@ -1,0 +1,345 @@
+/*
+ * The only way in for a phone (spec.md, S3 and S6 to S8). A command names an
+ * item, the ask it answers and a button. The gateway works out what that item
+ * asks right now and runs the button only if it is still there, so nothing a
+ * phone sends is ever a handler's name, a path or a command line.
+ */
+import type { DecideAction } from '../factory-view'
+import { findItem, type FactoryItem } from '../factory-view'
+import type { Task } from '../store'
+import { itemKey, MAX_TEXT, SCREEN_KEYS, type ItemKey, type RemoteCommand, type RemoteErrorCode, type RemoteFailure, type RemoteItem, type ScreenKey } from './protocol'
+import { buildState, createHider, projectId, sessionKeyOf, type SnapshotSource } from './snapshot'
+
+/** What the gateway may do on this computer, handed over by core one by one. */
+export interface GatewayPort {
+  source(): Promise<SnapshotSource>
+  isAlive(sessionKey: string): Promise<boolean>
+  /** Keys a person pressed. */
+  keys(sessionKey: string, data: string): void
+  /** Through the mailbox; `queued` = the agent reads it at its next step. */
+  message(cardId: string, text: string): Promise<{ via: 'typed' | 'queued' | 'hook' }>
+  startCard(cardId: string): Promise<void>
+  resumeCard(cardId: string): Promise<void>
+  verifyAgain(cardId: string): Promise<void>
+  acceptVerify(cardId: string): Promise<void>
+  createCard(input: { projectPath: string; title: string; description?: string }): Promise<{ id: string }>
+  submitFactory(input: { projectPath: string; text: string; schedule: 'now' | 'night' }): Promise<{ id: string; kind: 'plan' | 'task' }>
+  decide(taskId: string, action: DecideAction, opts: { note?: string; nodeId?: string; requestId?: string }): Promise<void>
+  adjust(taskId: string, text: string): Promise<void>
+  place(taskId: string, templateId: string): Promise<void>
+  continuePlan(researchId: string, text?: string): Promise<void>
+  confirmPlan(researchId: string, schedule: 'now' | 'night'): Promise<void>
+  night(on: boolean): Promise<void>
+  readItem(item: { kind: 'plan' | 'task'; id: string }, what: 'spec' | 'plan' | 'report', seq?: number): Promise<string | null>
+}
+
+export interface AuditEntry {
+  at: number
+  device: string
+  command: string
+  target?: string
+  action?: string
+  result: 'done' | RemoteErrorCode
+}
+
+export type Outcome =
+  | { state: 'running' }
+  | { state: 'done'; note?: string; item?: ItemKey; text?: string }
+  | { state: 'failed'; error: RemoteFailure }
+
+export class RemoteError extends Error {
+  readonly code: RemoteErrorCode
+  constructor(code: RemoteErrorCode, message: string) {
+    super(message)
+    this.code = code
+  }
+}
+const refuse = (code: RemoteErrorCode, message: string): never => { throw new RemoteError(code, message) }
+
+// ---------------------------------------------------------------- reading a command
+
+type Fields = Record<string, unknown>
+const bad = (what: string): never => refuse('BAD_COMMAND', `指令格式不對：${what}`)
+const text = (f: Fields, name: string, max: number, min = 1): string => {
+  const value = f[name]
+  if (typeof value !== 'string' || value.trim().length < min || value.length > max) return bad(name)
+  return value
+}
+const oneOf = <T extends string>(f: Fields, name: string, allowed: readonly T[]): T =>
+  allowed.includes(f[name] as T) ? (f[name] as T) : bad(name)
+const flag = (f: Fields, name: string): boolean => (typeof f[name] === 'boolean' ? (f[name] as boolean) : bad(name))
+const key = (f: Fields): ItemKey => (typeof f.item === 'string' && /^(card|plan|task):[A-Za-z0-9_-]{1,64}$/.test(f.item) ? f.item : bad('item'))
+
+/** Only the known commands, each rebuilt from the fields it has. */
+export function parseCommand(value: unknown): RemoteCommand {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return bad('command')
+  const f = value as Fields
+  switch (f.name) {
+    case 'act':
+      return { name: 'act', item: key(f), ask: text(f, 'ask', 64), action: text(f, 'action', 40), ...(f.value === undefined ? {} : { value: text(f, 'value', MAX_TEXT, 0) }) }
+    case 'message':
+      return { name: 'message', item: key(f), mode: oneOf(f, 'mode', ['card', 'answer', 'adjust', 'plan']), text: text(f, 'text', MAX_TEXT) }
+    case 'start':
+    case 'resume':
+      return { name: f.name, item: key(f) }
+    case 'create':
+      return oneOf(f, 'kind', ['card', 'factory']) === 'card'
+        ? { name: 'create', kind: 'card', project: text(f, 'project', 64), title: text(f, 'title', 200), ...(f.description === undefined ? {} : { description: text(f, 'description', MAX_TEXT, 0) }), start: flag(f, 'start') }
+        : { name: 'create', kind: 'factory', project: text(f, 'project', 64), text: text(f, 'text', MAX_TEXT), schedule: oneOf(f, 'schedule', ['now', 'night']) }
+    case 'night':
+      return { name: 'night', on: flag(f, 'on') }
+    case 'key':
+      return { name: 'key', item: key(f), key: oneOf(f, 'key', Object.keys(SCREEN_KEYS) as ScreenKey[]) }
+    case 'read': {
+      const what = oneOf(f, 'what', ['spec', 'plan', 'report'])
+      if (what !== 'report') return { name: 'read', item: key(f), what }
+      return Number.isInteger(f.seq) ? { name: 'read', item: key(f), what, seq: f.seq as number } : bad('seq')
+    }
+    case 'push': {
+      const p = f.prefs as Fields | null
+      if (!p || typeof p !== 'object') return bad('prefs')
+      const s = f.subscription as Fields | null
+      if (s !== null && typeof s !== 'object') return bad('subscription')
+      return {
+        name: 'push',
+        subscription: s && { endpoint: text(s, 'endpoint', 2000), p256dh: text(s, 'p256dh', 200), auth: text(s, 'auth', 100) },
+        prefs: { waiting: flag(p, 'waiting'), done: flag(p, 'done'), night: flag(p, 'night'), hideTitle: flag(p, 'hideTitle') },
+      }
+    }
+    default:
+      return bad('name')
+  }
+}
+
+// ---------------------------------------------------------------- running it
+
+type Target = { kind: 'card'; id: string; title: string; card: Task; column: 'backlog' | 'in_progress' | 'done' } | FactoryItem
+
+function find(source: SnapshotSource, item: ItemKey): Target | null {
+  const [kind, id] = item.split(':')
+  if (kind !== 'card') {
+    const found = findItem(source.canvas, id)
+    return found?.kind === kind ? found : null
+  }
+  for (const column of ['backlog', 'in_progress', 'done'] as const) {
+    const card = source.board[column].find((t) => t.id === id)
+    if (card) return { kind: 'card', id, title: card.title, card, column }
+  }
+  return null
+}
+
+type Done = Omit<Extract<Outcome, { state: 'done' }>, 'state'>
+type DeviceCommand = Exclude<RemoteCommand, { name: 'push' }>
+
+export function createGateway(port: GatewayPort) {
+  /** One at a time per item: a second tap sees what the first one did. */
+  const turns = new Map<string, Promise<unknown>>()
+
+  function inTurn<T>(name: string, job: () => Promise<T>): Promise<T> {
+    const run = (turns.get(name) ?? Promise.resolve()).catch(() => undefined).then(job)
+    turns.set(name, run)
+    const clear = () => { if (turns.get(name) === run) turns.delete(name) }
+    run.then(clear, clear)
+    return run
+  }
+
+  async function look(item: ItemKey): Promise<{ target: Target; shown: RemoteItem; source: SnapshotSource }> {
+    const source = await port.source()
+    const target = find(source, item) ?? refuse('UNKNOWN_ITEM', '這一項已經不在了')
+    const shown = buildState(source).items[item] ?? refuse('UNKNOWN_ITEM', '手機上看不到這一項')
+    return { target, shown, source }
+  }
+
+  async function act(c: Extract<DeviceCommand, { name: 'act' }>): Promise<Done> {
+    const { target, shown, source } = await look(c.item)
+    if (!shown.ask) return refuse('ALREADY_SETTLED', '已經處理了')
+    if (shown.ask.id !== c.ask) return refuse('STALE_PROMPT', '請求已經換了，請看新的內容')
+    const offered = shown.ask.actions.find((a) => a.id === c.action && !a.local) ?? refuse('BAD_COMMAND', '這個請求沒有這個選項')
+    const value = c.value?.trim() ?? ''
+    if (offered.input?.kind === 'text' && !offered.input.optional && !value) return refuse('BAD_COMMAND', '要先寫內容')
+    if (offered.input?.kind === 'choice' && !offered.input.options.some((o) => o.value === value)) return refuse('BAD_COMMAND', '沒有這個選項')
+
+    if (target.kind === 'card') {
+      if (c.action === 'verify_again' || c.action === 'verify_accept') {
+        await (c.action === 'verify_again' ? port.verifyAgain(target.id) : port.acceptVerify(target.id))
+        return {}
+      }
+      const asked = source.progress(target.id)?.activity.request
+      // Read again right before the key goes out: nothing may wait between the two.
+      const now = (await port.source()).progress(target.id)?.activity.request
+      if (!asked || now?.id !== asked.id) return refuse('STALE_PROMPT', '請求已經換了，請看新的內容')
+      port.keys(target.id, c.action === 'allow' ? SCREEN_KEYS.enter : SCREEN_KEYS.esc)
+      if (c.action === 'deny' && value) await port.message(target.id, value)
+      return {}
+    }
+    if (target.kind === 'plan') {
+      if (c.action === 'continue') await port.continuePlan(target.id)
+      else await port.confirmPlan(target.id, c.action === 'confirm_night' ? 'night' : 'now')
+      return {}
+    }
+    const requestId = target.task.waiting?.request?.id
+    await port.decide(target.id, c.action as DecideAction, {
+      ...(offered.input?.kind === 'choice' ? { nodeId: value } : value ? { note: value } : {}),
+      ...(requestId ? { requestId } : {}),
+    })
+    return {}
+  }
+
+  async function message(c: Extract<DeviceCommand, { name: 'message' }>): Promise<Done> {
+    const { target, shown } = await look(c.item)
+    const composer = shown.composer ?? refuse('BLOCKED', '這一項不能傳訊息')
+    if (composer.off) return refuse(shown.canResume ? 'NOT_RUNNING' : 'BLOCKED', composer.off)
+    // What sending does changed since the person read it: a step may have ended meanwhile.
+    if (composer.mode !== c.mode) return refuse('STALE_PROMPT', '狀態已經變了，請看過目前的狀態再送出')
+    const said = c.text.trim()
+    if (target.kind === 'plan') {
+      await port.continuePlan(target.id, said)
+      return { note: '已交給規劃' }
+    }
+    if (target.kind === 'task') {
+      if (c.mode === 'answer') await port.decide(target.id, 'reply', { note: said })
+      else await port.adjust(target.id, said)
+      return { note: c.mode === 'answer' ? 'agent 已收到' : '開始評估調整' }
+    }
+    const { via } = await port.message(target.id, said)
+    return { note: via === 'queued' ? 'agent 忙碌中，下一步會讀到' : 'agent 已收到' }
+  }
+
+  async function project(id: string): Promise<string> {
+    const found = (await port.source()).projects.find((p) => projectId(p.path) === id)
+    return (found ?? refuse('BAD_COMMAND', '電腦上找不到這個專案')).path
+  }
+
+  async function execute(c: DeviceCommand): Promise<Done> {
+    switch (c.name) {
+      case 'act':
+        return act(c)
+      case 'message':
+        return message(c)
+      case 'start': {
+        const { target, shown } = await look(c.item)
+        if (!shown.canStart) return refuse('ALREADY_SETTLED', '已經開始了')
+        if (target.kind === 'card') await port.startCard(target.id)
+        else if (target.kind === 'task') await port.place(target.id, target.task.suggestedLoop!)
+        return {}
+      }
+      case 'resume': {
+        const { target, shown } = await look(c.item)
+        if (target.kind !== 'card' || !shown.canResume) return refuse('ALREADY_SETTLED', 'agent 已經在執行')
+        await port.resumeCard(target.id)
+        return {}
+      }
+      case 'key': {
+        const { target } = await look(c.item)
+        const session = sessionKeyOf(target)
+        if (!session || !(await port.isAlive(session))) return refuse('NOT_RUNNING', '終端機已經結束')
+        port.keys(session, SCREEN_KEYS[c.key])
+        return {}
+      }
+      case 'read': {
+        const { target, source } = await look(c.item)
+        if (target.kind === 'card') return refuse('BAD_COMMAND', '看板卡片沒有規格')
+        const found = await port.readItem({ kind: target.kind, id: target.id }, c.what, c.seq)
+        return { text: found === null ? '' : createHider(source)(found) }
+      }
+      case 'create': {
+        const projectPath = await project(c.project)
+        if (c.kind === 'factory') {
+          const made = await port.submitFactory({ projectPath, text: c.text.trim(), schedule: c.schedule })
+          return { item: itemKey(made.kind, made.id) }
+        }
+        const made = await port.createCard({ projectPath, title: c.title.trim(), ...(c.description?.trim() ? { description: c.description.trim() } : {}) })
+        const item = itemKey('card', made.id)
+        if (!c.start) return { item }
+        try {
+          await port.startCard(made.id)
+        } catch (err) {
+          // The card is there: a failure here would invite a second one.
+          return { item, note: `卡片建好了，但沒能開始：${(err as Error).message}` }
+        }
+        return { item }
+      }
+      case 'night':
+        await port.night(c.on)
+        return {}
+    }
+  }
+
+  return {
+    /** Runs a parsed command; every way it can fail comes back as a RemoteFailure. */
+    async run(c: DeviceCommand): Promise<{ outcome: Outcome; target?: string }> {
+      const name = 'item' in c ? c.item : c.name
+      try {
+        // A message may wait for the person at the computer to stop typing; an answer must not wait behind it.
+        const turn = c.name === 'message' ? `${name} message` : name
+        return { outcome: { state: 'done', ...(await inTurn(turn, () => execute(c))) }, target: name }
+      } catch (err) {
+        const hide = createHider(await port.source())
+        const coded = err as Error & { code?: string }
+        const code: RemoteErrorCode = err instanceof RemoteError ? err.code
+          : coded.code === 'STALE_PROMPT' ? 'STALE_PROMPT'
+          : coded.code === 'NOT_WAITING' ? 'ALREADY_SETTLED'
+          : coded.code === 'TARGET_BLOCKED' || coded.code === 'TIMEOUT' ? 'BLOCKED'
+          : 'FAILED'
+        const said = coded.code === 'TARGET_BLOCKED' ? 'agent 正在等你處理請求，訊息沒有送出'
+          : coded.code === 'TIMEOUT' ? '電腦的輸入框裡有還沒送出的文字，訊息沒有送出'
+          : coded.message
+        return { outcome: { state: 'failed', error: { code, message: hide(said).slice(0, 500) } }, target: name }
+      }
+    },
+  }
+}
+
+export type Gateway = ReturnType<typeof createGateway>
+
+const KEPT = 200
+
+/**
+ * One device's commands by id (S6). An id runs once: sending it again, on this
+ * connection or a later one, only brings back what became of it.
+ */
+export function createLedger(gateway: Gateway, device: string, audit: (entry: AuditEntry) => void, now: () => number = Date.now) {
+  const seen = new Map<string, { outcome: Outcome; settled: Promise<Outcome> }>()
+
+  return {
+    outcome: (id: string): Outcome | null => seen.get(id)?.outcome ?? null,
+    settled: (id: string): Promise<Outcome> | null => seen.get(id)?.settled ?? null,
+    run(id: string, raw: unknown, push: (c: Extract<RemoteCommand, { name: 'push' }>) => Promise<void>): Promise<Outcome> {
+      const before = seen.get(id)
+      if (before) return before.settled
+      const entry: { outcome: Outcome; settled: Promise<Outcome> } = { outcome: { state: 'running' }, settled: Promise.resolve({ state: 'running' }) }
+      seen.set(id, entry)
+      for (const old of seen.keys()) {
+        if (seen.size <= KEPT) break
+        if (seen.get(old)!.outcome.state !== 'running') seen.delete(old)
+      }
+      entry.settled = (async () => {
+        let command: RemoteCommand | null = null
+        let target: string | undefined
+        try {
+          command = parseCommand(raw)
+          if (command.name === 'push') {
+            await push(command)
+            entry.outcome = { state: 'done' }
+          } else {
+            const result = await gateway.run(command)
+            entry.outcome = result.outcome
+            target = result.target
+          }
+        } catch (err) {
+          entry.outcome = { state: 'failed', error: { code: err instanceof RemoteError ? err.code : 'FAILED', message: (err as Error).message.slice(0, 500) } }
+        }
+        audit({
+          at: now(), device, command: command?.name ?? 'invalid',
+          ...(target ? { target } : {}),
+          ...(command?.name === 'act' ? { action: command.action } : command?.name === 'key' ? { action: command.key } : {}),
+          result: entry.outcome.state === 'failed' ? entry.outcome.error.code : 'done',
+        })
+        return entry.outcome
+      })()
+      return entry.settled
+    },
+  }
+}
+
+export type Ledger = ReturnType<typeof createLedger>

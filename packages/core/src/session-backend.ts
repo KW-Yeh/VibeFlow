@@ -69,6 +69,11 @@ export interface SessionBackend {
   scrollState(key: string): Promise<ScrollState | null>
   /** Put the session's history view `position` lines above the live output; 0 returns to it. */
   scrollTo(key: string, position: number): Promise<void>
+  /**
+   * What the session shows, for someone who only looks: nothing is attached or
+   * resized. Null when it is not running.
+   */
+  screen(key: string): Promise<SessionScreen | null>
   /** Keys of the sessions currently running. */
   list(): Promise<string[]>
   /**
@@ -76,6 +81,13 @@ export interface SessionBackend {
    * detaches, so agents keep running.
    */
   shutdown(): void
+}
+
+/** Terminal output that draws the screen in a `cols` × `rows` terminal. */
+export interface SessionScreen {
+  cols: number
+  rows: number
+  data: string
 }
 
 /** `history` lines sit above the live screen of `rows`; `position` of them are scrolled past. */

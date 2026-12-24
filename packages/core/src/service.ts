@@ -125,6 +125,10 @@ import { createReporter, isReportId, readReport } from './report'
 import { claudeProjectDir, createProgressTracker, type ProgressTarget } from './progress-tracker'
 import { MAX_REPLY_CHARS, buildContinuationPrompt, readLastClaudeReply, type ContinuationFacts } from './continuation'
 import { createMailbox, frameMessage, isBlocked } from './mailbox'
+import { createConversationReader } from './remote/conversation'
+import type { GatewayPort } from './remote/gateway'
+import type { RemoteTurn } from './remote/protocol'
+import type { SessionScreen } from './session-backend'
 import { createTasteService } from './taste-service'
 import { createCanvasEngine, CanvasError, type DecideAction } from './canvas-engine'
 import { mutateCanvas, readCanvas, readText, researchDir, taskDir } from './canvas-store'
@@ -419,10 +423,18 @@ export type CoreHandler = (...args: unknown[]) => unknown
 /** Channel → handler. Every transport exposes exactly this table. */
 export type CoreHandlers = Record<string, CoreHandler>
 
+/** Core's side of the phone (docs/features/mobile-remote): the gateway's port, and what an open item shows. */
+export interface RemotePort extends GatewayPort {
+  conversation(sessionKey: string): RemoteTurn[]
+  screen(sessionKey: string): Promise<SessionScreen | null>
+}
+
 export interface Core {
   handlers: CoreHandlers
   bus: EventBus
   sessions: SessionBackend
+  /** What a paired phone's gateway may use; never a handler. */
+  remote: RemotePort
   /** Push fresh state whenever the store file changes on disk (this core's writes, the CLI's). */
   watchStore(): () => void
   /** Ask the agent CLIs for their model lists in the background. */
@@ -2974,6 +2986,92 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     'usage:codexSnapshot': () => readCodexUsage(),
   }
 
+  const conversation = createConversationReader()
+  const remote: RemotePort = {
+    async source() {
+      const alive = new Set(await sessions.list())
+      const state = getState()
+      for (const task of state.board.in_progress) if (!progress.isTracking(task.id)) trackProgress(task)
+      const statements = new Map(taste.list().flatMap((l) => l.entries.filter((e) => e.status !== 'retired').map((e) => [e.id, e.statement] as const)))
+      return {
+        board: state.board,
+        canvas: readCanvas(),
+        progress: (key) => (progress.isTracking(key) ? progress.snapshot(key) : null),
+        alive,
+        projects: listRecentProjects(getStore()).filter((p) => !p.missing),
+        home,
+        tasteOf: (id) => statements.get(id) ?? null,
+        now: Date.now(),
+      }
+    },
+    isAlive: (key) => sessions.isAlive(key),
+    keys(key, data) {
+      mailbox.userInput(key, data)
+      progress.input(key, data)
+    },
+    async message(cardId, text) {
+      if (!(await sessions.isAlive(cardId))) throw coded('NOT_RUNNING', 'agent 沒有在執行')
+      await attachAgent(cardId)
+      return mailbox.deliver(cardId, frameMessage('person', text))
+    },
+    async startCard(cardId) {
+      await startTask(cardId)
+    },
+    async resumeCard(cardId) {
+      const task = requireTask(cardId)
+      if (columnOf(task.id) !== 'in_progress') throw new Error('只有進行中的卡片可以恢復')
+      if (!(await handlers['claude:sessionExists'](task.id))) throw new Error('找不到之前的對話，請在電腦上處理')
+      await startTaskSession(task, task.id, { taskId: task.id, launch: { resume: true } })
+    },
+    async verifyAgain(cardId) {
+      await taste.verify.start(requireTask(cardId).id)
+    },
+    async acceptVerify(cardId) {
+      taste.verify.accept(requireTask(cardId).id)
+    },
+    async createCard({ projectPath, title, description }) {
+      const agents = await detectAgents()
+      const agentCli = agents.some((a) => a.id === 'claude') ? 'claude' as const : agents[0]?.id
+      const { task } = await createTaskFromInput({ projectPath, title, description, ...(agentCli ? { agentCli } : {}) }, { translateTitle: titleTranslator })
+      bus.emit('state:changed', getState())
+      return { id: task.id }
+    },
+    async submitFactory(input) {
+      const { id } = await handlers['canvas:submit'](input) as { id: string }
+      return { id, kind: readCanvas().tasks.some((t) => t.id === id) ? 'task' : 'plan' }
+    },
+    decide: (taskId, action, opts) => canvas.decide(taskId, action, opts),
+    async adjust(taskId, text) {
+      await canvas.adjust(taskId, text)
+    },
+    async place(taskId, templateId) {
+      await canvas.place(taskId, templateId)
+    },
+    async continuePlan(researchId, text) {
+      await canvas.continueResearch(researchId, text)
+    },
+    async confirmPlan(researchId, schedule) {
+      // The split as it stands on this computer, never one a phone sent.
+      const proposals = readCanvas().researches.find((r) => r.id === researchId)?.proposals ?? []
+      await canvas.confirmResearch(researchId, proposals, { start: true, schedule })
+    },
+    async night(on) {
+      await (on ? canvas.night.start() : canvas.night.end())
+    },
+    async readItem(item, what, seq) {
+      const dir = item.kind === 'plan' ? researchDir(item.id) : taskDir(item.id)
+      if (what === 'report') return item.kind === 'task' && Number.isInteger(seq) ? readText(path.join(dir, 'runs', `${seq}.md`)) : null
+      const found = readText(path.join(dir, `${what}.md`))
+      return found === null && item.kind === 'plan' && what === 'spec' ? readText(path.join(dir, 'conclusion.md')) : found
+    },
+    conversation(key) {
+      if (!progress.isTracking(key)) return []
+      progress.snapshot(key)
+      return conversation(key, progress.transcripts(key), isCanvasKey(key))
+    },
+    screen: (key) => sessions.screen(key),
+  }
+
   let storeWatcher: fs.FSWatcher | null = null
   let broadcastRevision: string | undefined
   const stopRevisionWatch = bus.on((channel, payload) => {
@@ -2984,6 +3082,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     handlers,
     bus,
     sessions,
+    remote,
     // Watch the containing directory, not the file: JsonStore renames a temp
     // file over the target and so replaces the inode on every save.
     watchStore() {

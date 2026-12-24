@@ -35,6 +35,10 @@ function harness(t, extra = {}) {
       if (!s) return { code: 1, stdout: '' }
       return { code: 0, stdout: `${s.inMode ? 1 : 0} ${s.inMode ? s.position : ''} ${s.history} ${s.rows}\n` }
     }
+    if (cmd === 'display-message' && rest.at(-1).includes('#{pane_width}')) {
+      return sessions.has(target().replace(/:$/, '')) ? { code: 0, stdout: '120 40\n' } : { code: 1, stdout: '' }
+    }
+    if (cmd === 'capture-pane') return { code: 0, stdout: 'one\n\x1b[1mtwo\x1b[0m\n' }
     if (cmd === 'display-message') {
       return { code: 0, stdout: inMode.has(target().replace(/:$/, '')) ? '1\n' : '0\n' }
     }
@@ -234,6 +238,15 @@ test('against a real tmux: a launch command over 16 KB still starts and runs', {
   for (let i = 0; i < 100 && !(fs.existsSync(out) && fs.statSync(out).size > 0); i++) await new Promise((r) => setTimeout(r, 50))
   assert.equal(fs.readFileSync(out, 'utf8'), text)
   backend.shutdown()
+})
+
+test('the screen is read without attaching or resizing', async (t) => {
+  const { backend, sessions, clients, calls } = harness(t)
+  sessions.add('vf-abc12345')
+  assert.deepEqual(await backend.screen('abc12345'), { cols: 120, rows: 40, data: 'one\r\n\x1b[1mtwo\x1b[0m' })
+  assert.equal(clients.length, 0)
+  assert.ok(!calls.some((c) => /attach|resize|refresh/.test(c[4])))
+  assert.equal(await backend.screen('missing'), null)
 })
 
 test('scroll state reads copy-mode from the session pane, and scrolling to bottom cancels it', async (t) => {

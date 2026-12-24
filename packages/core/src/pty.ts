@@ -4,7 +4,7 @@ import os from 'os'
 import path from 'path'
 import { randomUUID } from 'crypto'
 import type { EventSink } from './events'
-import type { SessionBackend, SessionStartOptions, StartResult } from './session-backend'
+import type { SessionBackend, SessionScreen, SessionStartOptions, StartResult } from './session-backend'
 import { buildEnv } from './env'
 import { findGitBash, GIT_BASH_MISSING_MESSAGE } from './git-bash'
 import { killPty } from './pty-kill'
@@ -14,6 +14,8 @@ import { killPty } from './pty-kill'
 // crash. The renderer reads this flag to avoid a false「異常結束」warning.
 const intentionalKills = new WeakSet<nodePty.IPty>()
 
+/** What `screen` hands to someone who only looks. */
+const MAX_SCREEN = 64 * 1024
 const MAX_SCROLLBACK = 512 * 1024  // 512 KB per session
 
 // When VibeFlow itself is launched from an agent session (e.g. `npm start` run
@@ -222,6 +224,15 @@ export class PtyBackend implements SessionBackend {
 
   async list(): Promise<string[]> {
     return Array.from(this.sessions.keys())
+  }
+
+  async screen(key: string): Promise<SessionScreen | null> {
+    const session = this.sessions.get(key)
+    if (!session) return null
+    const all = this.scrollbacks.get(key) ?? ''
+    // From a line start: cutting inside an escape sequence would print its rest.
+    const cut = all.length > MAX_SCREEN ? all.indexOf('\n', all.length - MAX_SCREEN) + 1 : 0
+    return { cols: session.proc.cols, rows: session.proc.rows, data: all.slice(cut) }
   }
 
   scrollback(key: string): string | null {

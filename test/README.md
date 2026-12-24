@@ -75,6 +75,9 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 | `progress-tracker.test.mjs` | `packages/core/src/progress-tracker.ts` | finding a card's transcripts under a temp home: incremental reads, run filtering, Codex cwd matching, hook event files, no back-filled notifications, the open permission request |
 | `permission-request.test.mjs` | `packages/core/src/permission-request.ts` | the open dialog's request: full text, questions left out, which terminal input answers it, several dialogs at once |
 | `web-push.test.mjs` | `packages/core/src/remote/web-push.ts`, `packages/relay/src/push.ts` | the RFC 8291 example byte for byte, VAPID signature, topics Apple accepts, only known push services |
+| `remote-crypto.test.mjs` | `packages/core/src/remote/crypto.ts` | the Noise KK handshake against a second implementation, tampering and replay, the relay's challenge, the pairing number, key storage |
+| `remote-gateway.test.mjs` | `packages/core/src/remote/gateway.ts`, `snapshot.ts` | what a phone may ask for and see: every handler name refused, stale answers, every factory wait answerable, one id runs once, no folders or secrets sent |
+| `remote-core.test.mjs` | `packages/core/src/service.ts` (`remote`) | a permission hook event reaching the phone's view and its answer reaching the terminal, on a real core |
 | `platform.test.mjs` | `packages/core/src/platform.ts` | per-OS userData resolution, Node platform defaults |
 | `pty-helper.test.mjs` | `packages/core/src/pty-helper.ts` | node-pty `spawn-helper` executable bit and its fix command |
 | `recent-projects.test.mjs` | `packages/core/src/recent-projects.ts` | recent-project ordering, replacement and lost-folder flags |
