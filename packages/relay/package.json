@@ -1,0 +1,10 @@
+{
+  "name": "@vibeflow/relay",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Cloudflare Worker that forwards sealed messages between a VibeFlow host and its paired phones.",
+  "type": "module",
+  "devDependencies": {
+    "wrangler": "^4.177.0"
+  }
+}

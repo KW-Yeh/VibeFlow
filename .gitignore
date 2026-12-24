@@ -160,3 +160,6 @@ parity-*.md
 parity-*.mp4
 parity-*.webm
 __pycache__/
+
+# Wrangler local state and build output (packages/relay)
+.wrangler/
