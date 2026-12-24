@@ -244,3 +244,12 @@ flowchart LR
 - 測試用中繼在 `packages/relay/spike/`，測完刪除。本機以 `wrangler dev` 驗證：連線、金鑰重開後相同、房間不對回 404、iPhone Safari 只顯示安裝步驟。
 - 尚未驗證：正式網路、iPhone 實機、推播送達、8 小時連線。
 - 調整：VAPID 金鑰改由 Durable Object 第一次使用時產生並保存，不必由使用者設定 secret。上線步驟 2 只剩註冊碼。
+
+### 2026-12-25：第 1 段實機測試、第 2 段前半
+
+- 測試中繼已部署（使用者核准）。iPhone（iOS 18.7，加到主畫面）：連線成功，滑掉重開後裝置金鑰不變。
+- 推播：第一次 Apple 回 `400 BadWebPushTopic`，因為 Topic 必須能以 base64url 解碼。改成名稱雜湊後回 201，使用者確認手機收到通知。
+- 8 小時連線測試進行中（2026-12-24T17:38Z 開始）。
+- 「等你」的規則搬到 core（`card-state.ts`、`factory-view.ts`），引擎與畫面共用 `WAIT_ACTIONS`。
+- 權限請求改由 `PermissionRequest` hook 取得（`permission-request.ts`）。以 Claude Code 2.1.358 實測：hook 在對話框出現時就有完整內容，`permission_prompt` 約晚 6 秒；`AskUserQuestion` 也會觸發這個 hook，所以排除；平行的兩個 Bash 請求是答完一個才出現下一個。
+- 行為改變：桌面版工廠的「允許」也只在看得到完整請求時出現；Codex 沒有 hook，它的權限改在終端機回答。

@@ -72,7 +72,9 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 | `notifier.test.mjs` | `packages/core/src/notifier.ts` | a master hears only of a card's launch failure and of all its cards being Done, once each, waits while it cannot take it, dropped once it is done |
 | `continuation.test.mjs` | `packages/core/src/continuation.ts`, `progress.ts` | the brief a card's new session starts from: parts and their order, omission of what could not be read, size caps, the master variant, and the transcript's last reply (`fixtures/progress/claude-last-reply.jsonl`) |
 | `progress.test.mjs` | `packages/core/src/progress.ts` | transcript reducers against recorded fixtures (`fixtures/progress/`): todo lists, usage de-duplication, activity, hook events, notification diffs, Claude usage limits (`claude-rate-limit.jsonl`) |
-| `progress-tracker.test.mjs` | `packages/core/src/progress-tracker.ts` | finding a card's transcripts under a temp home: incremental reads, run filtering, Codex cwd matching, hook event files, no back-filled notifications |
+| `progress-tracker.test.mjs` | `packages/core/src/progress-tracker.ts` | finding a card's transcripts under a temp home: incremental reads, run filtering, Codex cwd matching, hook event files, no back-filled notifications, the open permission request |
+| `permission-request.test.mjs` | `packages/core/src/permission-request.ts` | the open dialog's request: full text, questions left out, which terminal input answers it, several dialogs at once |
+| `web-push.test.mjs` | `packages/core/src/remote/web-push.ts`, `packages/relay/src/push.ts` | the RFC 8291 example byte for byte, VAPID signature, topics Apple accepts, only known push services |
 | `platform.test.mjs` | `packages/core/src/platform.ts` | per-OS userData resolution, Node platform defaults |
 | `pty-helper.test.mjs` | `packages/core/src/pty-helper.ts` | node-pty `spawn-helper` executable bit and its fix command |
 | `recent-projects.test.mjs` | `packages/core/src/recent-projects.ts` | recent-project ordering, replacement and lost-folder flags |

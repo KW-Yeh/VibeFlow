@@ -286,6 +286,8 @@ function buildClaudeSettings(worktreePath?: string, fullscreen = false, denyWrit
       PostToolUse: [taskHook, { matcher: TODO_TOOLS, ...progress }, inbox('PostToolUse')],
       Stop: [progress, inbox('Stop')],
       Notification: [progress],
+      // Says what the dialog asks the moment it opens; without a decision in the output Claude still asks.
+      PermissionRequest: [progress],
       UserPromptSubmit: [progress, inbox('UserPromptSubmit')],
       SessionStart: [{
         hooks: [{ type: 'command', command: `mkdir -p "${inboxDir}" && : > "${inboxDir}/${INBOX_READY_FILE}"; exit 0` }],

@@ -448,7 +448,7 @@ export function createBridge(t: BridgeTransport) {
     stop: (taskId: string): Promise<void> => t.invoke('canvas:task:stop', taskId),
     rerun: (taskId: string): Promise<void> => t.invoke('canvas:task:rerun', taskId),
     goBack: (input: { taskId: string; nodeId: string; note?: string }): Promise<void> => t.invoke('canvas:task:goBack', input),
-    decide: (input: { taskId: string; action: DecideAction; note?: string; nodeId?: string }): Promise<void> => t.invoke('canvas:task:decide', input),
+    decide: (input: { taskId: string; action: DecideAction; note?: string; nodeId?: string; requestId?: string }): Promise<void> => t.invoke('canvas:task:decide', input),
     editTask: (input: { taskId: string; title?: string; baseBranch?: string; after?: string[] }): Promise<CanvasTask> => t.invoke('canvas:task:edit', input),
     deleteTask: (taskId: string): Promise<void> => t.invoke('canvas:task:delete', taskId),
     nightAdd: (input: { taskId: string; templateId?: string }): Promise<void> => t.invoke('canvas:night:add', input),

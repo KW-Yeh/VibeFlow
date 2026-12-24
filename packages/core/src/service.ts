@@ -128,7 +128,6 @@ import { createMailbox, frameMessage, isBlocked } from './mailbox'
 import { createTasteService } from './taste-service'
 import { createCanvasEngine, CanvasError, type DecideAction } from './canvas-engine'
 import { mutateCanvas, readCanvas, readText, researchDir, taskDir } from './canvas-store'
-import { pendingToolCall } from './canvas-checks'
 import { ADJUST_EFFECTS, type AdjustEffect } from './canvas-adjust'
 import { extractCriteria, isCanvasKey, MAX_SIGNALS, parseCanvasKey, parseNodes, parseProposalInput, PLAN_GATES, RESEARCH_KINDS, validateTemplate, type PlanGate, type PlanSchedule, type ResearchKind } from './canvas'
 import { buildLaunchCommand } from './launch'
@@ -1093,7 +1092,10 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       if (sessions.isAttached?.(key) === false) await sessions.start(key, { cwd: canvas.sessionCwd(key) ?? os.homedir() })
       await mailbox.deliver(key, text)
     },
-    keys: (key, data) => sessions.write(key, data),
+    keys: (key, data) => {
+      sessions.write(key, data)
+      progress.input(key, data)
+    },
     track: (target) => progress.track(target),
     untrack: (key) => progress.untrack(key),
     activity: (key) => agentActivity(key),
@@ -1103,7 +1105,6 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return progress.transcripts(key)
     },
     usage: (key) => (progress.isTracking(key) ? progress.snapshot(key)?.runUsage : undefined),
-    pendingTool: (key) => pendingToolCall(progress.isTracking(key) ? progress.transcripts(key) : []),
     lastReply: (key) => (progress.isTracking(key) ? progress.snapshot(key)?.lastReply : undefined),
     provision: async (task) => {
       const workspacePath = projectWorkstationPath(resolveWorkstationPath(getSettings()), task.projectName)
@@ -2310,7 +2311,10 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
 
     'pty:input': (payload) => {
       const p = obj<{ sessionKey: unknown; data: unknown }>(payload, 'payload')
-      mailbox.userInput(requireSessionKey(p.sessionKey), str(p.data, 'data'))
+      const key = requireSessionKey(p.sessionKey)
+      const data = str(p.data, 'data')
+      mailbox.userInput(key, data)
+      progress.input(key, data)
     },
 
     'pty:resize': (payload) => {
@@ -2815,10 +2819,10 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return canvas.goBack(str(p.taskId, 'taskId'), str(p.nodeId, 'nodeId'), note)
     },
     'canvas:task:decide': (payload) => {
-      const p = obj<{ taskId: unknown; action: unknown; note?: unknown; nodeId?: unknown }>(payload, 'payload')
+      const p = obj<{ taskId: unknown; action: unknown; note?: unknown; nodeId?: unknown; requestId?: unknown }>(payload, 'payload')
       const note = p.note === undefined ? undefined : str(p.note, 'note').slice(0, MAX_MESSAGE_LENGTH)
       const nodeId = p.nodeId === undefined ? undefined : str(p.nodeId, 'nodeId')
-      return canvas.decide(str(p.taskId, 'taskId'), str(p.action, 'action') as DecideAction, { note, nodeId })
+      return canvas.decide(str(p.taskId, 'taskId'), str(p.action, 'action') as DecideAction, { note, nodeId, ...(p.requestId === undefined ? {} : { requestId: str(p.requestId, 'requestId') }) })
     },
     'canvas:task:adjust': (payload) => {
       const p = obj<{ taskId: unknown; text: unknown }>(payload, 'payload')

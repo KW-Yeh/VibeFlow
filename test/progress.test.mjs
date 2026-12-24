@@ -210,6 +210,9 @@ test('hook events — permission vs idle vs working; newer reading wins', () => 
   assert.deepEqual(activityFromHook({ hook_event_name: 'Stop' }, 5), { state: 'waiting', waitingFor: 'input', at: 5 })
   assert.deepEqual(activityFromHook({ hook_event_name: 'UserPromptSubmit' }, 5), { state: 'working', at: 5 })
   assert.equal(activityFromHook({ hook_event_name: 'SessionStart' }, 5), null)
+  assert.equal(activityFromHook({ hook_event_name: 'Notification', notification_type: 'auth_success' }, 5), null, 'news is not a wait')
+  assert.equal(activityFromHook({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: {} }, 5).waitingFor, 'permission')
+  assert.equal(activityFromHook({ hook_event_name: 'PermissionRequest', agent_id: 'sub', tool_name: 'Bash', tool_input: {} }, 5), null)
   assert.equal(activityFromHook('junk', 5), null)
 
   const transcript = { state: 'working', tool: 'Bash', at: 10 }

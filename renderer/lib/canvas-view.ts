@@ -23,7 +23,7 @@ export const TONE_TEXT: Record<TokenTone, string> = {
 }
 
 export interface CanvasDecisions {
-  decide(taskId: string, action: DecideAction, extra?: { note?: string; nodeId?: string }): Promise<void>
+  decide(taskId: string, action: DecideAction, extra?: { note?: string; nodeId?: string; requestId?: string }): Promise<void>
   /** Take it out of its flow and delete it. */
   remove(taskId: string): Promise<void>
 }
@@ -39,10 +39,13 @@ export function canvasAttentionItem(task: CanvasTask, decisions: CanvasDecisions
   const actions: AttentionAction[] = asked.offers.map((offer): AttentionAction => ({
     ...offer,
     settles: true,
-    run: (_actions, value) => decisions.decide(task.id, offer.id, offer.input ? (offer.input.kind === 'choice' ? { nodeId: value } : { note: value }) : undefined),
+    run: (_actions, value) => decisions.decide(task.id, offer.id, {
+      ...(offer.input ? (offer.input.kind === 'choice' ? { nodeId: value } : { note: value }) : {}),
+      ...(offer.id === 'allow' && w.request ? { requestId: w.request.id } : {}),
+    }),
   }))
   if (w.kind === 'permission') {
-    actions.splice(2, 0, { id: 'open-terminal', label: '在終端機裡處理', run: () => undefined })
+    actions.splice(actions.length - 1, 0, { id: 'open-terminal', label: '在終端機裡處理', primary: !actions.some((a) => a.id === 'allow'), run: () => undefined })
   }
   if (w.kind === 'question') {
     actions.splice(actions.length - 1, 0, { id: 'open-terminal', label: '在終端機裡處理', run: () => undefined })

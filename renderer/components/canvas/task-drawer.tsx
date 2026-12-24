@@ -417,7 +417,7 @@ export function TaskDrawer({ state, selected, tab: asked, visible, decisions, on
       )}
       {item && waiting && (
         <fieldset disabled={!connected} className="contents">
-          <CanvasDecisionBar item={waiting} message={task?.waiting?.message} onOpenTerminal={() => onOpen(item.id, 'terminal')} />
+          <CanvasDecisionBar item={waiting} message={task?.waiting?.message} request={task?.waiting?.request?.text} onOpenTerminal={() => onOpen(item.id, 'terminal')} />
         </fieldset>
       )}
       <div className={cn('flex min-h-0 flex-1 flex-col', tab !== 'terminal' && 'hidden')}>

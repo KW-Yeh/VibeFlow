@@ -17,7 +17,7 @@ const NO_PAGE_ACTIONS: AttentionActions = {
  * The decision bar of a waiting canvas task: the card's bar (#142) fed from the
  * canvas. A task waits on one thing at a time, so there is no 下一件 here.
  */
-export function CanvasDecisionBar({ item, message, card = false, onOpenTerminal }: { item: AttentionItem; message?: string; card?: boolean; onOpenTerminal: () => void }) {
+export function CanvasDecisionBar({ item, message, request, card = false, onOpenTerminal }: { item: AttentionItem; message?: string; request?: string; card?: boolean; onOpenTerminal: () => void }) {
   const [sending, setSending] = useState<string | null>(null)
   const [failure, setFailure] = useState<{ key: string; message: string; retry: () => void } | null>(null)
 
@@ -45,7 +45,9 @@ export function CanvasDecisionBar({ item, message, card = false, onOpenTerminal 
         locked={sending === item.key}
         onPerform={perform}
         className="min-w-0"
-        body={message ? (
+        body={request ? (
+          <pre role="region" aria-label="請求的完整內容" tabIndex={0} className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/60 bg-background/60 px-3 py-2 font-mono text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">{request}</pre>
+        ) : message ? (
           <div role="region" aria-label="agent 最後的回覆" className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/60 bg-background/60 px-3 py-2 text-sm">{message}</div>
         ) : undefined}
       />

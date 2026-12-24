@@ -45,7 +45,6 @@ async function harness(t, { templates } = {}) {
     activity: (key) => activity.get(key) ?? null,
     transcripts: (key) => [`/transcripts/${key}.jsonl`],
     usage: () => undefined,
-    pendingTool: () => 'Bash: rm -rf build',
     lastReply: (key) => replies.get(key),
     provision: async (task) => {
       const workspacePath = path.join(root, 'ws')
@@ -512,10 +511,28 @@ test('a turn that ends without a report, a permission prompt, and the person ans
   assert.deepEqual(h.log.delivered.at(-1), { key, text: REMIND_MESSAGE })
   assert.equal(h.task('t4').status, 'running')
 
-  h.engine.onActivity(key, { state: 'waiting', waitingFor: 'permission', at: 99999 })
+  const asks = (id, text) => {
+    const a = { state: 'waiting', waitingFor: 'permission', at: 99999, ...(id ? { request: { id, tool: 'Bash', text } } : {}) }
+    h.activity.set(key, a)
+    h.engine.onActivity(key, a)
+  }
+  // A question, or a dialog nobody can name: Enter could pick anything.
+  asks(null)
   assert.equal(h.task('t4').waiting.kind, 'permission')
+  const typed = h.log.keys.length
+  await assert.rejects(h.engine.decide('t4', 'allow'), { code: 'UNKNOWN_PROMPT' })
+
+  asks('one', 'rm -rf build')
   assert.equal(h.task('t4').waiting.command, 'Bash: rm -rf build')
-  await h.engine.decide('t4', 'allow')
+  asks('two', 'rm -rf dist')
+  assert.equal(h.task('t4').waiting.request.id, 'two', 'the next dialog replaces the one before')
+  await assert.rejects(h.engine.decide('t4', 'allow', { requestId: 'one' }), { code: 'STALE_PROMPT' })
+  h.activity.set(key, { state: 'waiting', waitingFor: 'permission', at: 99999, request: { id: 'three', tool: 'Bash', text: 'x' } })
+  await assert.rejects(h.engine.decide('t4', 'allow', { requestId: 'two' }), { code: 'STALE_PROMPT' }, 'the terminal moved on before the board heard')
+  assert.equal(h.log.keys.length, typed, 'a refused answer types nothing')
+
+  asks('two', 'rm -rf dist')
+  await h.engine.decide('t4', 'allow', { requestId: 'two' })
   assert.deepEqual(h.log.keys.at(-1), { key, data: '\r' })
   await assert.rejects(h.engine.decide('t4', 'allow'), /沒有在等你/)
 })

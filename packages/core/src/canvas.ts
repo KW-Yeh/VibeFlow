@@ -7,6 +7,7 @@
 import type { AgentCliId } from './agents'
 import type { AgentEffort as EffortLevel } from './effort'
 import type { TokenUsage } from './progress'
+import type { PermissionRequest } from './permission-request'
 import type { QuotaWait } from './store'
 import type { AdjustEffect, AdjustPlan } from './canvas-adjust'
 import type { PrWatchEvent } from './pr-watcher'
@@ -236,8 +237,10 @@ export interface CanvasWaiting {
   kind: WaitKind
   reason: string
   files?: string[]
-  /** What the agent asks to run (permission). */
+  /** What the agent asks to run (permission), cut for a glance. */
   command?: string
+  /** The open dialog's whole request; absent = a question or an unknown dialog, answered in the terminal only. */
+  request?: PermissionRequest
   /** The report that led here (rounds_exhausted, confirm). */
   report?: string
   /** The agent's last reply when its turn ended (question). */

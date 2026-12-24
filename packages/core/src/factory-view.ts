@@ -5,7 +5,7 @@
  */
 import { adjustActions, type AdjustAction } from './canvas-adjust'
 import { LOOP_FOR_KIND, RESEARCH_KIND_LABELS, SCOPE_LABELS, currentNode, currentRun, pendingDeps, scopeSize } from './canvas'
-import type { CanvasState, CanvasTask, LoopNode, LoopTemplate, PlanSchedule, Research, WaitKind } from './canvas'
+import type { CanvasState, CanvasTask, CanvasWaiting, LoopNode, LoopTemplate, PlanSchedule, Research, WaitKind } from './canvas'
 
 export type DecideAction =
   | 'allow' | 'deny' | 'retry' | 'force' | 'stop' | 'more' | 'back'
@@ -163,17 +163,21 @@ export interface TaskAsk {
   offers: DecideOffer[]
 }
 
+/** 允許 answers the dialog with Enter, so it needs the whole request on screen. */
+const canAllow = (w: CanvasWaiting) => Boolean(w.request && !w.request.truncated)
+
 /** What a waiting task asks the person, and what they can answer. */
 export function taskAsk(task: CanvasTask): TaskAsk | null {
   const w = task.waiting
   if (task.status !== 'waiting' || !w) return null
   const evidence = w.kind === 'adjust' ? w.reason.split('。').filter(Boolean) : [w.reason]
-  if (w.command) evidence.push(`指令：${w.command}`)
+  if (w.request) evidence.push(`工具：${w.request.tool}${w.request.note ? `（${w.request.note}）` : ''}`)
+  else if (w.command) evidence.push(`指令：${w.command}`)
   if (w.files?.length) evidence.push(`檔案：${w.files.join('、')}`)
   const targets = backTargets(task)
   const offered: readonly DecideAction[] = w.kind === 'adjust' ? (task.adjustment ? adjustActions(task.adjustment) : []) : WAIT_ACTIONS[w.kind]
   const offers = offered
-    .filter((id) => id !== 'back' || targets.length > 0)
+    .filter((id) => (id !== 'back' || targets.length > 0) && (id !== 'allow' || canAllow(w)))
     .map((id): DecideOffer => ({
       id,
       label: w.kind === 'scope_exceeded' && id === 'pass' ? '接受這些改動' : (w.kind === 'preflight' && PREFLIGHT_LABELS[id]) || ACTION_LABELS[id],
@@ -182,7 +186,7 @@ export function taskAsk(task: CanvasTask): TaskAsk | null {
       ...(id === 'reply' ? { input: { kind: 'text' as const, placeholder: '回答 agent，文字會送進這一步的 session', submitLabel: '送出' } } : {}),
       ...(id === 'back' ? { input: { kind: 'choice' as const, options: targets.map((n) => ({ value: n.id, label: n.name })) } } : {}),
     }))
-  return { title: WAIT_ASK[w.kind], evidence, offers }
+  return { title: w.kind === 'permission' && !canAllow(w) ? 'agent 跳出對話框，請在終端機裡回答' : WAIT_ASK[w.kind], evidence, offers }
 }
 
 /** The two ways to say yes to a plan, the one asked for at the start last and primary. */

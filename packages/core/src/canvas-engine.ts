@@ -137,7 +137,6 @@ export interface CanvasDeps {
   usage(key: string): TokenUsage | undefined
   /** What the agent asks permission to run, out of its transcript. */
   /** The agent's last reply in the session, out of its transcript. */
-  pendingTool(key: string): string | undefined
   lastReply(key: string): string | undefined
 
   provision(task: CanvasTask): Promise<ProvisionedTask>
@@ -1343,7 +1342,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     await enterNode(taskId, target, report ? `使用者把任務退回到這個節點：\n\n${report}` : '使用者把任務退回到這個節點重做。')
   }
 
-  async function decide(taskId: string, action: DecideAction, opts: { note?: string; nodeId?: string } = {}): Promise<void> {
+  async function decide(taskId: string, action: DecideAction, opts: { note?: string; nodeId?: string; requestId?: string } = {}): Promise<void> {
     return guarded(taskId, async () => {
       const task = requireTask(taskId)
       if (action.startsWith('adjust_')) return adjusting.decide(taskId, action as AdjustAction)
@@ -1362,7 +1361,10 @@ export function createCanvasEngine(deps: CanvasDeps) {
         case 'stop':
           return stopLoop(taskId)
         case 'allow':
-          if (key) deps.keys(key, node?.agent === 'codex' ? 'y' : '\r')
+          // Enter answers whatever dialog is up, so it must still be the one the person read.
+          if (!w.request || w.request.truncated) fail('UNKNOWN_PROMPT', '看不到完整的請求，請在終端機裡處理')
+          if ((opts.requestId && opts.requestId !== w.request.id) || (key && deps.activity(key)?.request?.id !== w.request.id)) fail('STALE_PROMPT', '請求已經換了，請看新的內容')
+          if (key) deps.keys(key, '\r')
           return clear()
         case 'deny':
           if (key) {
@@ -1519,8 +1521,13 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const at = activity.at ?? 0
     const w = task.waiting
     if (activity.state === 'waiting' && activity.waitingFor === 'permission') {
-      if (w?.kind === 'permission') return
-      wait(task.id, { kind: 'permission', reason: 'agent 等你確認權限', command: deps.pendingTool(key) })
+      const { request } = activity
+      if (w?.kind === 'permission' && w.request?.id === request?.id) return
+      wait(task.id, {
+        kind: 'permission',
+        reason: request ? 'agent 等你確認權限' : 'agent 跳出對話框，VibeFlow 看不到完整的內容',
+        ...(request ? { command: `${request.tool}: ${request.text}`.slice(0, REASON_MAX), request } : {}),
+      })
       return
     }
     if (w && (w.kind === 'permission' || w.kind === 'no_report' || w.kind === 'question' || w.kind === 'check_failed') && activity.state === 'working' && at > w.at) {

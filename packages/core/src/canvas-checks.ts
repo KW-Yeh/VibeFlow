@@ -2,7 +2,6 @@
  * What a node must satisfy before the hand-off: its completion checks, its
  * write access and the locks of earlier nodes (AC-8, AC-16).
  */
-import fs from 'node:fs'
 import { writeViolations, type CanvasLock, type LoopNode } from './canvas'
 import { collectWorkingEntries, type PrStatus } from './git'
 import { lockedDrift, stageGitFacts, type StageGitFacts } from './pipeline-checks'
@@ -74,45 +73,4 @@ export async function researchChanges(projectPath: string, baseline: readonly st
 
 export async function workingFiles(projectPath: string): Promise<string[]> {
   return (await collectWorkingEntries(projectPath).catch(() => [])).map((e) => e.path).sort()
-}
-
-const TAIL_BYTES = 256 * 1024
-
-/** The tool call a Claude agent is waiting on permission for, from the end of its transcript. */
-export function pendingToolCall(files: readonly string[]): string | undefined {
-  const file = files[files.length - 1]
-  if (!file) return undefined
-  let text: string
-  try {
-    const fd = fs.openSync(file, 'r')
-    try {
-      const size = fs.fstatSync(fd).size
-      const start = Math.max(0, size - TAIL_BYTES)
-      const buf = Buffer.alloc(size - start)
-      fs.readSync(fd, buf, 0, buf.length, start)
-      text = buf.toString('utf8')
-    } finally {
-      fs.closeSync(fd)
-    }
-  } catch {
-    return undefined
-  }
-  const lines = text.split('\n').reverse()
-  for (const line of lines) {
-    let entry: { type?: string; message?: { content?: unknown } }
-    try {
-      entry = JSON.parse(line)
-    } catch {
-      continue
-    }
-    if (entry.type !== 'assistant' || !Array.isArray(entry.message?.content)) continue
-    const call = [...(entry.message!.content as Array<{ type?: string; name?: string; input?: Record<string, unknown> }>)]
-      .reverse()
-      .find((c) => c.type === 'tool_use')
-    if (!call) continue
-    const input = call.input ?? {}
-    const detail = [input.command, input.file_path, input.path, input.url, input.pattern].find((v) => typeof v === 'string')
-    return `${call.name ?? 'tool'}${detail ? `: ${String(detail).slice(0, 500)}` : ''}`
-  }
-  return undefined
 }

@@ -366,6 +366,7 @@ test('buildAgentCommand — Claude --settings adds passive progress hooks next t
     assert.equal(hooks[event][0].matcher, undefined, `${event} has no matcher`)
   }
   const command = hooks.Stop[0].hooks[0].command
+  assert.equal(hooks.PermissionRequest[0].hooks[0].command, command, 'the request is recorded, never decided')
   assert.ok(command.includes(`/tmp/vibeflow/vf-abc123/${PROGRESS_EVENTS_DIR}/`), command)
   assert.match(command, /; exit 0$/, 'a failed write never blocks a Stop')
   assert.equal(hooks.PostToolUse[1].hooks[0].command, command)

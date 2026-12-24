@@ -20,6 +20,7 @@ import {
   type TokenUsage,
 } from './progress'
 import { PROGRESS_EVENTS_DIR } from './launch'
+import { dialogsAfterEvent, dialogsAfterInput, NO_DIALOGS, type Dialogs } from './permission-request'
 
 export { PROGRESS_EVENTS_DIR }
 
@@ -60,6 +61,8 @@ export interface ProgressTracker {
   /** Read whatever is new and return the card's progress (null = no transcript yet). */
   snapshot(taskId: string): TaskProgress | null
   isTracking(taskId: string): boolean
+  /** Keys went to the card's terminal: they may have answered the dialog it had open. */
+  input(taskId: string, data: string): void
   /** The run's main transcripts found so far (sub-agents left out), as of the last snapshot. */
   transcripts(taskId: string): string[]
 }
@@ -81,6 +84,7 @@ interface Entry {
   /** Files looked at and found not to belong to this run. */
   rejected: Set<string>
   hookActivity: Activity | null
+  dialogs: Dialogs
   last?: TaskProgress
   lastJson?: string
   timer: ReturnType<typeof setInterval>
@@ -121,6 +125,14 @@ function listFiles(dir: string, test: (name: string) => boolean): string[] {
     return fs.readdirSync(dir).filter(test).map((name) => path.join(dir, name))
   } catch {
     return []
+  }
+}
+
+function mtime(file: string): number {
+  try {
+    return fs.statSync(file).mtimeMs
+  } catch {
+    return 0
   }
 }
 
@@ -267,13 +279,14 @@ export function createProgressTracker(opts: ProgressTrackerOptions): ProgressTra
   /** Consume the hook event files: keep the newest activity reading, delete the files. */
   function drainHooks(entry: Entry): void {
     const dir = path.join(entry.target.worktreePath, PROGRESS_EVENTS_DIR)
-    for (const file of listFiles(dir, (n) => n.endsWith('.json')).sort()) {
+    const files = listFiles(dir, (n) => n.endsWith('.json')).map((file) => ({ file, at: mtime(file) })).sort((a, b) => a.at - b.at)
+    for (const { file, at } of files) {
       try {
-        const at = fs.statSync(file).mtimeMs
         const event = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>
         // Other Claude sessions in the worktree (agent tabs) carry the same
         // hooks; only the executor's say what the card is doing.
         const foreign = entry.target.sessionId && typeof event.session_id === 'string' && event.session_id !== entry.target.sessionId
+        if (!foreign) entry.dialogs = dialogsAfterEvent(entry.dialogs, event, at)
         const activity = foreign ? null : activityFromHook(event, at)
         if (activity) entry.hookActivity = latestActivity(entry.hookActivity ?? activity, activity)
       } catch {
@@ -325,7 +338,9 @@ export function createProgressTracker(opts: ProgressTrackerOptions): ProgressTra
         : latestActivity(primary.activity, hook)
     const activity = settled.state === 'waiting' && settled.waitingFor === 'input' && primary.background
       ? { ...settled, background: primary.background }
-      : settled
+      : settled.waitingFor === 'permission' && entry.dialogs.request
+        ? { ...settled, request: entry.dialogs.request }
+        : settled
     return {
       todos: primary.todos,
       runUsage,
@@ -390,6 +405,7 @@ export function createProgressTracker(opts: ProgressTrackerOptions): ProgressTra
         codex: new Map(),
         rejected: new Set(),
         hookActivity: null,
+        dialogs: NO_DIALOGS,
         timer: setInterval(() => safeSync(entry), pollMs),
         watcher: null,
         pending: null,
@@ -427,6 +443,16 @@ export function createProgressTracker(opts: ProgressTrackerOptions): ProgressTra
     snapshot(taskId) {
       const entry = entries.get(taskId)
       return entry ? safeSync(entry) : null
+    },
+    input(taskId, data) {
+      const entry = entries.get(taskId)
+      if (!entry || entry.hookActivity?.waitingFor !== 'permission') return
+      const { state, closed } = dialogsAfterInput(entry.dialogs, data)
+      if (state === entry.dialogs) return
+      entry.dialogs = state
+      // The transcript says nothing until the allowed tool returns.
+      if (closed) entry.hookActivity = { state: 'working', at: Date.now() }
+      safeSync(entry)
     },
     isTracking(taskId) {
       return entries.has(taskId)

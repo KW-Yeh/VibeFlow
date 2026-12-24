@@ -70,7 +70,7 @@ export function DecisionCard({ item, state, decisions, onOpen, connected }: { it
           <PlanDecision plan={item.plan} onOpen={onOpen} />
         ) : asked && (
           <>
-            <CanvasDecisionBar card item={asked} message={item.task.waiting?.message} onOpenTerminal={() => onOpen(item.id, 'terminal')} />
+            <CanvasDecisionBar card item={asked} message={item.task.waiting?.message} request={item.task.waiting?.request?.text} onOpenTerminal={() => onOpen(item.id, 'terminal')} />
             {item.task.waiting?.kind === 'adjust' && <Button size="sm" variant="ghost" className="self-start" onClick={() => onOpen(item.id)}>看規格差異</Button>}
           </>
         )}

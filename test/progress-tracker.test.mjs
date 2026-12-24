@@ -129,6 +129,31 @@ test('hook events — permission prompt shows as waiting, files are consumed, fo
   assert.deepEqual(fs.readdirSync(events), [])
 })
 
+test('permission requests — the exact request, kept through the later notification and dropped once answered', (t) => {
+  const { worktree, tracker, projectDir } = setup(t)
+  const lines = fixture('claude-todowrite.jsonl')
+  append(path.join(projectDir, `${SESSION}.jsonl`), lines.slice(0, lines.findIndex((l) => l.includes('"name":"Write"')) + 1))
+  tracker.track({ taskId: 'card', agent: 'claude', worktreePath: worktree, sessionId: SESSION, since: RUN_START })
+  let n = 0
+  const hook = (event) => {
+    fs.writeFileSync(path.join(worktree, PROGRESS_EVENTS_DIR, `${(n += 1)}.json`), JSON.stringify({ session_id: SESSION, ...event }))
+    return tracker.snapshot('card').activity
+  }
+  const ask = (command) => hook({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command, description: 'why' } })
+
+  const first = ask('npm publish')
+  assert.deepEqual([first.request.tool, first.request.text, first.request.note], ['Bash', 'npm publish', 'why'])
+  const later = hook({ hook_event_name: 'Notification', notification_type: 'permission_prompt' })
+  assert.equal(later.request.id, first.request.id)
+
+  tracker.input('card', '\r')
+  assert.equal(tracker.snapshot('card').activity.state, 'working')
+  const second = ask('npm publish')
+  assert.notEqual(second.request.id, first.request.id, 'the same command asked again is another request')
+
+  assert.equal(ask('rm -rf /').request, undefined, 'two dialogs: nobody knows which one is on screen')
+})
+
 test('notifications — baseline first, then transitions only', (t) => {
   const { worktree, tracker, notes, projectDir } = setup(t)
   const file = path.join(projectDir, `${SESSION}.jsonl`)

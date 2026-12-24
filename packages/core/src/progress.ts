@@ -11,6 +11,8 @@
  * (Claude Code 2.1.288, Codex 0.144.5).
  */
 
+import type { PermissionRequest } from './permission-request'
+
 /** Token counts, normalised across CLIs. `input` excludes cache reads and writes. */
 export interface TokenUsage {
   input: number
@@ -49,6 +51,8 @@ export interface Activity {
    * and has not been told have ended. It carries on by itself when they do.
    */
   background?: number
+  /** waitingFor 'permission': the open dialog's request; absent = unknown, so it can only be answered in the terminal. */
+  request?: PermissionRequest
   /** Epoch ms of the last transcript line or hook event seen. */
   at?: number
 }
@@ -527,6 +531,9 @@ export function reduceCodexLine(state: CodexState, line: string): CodexState {
 // Hook events (Claude --settings hooks; see launch.ts PROGRESS_EVENTS_DIR)
 // ---------------------------------------------------------------------------
 
+// Notifications that report something without waiting for the person.
+const NOT_A_WAIT = new Set(['auth_success', 'auth_storage_failure', 'elicitation_complete', 'elicitation_response', 'agent_completed', 'quota_auto_resume_fired', 'plugin_notification'])
+
 /**
  * What a hook event says about activity, or null when it adds nothing the
  * transcript does not already show. Only hooks tell us about a permission
@@ -536,9 +543,13 @@ export function activityFromHook(event: unknown, at: number): Activity | null {
   if (!event || typeof event !== 'object') return null
   const e = event as Record<string, unknown>
   switch (e.hook_event_name) {
+    case 'PermissionRequest':
+      // A sub-agent's may be refused without a dialog; the Notification tells if one is up.
+      return e.agent_id === undefined ? { state: 'waiting', waitingFor: 'permission', at } : null
     case 'Notification':
+      if (typeof e.notification_type === 'string' && NOT_A_WAIT.has(e.notification_type)) return null
       // idle_prompt = Claude has been waiting on the user for a while; anything
-      // else (permission_prompt, older CLIs without the field) is an approval.
+      // else (permission_prompt, an MCP form, older CLIs without the field) is a dialog.
       return e.notification_type === 'idle_prompt'
         ? { state: 'waiting', waitingFor: 'input', at }
         : { state: 'waiting', waitingFor: 'permission', at }
