@@ -40,7 +40,18 @@ export interface ProgressTarget {
   priorUsage?: TokenUsage
 }
 
+/** Where a session's hooks write its events: in VibeFlow's own folder, which the agent has no business in. */
+export function hookEventsDir(storeDir: string, sessionKey: string): string {
+  return path.join(storeDir, 'hook-events', sessionKey.replace(/[^A-Za-z0-9_-]/g, '_'))
+}
+
 export interface ProgressTrackerOptions {
+  /**
+   * The folder a session's hooks were told to write to. Absent → the one in
+   * the worktree. Sessions started by an older version still write there: their
+   * events say what the agent does, never what a dialog asks.
+   */
+  eventsDir?: (taskId: string) => string
   onUpdate: (taskId: string, progress: TaskProgress) => void
   onNotify: (taskId: string, notifications: ProgressNotification[]) => void
   /** Defaults to os.homedir(); tests point it at a temp dir. */
@@ -278,15 +289,18 @@ export function createProgressTracker(opts: ProgressTrackerOptions): ProgressTra
 
   /** Consume the hook event files: keep the newest activity reading, delete the files. */
   function drainHooks(entry: Entry): void {
-    const dir = path.join(entry.target.worktreePath, PROGRESS_EVENTS_DIR)
-    const files = listFiles(dir, (n) => n.endsWith('.json')).map((file) => ({ file, at: mtime(file) })).sort((a, b) => a.at - b.at)
-    for (const { file, at } of files) {
+    const inWorktree = path.join(entry.target.worktreePath, PROGRESS_EVENTS_DIR)
+    const own = opts.eventsDir?.(entry.target.taskId) ?? inWorktree
+    const files = [...new Set([own, inWorktree])]
+      .flatMap((dir) => listFiles(dir, (n) => n.endsWith('.json')).map((file) => ({ file, at: mtime(file), trusted: dir === own })))
+      .sort((a, b) => a.at - b.at)
+    for (const { file, at, trusted } of files) {
       try {
         const event = JSON.parse(fs.readFileSync(file, 'utf8')) as Record<string, unknown>
         // Other Claude sessions in the worktree (agent tabs) carry the same
         // hooks; only the executor's say what the card is doing.
-        const foreign = entry.target.sessionId && typeof event.session_id === 'string' && event.session_id !== entry.target.sessionId
-        if (!foreign) entry.dialogs = dialogsAfterEvent(entry.dialogs, event, at)
+        const foreign = entry.target.sessionId && event.session_id !== entry.target.sessionId
+        if (!foreign && trusted) entry.dialogs = dialogsAfterEvent(entry.dialogs, event, at)
         const activity = foreign ? null : activityFromHook(event, at)
         if (activity) entry.hookActivity = latestActivity(entry.hookActivity ?? activity, activity)
       } catch {
@@ -412,7 +426,7 @@ export function createProgressTracker(opts: ProgressTrackerOptions): ProgressTra
       }
       entry.timer.unref?.()
       entries.set(target.taskId, entry)
-      const eventsDir = path.join(target.worktreePath, PROGRESS_EVENTS_DIR)
+      const eventsDir = opts.eventsDir?.(target.taskId) ?? path.join(target.worktreePath, PROGRESS_EVENTS_DIR)
       try {
         fs.mkdirSync(eventsDir, { recursive: true })
         // A hook event is the cue to look now instead of at the next poll.
@@ -435,6 +449,12 @@ export function createProgressTracker(opts: ProgressTrackerOptions): ProgressTra
       if (!entry) return
       stop(entry)
       entries.delete(taskId)
+      try {
+        // Only when it is empty; the next hook makes it again.
+        if (opts.eventsDir) fs.rmdirSync(opts.eventsDir(taskId))
+      } catch {
+        // Gone, or it still holds an event.
+      }
     },
     untrackAll() {
       for (const entry of entries.values()) stop(entry)

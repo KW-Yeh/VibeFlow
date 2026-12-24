@@ -38,6 +38,8 @@ export interface MailboxOptions {
 export interface DeliverOptions {
   /** Type even into a permission dialog (the text may answer it). Only where there is no inbox. */
   force?: boolean
+  /** Asked again right before it goes out: false = its sender may no longer send. */
+  still?: () => boolean
 }
 
 /** typed = into the terminal; queued = waiting in the inbox for the agent's next hook; hook = a hook already took it. */
@@ -63,13 +65,21 @@ function coded(code: string, message: string): Error {
   return Object.assign(new Error(message), { code })
 }
 
+function stillWanted(opts: DeliverOptions): void {
+  if (opts.still?.() === false) throw coded('NOT_ALLOWED', 'the sender may no longer send')
+}
+
 export function isBlocked(activity: Activity | null): boolean {
   return activity?.state === 'waiting' && activity.waitingFor === 'permission'
 }
 
-/** One paste: a program that sees the end marker inside it would end the paste early. */
+/**
+ * One paste. Control characters other than a line break and a tab are taken
+ * out, ESC with them, so no text can hold or rebuild the marker that ends the
+ * paste early and turns the rest of it into keys.
+ */
 export function bracketedPaste(text: string): string {
-  return PASTE_START + text.split(PASTE_END).join('') + PASTE_END
+  return PASTE_START + text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '') + PASTE_END
 }
 
 /**
@@ -215,6 +225,7 @@ export function createMailbox(options: MailboxOptions): Mailbox {
 
   async function type(key: string, text: string, opts: DeliverOptions, started: number) {
     await waitForQuiet(key, started)
+    stillWanted(opts)
     if (!opts.force && isBlocked(options.activity(key))) {
       throw coded('TARGET_BLOCKED', 'the agent is on a permission dialog; typing could answer it')
     }
@@ -249,6 +260,7 @@ export function createMailbox(options: MailboxOptions): Mailbox {
     deliver(key, text, opts = {}) {
       const started = Date.now()
       return enqueue(key, async () => {
+        stillWanted(opts)
         const dir = options.inbox?.(key)
         if (!dir) return type(key, text, opts, started)
         const inboxName = postMessage(dir, text)

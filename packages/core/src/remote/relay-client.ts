@@ -24,6 +24,16 @@ const RETRY_MS = [1000, 2000, 5000, 10_000, 30_000, 60_000]
 /** The relay will say no again; still tried now and then, in case it was set up later. */
 const DENIED_MS = 5 * 60_000
 
+function controlMessage(text: string): RelayToHost | { t: 'challenge'; nonce: string } | null {
+  try {
+    const m = JSON.parse(text) as { t?: unknown; nonce?: unknown } | null
+    if (typeof m?.t !== 'string' || (m.t === 'challenge' && typeof m.nonce !== 'string')) return null
+    return m as RelayToHost | { t: 'challenge'; nonce: string }
+  } catch {
+    return null
+  }
+}
+
 export function createRelayClient(options: RelayClientOptions) {
   let socket: WebSocket | null = null
   let ready = false
@@ -43,7 +53,7 @@ export function createRelayClient(options: RelayClientOptions) {
     old?.terminate()
     if (closed) return
     options.onLink('connecting', problem)
-    timer = setTimeout(() => void connect(), wait * (0.75 + Math.random() / 2))
+    timer = setTimeout(() => void connect().catch((err) => retry(`無法連線：${(err as Error).message}`)), wait * (0.75 + Math.random() / 2))
   }
 
   function beat() {
@@ -62,6 +72,8 @@ export function createRelayClient(options: RelayClientOptions) {
     line.binaryType = 'nodebuffer'
     socket = line
     watchdog = setTimeout(() => retry('中繼沒有回應，正在重試'), CONNECT_MS * 2)
+    // Whatever answers at the address could say anything; nothing it says may end this process.
+    const garbled = () => { if (socket === line) retry('中繼的回應看不懂，請確認網址與中繼版本', DENIED_MS) }
     line.on('message', (data: Buffer, binary) => {
       if (binary) {
         if (ready) options.onFrame(data.toString('latin1', 0, ID_LENGTH), new Uint8Array(data.subarray(ID_LENGTH)))
@@ -69,11 +81,12 @@ export function createRelayClient(options: RelayClientOptions) {
       }
       const text = data.toString()
       if (text === PONG) return beat()
-      const message = JSON.parse(text) as RelayToHost | { t: 'challenge'; nonce: string }
+      const message = controlMessage(text)
+      if (!message) return garbled()
       if (message.t === 'challenge') {
-        void signChallenge(options.identity, { origin: options.url, room, role: 'host', nonce: message.nonce }).then((signature) => {
+        signChallenge(options.identity, { origin: options.url, room, role: 'host', nonce: message.nonce }).then((signature) => {
           if (socket === line) line.send(JSON.stringify({ t: 'auth', sign, signature, code: options.code } satisfies HostToRelay))
-        })
+        }).catch(garbled)
         return
       }
       if (message.t === 'ready') {
@@ -93,7 +106,7 @@ export function createRelayClient(options: RelayClientOptions) {
     })
   }
 
-  void connect()
+  void connect().catch((err) => retry(`無法連線：${(err as Error).message}`))
 
   return {
     get online() { return ready },

@@ -122,7 +122,7 @@ import { buildAgentCommand, executorSessionId, nightShiftBrief, taskAgent, taskM
 import { dispatchable, releaseCandidates, waitingOnDependencies } from './release'
 import { columnLabel } from './column-labels'
 import { createReporter, isReportId, readReport } from './report'
-import { claudeProjectDir, createProgressTracker, type ProgressTarget } from './progress-tracker'
+import { claudeProjectDir, createProgressTracker, hookEventsDir, type ProgressTarget } from './progress-tracker'
 import { MAX_REPLY_CHARS, buildContinuationPrompt, readLastClaudeReply, type ContinuationFacts } from './continuation'
 import { createMailbox, frameMessage, isBlocked } from './mailbox'
 import { createConversationReader } from './remote/conversation'
@@ -465,8 +465,10 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     .catch(() => {})
 
   const home = homeDir ?? os.homedir()
+  const eventsDirOf = (key: string) => hookEventsDir(getPlatform().userDataDir(), key)
   const progress = createProgressTracker({
     homeDir: home,
+    eventsDir: eventsDirOf,
     ignoredSessions: (taskId) => forkTerminals(taskId).map((t) => t.forkSessionId!),
     codexHomes: () => [
       path.join(home, '.codex'),
@@ -1079,6 +1081,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         library: library ?? undefined,
         autoMode: settings.autoMode,
         claudeFullscreen: settings.claudeFullscreen === true,
+        eventsDir: eventsDirOf(key),
         env: {
           VIBEFLOW_CANVAS_KEY: key,
           VIBEFLOW_PROJECT_PATH: projectPath,
@@ -1385,6 +1388,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         boardCli,
         autoMode: task.autoMode ?? settings.autoMode,
         claudeFullscreen: settings.claudeFullscreen === true,
+        eventsDir: eventsDirOf(task.id),
         preface,
         continuation,
         masterContext: masterContextOf(task),
@@ -3009,10 +3013,10 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       mailbox.userInput(key, data)
       progress.input(key, data)
     },
-    async message(cardId, text) {
+    async message(cardId, text, still) {
       if (!(await sessions.isAlive(cardId))) throw coded('NOT_RUNNING', 'agent 沒有在執行')
       await attachAgent(cardId)
-      return mailbox.deliver(cardId, frameMessage('person', text))
+      return mailbox.deliver(cardId, frameMessage('person', text), { still })
     },
     async startCard(cardId) {
       await startTask(cardId)

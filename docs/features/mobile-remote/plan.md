@@ -105,39 +105,24 @@ flowchart LR
 3. 每則訊息用遞增計數器當 nonce。順序不對或重複就中斷連線。
 4. 心跳使用 Durable Object 的自動回應，不喚醒物件。
 
-### 訊息（加密後的內容）
+### 訊息與指令（加密後的內容）
 
-| 方向 | 類型 | 內容 |
+型別以 `packages/core/src/remote/protocol.ts` 為準。實作時把原計畫的多個指令合併，行為與規格相同：
+
+| 指令 | 作用 | 電腦端檢查 |
 |---|---|---|
-| 電腦 → 手機 | `hello` | 協議版本、電腦名稱、VibeFlow 版本 |
-| | `snapshot`、`patch` | 項目、夜班狀態、專案清單；`patch` 附版次 |
-| | `result` | 指令識別碼、`accepted`／`done`／`failed`、錯誤代碼與說明 |
-| | `turns`、`screen` | 對話、終端機畫面 |
-| 手機 → 電腦 | `command` | 指令識別碼、名稱、參數 |
-| | `watch`、`unwatch` | 開始或停止看某一張的對話、終端機 |
-| | `presence` | App 是否在前景，用來決定要不要推播 |
+| `act` | 按下某個請求的某個按鈕：允許、拒絕、確認規格、工廠的決定、驗收 | 重新計算該項目現在的請求。識別碼不同回 `STALE_PROMPT`，按鈕不在清單上就拒絕 |
+| `message` | 傳訊息、回答、追加或調整、補充規劃 | 附上手機看到的用途；現在的用途不同就拒絕 |
+| `start`、`resume` | 開始待辦卡或工廠任務；恢復 session | 項目目前可以開始或恢復 |
+| `create` | 新增卡片或工廠任務 | 專案用識別碼，由電腦換成路徑 |
+| `night` | 開始或結束夜班 | |
+| `key` | 終端機的 7 個按鍵 | 只接受清單上的按鍵 |
+| `read` | 規格、計畫、報告 | 經過路徑遮蔽 |
+| `push` | 儲存推播訂閱與通知設定 | 只能改自己的 |
 
-### 指令清單
-
-| 指令 | 對應的現有功能 | 額外檢查 |
-|---|---|---|
-| `card.start` | `vibeflow:startTask` | |
-| `card.message` | 新函式，走 `mailbox.deliver` | 權限中與 session 未執行時拒絕 |
-| `card.resume` | `pty:start`，`resume: true` | 只限進行中 |
-| `card.answer` | 新函式：允許或拒絕 | 請求識別碼；看得到完整指令；不是選擇題 |
-| `card.verify` | `taste:verify`、`taste:dismissVerify` | |
-| `card.create` | `vibeflow:createTask` | 專案用識別碼，由電腦換成路徑 |
-| `factory.submit` | `canvas:submit` | 同上 |
-| `factory.decide` | `canvas:task:decide` | 請求識別碼；動作在該原因的清單內 |
-| `factory.adjust`、`factory.supplement` | `canvas:task:adjust`、`canvas:research:continue` | |
-| `factory.confirmPlan` | `canvas:research:confirm` | 任務內容用電腦上的，手機不傳 |
-| `factory.start` | `canvas:task:place` | 流程用電腦建議的 |
-| `factory.night` | `canvas:night:start`、`canvas:night:end` | |
-| `screen.key` | `mailbox.userInput` | 只接受 7 個按鍵 |
-| `read.detail`、`read.spec`、`read.report` | 現有讀取函式 | 經過欄位白名單 |
-| `device.push` | 儲存推播訂閱與通知設定 | 只能改自己的 |
-
-請求識別碼是任務、步驟、等待開始時間與指令內容的雜湊。送出按鍵前重新計算一次，不同就回 `STALE_PROMPT`。
+- 手機另外送 `hello`、`watch`／`unwatch`、`presence`、`beat`（端到端心跳）與 `outcome`。`outcome` 只查詢斷線前送出的指令結果，不會執行。
+- 電腦的識別紀錄只存在 VibeFlow 執行期間。電腦重新啟動過時，手機顯示「無法確認有沒有執行」，不會說可以重送。
+- `<userData>/remote/` 另有 `config.json`（開關、網址、不要睡眠）與 `registration-code`，取代原計畫的 `settings.remote`，看板的 store 完全不含遠端資料。
 
 ## 實作順序
 
@@ -213,8 +198,8 @@ flowchart LR
 | 步驟 | 執行者 |
 |---|---|
 | 1. 登入 Cloudflare（`wrangler login`） | 你 |
-| 2. 執行 `npm run relay:setup`，產生 VAPID 金鑰與註冊碼並存成 Worker secret，不顯示在對話裡 | 你執行，腳本由我準備 |
-| 3. 部署中繼與 PWA，檢查線上版本 | 我，部署前先問 |
+| 2. 執行 `npm run relay:setup`：產生註冊碼、部署中繼與 PWA。註冊碼不顯示在對話裡 | 我，部署前先問 |
+| 3. 檢查線上版本 | 我 |
 | 4. 實機驗收 | 你操作，我看紀錄 |
 | 5. 開 PR，CI 通過後合併 | 合併由你決定 |
 | 6. 發布 npm 版本（推送版本 tag） | 我，發布前先問 |
@@ -253,3 +238,44 @@ flowchart LR
 - 「等你」的規則搬到 core（`card-state.ts`、`factory-view.ts`），引擎與畫面共用 `WAIT_ACTIONS`。
 - 權限請求改由 `PermissionRequest` hook 取得（`permission-request.ts`）。以 Claude Code 2.1.358 實測：hook 在對話框出現時就有完整內容，`permission_prompt` 約晚 6 秒；`AskUserQuestion` 也會觸發這個 hook，所以排除；平行的兩個 Bash 請求是答完一個才出現下一個。
 - 行為改變：桌面版工廠的「允許」也只在看得到完整請求時出現；Codex 沒有 hook，它的權限改在終端機回答。
+
+### 2026-12-25：第 2、3 段完成
+
+- 電腦端：`gateway.ts`（指令檢查、去重、紀錄）、`snapshot.ts`（欄位白名單、路徑遮蔽）、`session.ts`（每支手機的加密連線）、`remote.ts`（開關、配對、撤銷）、`notifier.ts`（30 秒延遲）。
+- 中繼：`packages/relay/src/`。手機端連線：`phone.ts`，PWA 直接使用。
+- 整合測試 `test/remote-link.test.mjs` 用真的 core、在本機 workerd 執行的真中繼與真的手機連線模組，走完配對、允許、傳送途中斷線、撤銷與推播，並檢查經過的內容沒有明文。
+- 測試中發現並修正：
+  - 中繼沒有照順序處理電腦的訊息，剛允許的手機可能被當成已撤銷。改成依序處理並回覆確認。
+  - 配對碼在中繼登記完成前就顯示。改成確認後才顯示。
+  - 中繼沒有回應關閉連線，對方要等 6 秒。
+  - 電腦睡眠或手機被系統停止時，連線不會正常關閉。加上端到端心跳：電腦沒回應時手機顯示離線，手機沒回應時恢復推播。
+
+### 2026-12-25：安全審查，修正進行中
+
+審查找到 17 項。使用者已同意直接修，修完重跑完整測試。狀態：
+
+| 項目 | 問題 | 狀態 |
+|---|---|---|
+| 1 | 中繼送來壞訊息會讓 host 結束 | 已改 `relay-client.ts`，缺測試。`onFrame`、`onLink`、`onControl` 裡的檔案錯誤還沒擋 |
+| 2 | 貼上結尾標記可重組；工廠回覆以 `!`、`/` 開頭會直接執行 | 已改 `mailbox.ts`、`canvas-engine.ts`、`canvas-adjusting.ts`，缺測試；`canvas-engine.test.mjs` 比對原文的斷言要跟著改 |
+| 3 | `createHider` 遇到大量斜線會卡住 | 未改。POSIX 規則前加 `(?<![\\/])`；先裁切再遮蔽，裁切處退到前一個空白，避免留下半截路徑 |
+| 4 | 撤銷後，排隊中的指令仍執行 | `mailbox.deliver` 與 `RemotePort.message` 已支援 `still`；gateway、ledger、`remote.ts` 還沒傳入。每支手機同時執行的指令上限 20 |
+| 5 | Windows 上金鑰資料夾可被 `CodexSandboxUsers` 讀取 | 未改。只對 `remote/` 用 `icacls` 移除繼承，以 SID 授權，失敗就不建立金鑰。`core.lock` 不能比照：沙箱裡的 Codex 要靠它使用 CLI |
+| 6 | 工具的 `description` 可能藏內容 | 已改 `permission-request.ts`，缺測試 |
+| 7 | worktree 裡的檔案可偽造權限請求 | 已把事件移到 `<userData>/hook-events/<session>`；worktree 的舊位置只更新狀態，不提供請求內容。`remote-core`、`remote-link` 測試要改寫新位置，並補偽造測試 |
+| 8 | 按鍵沒有綁定手機看到的畫面 | 未改。`screen` 訊息加 `id`（去掉 OSC 後最後 16,000 字的雜湊），`key` 加必填 `seen`；enter、1、2、3 不符就回 `STALE_PROMPT`；按鍵後立刻更新畫面 |
+| 9 | 檔案錯誤會讓 host 結束 | `renameWithRetry` 已抽出；`store.ts` 還沒改用，`session.ts`、`gateway.ts`、`remote.ts` 的 catch 還沒加 |
+| 10 | 不同資料夾遮蔽後看起來一樣 | 未改。自己的 worktree 用 `<工作目錄>`，其他用 `<其他工作目錄 名稱>`；同名專案依路徑排序編號，項目與專案清單用同一個名稱；in-place 卡片用專案名稱 |
+| 11 | 手機配對只信任中繼的「已允許」 | 未改。`PairOptions.onNumber` 改回傳 `Promise<boolean>`，手機與電腦都同意才完成 |
+| 12 | 4401 會讓手機清除配對 | 未改。4401 顯示電腦離線並重試；房間收過裝置名單後才回 4403。AC-5 的自動清除維持不變 |
+| 13 | 結束後的連線可能復活 | 未改。`end()` 增加世代編號，撤銷與關閉時永久關閉 |
+| 14 | 手機可以洗掉操作紀錄 | 未改。限速、合併重複的失敗紀錄、檔案保留 20,000 列、記錄開啟終端機畫面 |
+| 15 | 錯誤訊息帶出絕對路徑 | 未改。`create` 的 note 與 ledger 的錯誤都要遮蔽；`spec.md` 要寫明終端機畫面是原始內容 |
+| 16 | 陌生人可用掉免費額度 | 未改。Worker 加 `ratelimits` binding（wrangler 4.36 以上，period 只能是 10 或 60）；每個房間未驗證的連線上限 50，超過時關閉最舊的；`setup.md` 補說明 |
+| 17 | 推播 topic 含項目編號、名稱明文、`reason` 直接印出 | 未改。topic 用每次啟動的隨機值雜湊；`reason` 去掉控制字元；`spec.md` 的 S2 補上配對時的名稱 |
+
+暫停時的狀態：
+
+- 上面「已改」的程式已通過 core 的型別檢查，完整測試還沒重跑。
+- 手機 PWA 與電腦端設定都做到一半，程式在工作目錄裡，尚未 commit。手機端正在配合第 8、11 項改介面，所以 `packages/mobile/src/app.ts` 會因為 `seen` 還不存在而有一個型別錯誤，補上第 8 項後就會消失。
+- 8 小時連線測試在 50 分鐘時因為要斷網而主動停止，期間沒有中斷，最慢回應 658 ms。需要重跑。

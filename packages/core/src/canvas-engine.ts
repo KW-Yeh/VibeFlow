@@ -82,6 +82,7 @@ import type { AgentCliId } from './agents'
 import type { AgentEffort } from './effort'
 import type { PrStatus } from './git'
 import type { LaunchSpec } from './launch'
+import { frameMessage } from './mailbox'
 import type { Activity, TokenUsage } from './progress'
 import type { ProgressTarget } from './progress-tracker'
 import type { ResumeResult } from './heartbeat'
@@ -432,7 +433,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
           ...(q.status === 'awaiting_confirm' || q.reopenedAt ? { reopenedAt: deps.now() } : {}),
         }))!
     deps.changed()
-    if (text?.trim()) await deps.deliver(key, text.trim())
+    if (text?.trim()) await deps.deliver(key, frameMessage('person', text.trim()))
     return next
   }
 
@@ -1370,7 +1371,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
           if (key) {
             deps.keys(key, '\x1b')
             clear()
-            if (opts.note?.trim()) await deps.deliver(key, opts.note.trim())
+            if (opts.note?.trim()) await deps.deliver(key, frameMessage('person', opts.note.trim()))
           }
           return
         case 'reply': {
@@ -1378,7 +1379,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
           if (!text) fail('MISSING_NOTE', '回覆不能是空的')
           if (!key || !(await deps.sessionAlive(key))) fail('SESSION_LOST', '這個步驟的 session 已經結束，改用重跑或停止')
           clear()
-          await deps.deliver(key, text)
+          // Framed: text that starts with ! or / would be run by Claude Code itself.
+          await deps.deliver(key, frameMessage('person', text))
           return
         }
         case 'remind':

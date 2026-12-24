@@ -21,6 +21,18 @@ function sleepSync(ms: number): void {
   Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, ms)
 }
 
+/** Replaces `to` with `from`, waiting out whatever holds it open for a moment. */
+export function renameWithRetry(from: string, to: string): void {
+  for (let attempt = 1; ; attempt++) {
+    try {
+      return fs.renameSync(from, to)
+    } catch (err) {
+      if (attempt >= RENAME_ATTEMPTS || !RENAME_RETRY_CODES.has((err as NodeJS.ErrnoException).code ?? '')) throw err
+      sleepSync(RENAME_BACKOFF_MS * attempt)
+    }
+  }
+}
+
 function deepFreeze<V>(value: V): V {
   if (value && typeof value === 'object' && !Object.isFrozen(value)) {
     Object.freeze(value)
@@ -129,19 +141,11 @@ export class JsonStore<T extends object> {
     const tmp = `${this.path}.${process.pid}.${randomBytes(4).toString('hex')}.tmp`
     // Tab-indented, as electron-store wrote it, so diffs of the file stay small.
     fs.writeFileSync(tmp, JSON.stringify(data, null, '\t'))
-    for (let attempt = 1; ; attempt++) {
-      try {
-        fs.renameSync(tmp, this.path)
-        return
-      } catch (err) {
-        const code = (err as NodeJS.ErrnoException).code ?? ''
-        if (attempt < RENAME_ATTEMPTS && RENAME_RETRY_CODES.has(code)) {
-          sleepSync(RENAME_BACKOFF_MS * attempt)
-          continue
-        }
-        fs.rmSync(tmp, { force: true })
-        throw err
-      }
+    try {
+      renameWithRetry(tmp, this.path)
+    } catch (err) {
+      fs.rmSync(tmp, { force: true })
+      throw err
     }
   }
 }

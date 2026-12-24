@@ -17,7 +17,7 @@ export interface GatewayPort {
   /** Keys a person pressed. */
   keys(sessionKey: string, data: string): void
   /** Through the mailbox; `queued` = the agent reads it at its next step. */
-  message(cardId: string, text: string): Promise<{ via: 'typed' | 'queued' | 'hook' }>
+  message(cardId: string, text: string, still?: () => boolean): Promise<{ via: 'typed' | 'queued' | 'hook' }>
   startCard(cardId: string): Promise<void>
   resumeCard(cardId: string): Promise<void>
   verifyAgain(cardId: string): Promise<void>

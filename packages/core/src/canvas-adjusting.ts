@@ -42,6 +42,7 @@ import {
   type Research,
   type ResearchKind,
 } from './canvas'
+import { frameMessage } from './mailbox'
 import type { Activity } from './progress'
 
 export interface AdjustContext {
@@ -181,7 +182,7 @@ export function createAdjusting(c: AdjustContext) {
     try {
       // A turn under way could still report on the text it had, so it is started again instead.
       if (more && deps.activity(key)?.state !== 'working' && (await deps.sessionAlive(key))) {
-        await deps.deliver(key, more)
+        await deps.deliver(key, frameMessage('person', more))
         return
       }
       const resume = Boolean(more) && a.agent === 'claude'
@@ -211,7 +212,7 @@ export function createAdjusting(c: AdjustContext) {
         effort: a.effort,
         systemPrompt: adjustSystemPrompt(brief),
         prompt: adjustPrompt(brief),
-        ...(resume ? { resumePrompt: more } : {}),
+        ...(resume && more ? { resumePrompt: frameMessage('person', more) } : {}),
         cwd,
         sessionId: a.sessionId,
         resume,

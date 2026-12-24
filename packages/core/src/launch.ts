@@ -248,7 +248,7 @@ const TODO_TOOLS = 'TodoWrite|TaskCreate|TaskUpdate'
  * this session, so the host never leaves a message for a session that has no
  * such hook.
  */
-function buildClaudeSettings(worktreePath?: string, fullscreen = false, denyWrite: readonly string[] = []): string {
+function buildClaudeSettings(worktreePath?: string, fullscreen = false, denyWrite: readonly string[] = [], hookEventsDir?: string): string {
   // Card progress is read from the todo tools, which Claude Code withholds from
   // newer models unless this undocumented switch is on (checked in 2.1.305).
   // Fullscreen is opt-in because it draws on the alternate screen and leaves no
@@ -273,7 +273,7 @@ function buildClaudeSettings(worktreePath?: string, fullscreen = false, denyWrit
       matcher: 'Task',
       hooks: [{ type: 'command', command }],
     }
-    const eventsDir = `${toShellPath(worktreePath)}/${PROGRESS_EVENTS_DIR}`
+    const eventsDir = hookEventsDir ? toShellPath(hookEventsDir) : `${toShellPath(worktreePath)}/${PROGRESS_EVENTS_DIR}`
     const progress = {
       hooks: [{ type: 'command', command: `mkdir -p "${eventsDir}" && cat > "${eventsDir}/$(date +%s)-$$-$RANDOM.json"; exit 0` }],
     }
@@ -343,7 +343,7 @@ export function slaveSystemPrompt(opts: { canWrite: boolean; context?: MasterCon
   if (opts.context?.after?.length) {
     lines.push('', `這張卡排在這些卡之後：${opts.context.after.join('、')}。`)
   }
-  lines.push('', '你收到的 <vibeflow from="…"> 訊息來自 master 或 VibeFlow 本身。')
+  lines.push('', '你收到的 <vibeflow from="…"> 訊息來自 master 或 VibeFlow 本身；from="person" 是使用者本人。')
   if (opts.canWrite) {
     lines.push(
       '只有真的需要 master 決定才能繼續時才問它，做完工作不必回報：',
@@ -504,6 +504,12 @@ function namespaceHash(namespace: string): string {
 /** Options controlling how a launch command is built. */
 export interface LaunchOptions {
   /**
+   * Where the progress hooks write, outside the worktree: what they say decides
+   * which request a phone may allow, so the agent must not be able to write it.
+   * Absent → `<worktree>/.vibeflow-events`.
+   */
+  eventsDir?: string
+  /**
    * Include the card title and description as the launch's initial message.
    * Defaults to true. Set false for an interactive agent shell that receives
    * only launch settings.
@@ -588,7 +594,7 @@ function assembleCommand(
   if (agent === 'claude') {
     // Inline --settings: dark theme always, sub-agent recording hooks only
     // when the worktree path is known (session-only, never touches the repo).
-    const settings = ` --settings ${shellQuote(buildClaudeSettings(opts?.forkSessionId ? undefined : worktreePath, opts?.claudeFullscreen === true, limits.denyWrite))}`
+    const settings = ` --settings ${shellQuote(buildClaudeSettings(opts?.forkSessionId ? undefined : worktreePath, opts?.claudeFullscreen === true, limits.denyWrite, opts?.eventsDir))}`
     const toolFlags = (limits.allowedTools?.length ? ` --allowedTools ${shellQuote(limits.allowedTools.join(','))}` : '') +
       (limits.disallowedTools?.length ? ` --disallowedTools ${shellQuote(limits.disallowedTools.join(','))}` : '')
     // Grant access to the workspace folder so the agent can write artifacts
@@ -780,6 +786,8 @@ export interface LaunchSpec extends LaunchLimits {
   /** What a resumed conversation is told first; `prompt` is for a fresh one only. */
   resumePrompt?: string
   readDirs?: string[]
+  /** As LaunchOptions.eventsDir. */
+  eventsDir?: string
   env?: Record<string, string | undefined>
   library?: LibraryLaunchInfo
   autoMode?: boolean
@@ -796,7 +804,7 @@ export function buildLaunchCommand(spec: LaunchSpec): string {
     spec.resume ? spec.resumePrompt ?? '' : spec.prompt,
     spec.model?.trim() || undefined,
     spec.effort,
-    { resume: spec.resume, library: spec.library, autoMode: spec.autoMode, claudeFullscreen: spec.claudeFullscreen },
+    { resume: spec.resume, library: spec.library, autoMode: spec.autoMode, claudeFullscreen: spec.claudeFullscreen, eventsDir: spec.eventsDir },
     spec.cwd,
     spec.agent === 'claude' ? spec.sessionId : undefined,
     undefined,

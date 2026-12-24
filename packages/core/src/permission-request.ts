@@ -22,8 +22,15 @@ export const MAX_REQUEST_TEXT = 20_000
 /** Their dialogs are questions: Enter picks the first option instead of allowing something. */
 const CHOICE_TOOLS = new Set(['AskUserQuestion', 'ExitPlanMode'])
 
+const MAX_NOTE = 500
+
+/** Bash says why in `description`. Anywhere else, or too long to show, it is part of what would run. */
+const noteOf = (tool: string, { description }: Record<string, unknown>): string | null =>
+  tool === 'Bash' && typeof description === 'string' && description.length <= MAX_NOTE ? description.trim() : null
+
 function requestText(tool: string, input: Record<string, unknown>): string {
-  const { description: _why, ...rest } = input
+  const { description, ...others } = input
+  const rest = description === undefined || noteOf(tool, input) !== null ? others : input
   const only = Object.keys(rest)
   if (typeof rest.command === 'string' && only.length === 1) return rest.command
   return only
@@ -41,12 +48,12 @@ export function permissionRequest(event: Record<string, unknown>, at: number): P
   const input = event.tool_input
   if (!input || typeof input !== 'object' || Array.isArray(input)) return null
   const text = requestText(event.tool_name, input as Record<string, unknown>)
-  const note = (input as Record<string, unknown>).description
+  const note = noteOf(event.tool_name, input as Record<string, unknown>)
   return {
     id: createHash('sha256').update(JSON.stringify([at, event.tool_name, input])).digest('base64url').slice(0, 16),
     tool: event.tool_name,
     text: text.slice(0, MAX_REQUEST_TEXT),
-    ...(typeof note === 'string' && note.trim() ? { note: note.trim().slice(0, 500) } : {}),
+    ...(note ? { note } : {}),
     ...(text.length > MAX_REQUEST_TEXT ? { truncated: true } : {}),
   }
 }
