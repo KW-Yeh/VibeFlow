@@ -58,7 +58,6 @@ import {
   type ResearchKind,
   type RunResult,
   type TaskProposal,
-  type WaitKind,
 } from './canvas'
 import {
   criteriaReportFormat,
@@ -73,6 +72,7 @@ import {
 } from './canvas-brief'
 import { checkNode, researchChanges, workingFiles } from './canvas-checks'
 import { currentVersion, type AdjustAction, type AdjustEffect } from './canvas-adjust'
+import { WAIT_ACTIONS, type DecideAction } from './factory-view'
 import { createAdjusting } from './canvas-adjusting'
 import { nightOpenings } from './canvas-night'
 import type { PreflightResult } from './canvas-preflight'
@@ -136,8 +136,8 @@ export interface CanvasDeps {
   transcripts(key: string): string[]
   usage(key: string): TokenUsage | undefined
   /** What the agent asks permission to run, out of its transcript. */
-  pendingTool(key: string): string | undefined
   /** The agent's last reply in the session, out of its transcript. */
+  pendingTool(key: string): string | undefined
   lastReply(key: string): string | undefined
 
   provision(task: CanvasTask): Promise<ProvisionedTask>
@@ -182,27 +182,7 @@ export interface SubmitInput {
   schedule?: PlanSchedule
 }
 
-export type DecideAction =
-  | 'allow' | 'deny' | 'retry' | 'force' | 'stop' | 'more' | 'back'
-  | 'remind' | 'treat_done' | 'pass' | 'start' | 'reply'
-  | AdjustAction
-
-const ACTIONS: Record<WaitKind, readonly DecideAction[]> = {
-  permission: ['allow', 'deny', 'stop'],
-  check_failed: ['retry', 'force', 'back', 'stop'],
-  rounds_exhausted: ['more', 'back', 'stop'],
-  no_report: ['reply', 'remind', 'treat_done', 'stop'],
-  question: ['reply', 'remind', 'treat_done', 'stop'],
-  confirm: ['pass', 'back', 'stop'],
-  deps_stopped: ['start', 'stop'],
-  launch_failed: ['retry', 'stop'],
-  session_lost: ['retry', 'stop'],
-  pr_watch_failed: ['retry', 'stop'],
-  repeated_failure: ['more', 'back', 'stop'],
-  scope_exceeded: ['pass', 'back', 'stop'],
-  adjust: ['adjust_apply', 'adjust_apply_all', 'adjust_separate', 'adjust_merge', 'adjust_drop', 'adjust_retry'],
-  preflight: ['retry', 'start', 'stop'],
-}
+export type { DecideAction }
 
 export const REMIND_MESSAGE = '這個節點還沒回報結果。做完了請執行 VF canvas node done（判定節點加 --verdict 與 --report）；還沒做完就繼續。如果你在等使用者回答，就把問題寫在最後的回覆裡停下，不要回報完成。'
 
@@ -1369,7 +1349,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       if (action.startsWith('adjust_')) return adjusting.decide(taskId, action as AdjustAction)
       const w = task.waiting
       if (!w) fail('NOT_WAITING', '這張任務沒有在等你')
-      if (!ACTIONS[w.kind].includes(action)) fail('INVALID_ACTION', `「${action}」不適用於這個狀況`)
+      if (!WAIT_ACTIONS[w.kind].includes(action)) fail('INVALID_ACTION', `「${action}」不適用於這個狀況`)
       if (w.kind === 'preflight') return action === 'retry' ? night.recheck(taskId) : action === 'start' ? night.begin(taskId) : night.take(taskId)
       const run = currentRun(task)
       const key = run ? nodeSessionKey(taskId, run.seq) : null

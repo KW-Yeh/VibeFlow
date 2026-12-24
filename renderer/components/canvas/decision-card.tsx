@@ -1,22 +1,12 @@
 import { useState } from 'react'
 
-import { SCOPE_LABELS, scopeSize } from '../../../packages/core/src/canvas'
 import { CanvasDecisionBar } from '@/components/canvas/canvas-decision-bar'
 import type { OpenItem } from '@/components/canvas/task-row'
 import { Button } from '@/components/ui/button'
 import { canvasApi } from '@/lib/api'
-import { canvasAttentionItem, typeLabel, type CanvasDecisions, type FactoryItem } from '@/lib/canvas-view'
-import type { CanvasState, PlanSchedule, Research } from '@/lib/types'
+import { canvasAttentionItem, confirmChoices, confirmLabel, planAsk, typeLabel, type CanvasDecisions, type FactoryItem } from '@/lib/canvas-view'
+import type { CanvasState, Research } from '@/lib/types'
 import { errorText } from '@/lib/use-canvas'
-
-/** The two ways to say yes to a plan, the one asked for at the start last and primary. */
-export function confirmChoices(plan: Research, startable: number): PlanSchedule[] {
-  if (!startable) return ['now']
-  return plan.schedule === 'night' ? ['now', 'night'] : ['night', 'now']
-}
-
-export const confirmLabel = (schedule: PlanSchedule, startable: number, total: number) =>
-  startable === 0 ? `確認，產出 ${total} 張任務` : schedule === 'night' ? `確認並排進夜班 ${startable} 張` : `確認並開始 ${startable} 張任務`
 
 function PlanDecision({ plan, onOpen }: { plan: Research; onOpen: OpenItem }) {
   const [busy, setBusy] = useState(false)
@@ -28,22 +18,17 @@ function PlanDecision({ plan, onOpen }: { plan: Research; onOpen: OpenItem }) {
   }
   const proposals = plan.proposals ?? []
   const startable = proposals.filter((p) => p.loop).length
-  const questions = plan.scope?.questions ?? []
+  const asked = planAsk(plan)
   const ready = plan.status === 'awaiting_confirm'
-  const reason = plan.kindHistory?.at(-1)?.reason
   return (
     <>
       <div className="text-lg font-semibold tracking-tight">
-        {!ready ? '規劃停下來了，要繼續嗎？' : questions.length ? `規格好了，有 ${questions.length} 個假設要你確認` : '規格好了，請你確認'}
+        {asked.title}
       </div>
       <div className="flex flex-col gap-1 text-sm">
-        {!ready && <p className="break-words">{plan.waiting?.reason}{plan.waiting?.files?.length ? `：${plan.waiting.files.join('、')}` : ''}</p>}
-        {ready && questions.map((q) => <p key={q.question} className="break-words">{q.question} <span className="text-muted-foreground">建議：</span>{q.suggestion}</p>)}
-        {ready && (
-          <p className="text-muted-foreground">
-            {[plan.scope ? `範圍${SCOPE_LABELS[scopeSize(plan.scope, proposals.length)]}，預計改 ${plan.scope.files?.length ?? '？'} 個檔案` : null, reason ? `選這個流程的理由：${reason}` : null].filter(Boolean).join(' · ')}
-          </p>
-        )}
+        {asked.stopped && <p className="break-words">{asked.stopped}</p>}
+        {asked.questions.map((q) => <p key={q.question} className="break-words">{q.question} <span className="text-muted-foreground">建議：</span>{q.suggestion}</p>)}
+        {ready && <p className="text-muted-foreground">{asked.summary}</p>}
       </div>
       <div className="flex flex-wrap items-center gap-2">
         <Button size="sm" variant="outline" onClick={() => onOpen(plan.id)}>{ready ? '看內容或調整' : '看內容'}</Button>

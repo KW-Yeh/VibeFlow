@@ -88,14 +88,17 @@ test('taste/ imports only node builtins and taste/ itself', () => {
 
 /**
  * Modules the renderer bundles at runtime. A value import here would drag
- * `fs` / `child_process` into the browser build, so they import types only.
+ * `fs` / `child_process` into the browser build, so they import types, or each
+ * other.
  */
-const RENDERER_SAFE = ['launch.ts', 'client.ts', 'ws-transport.ts', 'effort.ts', 'tag-colors.ts', 'board-order.ts', 'status-keys.ts', 'column-labels.ts', 'appearance-settings.ts', 'terminal-layout.ts', 'workspace-grid.ts', 'taste-display.ts', 'canvas.ts']
+const RENDERER_SAFE = ['launch.ts', 'client.ts', 'ws-transport.ts', 'effort.ts', 'tag-colors.ts', 'board-order.ts', 'status-keys.ts', 'column-labels.ts', 'appearance-settings.ts', 'terminal-layout.ts', 'workspace-grid.ts', 'taste-display.ts', 'canvas.ts', 'canvas-adjust.ts', 'card-state.ts', 'factory-view.ts']
 
-test('renderer-bundled core modules import types only', () => {
+test('renderer-bundled core modules import only types and each other', () => {
   const violations = RENDERER_SAFE.flatMap((name) => {
     const source = fs.readFileSync(path.join(coreSrc, name), 'utf8')
-    return Array.from(source.matchAll(/^import\s+(?!type\b)[^;]*?from\s+['"]([^'"]+)['"]/gm), (m) => `${name} → ${m[1]}`)
+    return Array.from(source.matchAll(/^import\s+(?!type\b)[^;]*?from\s+['"]([^'"]+)['"]/gm), (m) => m[1])
+      .filter((spec) => !RENDERER_SAFE.includes(`${spec.replace(/^\.\//, '')}.ts`))
+      .map((spec) => `${name} → ${spec}`)
   })
   assert.deepEqual(violations, [])
 })
