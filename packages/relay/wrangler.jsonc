@@ -1,0 +1,12 @@
+{
+  "name": "vibeflow-remote",
+  "main": "src/worker.ts",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": true,
+  "preview_urls": false,
+  "observability": { "enabled": false },
+  // The phone's app, built by scripts/build-mobile.mjs; its headers are in _headers there.
+  "assets": { "directory": "../../dist-mobile", "binding": "ASSETS", "run_worker_first": ["/ws/*"], "not_found_handling": "single-page-application" },
+  "durable_objects": { "bindings": [{ "name": "ROOM", "class_name": "Room" }, { "name": "PAIRING", "class_name": "Pairing" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["Room", "Pairing"] }]
+}

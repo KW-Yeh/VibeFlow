@@ -14,5 +14,5 @@
     "resolveJsonModule": true
   },
   "include": ["packages/*/src/**/*.ts"],
-  "exclude": ["node_modules", "app", "dist"]
+  "exclude": ["node_modules", "app", "dist", "packages/relay/src/worker.ts", "packages/relay/src/room.ts", "packages/relay/src/pairing.ts"]
 }

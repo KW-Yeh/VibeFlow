@@ -50,7 +50,7 @@ export async function createIdentity(extractable: boolean): Promise<Identity> {
   return { sign: sign as CryptoKeyPair, dh: dh as CryptoKeyPair }
 }
 
-const rawPublic = async (key: CryptoKey): Promise<Bytes> => new Uint8Array(await crypto.subtle.exportKey('raw', key))
+const rawPublic = async (key: CryptoKey): Promise<Bytes> => new Uint8Array((await crypto.subtle.exportKey('raw', key)) as ArrayBuffer)
 
 export async function publicIdentity(identity: Identity): Promise<PublicIdentity> {
   const [sign, dh] = await Promise.all([rawPublic(identity.sign.publicKey), rawPublic(identity.dh.publicKey)])
@@ -59,11 +59,13 @@ export async function publicIdentity(identity: Identity): Promise<PublicIdentity
 
 export async function exportIdentity(identity: Identity): Promise<StoredIdentity> {
   const [sign, dh] = await Promise.all([crypto.subtle.exportKey('jwk', identity.sign.privateKey), crypto.subtle.exportKey('jwk', identity.dh.privateKey)])
-  return { sign, dh }
+  return { sign: sign as JsonWebKey, dh: dh as JsonWebKey }
 }
 
+type Use = 'sign' | 'verify' | 'deriveBits'
+
 export async function importIdentity(stored: StoredIdentity): Promise<Identity> {
-  const pair = async (jwk: JsonWebKey, algorithm: typeof ECDH, uses: KeyUsage[], publicUses: KeyUsage[]): Promise<CryptoKeyPair> => {
+  const pair = async (jwk: JsonWebKey, algorithm: typeof ECDH, uses: Use[], publicUses: Use[]): Promise<CryptoKeyPair> => {
     const { d: _private, key_ops: _ops, ...open } = jwk
     const [privateKey, publicKey] = await Promise.all([
       crypto.subtle.importKey('jwk', { ...open, d: jwk.d }, algorithm, true, uses),
@@ -186,7 +188,8 @@ class Transcript {
 
   async mixKey(privateKey: CryptoKey, publicRaw: Bytes): Promise<void> {
     const point = await crypto.subtle.importKey('raw', publicRaw, ECDH, false, [])
-    const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: point }, privateKey, 256))
+    // `never`: the relay's type definitions misspell `public`, and this file is checked with both.
+    const shared = new Uint8Array(await crypto.subtle.deriveBits({ name: 'ECDH', public: point } as never, privateKey, 256))
     const [ck, key] = await hkdf2(this.ck, shared)
     this.ck = ck
     this.k = await aesKey(key)

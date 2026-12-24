@@ -40,6 +40,7 @@ export interface TerminalForkedPayload {
   sessionKey: string
   inWorkspace: boolean
 }
+import type { RemoteStatus, RemoteAuditEntry, RemoteSettingsPatch } from './remote/status'
 import type { SubAgentRun } from './subagents'
 import type { AdjustEffect } from './canvas-adjust'
 import type { AdjustmentRecord, CanvasSettings, CanvasState, CanvasTask, LoopNode, LoopTemplate, NightSettings, PlanGate, PlanningAgent, PlanSchedule, Research, ResearchKind, TaskProposal, TemplateProblems } from './canvas'
@@ -427,6 +428,21 @@ export function createBridge(t: BridgeTransport) {
     metrics: (): Promise<{ metrics: TasteMetrics; line: string | null }> => t.invoke('taste:metrics'),
     setScoring: (input: { taskId: string; enabled: boolean }): Promise<{ tasteScoringOff: boolean }> => t.invoke('taste:setScoring', input),
     onChanged: (callback: () => void): (() => void) => t.on('taste:changed', () => callback()),
+  },
+  /** 手機遠端 (docs/features/mobile-remote): this computer's side of it. */
+  remote: {
+    status: (): Promise<RemoteStatus> => t.invoke('remote:status'),
+    /** Refused with a reason to show; `enabled: true` needs a url and a code. */
+    configure: (patch: RemoteSettingsPatch): Promise<RemoteStatus> => t.invoke('remote:configure', patch),
+    pairStart: (): Promise<RemoteStatus> => t.invoke('remote:pair:start'),
+    /** `number` = the one on screen when the button was pressed. */
+    pairAnswer: (input: { allow: boolean; number: string }): Promise<RemoteStatus> => t.invoke('remote:pair:answer', input),
+    /** Also closes a finished or failed one. */
+    pairCancel: (): Promise<RemoteStatus> => t.invoke('remote:pair:cancel'),
+    revoke: (deviceId: string): Promise<RemoteStatus> => t.invoke('remote:revoke', deviceId),
+    /** Newest first. */
+    audit: (): Promise<RemoteAuditEntry[]> => t.invoke('remote:audit'),
+    onChanged: (callback: (status: RemoteStatus) => void): (() => void) => t.on('remote:changed', (s) => callback(s as RemoteStatus)),
   },
   /** The canvas (docs/features/agent-canvas): researches, tasks and loop templates. */
   canvas: {
