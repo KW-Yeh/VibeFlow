@@ -7,7 +7,7 @@ import type { EventSink } from './events'
 import type { SessionBackend, SessionStartOptions, StartResult } from './session-backend'
 import { buildEnv } from './env'
 import { findGitBash, GIT_BASH_MISSING_MESSAGE } from './git-bash'
-import { killPty } from './pty-kill'
+import { killPty, killStartingPty } from './pty-kill'
 
 // Procs we tore down on purpose (session kill / phase switch). node-pty's
 // kill() sends SIGHUP, so the shell exits 129 — an expected teardown, not a
@@ -15,6 +15,9 @@ import { killPty } from './pty-kill'
 const intentionalKills = new WeakSet<nodePty.IPty>()
 
 const MAX_SCROLLBACK = 512 * 1024  // 512 KB per session
+
+/** How long Git Bash may take to come up on a busy machine; a session killed sooner may still be starting. */
+const STARTING_MS = 10_000
 
 // When VibeFlow itself is launched from an agent session (e.g. `npm start` run
 // inside Claude Code), the app process inherits that session's markers and
@@ -93,6 +96,8 @@ export function spillLongCommand(command: string, dir = os.tmpdir(), limit = LON
 interface PtySession {
   proc: nodePty.IPty
   cwd: string
+  /** Until when the session's shell may still be starting (Git Bash on Windows, see killStartingPty). */
+  startingUntil: number
   onExit?: () => void
   /** A spilled launch command; bash deletes it, unless the session ends before bash starts. */
   spill?: string
@@ -149,7 +154,7 @@ export class PtyBackend implements SessionBackend {
     // frontend's terminal to resize just because the program behind it changed.
     const cols = options.cols ?? running?.proc.cols ?? 80
     const rows = options.rows ?? running?.proc.rows ?? 24
-    this.killNow(key)
+    void this.killNow(key)
 
     const shell = defaultShell()
     const spilled = command && process.platform === 'win32' ? spillCommand(command) : null
@@ -161,7 +166,8 @@ export class PtyBackend implements SessionBackend {
       cols,
       rows,
     })
-    const session: PtySession = { proc, cwd, onExit, ...(spilled?.file ? { spill: spilled.file } : {}) }
+    const startingUntil = process.platform === 'win32' && shell.toLowerCase().endsWith('bash.exe') ? Date.now() + STARTING_MS : 0
+    const session: PtySession = { proc, cwd, startingUntil, onExit, ...(spilled?.file ? { spill: spilled.file } : {}) }
     this.sessions.set(key, session)
 
     proc.onData((data) => {
@@ -198,22 +204,26 @@ export class PtyBackend implements SessionBackend {
     }
   }
 
-  private killNow(key: string): void {
+  /**
+   * Forgets the session at once; the promise settles when its console was closed. `wait: false`
+   * closes it before returning, for a host that is about to exit.
+   */
+  private async killNow(key: string, wait = true): Promise<void> {
     const session = this.sessions.get(key)
     if (!session) return
     const { proc } = session
     intentionalKills.add(proc)
-    try {
-      killPty(proc)
-    } catch {
-      // already dead
-    }
-    removeSpill(session.spill)
     this.sessions.delete(key)
+    const starting = wait && Date.now() < session.startingUntil
+    const ended = (async () => (starting ? killStartingPty(proc) : killPty(proc)))().catch(() => {
+      // already dead
+    })
+    removeSpill(session.spill)
+    await ended
   }
 
   async kill(key: string): Promise<void> {
-    this.killNow(key)
+    await this.killNow(key)
   }
 
   async isAlive(key: string): Promise<boolean> {
@@ -245,6 +255,6 @@ export class PtyBackend implements SessionBackend {
   async scrollTo(): Promise<void> {}
 
   shutdown(): void {
-    for (const key of Array.from(this.sessions.keys())) this.killNow(key)
+    for (const key of Array.from(this.sessions.keys())) void this.killNow(key, false)
   }
 }
