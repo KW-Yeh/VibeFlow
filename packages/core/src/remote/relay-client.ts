@@ -52,8 +52,9 @@ export function createRelayClient(options: RelayClientOptions) {
     old?.on('error', () => {})
     old?.terminate()
     if (closed) return
-    options.onLink('connecting', problem)
+    // First the timer: `onLink` may close this client, and that has to stop it.
     timer = setTimeout(() => void connect().catch((err) => retry(`無法連線：${(err as Error).message}`)), wait * (0.75 + Math.random() / 2))
+    options.onLink('connecting', problem)
   }
 
   function beat() {

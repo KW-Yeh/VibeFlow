@@ -130,13 +130,16 @@ test('only this account can read the keys', async (t) => {
   const store = createRemoteStore(dir)
   await store.identity()
   store.saveCode('a'.repeat(20))
+  // Windows writes its built-in administrator, which CI runs as, as LA.
+  const sid = process.platform === 'win32' && /S-1-[\d-]+/.exec(execFileSync(path.join(process.env.SystemRoot, 'System32', 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8', windowsHide: true }))[0]
+  const me = sid && /^S-1-5-21-.*-500$/.test(sid) ? 'LA' : sid
   for (const name of ['', 'identity.json', 'registration-code']) {
     const file = path.join(dir, 'remote', name)
     if (process.platform !== 'win32') assert.equal(fs.statSync(file).mode & 0o077, 0)
     else {
       const list = execFileSync('icacls', [file, '/save', path.join(dir, 'acl.txt'), '/q'], { windowsHide: true }) && fs.readFileSync(path.join(dir, 'acl.txt'), 'utf16le')
-      assert.ok(!/;;;BU\)/.test(list), `others can read ${name || 'the folder'}: ${list}`)
-      assert.match(list, /;;;S-1-5-21-|;;;S-1-12-/)
+      const who = [...list.matchAll(/;;;([^)]+)\)/g)].map((m) => m[1]).sort()
+      assert.deepEqual(who, [me, 'SY'].sort(), `who can read ${name || 'the folder'}: ${list}`)
     }
   }
 })
@@ -154,6 +157,9 @@ test('strangers cannot fill a room, and are counted by address', async (t) => {
   for (const l of lines) l.socket.terminate()
 
   const limited = await startRelay(t, { perMinute: 3 })
+  // Counted by the clock's minute: do not start just before the next one.
+  const left = 60_000 - (Date.now() % 60_000)
+  if (left < 5000) await new Promise((resolve) => setTimeout(resolve, left + 100))
   const answers = []
   for (let i = 0; i < 5; i += 1) answers.push(await new Promise((resolve) => {
     const { socket } = dial(limited.url, `/ws/device/${room}/${'d'.repeat(24)}`)
