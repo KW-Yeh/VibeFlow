@@ -177,11 +177,23 @@ async function assertFactoryFits(page) {
 }
 
 async function waitForTerminal(page, needle, timeout = 30_000) {
-  await page.waitForFunction(
-    (n) => Array.from(document.querySelectorAll('.xterm-rows')).some((r) => r.textContent.includes(n)),
-    needle,
-    { timeout }
-  )
+  try {
+    await page.waitForFunction(
+      (n) => Array.from(document.querySelectorAll('.xterm-rows')).some((r) => r.textContent.includes(n)),
+      needle,
+      { timeout }
+    )
+  } catch (err) {
+    // What the terminals did show tells a lost key from an agent that never started.
+    const seen = await page.evaluate(() => ({
+      typing: document.activeElement?.className,
+      terminals: Array.from(document.querySelectorAll('.xterm-rows'), (r) => ({
+        shown: r.getClientRects().length > 0,
+        rows: Array.from(r.children, (row) => row.textContent.trimEnd()).filter(Boolean).slice(-12),
+      })),
+    })).catch(() => null)
+    throw new Error(`no ${JSON.stringify(needle)} in a terminal: ${JSON.stringify(seen, null, 1)}`, { cause: err })
+  }
 }
 
 /** The edit sheet fills its fields after it opens, so read the title once it has landed. */
