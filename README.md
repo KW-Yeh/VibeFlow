@@ -181,7 +181,7 @@ cd VibeFlow
 
 ### 發佈新版本（Maintainers）
 
-推送 `v*` tag 會觸發 [CI](.github/workflows/release.yml)：在 Ubuntu、macOS、Windows 上跑 typecheck、測試、端對端測試與 `vibeflow doctor`，打包後實際安裝驗證，再以 npm Trusted Publishing（OIDC，不需要 token）發佈 `@kw-yeh/vibeflow`。
+推送 `v*` tag 會觸發 [CI](.github/workflows/release.yml)：在 macOS 與 Windows 上跑 typecheck、測試、端對端測試與 `vibeflow doctor`，都通過後在 Linux 打包、實際安裝驗證，再以 npm Trusted Publishing（OIDC，不需要 token）發佈 `@kw-yeh/vibeflow`。
 
 ```bash
 npm version <x.y.z> -m "chore: release v%s"
