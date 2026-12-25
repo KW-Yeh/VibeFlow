@@ -63,6 +63,14 @@ test('a phone gets in only while the computer lists it (AC-3)', async (t) => {
   assert.equal(ready.host, true)
   assert.match(ready.vapid, /^[A-Za-z0-9_-]{87}$/)
   assert.deepEqual(await line.next(), { t: 'online', device: mine.id })
+
+  // A browser's one push subscription is made for one key, so every computer of the relay uses the same.
+  const second = await someone()
+  const lineTwo = await host(url, second)
+  await lineTwo.next()
+  lineTwo.send({ t: 'devices', list: [{ id: mine.id, sign: mine.sign }] })
+  await lineTwo.next()
+  assert.equal((await (await phone(url, second.id, mine)).next()).vapid, ready.vapid)
   assert.equal(await (await phone(url, pc.id, stranger, { as: mine })).closed, CLOSE.denied, 'a listed id with another key')
   assert.equal(await (await phone(url, pc.id, mine, { role: 'host' })).closed, CLOSE.denied, 'an answer for the other role')
 

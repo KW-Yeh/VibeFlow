@@ -212,7 +212,7 @@ export function createRemote(options: RemoteOptions) {
     if (known) return known
     const device = store.devices().find((d) => d.id === id)
     if (!device || !identity) return null
-    const ledger = ledgers.get(id) ?? createLedger(gateway, id, (entry) => store.addAudit({ ...entry, name: device.name }), now, () => mayAct(device))
+    const ledger = ledgers.get(id) ?? createLedger(gateway, id, (entry) => { store.addAudit({ ...entry, name: device.name }); changed() }, now, () => mayAct(device))
     ledgers.set(id, ledger)
     const target = async (item: ItemKey) => {
       const source = await port.source()
@@ -398,7 +398,8 @@ export function createRemote(options: RemoteOptions) {
         if (next !== 'online') {
           for (const s of sessions.values()) s.end()
           failPairing('與中繼的連線中斷')
-        }
+          // Starts its helper again if something ended it.
+        } else if (client) keepAwake.set(store.config().keepAwake)
         changed()
       }),
       onControl: (m) => safely(() => onControl(m)),

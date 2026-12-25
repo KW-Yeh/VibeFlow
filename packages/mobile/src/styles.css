@@ -1,0 +1,387 @@
+@import 'tailwindcss' source(none);
+@import '@xterm/xterm/css/xterm.css';
+@source './**/*.{ts,tsx}';
+
+/* The tokens of renderer/styles/globals.css, plus the few surfaces only the phone has. */
+@theme {
+  --color-background: #191919;
+  --color-foreground: #ededed;
+  --color-card: #212121;
+  --color-popover: #262626;
+  --color-primary: #4c9bf5;
+  --color-primary-foreground: #10151b;
+  --color-muted-foreground: #a1a1a1;
+  --color-accent: #2d2d2d;
+  --color-destructive: #d43a3f;
+  --color-danger: #f0706f;
+  --color-warning: #e2b341;
+  --color-success: #4ec98a;
+  --color-border: rgba(255, 255, 255, 0.09);
+  --color-input: rgba(255, 255, 255, 0.14);
+  --color-code: #151515;
+  --color-mine: #24405f;
+  --color-ring-rest: #2b435f;
+  --font-sans: Inter, system-ui, -apple-system, 'Segoe UI', 'PingFang TC', 'Microsoft JhengHei', sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --radius-xs: 0.3125rem;
+  --radius-sm: 0.5rem;
+  --radius-md: 0.6875rem;
+  --radius-lg: 1.125rem;
+  --radius-xl: 1.25rem;
+}
+
+@layer base {
+  * {
+    border-color: var(--color-border);
+    -webkit-tap-highlight-color: transparent;
+    min-width: 0;
+  }
+  html,
+  body {
+    height: 100%;
+    overflow: hidden;
+    overscroll-behavior: none;
+    background: var(--color-background);
+    color: var(--color-foreground);
+    color-scheme: dark;
+    font-family: var(--font-sans);
+    line-height: 1.5;
+    -webkit-text-size-adjust: 100%;
+    touch-action: manipulation;
+  }
+  button:not(:disabled),
+  [role='switch'] {
+    cursor: pointer;
+  }
+  :focus-visible {
+    outline: 3px solid color-mix(in oklab, var(--color-primary) 60%, transparent);
+    outline-offset: 2px;
+  }
+  h1:focus-visible {
+    outline: none;
+  }
+  /* 16px or more: below it iPhone zooms the page on focus. */
+  textarea,
+  input,
+  select {
+    font-size: 16px;
+  }
+  ::placeholder {
+    color: #8f8f8f;
+    opacity: 1;
+  }
+}
+
+@layer components {
+  /* The visible part of the screen: --top and --height follow the keyboard. */
+  .screen {
+    position: fixed;
+    inset: 0 0 auto;
+    top: var(--top, 0);
+    height: var(--height, 100dvh);
+    display: flex;
+    flex-direction: column;
+    padding: env(safe-area-inset-top) env(safe-area-inset-right) 0 env(safe-area-inset-left);
+    --bottom: max(env(safe-area-inset-bottom), 0.75rem);
+  }
+  [data-keyboard] .screen {
+    --bottom: 0.625rem;
+  }
+  [data-keyboard] .tabbar {
+    display: none;
+  }
+  .btn {
+    min-height: 46px;
+    padding: 9px 14px;
+    border-radius: var(--radius-md);
+    background: var(--color-accent);
+    font-size: 15px;
+    font-weight: 600;
+    line-height: 1.3;
+    text-align: center;
+    text-wrap: balance;
+  }
+  .btn:active:not(:disabled) {
+    background: #3a3a3a;
+  }
+  .btn-primary {
+    background: var(--color-primary);
+    color: var(--color-primary-foreground);
+  }
+  .btn-primary:active:not(:disabled) {
+    background: #66abf8;
+  }
+  .btn-quiet {
+    background: none;
+    color: var(--color-muted-foreground);
+  }
+  .btn:disabled {
+    opacity: 0.42;
+  }
+  /* Working, not refused: its label says the stage, so it has to stay readable. */
+  .btn[aria-busy='true']:disabled {
+    opacity: 0.75;
+  }
+  .hold {
+    position: relative;
+    overflow: hidden;
+    touch-action: none;
+    user-select: none;
+    -webkit-user-select: none;
+    -webkit-touch-callout: none;
+  }
+  .hold::before {
+    content: '';
+    position: absolute;
+    inset: 0;
+    background: var(--color-destructive);
+    transform: scaleX(0);
+    transform-origin: left;
+  }
+  .hold[data-held]::before {
+    transform: scaleX(1);
+    transition: transform 0.8s linear;
+  }
+  .hold > span {
+    position: relative;
+  }
+  .field {
+    width: 100%;
+    background: var(--color-background);
+    border: 1px solid var(--color-input);
+    border-radius: var(--radius-md);
+    padding: 11px 13px;
+    color: var(--color-foreground);
+    resize: none;
+  }
+  .rows {
+    background: var(--color-card);
+    border-radius: var(--radius-lg);
+    overflow: hidden;
+  }
+  .rows > * + * {
+    border-top: 1px solid var(--color-border);
+  }
+  .row {
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    width: 100%;
+    min-height: 64px;
+    padding: 13px 16px;
+    text-align: left;
+  }
+  button.row:active {
+    background: var(--color-popover);
+  }
+  .section {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 20px 4px 8px;
+    font-size: 14px;
+    font-weight: 600;
+    color: var(--color-muted-foreground);
+  }
+  .chip {
+    display: flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    min-height: 44px;
+    padding: 0 13px;
+    border-radius: var(--radius-md);
+    background: var(--color-card);
+    font-size: 14px;
+    white-space: nowrap;
+  }
+  .icon-btn {
+    display: grid;
+    place-items: center;
+    flex: none;
+    width: 44px;
+    height: 44px;
+    border-radius: var(--radius-md);
+  }
+  .seg {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;
+    background: var(--color-card);
+    border-radius: var(--radius-md);
+    padding: 3px;
+  }
+  .seg button {
+    min-height: 44px;
+    border-radius: var(--radius-sm);
+    font-size: 14px;
+    color: var(--color-muted-foreground);
+  }
+  .seg button[aria-pressed='true'] {
+    background: #383838;
+    color: var(--color-foreground);
+    font-weight: 600;
+  }
+  .switch {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 16px;
+    width: 100%;
+    min-height: 48px;
+    text-align: left;
+  }
+  .switch::after {
+    content: '';
+    flex: none;
+    width: 46px;
+    height: 28px;
+    border-radius: 14px;
+    background: radial-gradient(circle at 14px 14px, #fff 10px, transparent 11px), #4a4a4a;
+  }
+  .switch[aria-checked='true']::after {
+    background: radial-gradient(circle at 32px 14px, #fff 10px, transparent 11px), var(--color-primary);
+  }
+  .spin {
+    flex: none;
+    width: 14px;
+    height: 14px;
+    border-radius: 50%;
+    border: 2px solid;
+    border-color: var(--color-primary) var(--color-ring-rest) var(--color-ring-rest);
+    animation: turn 1s linear infinite;
+  }
+  @keyframes turn {
+    to {
+      transform: rotate(1turn);
+    }
+  }
+  /* Every character in its logical place and none hidden off to the side. */
+  .code {
+    font: 13.5px/1.55 var(--font-mono);
+    background: var(--color-code);
+    border-radius: var(--radius-md);
+    padding: 11px 13px;
+    white-space: break-spaces;
+    overflow-wrap: anywhere;
+    direction: ltr;
+    unicode-bidi: bidi-override;
+  }
+  mark {
+    background: color-mix(in oklab, var(--color-warning) 22%, transparent);
+    color: var(--color-warning);
+    border-radius: 3px;
+  }
+  /* What agents and people write, inside the app's own text. */
+  .said {
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    unicode-bidi: isolate;
+  }
+  .doc {
+    overflow-wrap: anywhere;
+    unicode-bidi: isolate;
+  }
+  .doc > :first-child {
+    margin-top: 0;
+  }
+  .doc > :last-child {
+    margin-bottom: 0;
+  }
+  .doc p,
+  .doc ul,
+  .doc ol,
+  .doc blockquote,
+  .doc pre,
+  .doc .table {
+    margin: 0 0 0.6em;
+  }
+  .doc h1,
+  .doc h2,
+  .doc h3,
+  .doc h4 {
+    font-weight: 650;
+    line-height: 1.35;
+    margin: 1.3em 0 0.4em;
+  }
+  .doc h1 {
+    font-size: 1.35em;
+  }
+  .doc h2 {
+    font-size: 1.22em;
+  }
+  .doc h3 {
+    font-size: 1.08em;
+  }
+  .doc ul {
+    list-style: disc;
+    padding-left: 1.35em;
+  }
+  .doc ol {
+    list-style: decimal;
+    padding-left: 1.5em;
+  }
+  .doc li {
+    margin-bottom: 0.25em;
+  }
+  .doc li.task-list-item {
+    list-style: none;
+    margin-left: -1.35em;
+  }
+  .doc li input {
+    margin-right: 0.45em;
+  }
+  .doc a {
+    color: var(--color-primary);
+    text-decoration: underline;
+    text-underline-offset: 2px;
+  }
+  .doc code {
+    font: 0.87em var(--font-mono);
+    background: var(--color-card);
+    border-radius: var(--radius-xs);
+    padding: 1px 5px;
+  }
+  .doc pre {
+    overflow-x: auto;
+    background: var(--color-code);
+    border-radius: var(--radius-md);
+    padding: 11px 13px;
+  }
+  .doc pre code {
+    background: none;
+    padding: 0;
+  }
+  .doc blockquote {
+    border-left: 3px solid var(--color-input);
+    padding-left: 12px;
+    color: var(--color-muted-foreground);
+  }
+  .doc hr {
+    margin: 1.2em 0;
+  }
+  .doc .table {
+    overflow-x: auto;
+  }
+  .doc th,
+  .doc td {
+    border: 1px solid var(--color-input);
+    padding: 6px 10px;
+    text-align: left;
+    vertical-align: top;
+    min-width: 6em;
+  }
+  .xterm {
+    /* As on the computer: one width for fullwidth punctuation, wherever it sits. */
+    text-spacing-trim: space-all;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .spin {
+    animation: none;
+  }
+  .hold[data-held]::before {
+    transition: none;
+  }
+}

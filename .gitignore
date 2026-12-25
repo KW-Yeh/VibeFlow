@@ -154,6 +154,7 @@ vite.config.ts.timestamp-*
 
 # npm package staging (scripts/build-npm.mjs)
 /dist-npm
+/dist-mobile
 
 # visual-parity reports and recordings (.claude/skills/visual-parity)
 parity-*.md

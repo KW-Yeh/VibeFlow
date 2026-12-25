@@ -49,6 +49,7 @@ const isText = (value: unknown, max: number): value is string => typeof value ==
 export class Room extends DurableObject<Env> {
   /** The computer's messages run one after another: each may wait on storage or another object. */
   private turn: Promise<unknown> = Promise.resolve()
+  private keys: Promise<VapidKeys> | null = null
 
   constructor(ctx: DurableObjectState, env: Env) {
     super(ctx, env)
@@ -271,7 +272,17 @@ export class Room extends DurableObject<Env> {
     for (const socket of this.sockets('pairing')) socket.close(1000, 'closed')
   }
 
-  private async vapid(): Promise<VapidKeys> {
+  /** One key for the whole relay: a phone's browser holds a single push subscription, made for one key, whichever computers it is paired with. */
+  private vapid(): Promise<VapidKeys> {
+    this.keys ??= this.env.ROOM.get(this.env.ROOM.idFromName('vapid')).relayKeys().catch((err) => {
+      this.keys = null
+      throw err
+    })
+    return this.keys
+  }
+
+  /** Only of the room that keeps the key; its name is too short for a computer's. */
+  async relayKeys(): Promise<VapidKeys> {
     const saved = await this.ctx.storage.get<VapidKeys>('vapid')
     if (saved) return saved
     const keys = await createVapidKeys()

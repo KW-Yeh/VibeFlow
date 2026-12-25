@@ -1,0 +1,20 @@
+# style-src 'unsafe-inline': xterm writes its measured cell sizes and theme into
+# <style> elements and 24-bit colours into style attributes. It has no nonce
+# option, and a static file could not give a fresh one. Scripts stay 'self' only.
+# connect-src 'self' covers wss: of this host (CSP 3). WebKit does so since its
+# April 2022 fix (bug 235873), before iOS 16.4, the oldest version we support.
+# The one Trusted Types policy lets the page register /sw.js and nothing else.
+/*
+  Content-Security-Policy: default-src 'none'; script-src 'self'; style-src 'self' 'unsafe-inline'; connect-src 'self'; img-src 'self'; font-src 'self'; manifest-src 'self'; worker-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action 'none'; require-trusted-types-for 'script'; trusted-types vibeflow-sw
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: no-referrer
+  Permissions-Policy: accelerometer=(), autoplay=(), camera=(), display-capture=(), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), midi=(), payment=(), usb=(), clipboard-read=()
+  Cross-Origin-Opener-Policy: same-origin
+  Cross-Origin-Resource-Policy: same-origin
+  Strict-Transport-Security: max-age=31536000
+  Cache-Control: no-cache
+
+# Names carry a hash of what is inside.
+/assets/*
+  ! Cache-Control
+  Cache-Control: public, max-age=31536000, immutable
