@@ -297,6 +297,20 @@ test('a message whose sender may no longer send is not typed', async () => {
   assert.deepEqual(writes.map((w) => w.data), ['\r'])
 })
 
+test('unready says why a message would wait: a dialog, work, a draft, another terminal', async () => {
+  const { mailbox, state } = setup({ activity: { state: 'waiting', waitingFor: 'input' } })
+  assert.equal(await mailbox.unready('t1'), null)
+  mailbox.userInput('t1', 'half a thou')
+  assert.equal(await mailbox.unready('t1'), 'draft')
+  mailbox.userInput('t1', '\x15')
+  state.elsewhere = true
+  assert.equal(await mailbox.unready('t1'), 'elsewhere')
+  state.activity = { state: 'waiting', waitingFor: 'permission', question: 'A or B?' }
+  assert.equal(await mailbox.unready('t1'), 'dialog')
+  state.activity = { state: 'working' }
+  assert.equal(await mailbox.unready('t1'), 'working')
+})
+
 test('the person is framed as such', () => {
   assert.equal(frameMessage('person', 'hi'), '<vibeflow from="person">\nhi\n</vibeflow>')
 })

@@ -69,7 +69,7 @@ if [ -n "$FAKE_AGENT_ARGV_LOG" ]; then { echo '=== launch'; printf '%s\\n' "$@";
 echo "fake-claude ready"
 echo 'cjk-row:你「你」你「你」你「你」你「你」你「你」你「你」'
 echo 'cjk-row:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
-echo "https://example.com/plain-link"
+echo "https://example.com/plain-link，後面接全型字。"
 printf '\\033]8;;https://example.com/osc-link\\033\\\\OSC link\\033]8;;\\033\\\\\\n'
 echo "written by the fake agent" > fake-agent-output.txt
 echo 'relative ./preview-relative.svg'
@@ -82,6 +82,10 @@ while read -r line; do
   if [ "$line" = "spanning-paths" ]; then
     echo '~/preview shots/agent shot.png is ready'
     printf '~/preview-hard-wrap/agent-wra\\n  pped.png done\\n'
+  fi
+  if [ "$line" = "broken-url" ]; then
+    cols=$(stty size | cut -d' ' -f2)
+    printf "%*shttps://example.com/\\n  pull/broken-link，後面接全型字。\\n" "$((cols - 20))" ""
   fi
   echo "got:$line"
 done
@@ -176,9 +180,10 @@ async function assertFactoryFits(page) {
   await page.setViewportSize({ width, height })
 }
 
+/** Only a terminal on screen: another card's stays mounted while hidden, and keys typed before this one attaches are lost. */
 async function waitForTerminal(page, needle, timeout = 30_000) {
   await page.waitForFunction(
-    (n) => Array.from(document.querySelectorAll('.xterm-rows')).some((r) => r.textContent.includes(n)),
+    (n) => Array.from(document.querySelectorAll('.xterm-rows')).some((r) => r.getClientRects().length > 0 && r.textContent.includes(n)),
     needle,
     { timeout }
   )
@@ -548,6 +553,19 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
     await clickTerminalFile(page, label, target)
     await fileDialog.locator('img').waitFor()
     await page.keyboard.press('Escape')
+  }
+
+  // A URL broken at the last column, the way an agent's renderer does it, is one link from either row.
+  if (process.platform !== 'win32') {
+    await page.keyboard.type('broken-url')
+    await page.keyboard.press('Enter')
+    await waitForTerminal(page, 'got:broken-url')
+    const box = await terminalRow(page, 'pull/broken-link').boundingBox()
+    const row = box.height
+    for (const [x, y] of [[box.x + 40, box.y + row / 2], [box.x + box.width - 30, box.y - row / 2]]) {
+      await page.mouse.move(x, y)
+      await page.waitForFunction(() => document.querySelector('.xterm')?.title === 'https://example.com/pull/broken-link')
+    }
   }
 
   // The preview fits every width. Narrowing the window re-wraps what the terminal
@@ -1581,9 +1599,11 @@ test('Web UI: waiting cards lead the board and wait in a decision bar, with no �
   setPlatform(createNodePlatform({ userDataDir: tmp }))
   getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws') })
   const bus = new EventBus()
+  const writes = []
+  const alive = new Set()
   const sessions = {
-    kind: 'pty', start: async () => ({ pid: 1, scrollback: null }), write() {}, resize() {},
-    kill: async () => {}, isAlive: async () => false, scrollback: () => null,
+    kind: 'pty', start: async () => ({ pid: 1, scrollback: null }), write: (key, data) => writes.push([key, data]), resize() {},
+    kill: async () => {}, isAlive: async (key) => alive.has(key), scrollback: () => null,
     list: async () => [], shutdown() {},
   }
   const core = createCore({ sessions, bus, version: '9.9.9' })
@@ -1662,11 +1682,44 @@ test('Web UI: waiting cards lead the board and wait in a decision bar, with no �
   await bar.waitFor()
   assert.equal(await page.locator('.xterm[data-keep="same"]').count(), 1, 'the terminal was not mounted again')
 
-  // 標成已讀 in a stopped card's sheet settles it there, and the board drops to one waiting card.
+  // A question is not called a permission, on the board or in the sheet.
   await page.getByRole('tab', { name: '看板' }).filter({ visible: true }).click()
-  await page.getByRole('button', { name: '開啟任務：Stopped', exact: true }).click()
+  progress(stuck.id, { state: 'waiting', waitingFor: 'permission', question: 'A or B?（A／B）', at: Date.now() - 2 * 60_000 })
+  await page.getByText('卡住：等你回答：A or B?（A／B）').first().waitFor()
+
+  // One click shows everything the agent said with the cursor in the reply field; a reply that cannot be sent stays put.
+  const openStopped = () => page.getByRole('button', { name: '開啟任務：Stopped', exact: true }).click()
   const stoppedBar = sheet.getByRole('region', { name: '等你', exact: true })
-  await stoppedBar.getByText('Finished the refactor').waitFor()
+  const reply = stoppedBar.getByRole('textbox', { name: '回覆 agent' })
+  const stopAgain = (text) => progress(stopped.id, { state: 'waiting', waitingFor: 'input', at: Date.now() }, text)
+  stopAgain(`Finished the search box.\n\n${'What was done, line by line.\n'.repeat(40)}\nShould Esc clear the text?`)
+  await openStopped()
+  await stoppedBar.getByRole('region', { name: 'agent 最後的回覆' }).getByText('Should Esc clear the text?').waitFor()
+  assert.equal(await stoppedBar.getByText('Finished the search box.').count(), 1, 'the first line is not said twice')
+  const hidden = await stoppedBar.getByRole('region', { name: 'agent 最後的回覆' }).evaluate((el) => ({ above: el.scrollTop, below: el.scrollHeight - el.clientHeight - el.scrollTop }))
+  assert.ok(hidden.above > 0 && hidden.below <= 1, `a long reply opens at its end, where the question is: ${JSON.stringify(hidden)}`)
+  await reply.evaluate((el) => new Promise((resolve) => { const look = () => (document.activeElement === el ? resolve() : requestAnimationFrame(look)); look() }))
+  await page.keyboard.type('yes')
+  await page.keyboard.press('Enter')
+  await stoppedBar.getByRole('alert').getByText('agent 沒有在執行').waitFor()
+  assert.equal(await reply.inputValue(), 'yes', 'the words are still there')
+  assert.deepEqual(writes.filter(([key]) => key === stopped.id), [])
+  alive.add(stopped.id)
+  await reply.press('Enter')
+  await sheet.waitFor({ state: 'detached' })
+  assert.deepEqual(writes.filter(([key]) => key === stopped.id).map(([, data]) => data), ['\x1b[200~<vibeflow from="person">\nyes\n</vibeflow>\x1b[201~', '\r'])
+  await page.getByText('· 1 張等你').first().waitFor()
+
+  // The card's next stop can be answered too.
+  stopAgain(`Finished the refactor. ${'It took a while. '.repeat(20)}Should I merge it?`)
+  await page.getByText('· 2 張等你').first().waitFor()
+  await openStopped()
+  await stoppedBar.getByText('Should I merge it?').waitFor()
+  assert.ok(await stoppedBar.getByText('Should I merge it?').evaluate((el) => el.scrollWidth <= el.clientWidth), 'one long line wraps instead of being cut')
+  await reply.fill('go on')
+  assert.equal(await stoppedBar.getByRole('button', { name: '送出' }).isEnabled(), true, 'an earlier stop being settled does not lock this one')
+
+  // 標成已讀 in a stopped card's sheet settles it there, and the board drops to one waiting card.
   await stoppedBar.getByRole('button', { name: '標成已讀' }).click()
   await stoppedBar.waitFor({ state: 'detached' })
   await page.keyboard.press('Escape')

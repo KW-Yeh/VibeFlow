@@ -349,11 +349,15 @@ export function createProgressTracker(opts: ProgressTrackerOptions): ProgressTra
       ? (hook?.state === 'working' && (hook.at ?? 0) > (held.at ?? 0) ? hook : held)
       : hook?.state === 'working' && primary.activity.state === 'working'
         ? primary.activity
-        : latestActivity(primary.activity, hook)
+        // The notification for a question's own dialog only says "permission".
+        : held.question && hook?.waitingFor === 'permission'
+          ? held
+          : latestActivity(primary.activity, hook)
     const activity = settled.state === 'waiting' && settled.waitingFor === 'input' && primary.background
       ? { ...settled, background: primary.background }
       : settled.waitingFor === 'permission' && entry.dialogs.request
-        ? { ...settled, request: entry.dialogs.request }
+        // The dialog on screen is this one, whatever the transcript asks after it.
+        ? { ...settled, question: undefined, request: entry.dialogs.request }
         : settled
     return {
       todos: primary.todos,

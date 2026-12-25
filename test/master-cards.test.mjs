@@ -352,6 +352,25 @@ test('a message for a card whose session reads its inbox waits there instead of 
   assert.ok((await fs.readFile(path.join(inbox, waiting), 'utf8')).includes(`from="${dev.id} Dev"`))
 })
 
+test("a person's reply from the card is typed as theirs, and refused rather than left behind a draft", async (t) => {
+  const { core, sessions, dev } = await masterWithCards(t)
+  const reply = (text, taskId = dev.id) => core.handlers['vibeflow:replyToTask']({ taskId, text })
+  const refusedWith = (code) => (err) => err.code === code
+  assert.deepEqual(await reply(' !同意，\n開 PR '), { via: 'typed' })
+  assert.deepEqual(sessions.writes, [
+    { key: dev.id, data: '\x1b[200~<vibeflow from="person">\n!同意，\n開 PR\n</vibeflow>\x1b[201~' },
+    { key: dev.id, data: '\r' },
+  ])
+  sessions.writes.length = 0
+  core.handlers['pty:input']({ sessionKey: dev.id, data: 'half a thou' })
+  await assert.rejects(reply('好'), refusedWith('NOT_READY'))
+  await assert.rejects(reply('  '), refusedWith('INVALID_REQUEST'))
+  await assert.rejects(reply('好', 'deadbeef'), refusedWith('INVALID_REQUEST'))
+  sessions.alive.delete(dev.id)
+  await assert.rejects(reply('好'), refusedWith('NOT_RUNNING'))
+  assert.deepEqual(sessions.writes, [{ key: dev.id, data: 'half a thou' }], 'nothing but the draft the person typed')
+})
+
 test("a person's keys reach the agent untagged", async (t) => {
   const { core, sessions, dev } = await masterWithCards(t)
   core.handlers['pty:input']({ sessionKey: dev.id, data: 'y' })

@@ -1,10 +1,11 @@
 import type { ILink, Terminal } from '@xterm/xterm'
 import { existingTerminalFiles } from '@/lib/api'
 import { findTerminalFiles, isAbsoluteTerminalPath, pickSpanningFiles, spanningFileCandidates } from './terminal-file-links'
+import { findTerminalUrls, hyperlinkUrl } from './terminal-url-links'
 
 export function openTerminalLink(uri: string, onFile?: (path: string) => void): void {
   try {
-    const url = new URL(uri)
+    const url = new URL(hyperlinkUrl(uri))
     if (url.protocol === 'file:') { onFile?.(uri); return }
     if (url.protocol !== 'http:' && url.protocol !== 'https:') return
     window.open(url.href, '_blank', 'noopener,noreferrer')
@@ -45,6 +46,37 @@ function readLogicalLine(term: Terminal, row: number): LogicalLine {
 
 /** Lines around the hovered one, so a path broken across agent-inserted newlines is seen whole. */
 const CONTEXT_LINES = 3
+
+/** Rows a URL is followed across, each way. */
+const URL_ROWS = 25
+
+/** Register once per terminal, before registerTerminalFiles: the rest of a broken URL looks like a path. */
+export function registerTerminalUrls(term: Terminal, onFile?: (path: string) => void) {
+  const full = (line: LogicalLine) => line.ends[line.text.length - 1]?.x === term.cols
+  return term.registerLinkProvider({
+    provideLinks(lineNumber, callback) {
+      const lines = [readLogicalLine(term, lineNumber - 1)]
+      while (lines.length < URL_ROWS && lines[0].first > 0) {
+        const above = readLogicalLine(term, lines[0].first - 1)
+        if (!full(above)) break
+        lines.unshift(above)
+      }
+      const index = lines.length - 1
+      while (lines.length < index + URL_ROWS && full(lines[lines.length - 1]) && lines[lines.length - 1].last + 1 < term.buffer.active.length) {
+        lines.push(readLogicalLine(term, lines[lines.length - 1].last + 1))
+      }
+      callback(findTerminalUrls(lines.map((line) => ({ text: line.text, full: full(line) })))
+        .filter((m) => m.start.line <= index && m.end.line >= index)
+        .map((m) => ({
+          text: m.url,
+          range: { start: lines[m.start.line].starts[m.start.offset], end: lines[m.end.line].ends[m.end.offset - 1] },
+          activate: () => openTerminalLink(m.url, onFile),
+          hover: () => showTerminalLink(term, m.url),
+          leave: () => hideTerminalLink(term),
+        })))
+    },
+  })
+}
 
 /** Register once per terminal. */
 export function registerTerminalFiles(term: Terminal, sessionKey: string, onFile: (path: string) => void) {
@@ -89,7 +121,7 @@ export function registerTerminalFiles(term: Terminal, sessionKey: string, onFile
 }
 
 export function showTerminalLink(term: Terminal, uri: string): void {
-  if (term.element) term.element.title = uri
+  if (term.element) term.element.title = hyperlinkUrl(uri)
 }
 
 export function hideTerminalLink(term: Terminal): void {

@@ -18,7 +18,7 @@ import type { LaunchIntent, ScrollState } from '@/lib/types'
 import { osc52Text } from '@/lib/terminal-clipboard'
 import { fitColumnsWithinViewport, waitForLayoutBox } from '@/lib/terminal-fit'
 import { acceptsTextDrop, droppedText, enableSelectionDrag, textDrag } from '@/lib/terminal-text-drag'
-import { hideTerminalLink, openTerminalLink, registerTerminalFiles, showTerminalLink } from '@/lib/terminal-links'
+import { hideTerminalLink, openTerminalLink, registerTerminalFiles, registerTerminalUrls, showTerminalLink } from '@/lib/terminal-links'
 import { cn } from '@/lib/utils'
 import { HoldButton } from '@/components/ui/hold-button'
 import { ArrowDown, Bot, MoreHorizontal, RefreshCw, Undo2 } from 'lucide-react'
@@ -398,10 +398,9 @@ export function TaskTerminal({
     stopWaitingForLayoutRef.current = () => waitingForLayout.abort()
 
     void (async () => {
-      const [{ Terminal }, { FitAddon }, { WebLinksAddon }] = await Promise.all([
+      const [{ Terminal }, { FitAddon }] = await Promise.all([
         import('@xterm/xterm'),
         import('@xterm/addon-fit'),
-        import('@xterm/addon-web-links'),
       ])
       if (disposed || !containerRef.current) return
 
@@ -448,11 +447,8 @@ export function TaskTerminal({
       })
       const fit = new FitAddon()
       term.loadAddon(fit)
+      registerTerminalUrls(term, setPreviewPath)
       registerTerminalFiles(term, sessionKey, setPreviewPath)
-      term.loadAddon(new WebLinksAddon((_event, uri) => openTerminalLink(uri, setPreviewPath), {
-        hover: (_event, uri) => showTerminalLink(term, uri),
-        leave: () => hideTerminalLink(term),
-      }))
       term.open(containerRef.current)
       offTextDrag = enableSelectionDrag(term, containerRef.current, sessionKey)
       term.parser.registerOscHandler(52, (data) => {

@@ -90,7 +90,9 @@ export function DialogShell({
 
   useEffect(() => {
     if (!isPresent) return
-    panelRef.current?.focus()
+    // A dialog with one field to type in marks it `data-autofocus`; the panel would take the focus from a plain autoFocus.
+    const target = panelRef.current?.querySelector<HTMLElement>('[data-autofocus]') ?? panelRef.current
+    target?.focus()
 
     const handleKeyDown = (event: KeyboardEvent) => {
       if (event.key !== 'Escape' || savingRef.current) return

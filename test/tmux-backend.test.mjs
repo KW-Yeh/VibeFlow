@@ -178,7 +178,7 @@ test('every start points tmux copy-command at the system clipboard, a re-attach 
   const { backend, calls } = harness(t, { copyCommand: 'pbcopy' })
   await backend.start('abc12345', { cwd: '/w', command: 'agent' })
   await backend.start('abc12345', { cwd: '/w' })
-  const sets = calls.filter((c) => c[4] === 'set-option')
+  const sets = calls.filter((c) => c[4] === 'set-option' && c[6] === 'copy-command')
   assert.equal(sets.length, 2)
   assert.deepEqual(sets[0].slice(5), ['-s', 'copy-command', 'pbcopy'])
 })
@@ -186,7 +186,15 @@ test('every start points tmux copy-command at the system clipboard, a re-attach 
 test('no clipboard writer means copy-command is left alone', async (t) => {
   const { backend, calls } = harness(t)
   await backend.start('abc12345', { cwd: '/w', command: 'agent' })
-  assert.equal(calls.filter((c) => c[4] === 'set-option').length, 0)
+  assert.equal(calls.filter((c) => c[4] === 'set-option' && c[6] === 'copy-command').length, 0)
+})
+
+test('tmux is told to pass hyperlinks on before the terminal attaches', async (t) => {
+  const { backend, calls } = harness(t)
+  await backend.start('abc12345', { cwd: '/w', command: 'agent' })
+  await backend.start('abc12345', { cwd: '/w' })
+  // A fixed index: a second start replaces it instead of adding another.
+  assert.deepEqual(calls.filter((c) => c[4] === 'set-option').map((c) => c.slice(5)), Array(2).fill(['-s', 'terminal-features[99]', 'xterm-256color:hyperlinks']))
 })
 
 test('systemCopyCommand picks the platform clipboard writer', () => {

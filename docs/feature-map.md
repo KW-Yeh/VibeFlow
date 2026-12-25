@@ -59,11 +59,11 @@
 - **02.2｜進行中卡片的工作區**：點擊進行中的卡片 → 左邊是終端機（上方有一行接續摘要，顯示目前狀態和原因），右邊是可以停靠或收合的 inspector。一般卡的頁籤是「任務／Artifacts／Git diff」，Master 是「Slaves／任務／Artifacts」。任務頁籤裡有 todo 進度、用量和 PR 狀態（CI、留言、合併狀態、Ready for review、手動刷新）。**預期：** 卡片狀態分成執行中、卡住、等待額度、已停止四種；PR 狀態每 60 秒更新一次。規格：[workspace-layout](features/workspace-layout/spec.md)、[workspace-hub](features/workspace-hub/spec.md)、[task-progress](features/task-progress/spec.md)、[pr-status-panel](features/pr-status-panel/spec.md)、[commit-diff](features/commit-diff/spec.md)。元件：`task-workspace-panel.tsx`、`resume-summary.tsx`、`task-progress.tsx`、`pr-status-panel.tsx`。
 - **02.3｜按住新 Session 接續**：在工作區長按「新 Session 接續」。**預期：** 結束目前的 agent，改開一個新 session，只帶卡片內容、分支與 PR 狀態、todo 和上一次的最後回覆；程式碼和用量都保留。agent 正在工作時會被拒絕。規格：[fresh-session-continuation](features/fresh-session-continuation/spec.md)。
 - **02.4｜分岔對話**：在 Claude 卡片上選「分岔對話」。**預期：** 終端機旁多出一格分岔出來的 session（每張卡最多三格），可以移動或關閉；分岔不計入卡片用量。Codex 卡片或還沒執行過的卡片會說明為什麼不能分岔。規格：[side-chat-fork](features/side-chat-fork/spec.md)、[terminal-quadrants](features/terminal-quadrants/spec.md)。元件：`workspace-terminals.tsx`、`quadrant-grid.tsx`。
-- **02.5｜終端機裡的檔案路徑**：在終端機輸出中點擊本機檔案路徑。**預期：** 圖片和文字檔會在預覽中打開。規格：[terminal-file-preview](features/terminal-file-preview/spec.md)。元件：`terminal-file-preview.tsx`。
+- **02.5｜終端機裡的檔案路徑與網址**：在終端機輸出中點擊本機檔案路徑或網址。**預期：** 圖片和文字檔會在預覽中打開；網址開新分頁，後面緊接全型字或被換行切開時，仍連到完整、正確的網址。規格：[terminal-file-preview](features/terminal-file-preview/spec.md)。元件：`terminal-file-preview.tsx`。
 - **02.6｜單卡／多卡** ✅：任務詳情預設單卡；多卡只能在設定 › 實驗功能開啟（頂列的切換鈕已移除）。**預期：** 每四張進行中的卡片排成一組，每格有自己的 inspector 和版面選單；切換模式時終端機不會重新掛載。規格：[multi-card-workspace](features/multi-card-workspace/spec.md)。元件：`kanban-board.tsx`、`layout-menu.tsx`。
 - **02.7｜多卡的 master／slave 辨識**：多卡模式下，master 的標題列有「Master」標籤，它派出的卡有「Master 標題」標籤（點一下切到 master），兩者 pane 頂端有 master 色的細條。元件：`task-workspace-panel.tsx`、`kanban-board.tsx`。規格：[text-drag-and-pane-identity](features/text-drag-and-pane-identity/spec.md)。
 
-- **02.9｜決定列** ✅：進行中卡有等你的事時，琥珀色的決定列（種類、標題、依據、按鈕）出現在兩處：在看板點卡片打開的卡片詳情最上方，以及任務詳情終端機上方。多件時右側「下一件（i/n）」輪換。終端機上方不顯示「打開終端機」；卡片詳情裡按會離開的動作（打開終端機、看留言、看這段 diff）會關掉卡片詳情並切到任務詳情。送出失敗時下方一行寫原因與「重試」。**預期：** 處理完決定列消失，終端機不重新掛載。元件：`decision-bar.tsx`、`edit-task-dialog.tsx`、`attention-failure-line.tsx`。
+- **02.9｜決定列** ✅：進行中卡有等你的事時，琥珀色的決定列（種類、標題、依據、按鈕）出現在兩處：在看板點卡片打開的卡片詳情最上方，以及任務詳情終端機上方。多件時右側「下一件（i/n）」輪換。卡片詳情裡，已停下的卡顯示 agent 的完整回覆，游標直接在回覆欄，Enter 送出後關掉卡片詳情；送不出去時文字留著並寫出原因。agent 用選擇題問人時寫「卡住：等你回答：<問題>」。終端機上方不顯示「打開終端機」與回覆全文；卡片詳情裡按會離開的動作（打開終端機、看留言、看這段 diff）會關掉卡片詳情並切到任務詳情。送出失敗時下方一行寫原因與「重試」。**預期：** 處理完決定列消失，終端機不重新掛載。元件：`decision-bar.tsx`、`edit-task-dialog.tsx`、`attention-failure-line.tsx`。
 
 ## 02a｜等你的事（不另開頁面）
 
