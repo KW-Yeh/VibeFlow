@@ -35,7 +35,8 @@ async function setup(t) {
     },
   })
   t.after(async () => {
-    backend.shutdown()
+    // Not shutdown(): it cannot wait for a shell that is still starting.
+    await Promise.all((await backend.list()).map((key) => backend.kill(key)))
     if (shell === undefined) delete process.env.SHELL
     else process.env.SHELL = shell
     await removeFolder(cwd)
@@ -56,8 +57,13 @@ test('opening a running session again joins it instead of replacing it', { skip 
   assert.equal(joined.pid, first.pid)
   assert.match(joined.scrollback ?? '', /ready/)
 
-  backend.write('card', 'ping\n')
-  await until(() => output().includes('got:ping 30 100'), 'the original agent to answer at the new size')
+  // On a busy Windows machine a console that is still resizing can drop the first
+  // key typed into it, so the line is typed again until it arrives whole.
+  let asked = 0
+  await until(() => {
+    if (asked++ % 20 === 0) backend.write('card', 'ping\n')
+    return output().includes('got:ping 30 100')
+  }, 'the original agent to answer at the new size')
   assert.deepEqual(exits, [])
 
   backend.write('card', 'quit\n')

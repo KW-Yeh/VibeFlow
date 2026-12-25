@@ -9,7 +9,7 @@ export interface HelperRepairFailure {
   ownedByOther: boolean
 }
 
-function nodePtyRoot(): string | null {
+export function nodePtyRoot(): string | null {
   try {
     return path.dirname(createRequire(import.meta.url).resolve('node-pty/package.json'))
   } catch {

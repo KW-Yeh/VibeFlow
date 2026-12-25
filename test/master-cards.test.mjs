@@ -189,7 +189,10 @@ test("Jev picks the model for a master's card started from the CLI, and summarie
     return { status: 'routed', model: 'sonnet', effort: 'high', complexity: 'moderate' }
   } }
   const sessions = fakeSessions()
-  const core = createCore({ sessions, bus: new EventBus(), version: '9.9.9', jevRouter })
+  // Routing asks the agent CLI for its models first; no test should run the real `claude`.
+  const answer = async () => ({ models: [], source: 'claude-cli' })
+  const modelCatalog = { get: answer, refresh: answer, warm() {}, findModel: () => undefined }
+  const core = createCore({ sessions, bus: new EventBus(), version: '9.9.9', jevRouter, modelCatalog })
   t.after(() => core.shutdown())
   const projectPath = await slaveRepo(t)
   const { task: master } = await core.handlers['vibeflow:createTask']({ role: 'master', title: 'Lead' })
