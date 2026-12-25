@@ -44,6 +44,11 @@ export interface Activity {
   tool?: string
   /** Why it stopped (state 'waiting'): end of turn, asking for a permission, or a usage limit. */
   waitingFor?: 'input' | 'permission' | 'quota'
+  /**
+   * waitingFor 'permission': the open dialog asks something other than a
+   * permission (a choice, an MCP form) — what it asks, one question per line.
+   */
+  question?: string
   /** waitingFor 'quota': epoch ms the limit resets, when the agent said. */
   resetsAt?: number
   /**
@@ -81,6 +86,16 @@ function clipProgressText(text: string): string {
   return t.length > PROGRESS_TEXT_MAX ? `${t.slice(0, PROGRESS_TEXT_MAX - 1)}…` : t
 }
 
+const REPLY_GAP = '\n\n…（中間省略，完整內容在終端機）…\n\n'
+const REPLY_HEAD = 400
+
+/** A long reply keeps its opening and gives the rest to its end, where an agent asks what it needs. */
+function clipReply(text: string): string {
+  const t = text.trim()
+  if (t.length <= PROGRESS_TEXT_MAX) return t
+  return t.slice(0, REPLY_HEAD) + REPLY_GAP + t.slice(REPLY_HEAD + REPLY_GAP.length - PROGRESS_TEXT_MAX)
+}
+
 export type ProgressNotificationKind = 'step_completed' | 'all_completed' | 'waiting_input'
 
 export interface ProgressNotification {
@@ -91,6 +106,8 @@ export interface ProgressNotification {
   total?: number
   /** waiting_input: what it is waiting for. */
   waitingFor?: 'input' | 'permission' | 'quota'
+  /** waiting_input: see Activity.question. */
+  question?: string
 }
 
 export function emptyUsage(): TokenUsage {
@@ -311,6 +328,19 @@ export function claudeQuotaLimit(entry: Record<string, unknown>): { resetsAt?: n
   return seconds ? { resetsAt: seconds * 1000 } : {}
 }
 
+/** An AskUserQuestion call as text: each question with its choices, one per line. */
+function askedQuestions(input: Record<string, unknown>): string | undefined {
+  const questions = Array.isArray(input.questions) ? (input.questions as Record<string, unknown>[]) : []
+  const lines = questions.flatMap((q) => {
+    if (typeof q?.question !== 'string' || !q.question.trim()) return []
+    const labels = (Array.isArray(q.options) ? (q.options as Record<string, unknown>[]) : [])
+      .map((o) => o?.label)
+      .filter((label): label is string => typeof label === 'string')
+    return [`${q.question.trim().replace(/\s+/g, ' ')}${labels.length ? `（${labels.join('／')}）` : ''}`]
+  })
+  return lines.length ? clipProgressText(lines.join('\n')) : undefined
+}
+
 /** Fold one Claude transcript line into the state. Unknown or broken lines leave it unchanged. */
 export function reduceClaudeLine(state: ClaudeState, line: string): ClaudeState {
   const entry = parseLine(line)
@@ -347,12 +377,14 @@ export function reduceClaudeLine(state: ClaudeState, line: string): ClaudeState 
       next.contextTokens = u.input + u.cacheRead + u.cacheWrite
     }
     let tool: string | undefined
+    let question: string | undefined
     for (const block of content) {
       if (block?.type !== 'tool_use' || typeof block.name !== 'string') continue
       tool = block.name
       const input = (block.input && typeof block.input === 'object' ? block.input : {}) as Record<string, unknown>
       const stopped = STOP_TOOLS.has(block.name) ? input.task_id ?? input.shell_id ?? input.bash_id : undefined
       if (typeof stopped === 'string' && !entry.isSidechain) next.background = (next.background ?? []).filter((id) => id !== stopped)
+      question = block.name === 'AskUserQuestion' ? askedQuestions(input) : undefined
       if (block.name === 'TodoWrite') {
         const items = todoWriteItems(input)
         if (items) next.todos = items
@@ -366,9 +398,10 @@ export function reduceClaudeLine(state: ClaudeState, line: string): ClaudeState 
         .map((b) => (b.text as string).trim())
         .filter(Boolean)
         .join('\n\n')
-      if (reply) next.lastReply = clipProgressText(reply)
+      if (reply) next.lastReply = clipReply(reply)
     }
-    if (tool) next.activity = { state: 'working', tool, at }
+    if (question) next.activity = { state: 'waiting', waitingFor: 'permission', question, at }
+    else if (tool) next.activity = { state: 'working', tool, at }
     else if (message.stop_reason === 'end_turn') next.activity = { state: 'waiting', waitingFor: 'input', at }
     else next.activity = { state: 'working', at }
     return next
@@ -510,11 +543,11 @@ export function reduceCodexLine(state: CodexState, line: string): CodexState {
       return { ...state, usage: { ...codexUsage(total), turns: state.usage.turns }, contextTokens: last ? num(last.input_tokens) : state.contextTokens }
     }
     if (payload.type === 'task_complete') {
-      const reply = typeof payload.last_agent_message === 'string' && payload.last_agent_message.trim() ? clipProgressText(payload.last_agent_message) : state.lastReply
+      const reply = typeof payload.last_agent_message === 'string' && payload.last_agent_message.trim() ? clipReply(payload.last_agent_message) : state.lastReply
       return { ...state, lastReply: reply, activity: { state: 'waiting', waitingFor: 'input', at } }
     }
     if (payload.type === 'agent_message' && typeof payload.message === 'string' && payload.message.trim()) {
-      return { ...state, lastReply: clipProgressText(payload.message) }
+      return { ...state, lastReply: clipReply(payload.message) }
     }
     if (payload.type === 'user_message') {
       const prompt = typeof payload.message === 'string' && payload.message.trim() ? clipProgressText(payload.message) : state.lastPrompt
@@ -531,8 +564,21 @@ export function reduceCodexLine(state: CodexState, line: string): CodexState {
 // Hook events (Claude --settings hooks; see launch.ts PROGRESS_EVENTS_DIR)
 // ---------------------------------------------------------------------------
 
-// Notifications that report something without waiting for the person.
-const NOT_A_WAIT = new Set(['auth_success', 'auth_storage_failure', 'elicitation_complete', 'elicitation_response', 'agent_completed', 'quota_auto_resume_fired', 'plugin_notification'])
+/** Notifications that report something without waiting for the person. */
+const NOT_A_WAIT = new Set(['auth_success', 'auth_storage_failure', 'elicitation_complete', 'agent_completed', 'quota_auto_resume_stale', 'quota_auto_resume_disabled', 'plugin_notification'])
+
+/** https://code.claude.com/docs/en/hooks#notification */
+function activityFromNotification(e: Record<string, unknown>, at: number): Activity | null {
+  const type = e.notification_type
+  // Older CLIs name no type.
+  if (typeof type !== 'string' || type.endsWith('permission_prompt')) return { state: 'waiting', waitingFor: 'permission', at }
+  if (NOT_A_WAIT.has(type)) return null
+  if (type === 'idle_prompt') return { state: 'waiting', waitingFor: 'input', at }
+  if (type === 'elicitation_response' || type === 'quota_auto_resume_fired') return { state: 'working', at }
+  // An MCP form, or a type not known here: a dialog may be up, so nothing is typed into it.
+  const message = typeof e.message === 'string' ? e.message.trim() : ''
+  return { state: 'waiting', waitingFor: 'permission', question: message ? clipProgressText(message) : '內容在終端機', at }
+}
 
 /**
  * What a hook event says about activity, or null when it adds nothing the
@@ -547,12 +593,7 @@ export function activityFromHook(event: unknown, at: number): Activity | null {
       // A sub-agent's may be refused without a dialog; the Notification tells if one is up.
       return e.agent_id === undefined ? { state: 'waiting', waitingFor: 'permission', at } : null
     case 'Notification':
-      if (typeof e.notification_type === 'string' && NOT_A_WAIT.has(e.notification_type)) return null
-      // idle_prompt = Claude has been waiting on the user for a while; anything
-      // else (permission_prompt, an MCP form, older CLIs without the field) is a dialog.
-      return e.notification_type === 'idle_prompt'
-        ? { state: 'waiting', waitingFor: 'input', at }
-        : { state: 'waiting', waitingFor: 'permission', at }
+      return activityFromNotification(e, at)
     case 'Stop':
       return { state: 'waiting', waitingFor: 'input', at }
     case 'UserPromptSubmit':
@@ -601,7 +642,8 @@ export function diffProgress(prev: TaskProgress | undefined, next: TaskProgress)
     out.push({ kind: 'all_completed', done, total: todos.length })
   }
   if (next.activity.state === 'waiting' && prev.activity.state !== 'waiting' && !next.activity.background) {
-    out.push({ kind: 'waiting_input', waitingFor: next.activity.waitingFor ?? 'input' })
+    const { waitingFor = 'input', question } = next.activity
+    out.push({ kind: 'waiting_input', waitingFor, ...(question ? { question } : {}) })
   }
   return out
 }
@@ -626,6 +668,7 @@ export function describeNotification(n: ProgressNotification): string {
     case 'all_completed':
       return '所有步驟已完成'
     case 'waiting_input':
+      if (n.question) return `等你回答：${n.question.split('\n')[0]}`
       return n.waitingFor === 'permission' ? '等待你允許權限' : n.waitingFor === 'quota' ? '等待額度重置' : '等待你的輸入'
   }
 }
@@ -639,7 +682,7 @@ export function progressSummary(progress: TaskProgress | null | undefined, usage
   if (total && totalTokens(total) > 0) parts.push(`${formatTokens(totalTokens(total))} tok`)
   if (progress?.activity.state === 'waiting') {
     const waitingFor = progress.activity.waitingFor
-    parts.push(waitingFor === 'permission' ? '等待權限' : waitingFor === 'quota' ? '等待額度' : '等待輸入')
+    parts.push(progress.activity.question ? '等你回答' : waitingFor === 'permission' ? '等待權限' : waitingFor === 'quota' ? '等待額度' : '等待輸入')
   }
   return parts.join(' · ')
 }

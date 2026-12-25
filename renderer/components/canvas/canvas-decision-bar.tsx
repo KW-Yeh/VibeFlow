@@ -1,12 +1,13 @@
 import { useState } from 'react'
 
-import { AttentionItemView } from '@/components/attention-item-view'
+import { AgentMessage, AttentionItemView } from '@/components/attention-item-view'
 import type { AttentionAction, AttentionActions, AttentionItem } from '@/lib/attention'
 import { errorText } from '@/lib/use-canvas'
 import { cn } from '@/lib/utils'
 
 const NO_PAGE_ACTIONS: AttentionActions = {
   openTerminal: () => undefined,
+  reply: async () => undefined,
   openComments: () => undefined,
   markStopSeen: () => undefined,
   markPrSeen: () => undefined,
@@ -48,7 +49,7 @@ export function CanvasDecisionBar({ item, message, request, card = false, onOpen
         body={request ? (
           <pre role="region" aria-label="請求的完整內容" tabIndex={0} className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/60 bg-background/60 px-3 py-2 font-mono text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">{request}</pre>
         ) : message ? (
-          <div role="region" aria-label="agent 最後的回覆" className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/60 bg-background/60 px-3 py-2 text-sm">{message}</div>
+          <AgentMessage className="max-h-56">{message}</AgentMessage>
         ) : undefined}
       />
       {failure?.key === item.key && (

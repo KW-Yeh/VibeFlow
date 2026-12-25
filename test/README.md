@@ -102,6 +102,7 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 | `task-order.test.mjs` | `renderer/lib/task-order.ts` | newest-first card ordering |
 | `attention.test.mjs` | `renderer/lib/attention.ts` | the 等你 queue: item sources (stuck, stopped-unread, PR comments), order, deferral, registered sources, pinning, and which cards the PR poller asks about |
 | `board-moves.test.mjs` | `renderer/lib/board-moves.ts` | which column drops are allowed and what each means |
+| `terminal-url-links.test.mjs` | renderer `terminal-url-links.ts`, `terminal-links.ts` | web links in a terminal: where a URL ends before full-width text, joining rows an agent's renderer broke (rows recorded from Claude Code), OSC 8 clean-up, cell ranges |
 | `terminal-layout.test.mjs` | `packages/core/src/terminal-layout.ts` | quadrant placement in a card's workspace: forks, moves and edge drops, reconcile |
 | `terminal-text-drag.test.mjs` | `renderer/lib/terminal-text-drag.ts` | dragging a terminal selection: point → buffer cell, selection hit test, dropped text cleanup |
 | `tasks-create.test.mjs` | `packages/core/src/tasks.ts` | card creation defaults (Auto Mode) |

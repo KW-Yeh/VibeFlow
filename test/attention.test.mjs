@@ -70,6 +70,20 @@ test('stuck gives its reason for a launch error, a permission wait and a stuck s
   assert.match(byId.c, /blocked on CI/)
 })
 
+test('a question is named as one, and all of them are given in full when there are several', () => {
+  const asks = (question) => ({ activity: { state: 'waiting', waitingFor: 'permission', question, at: NOW - 1000 } })
+  const items = collectAttention(
+    snap({
+      board: { backlog: [], in_progress: [card('a'), card('b')], done: [] },
+      progress: { a: asks('A 還是 B？'), b: asks('A 還是 B？\nC 要嗎？') },
+    })
+  )
+  const byId = Object.fromEntries(items.map((i) => [i.taskId, i]))
+  assert.equal(byId.a.evidence[0], '等你回答：A 還是 B？')
+  assert.equal(byId.a.message, undefined)
+  assert.equal(byId.b.message, 'A 還是 B？\nC 要嗎？')
+})
+
 test('a stop counts only while unread and when the card is not on screen', () => {
   const board = { backlog: [], in_progress: [card('a')], done: [] }
   const progress = { a: stopped(NOW - 1000) }
@@ -103,7 +117,10 @@ test('master cards wait as stopped like any other card', () => {
 test('stopped evidence is the last reply line, the age and the project, at most three', () => {
   const [item] = collectAttention(snap({ board: { backlog: [], in_progress: [card('a')], done: [] }, progress: { a: stopped(NOW - 3 * 60_000) } }))
   assert.deepEqual(item.evidence, ['All done', '3 分鐘前', 'app'])
-  assert.deepEqual(item.actions.map((a) => a.id), ['open-terminal', 'mark-read'])
+  assert.deepEqual(item.actions.map((a) => a.id), ['reply', 'open-terminal', 'mark-read'])
+  assert.equal(item.message, 'All done\nsecond line', 'the lines after the first are not lost')
+  const oneLine = `Done. ${'x'.repeat(300)} Merge it?`
+  assert.equal(collectAttention(snap({ board: { backlog: [], in_progress: [card('a')], done: [] }, progress: { a: { ...stopped(NOW), lastReply: oneLine } } }))[0].message, oneLine, 'nor the end of a single long line')
 })
 
 test('PR comments: unread count, newest author and line, gone once read, done cards with an open PR count', () => {
@@ -132,17 +149,23 @@ test('one card with several waits gives one item each; itemsFor returns the firs
   assert.equal(itemsFor(items, 'zzz'), null)
 })
 
-test('actions run against the page: open the terminal, mark a stop read', () => {
+test('actions run against the page: reply, open the terminal, mark a stop read', async () => {
   const calls = []
   const actions = {
     openTerminal: (id) => calls.push(['terminal', id]),
+    reply: async (id, text) => { if (text === 'fails') throw new Error('refused'); calls.push(['reply', id, text]) },
     openComments: (id) => calls.push(['comments', id]),
     markStopSeen: (id, at) => calls.push(['stop', id, at]),
     markPrSeen: (id, p) => calls.push(['pr', id, p.number]),
   }
   const [item] = collectAttention(snap({ board: { backlog: [], in_progress: [card('a')], done: [] }, progress: { a: stopped(NOW - 1000) } }))
-  item.actions[0].run(actions)
-  item.actions[1].run(actions)
+  const run = (id, value) => item.actions.find((a) => a.id === id).run(actions, value)
+  await assert.rejects(run('reply', 'fails'), /refused/)
+  assert.deepEqual(calls, [], 'a reply that was not sent leaves the stop unread')
+  await run('reply', '同意')
+  assert.deepEqual(calls.splice(0), [['reply', 'a', '同意'], ['stop', 'a', NOW - 1000]])
+  run('open-terminal')
+  run('mark-read')
   assert.deepEqual(calls, [['terminal', 'a'], ['stop', 'a', NOW - 1000]])
 })
 

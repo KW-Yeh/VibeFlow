@@ -1,9 +1,22 @@
-import { useState, type ReactNode } from 'react'
+import { useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 
 import { Button } from '@/components/ui/button'
 import { SECTION_LABEL } from '@/components/ui/section-label'
 import { KIND_LABELS, type AttentionAction, type AttentionItem } from '@/lib/attention'
 import { cn } from '@/lib/utils'
+
+/** What an agent said, in its own words and line breaks. `fromEnd` opens a long one at its last lines, where a question usually is. */
+export function AgentMessage({ children, fromEnd = false, className }: { children: string; fromEnd?: boolean; className?: string }) {
+  const box = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (fromEnd && box.current) box.current.scrollTop = box.current.scrollHeight
+  }, [fromEnd, children])
+  return (
+    <div ref={box} role="region" aria-label="agent 最後的回覆" className={cn('overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/60 bg-background/60 px-3 py-2 text-sm', className)}>
+      {children}
+    </div>
+  )
+}
 
 /** One waiting item: the same element in the decision bar, a done card's 品味 row and the 品味提案 dialog. */
 export function AttentionItemView({
@@ -34,10 +47,13 @@ export function AttentionItemView({
   const actions = item.actions.filter((a) => !hideActions.includes(a.id))
   const [asking, setAsking] = useState<{ itemKey: string; actionId: string } | null>(null)
   const [text, setText] = useState('')
-  const open = asking?.itemKey === item.key ? actions.find((a) => a.id === asking.actionId) : undefined
+  const isOpen = (a: AttentionAction) => a.input?.kind === 'text' && Boolean(a.input.open)
+  const alwaysOpen = actions.find(isOpen)
+  const open = (asking?.itemKey === item.key ? actions.find((a) => a.id === asking.actionId) : undefined) ?? alwaysOpen
   const submit = (action: AttentionAction, value: string) => {
     setAsking(null)
-    setText('')
+    // An open field goes away with its item once sent; until then the words stay in case it fails.
+    if (!isOpen(action)) setText('')
     onPerform(action, value)
   }
   const kind = KIND_LABELS[item.kind] ?? item.kind
@@ -68,19 +84,24 @@ export function AttentionItemView({
           className="flex flex-wrap items-center gap-2"
           onSubmit={(e) => {
             e.preventDefault()
-            if (text.trim()) submit(open, text.trim())
+            if (text.trim() && !locked) submit(open, text.trim())
           }}
         >
           <input
             autoFocus
+            data-autofocus={open === alwaysOpen || undefined}
             value={text}
             onChange={(e) => setText(e.target.value)}
+            onKeyDown={(e) => {
+              // Enter picks an IME candidate; Safari would submit the form with it.
+              if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) e.preventDefault()
+            }}
             placeholder={open.input.placeholder}
             aria-label={open.input.placeholder}
             className="h-8 min-w-48 flex-1 rounded-md border border-input bg-transparent px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
           />
           <Button type="submit" size="sm" disabled={locked || !text.trim()}>{open.input.submitLabel}</Button>
-          <Button type="button" size="sm" variant="ghost" onClick={() => setAsking(null)}>取消</Button>
+          {open !== alwaysOpen && <Button type="button" size="sm" variant="ghost" onClick={() => setAsking(null)}>取消</Button>}
         </form>
       )}
       {open?.input?.kind === 'choice' && (
@@ -93,7 +114,7 @@ export function AttentionItemView({
       )}
       {actions.length > 0 && (
         <div className={cn('flex flex-wrap items-center gap-2', compact && 'pt-0.5')}>
-          {actions.map((action) => (
+          {actions.filter((a) => a !== alwaysOpen).map((action) => (
             <Button
               key={action.id}
               size="sm"

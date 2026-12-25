@@ -23,6 +23,8 @@ export const BUILTIN_KINDS = {
 /** What an action can do to the app; the page provides it, tests pass a fake. */
 export interface AttentionActions {
   openTerminal(taskId: string): void
+  /** The person's answer, typed into the card's agent; rejects with the reason when it could not be. */
+  reply(taskId: string, text: string): Promise<void>
   openComments(taskId: string): void
   markStopSeen(taskId: string, at: number | undefined): void
   markPrSeen(taskId: string, pr: PrPanel): void
@@ -39,7 +41,8 @@ export interface AttentionAction {
   settles?: boolean
   /** Asks for something before it runs: a reason in words, or one pick out of a few. */
   input?:
-    | { kind: 'text'; placeholder: string; submitLabel: string }
+    /** `open`: the field is the action, shown without a button to open it. */
+    | { kind: 'text'; placeholder: string; submitLabel: string; open?: boolean }
     | { kind: 'choice'; options: { value: string; label: string }[] }
   run(actions: AttentionActions, value?: string): void | Promise<void>
 }
@@ -52,6 +55,8 @@ export interface AttentionItem {
   title: string
   /** At most three lines. */
   evidence: string[]
+  /** What the agent said or asks, in full, for places with room for it. */
+  message?: string
   /** Scores, evidence and history; folded away under 依據 until opened. */
   details?: string[]
   /** Epoch ms the wait began; older ones come first within a kind. */
@@ -117,14 +122,17 @@ const stuckSource: AttentionSource = {
   collect(snapshot) {
     const items: AttentionItem[] = []
     for (const task of runningCards(snapshot)) {
-      const state = cardState(task, snapshot.progress[task.id])
+      const progress = snapshot.progress[task.id]
+      const state = cardState(task, progress)
       if (state.kind !== 'stuck') continue
+      const question = progress?.activity.question
       items.push({
         key: `${BUILTIN_KINDS.stuck}:${task.id}`,
         kind: BUILTIN_KINDS.stuck,
         taskId: task.id,
         title: task.title,
         evidence: trimEvidence([stuckReason(state), ago(state.at, snapshot.now), projectOf(task)]),
+        ...(question?.includes('\n') ? { message: question } : {}),
         since: state.at ?? task.launchedAt ?? 0,
         actions: [openTerminalAction(task.id)],
       })
@@ -149,9 +157,20 @@ const stoppedSource: AttentionSource = {
         taskId: task.id,
         title: task.title,
         evidence: trimEvidence([firstLine(progress?.lastReply), ago(state.at, snapshot.now), projectOf(task)]),
+        ...(progress?.lastReply?.trim() ? { message: progress.lastReply } : {}),
         since: state.at ?? 0,
         actions: [
-          openTerminalAction(task.id),
+          {
+            id: 'reply',
+            label: '回覆',
+            settles: true,
+            input: { kind: 'text', placeholder: '回覆 agent', submitLabel: '送出', open: true },
+            run: async (a, text) => {
+              await a.reply(task.id, text ?? '')
+              a.markStopSeen(task.id, state.at)
+            },
+          },
+          { ...openTerminalAction(task.id), primary: false },
           { id: 'mark-read', label: '標成已讀', settles: true, run: (a) => a.markStopSeen(task.id, state.at) },
         ],
       })

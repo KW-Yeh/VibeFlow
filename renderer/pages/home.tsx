@@ -115,6 +115,7 @@ function notificationText(n: ProgressNotification): string {
     case 'all_completed':
       return '所有步驟已完成'
     case 'waiting_input':
+      if (n.question) return `等你回答：${n.question.split('\n')[0]}`
       return n.waitingFor === 'permission' ? '等待你允許權限' : n.waitingFor === 'quota' ? '等待額度重置' : '等待你的輸入'
   }
 }

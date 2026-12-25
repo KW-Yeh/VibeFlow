@@ -124,7 +124,7 @@ import { columnLabel } from './column-labels'
 import { createReporter, isReportId, readReport } from './report'
 import { claudeProjectDir, createProgressTracker, hookEventsDir, type ProgressTarget } from './progress-tracker'
 import { MAX_REPLY_CHARS, buildContinuationPrompt, readLastClaudeReply, type ContinuationFacts } from './continuation'
-import { createMailbox, frameMessage, isBlocked } from './mailbox'
+import { createMailbox, frameMessage, isBlocked, type Unready } from './mailbox'
 import { createConversationReader } from './remote/conversation'
 import type { GatewayPort } from './remote/gateway'
 import type { RemoteTurn } from './remote/protocol'
@@ -295,6 +295,14 @@ export class InvalidRequestError extends Error {
 const STANDALONE_KEY = /^terminal_[0-9a-f-]{36}$/
 
 const MAX_MESSAGE_LENGTH = 20_000
+
+/** Why a person's reply is refused rather than left waiting: they would take it as sent. */
+const REPLY_REFUSED: Record<Unready, string> = {
+  dialog: 'agent 正在等你選擇或允許，請到終端機處理',
+  working: 'agent 已經繼續執行，這則回覆沒有送出',
+  draft: '終端機的輸入框還有沒送出的文字，先送出或清掉再回覆',
+  elsewhere: '這個 session 正在別的終端機打開，請在那裡回覆',
+}
 const NIGHT_CLOCK_MS = 15_000
 
 function coded(code: string, message: string): Error {
@@ -904,7 +912,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     setTaskStatus(getStore(), {
       taskId,
       status: 'needs_review',
-      reason: activity.waitingFor === 'permission' ? '卡在權限確認' : 'agent 結束回合但沒有回報狀態',
+      reason: activity.question ? `等你回答：${activity.question.split('\n')[0]}` : activity.waitingFor === 'permission' ? '卡在權限確認' : 'agent 結束回合但沒有回報狀態',
       source: 'host',
     })
     bus.emit('state:changed', getState())
@@ -2187,6 +2195,20 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
 
     // One card's agent talks to another's: a master to its own cards, a card to
     // its master, nothing else — cards coordinate through their master.
+    'vibeflow:replyToTask': async (payload) => {
+      const p = obj<{ taskId: unknown; text: unknown }>(payload, 'payload')
+      const { id } = requireTask(p.taskId)
+      const text = str(p.text, 'text').trim()
+      if (!text) invalid('text must not be empty')
+      if (text.length > MAX_MESSAGE_LENGTH) invalid(`text must be at most ${MAX_MESSAGE_LENGTH} characters`)
+      if (!(await sessions.isAlive(id))) throw coded('NOT_RUNNING', 'agent 沒有在執行，請打開終端機接續')
+      await attachAgent(id)
+      const unready = await mailbox.unready(id)
+      if (unready) throw coded('NOT_READY', REPLY_REFUSED[unready])
+      // Framed: text that starts with ! or / would be run by Claude Code itself.
+      const { via } = await mailbox.deliver(id, frameMessage('person', text))
+      return { via }
+    },
     'vibeflow:sendMessage': async (payload) => {
       const p = obj<{ from: unknown; to: unknown; text: unknown; force?: unknown }>(payload, 'payload')
       const from = findTask(str(p.from, 'from'))

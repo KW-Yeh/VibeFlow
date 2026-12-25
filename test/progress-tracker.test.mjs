@@ -154,6 +154,23 @@ test('permission requests — the exact request, kept through the later notifica
   assert.equal(ask('rm -rf /').request, undefined, 'two dialogs: nobody knows which one is on screen')
 })
 
+test("a question keeps its words when its dialog's permission notification arrives after it", (t) => {
+  const { worktree, tracker, projectDir } = setup(t)
+  const lines = fixture('claude-todowrite.jsonl')
+  const question = { type: 'assistant', timestamp: new Date(RUN_START + 1000).toISOString(), sessionId: SESSION, message: { role: 'assistant', id: 'msg_q', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 'toolu_q', name: 'AskUserQuestion', input: { questions: [{ question: 'A or B?', options: [{ label: 'A' }, { label: 'B' }] }] } }] } }
+  append(path.join(projectDir, `${SESSION}.jsonl`), [lines[0], JSON.stringify(question)])
+  tracker.track({ taskId: 'card', agent: 'claude', worktreePath: worktree, sessionId: SESSION, since: RUN_START })
+  assert.equal(tracker.snapshot('card').activity.question, 'A or B?（A／B）')
+  fs.writeFileSync(path.join(worktree, PROGRESS_EVENTS_DIR, '1-1-1.json'), JSON.stringify({ hook_event_name: 'Notification', notification_type: 'permission_prompt', session_id: SESSION }))
+  const { activity } = tracker.snapshot('card')
+  assert.deepEqual([activity.waitingFor, activity.question], ['permission', 'A or B?（A／B）'])
+
+  // A permission dialog queued before it is the one on screen.
+  fs.writeFileSync(path.join(worktree, PROGRESS_EVENTS_DIR, '2-1-1.json'), JSON.stringify({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'ls' }, session_id: SESSION }))
+  const now = tracker.snapshot('card').activity
+  assert.deepEqual([now.question, now.request.text], [undefined, 'ls'])
+})
+
 test('notifications — baseline first, then transitions only', (t) => {
   const { worktree, tracker, notes, projectDir } = setup(t)
   const file = path.join(projectDir, `${SESSION}.jsonl`)

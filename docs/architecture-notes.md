@@ -34,6 +34,9 @@ conventions"). Each note pins the decisions behind one feature; its spec under
   request a phone is asked to allow; sessions of older versions still use
   `<worktree>/.vibeflow-events/`, which only updates activity and stays out of git and diffs like
   `.vibeflow-subagents/`). They only wake the tracker and report permission prompts.
+  A `Notification` calls the person only for the types that wait on one; a dialog that asks
+  something else (`AskUserQuestion`, an MCP form) is `waitingFor: 'permission'` — nothing may be
+  typed into it — plus `activity.question`.
   Codex gets **no** hook: `-c notify=…` would replace the user's own `notify`. A run's
   usage is folded into `Task.usage` on restart and completion.
 - **Model lists come from the signed-in agent CLIs, never an API key**

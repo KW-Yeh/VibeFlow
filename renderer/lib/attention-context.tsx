@@ -1,4 +1,4 @@
-import { createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
+import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 
 import {
   collectAttention,
@@ -6,6 +6,7 @@ import {
   type AttentionActions,
   type AttentionItem,
 } from '@/lib/attention'
+import { replyToTask } from '@/lib/api'
 import { markPrCommentsSeen, useSeenPrComments } from '@/lib/seen-pr-comments'
 import { markStopSeen, useSeenStops } from '@/lib/seen-stops'
 import { useTasteEntries } from '@/lib/taste-attention'
@@ -21,9 +22,9 @@ export interface AttentionFailure {
 export interface AttentionValue {
   /** Most urgent first. */
   items: AttentionItem[]
-  /** Runs an action; one that settles the item reports a failure instead of throwing. */
-  perform(item: AttentionItem, action: AttentionAction, value?: string): void
-  /** Settled here, so the page can tell that from an item some other place took care of. */
+  /** Runs an action; a failure is reported here instead of thrown. Resolves whether it went through. */
+  perform(item: AttentionItem, action: AttentionAction, value?: string): Promise<boolean>
+  /** Being settled, or settled and not gone from the items yet. */
   settledKeys: ReadonlySet<string>
   failure: AttentionFailure | null
   dismissFailure(): void
@@ -35,7 +36,7 @@ export interface AttentionValue {
 
 const EMPTY: AttentionValue = {
   items: [],
-  perform: () => undefined,
+  perform: async () => false,
   settledKeys: new Set(),
   failure: null,
   dismissFailure: () => undefined,
@@ -79,9 +80,20 @@ export function AttentionProvider({
     [board, progress, seenStops, seenPrs, prs, viewingTaskId, taste]
   )
 
+  // A card's next stop has the same key as its last one, which must not still count as settled.
+  useEffect(() => {
+    setSettledKeys((current) => {
+      const next = [...current].filter((key) => items.some((item) => item.key === key))
+      return next.length === current.size ? current : new Set(next)
+    })
+  }, [items])
+
   const actions = useMemo<AttentionActions>(
     () => ({
       openTerminal,
+      reply: async (taskId, text) => {
+        if (!(await replyToTask(taskId, text))) throw new Error('沒有連上 VibeFlow，回覆沒有送出')
+      },
       openComments: (taskId) => {
         openTerminal(taskId)
         setCommentsRequest({ taskId, nonce: ++nonce.current })
@@ -101,18 +113,19 @@ export function AttentionProvider({
       const run = () => {
         setFailure(null)
         if (action.settles) setSettledKeys((current) => new Set(current).add(item.key))
-        Promise.resolve()
+        return Promise.resolve()
           .then(() => action.run(actions, value))
-          .catch((err: unknown) => {
+          .then(() => true, (err: unknown) => {
             setSettledKeys((current) => {
               const next = new Set(current)
               next.delete(item.key)
               return next
             })
-            setFailure({ itemKey: item.key, message: err instanceof Error ? err.message : String(err), retry: run })
+            setFailure({ itemKey: item.key, message: err instanceof Error ? err.message : String(err), retry: () => void run() })
+            return false
           })
       }
-      run()
+      return run()
     },
     [actions]
   )
