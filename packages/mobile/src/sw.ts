@@ -70,10 +70,11 @@ worker.addEventListener('push', (event) => {
   try {
     data = (event.data?.json() ?? {}) as Record<string, unknown>
   } catch { /* iOS ends the subscription of an app that shows nothing, so something is shown. */ }
+  // Without `renotify`, the next question of a card replaces the last one in silence.
   event.waitUntil(worker.registration.showNotification(text(data.title, 200) || 'VibeFlow', {
     body: text(data.body, 500) || (data.title ? '' : '有一件事等你'),
     icon: '/icon-192.png',
-    ...(text(data.tag, 200) ? { tag: text(data.tag, 200) } : {}),
+    ...(text(data.tag, 200) ? { tag: text(data.tag, 200), renotify: true } : {}),
     data: checkTarget(data.host, data.item),
   }))
 })

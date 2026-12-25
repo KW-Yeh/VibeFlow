@@ -183,12 +183,12 @@ export function createRemote(options: RemoteOptions) {
     const { notices, next } = notifier.look(state, now())
     clearTimeout(lookTimer)
     if (next !== null) lookTimer = setTimeout(() => safely(refreshSoon), Math.max(0, next - now()) + 50)
-    for (const notice of notices) for (const device of store.devices()) await notify(device, notice)
+    await Promise.all(store.devices().map(async (device) => { for (const notice of notices) await notify(device, notice) }))
   }
 
   async function notify(device: RemoteDevice, notice: Notice): Promise<void> {
     const prefs = device.prefs ?? DEFAULT_PUSH
-    if (!device.push || !prefs[notice.kind] || sessions.get(device.id)?.visible) return
+    if (!device.push || !prefs[notice.kind] || await sessions.get(device.id)?.looking()) return
     const shown = prefs.hideTitle ? { title: 'VibeFlow', body: notice.kind === 'waiting' ? '有一件事等你' : '有新的結果' } : { title: notice.title.slice(0, 120), body: notice.body.slice(0, 240) }
     try {
       const body = await encryptPush(device.push, JSON.stringify({ v: 1, kind: notice.kind, host: room, item: notice.item, tag: notice.tag, ...shown }))

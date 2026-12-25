@@ -408,6 +408,8 @@ export class PhoneLink {
       }
       case 'beat':
         return this.ping(PONG_MS, PING_MS)
+      case 'presence':
+        return this.say({ type: 'presence', visible: this.visible })
       case 'accepted':
         return this.pending.get(m.id)?.onStage?.('accepted')
       case 'done':

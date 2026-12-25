@@ -244,7 +244,7 @@ test('a phone that is away gets a push nobody on the way can read', async (t) =>
   await p.until((v) => v.state.items[card.key]?.ask, 'the request')
   skew = 31_000
   pc.bus.emit('state:changed', {})
-  await new Promise((r) => setTimeout(r, 700))
+  await new Promise((r) => setTimeout(r, 4000))
   assert.equal(got.length, 0, 'the app is open: the screen shows it')
   p.link.setVisible(false)
   card.ask('npm run two')
@@ -255,7 +255,17 @@ test('a phone that is away gets a push nobody on the way can read', async (t) =>
   assert.match(got[0].headers.topic, /^[A-Za-z0-9_-]{32}$/)
   assert.ok(!got[0].body.includes(Buffer.from('Quokka')))
 
+  // The screen went off before the app could say so: its last word was 「visible」.
+  p.link.setVisible(true)
+  await p.link.send({ name: 'read', item: card.key, file: 'spec' })
+  p.link.say = () => {}
+  card.ask('npm run locked')
+  pc.bus.emit('state:changed', {})
+  await until(() => got.length === 2, 'the push to a phone that no longer answers', 6000)
+  delete p.link.say
+
   // The phone's browser gave the subscription up.
+  p.link.setVisible(false)
   status = 410
   card.ask('npm run three')
   pc.bus.emit('state:changed', {})

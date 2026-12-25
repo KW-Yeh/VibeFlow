@@ -29,8 +29,8 @@ const SCREEN_MS = 1000
 /** Room for the seal's tag and the relay's header. */
 const MAX_PLAIN = MAX_FRAME - 200
 const CHUNK = 60
-/** A phone in someone's hand beats every 25 seconds; one that stopped may get pushes again. */
-const QUIET_MS = 45_000
+/** How long a phone has to say that it is being looked at. */
+const LOOKING_MS = 3000
 const GONE_MS = 90_000
 
 const same = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b)
@@ -42,6 +42,8 @@ export function createPhoneSession(options: PhoneSessionOptions) {
   let greeted = false
   let visible = false
   let heardAt = 0
+  /** Those waiting to hear whether someone is looking at the phone. */
+  let asking: ((looking: boolean) => void)[] = []
   let shown: RemoteState | null = null
   let rev = 0
   let detailOf: ItemKey | null = null
@@ -68,8 +70,15 @@ export function createPhoneSession(options: PhoneSessionOptions) {
     }).catch((err) => console.error('[remote] could not send to a phone:', (err as Error).message))
   }
 
+  function looking(yes: boolean): void {
+    const waiting = asking
+    asking = []
+    for (const tell of waiting) tell(yes)
+  }
+
   function end(): void {
     life += 1
+    looking(false)
     clearTimeout(screenTimer)
     const was = channel
     channel = candidate = null
@@ -183,7 +192,7 @@ export function createPhoneSession(options: PhoneSessionOptions) {
       }
       case 'presence':
         visible = m.visible === true
-        return
+        return looking(visible)
       case 'watch':
         if (typeof m.item !== 'string') return
         if (m.what === 'detail') {
@@ -230,7 +239,18 @@ export function createPhoneSession(options: PhoneSessionOptions) {
 
   return {
     get live() { return channel !== null },
-    get visible() { return channel !== null && visible && Date.now() - heardAt < QUIET_MS },
+    /**
+     * Asked every time: when the screen goes off, iOS stops the app before it can
+     * say so, and its connection looks alive for a while after.
+     */
+    looking(): Promise<boolean> {
+      if (!channel || !visible) return Promise.resolve(false)
+      return new Promise((resolve) => {
+        const timer = setTimeout(() => resolve(false), LOOKING_MS)
+        asking.push((yes) => { clearTimeout(timer); resolve(yes) })
+        say({ type: 'presence' })
+      })
+    },
     /** iOS stops an app without closing its connection. */
     expire(): void {
       if (channel && Date.now() - heardAt > GONE_MS) end()

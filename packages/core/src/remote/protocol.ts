@@ -168,6 +168,8 @@ export type HostMessage =
   | { type: 'snapshot'; rev: number; state: RemoteState }
   | { type: 'patch'; rev: number; set: Record<ItemKey, RemoteItem>; remove: ItemKey[]; lists?: RemoteLists; night?: RemoteNight; projects?: RemoteState['projects'] }
   | { type: 'beat' }
+  /** Is anyone looking? Answered with `presence`; a phone whose screen is off says nothing. */
+  | { type: 'presence' }
   | { type: 'accepted'; id: string }
   | { type: 'done'; id: string; note?: string; item?: ItemKey; text?: string }
   | { type: 'failed'; id: string; error: RemoteFailure }
