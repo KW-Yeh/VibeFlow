@@ -1581,9 +1581,11 @@ test('Web UI: waiting cards lead the board and wait in a decision bar, with no �
   setPlatform(createNodePlatform({ userDataDir: tmp }))
   getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws') })
   const bus = new EventBus()
+  const writes = []
+  const alive = new Set()
   const sessions = {
-    kind: 'pty', start: async () => ({ pid: 1, scrollback: null }), write() {}, resize() {},
-    kill: async () => {}, isAlive: async () => false, scrollback: () => null,
+    kind: 'pty', start: async () => ({ pid: 1, scrollback: null }), write: (key, data) => writes.push([key, data]), resize() {},
+    kill: async () => {}, isAlive: async (key) => alive.has(key), scrollback: () => null,
     list: async () => [], shutdown() {},
   }
   const core = createCore({ sessions, bus, version: '9.9.9' })
@@ -1662,11 +1664,44 @@ test('Web UI: waiting cards lead the board and wait in a decision bar, with no �
   await bar.waitFor()
   assert.equal(await page.locator('.xterm[data-keep="same"]').count(), 1, 'the terminal was not mounted again')
 
-  // 標成已讀 in a stopped card's sheet settles it there, and the board drops to one waiting card.
+  // A question is not called a permission, on the board or in the sheet.
   await page.getByRole('tab', { name: '看板' }).filter({ visible: true }).click()
-  await page.getByRole('button', { name: '開啟任務：Stopped', exact: true }).click()
+  progress(stuck.id, { state: 'waiting', waitingFor: 'permission', question: 'A or B?（A／B）', at: Date.now() - 2 * 60_000 })
+  await page.getByText('卡住：等你回答：A or B?（A／B）').first().waitFor()
+
+  // One click shows everything the agent said with the cursor in the reply field; a reply that cannot be sent stays put.
+  const openStopped = () => page.getByRole('button', { name: '開啟任務：Stopped', exact: true }).click()
   const stoppedBar = sheet.getByRole('region', { name: '等你', exact: true })
-  await stoppedBar.getByText('Finished the refactor').waitFor()
+  const reply = stoppedBar.getByRole('textbox', { name: '回覆 agent' })
+  const stopAgain = (text) => progress(stopped.id, { state: 'waiting', waitingFor: 'input', at: Date.now() }, text)
+  stopAgain(`Finished the search box.\n\n${'What was done, line by line.\n'.repeat(40)}\nShould Esc clear the text?`)
+  await openStopped()
+  await stoppedBar.getByRole('region', { name: 'agent 最後的回覆' }).getByText('Should Esc clear the text?').waitFor()
+  assert.equal(await stoppedBar.getByText('Finished the search box.').count(), 1, 'the first line is not said twice')
+  const hidden = await stoppedBar.getByRole('region', { name: 'agent 最後的回覆' }).evaluate((el) => ({ above: el.scrollTop, below: el.scrollHeight - el.clientHeight - el.scrollTop }))
+  assert.ok(hidden.above > 0 && hidden.below <= 1, `a long reply opens at its end, where the question is: ${JSON.stringify(hidden)}`)
+  await reply.evaluate((el) => new Promise((resolve) => { const look = () => (document.activeElement === el ? resolve() : requestAnimationFrame(look)); look() }))
+  await page.keyboard.type('yes')
+  await page.keyboard.press('Enter')
+  await stoppedBar.getByRole('alert').getByText('agent 沒有在執行').waitFor()
+  assert.equal(await reply.inputValue(), 'yes', 'the words are still there')
+  assert.deepEqual(writes.filter(([key]) => key === stopped.id), [])
+  alive.add(stopped.id)
+  await reply.press('Enter')
+  await sheet.waitFor({ state: 'detached' })
+  assert.deepEqual(writes.filter(([key]) => key === stopped.id).map(([, data]) => data), ['\x1b[200~<vibeflow from="person">\nyes\n</vibeflow>\x1b[201~', '\r'])
+  await page.getByText('· 1 張等你').first().waitFor()
+
+  // The card's next stop can be answered too.
+  stopAgain(`Finished the refactor. ${'It took a while. '.repeat(20)}Should I merge it?`)
+  await page.getByText('· 2 張等你').first().waitFor()
+  await openStopped()
+  await stoppedBar.getByText('Should I merge it?').waitFor()
+  assert.ok(await stoppedBar.getByText('Should I merge it?').evaluate((el) => el.scrollWidth <= el.clientWidth), 'one long line wraps instead of being cut')
+  await reply.fill('go on')
+  assert.equal(await stoppedBar.getByRole('button', { name: '送出' }).isEnabled(), true, 'an earlier stop being settled does not lock this one')
+
+  // 標成已讀 in a stopped card's sheet settles it there, and the board drops to one waiting card.
   await stoppedBar.getByRole('button', { name: '標成已讀' }).click()
   await stoppedBar.waitFor({ state: 'detached' })
   await page.keyboard.press('Escape')

@@ -32,7 +32,7 @@ export function cardState(
   const at = activity?.at
   if (task.launchError) return { kind: 'stuck', label: '卡住', detail: `開始失敗：${task.launchError}`, at }
   if (activity?.state === 'waiting' && activity.waitingFor === 'permission') {
-    return { kind: 'stuck', label: '卡住', detail: '等你允許權限', at }
+    return { kind: 'stuck', label: '卡住', detail: activity.question ? `等你回答：${activity.question.split('\n')[0]}` : '等你允許權限', at }
   }
   if (taskStatus(task) === 'stuck') return { kind: 'stuck', label: '卡住', detail: task.statusNote?.reason || undefined, at }
   if (activity?.state === 'waiting' && activity.waitingFor === 'quota') {

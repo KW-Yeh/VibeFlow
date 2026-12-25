@@ -885,3 +885,9 @@ type CanvasApi = NonNullable<ReturnType<typeof bridge>>['canvas']
 export function canvasApi(): CanvasApi | null {
   return bridge()?.canvas ?? null
 }
+
+/** The person's answer to a stopped card's agent; null without a bridge, rejects when it was not sent. */
+export async function replyToTask(taskId: string, text: string) {
+  const b = bridge()
+  return b ? b.replyToTask({ taskId, text }) : null
+}

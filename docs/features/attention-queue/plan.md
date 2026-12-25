@@ -7,6 +7,9 @@
 - 修訂（2026-12-16）：「等你」頁已拿掉（見 spec〈修訂〉）。`attention-view.tsx`、`applyDeferred`、`view=queue` 移除；
   決定列改成在卡片內輪換，也出現在進行中卡的卡片詳情（`edit-task-dialog.tsx`）；沒有卡的品味提案在
   `more-menu.tsx` › `taste-proposals-dialog.tsx`；失敗訊息在 `attention-failure-line.tsx`。下面的 Task 是當時的紀錄。
+- 修訂（2026-12-25）：卡片詳情的決定列顯示完整回覆並可直接回覆（`AttentionItem.message`、`vibeflow:replyToTask`、
+  `mailbox.unready`），通知類型與選擇題的判讀在 `progress.ts`。驗證見 `test/attention`、`test/progress`、`test/mailbox`、
+  `test/master-cards` 與 e2e `waiting cards lead the board…`。
 - 分支建議：從 `feat/taste-loop` 開 `feat/attention-queue`。品味循環的空狀態要呼叫 `taste.metrics()`，頁首也和 ⌄ 選單同一個檔案；
   若 #134 先 merge，改從 main 開。
 

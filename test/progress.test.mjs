@@ -223,6 +223,48 @@ test('hook events — permission vs idle vs working; newer reading wins', () => 
   assert.equal(latestActivity(transcript, null), transcript)
 })
 
+test('hook events — only a notification that waits on the person reads as a wait, and never as a permission it is not', () => {
+  const read = (notification_type, message) => activityFromHook({ hook_event_name: 'Notification', ...(notification_type ? { notification_type } : {}), ...(message ? { message } : {}) }, 5)
+  const permission = { state: 'waiting', waitingFor: 'permission', at: 5 }
+  const working = { state: 'working', at: 5 }
+  const asks = (question) => ({ ...permission, question })
+  // Every type in https://code.claude.com/docs/en/hooks#notification
+  const expected = {
+    permission_prompt: permission,
+    idle_prompt: { state: 'waiting', waitingFor: 'input', at: 5 },
+    auth_success: null,
+    auth_storage_failure: null,
+    elicitation_dialog: asks('內容在終端機'),
+    elicitation_url_dialog: asks('內容在終端機'),
+    elicitation_complete: null,
+    elicitation_response: working,
+    agent_needs_input: asks('內容在終端機'),
+    agent_completed: null,
+    quota_auto_resume_fired: working,
+    quota_auto_resume_stale: null,
+    quota_auto_resume_disabled: null,
+    plugin_notification: null,
+  }
+  for (const [type, activity] of Object.entries(expected)) assert.deepEqual(read(type), activity, type)
+  assert.deepEqual(read(undefined), permission, 'an older CLI names no type')
+  assert.deepEqual(read('something_new'), asks('內容在終端機'), 'an unknown type may be a dialog, but is not called a permission')
+  assert.deepEqual(read('elicitation_dialog', 'Which workspace?'), asks('Which workspace?'))
+})
+
+test('Claude AskUserQuestion — the card waits with every question until the answer lands', () => {
+  const ask = (questions) => JSON.stringify({ type: 'assistant', timestamp: '2026-12-25T03:00:00.000Z', message: { id: 'q', stop_reason: 'tool_use', content: [{ type: 'tool_use', id: 't1', name: 'AskUserQuestion', input: { questions } }] } })
+  const asked = reduceClaudeLine(initialClaudeState(), ask([
+    { question: '要包含已完成的卡片嗎？', options: [{ label: '包含' }, { label: '不包含' }] },
+    { question: 'Esc 要做什麼？' },
+  ]))
+  const at = Date.parse('2026-12-25T03:00:00.000Z')
+  assert.deepEqual(asked.activity, { state: 'waiting', waitingFor: 'permission', question: '要包含已完成的卡片嗎？（包含／不包含）\nEsc 要做什麼？', at })
+  const answered = reduceClaudeLine(asked, JSON.stringify({ type: 'user', message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: 't1', content: 'ok' }] } }))
+  assert.equal(answered.activity.state, 'working')
+  assert.equal(answered.activity.question, undefined)
+  assert.deepEqual(reduceClaudeLine(initialClaudeState(), ask('junk')).activity, { state: 'working', tool: 'AskUserQuestion', at }, 'an unknown shape is just a tool call')
+})
+
 const reading = (todos, activity = { state: 'working' }) => ({
   todos,
   runUsage: emptyUsage(),
@@ -273,6 +315,10 @@ test('text — tokens, notification sentences, one-line summary', () => {
   assert.equal(describeNotification({ kind: 'step_completed', item: 'a', done: 1, total: 3 }), '完成 1/3 — a')
   assert.equal(describeNotification({ kind: 'all_completed', done: 3, total: 3 }), '所有步驟已完成')
   assert.equal(describeNotification({ kind: 'waiting_input', waitingFor: 'permission' }), '等待你允許權限')
+  const asking = reading(null, { state: 'waiting', waitingFor: 'permission', question: 'A 還是 B？\nC？' })
+  const [asked] = diffProgress(reading(null), asking)
+  assert.equal(describeNotification(asked), '等你回答：A 還是 B？')
+  assert.equal(progressSummary(asking), '等你回答')
   const p = {
     ...reading([item('a', 'completed'), item('b', 'pending')], { state: 'waiting', waitingFor: 'input' }),
     totalUsage: { input: 12000, output: 345, cacheRead: 0, cacheWrite: 0, reasoning: 0 },
@@ -345,6 +391,9 @@ test('Claude last prompt and reply — the newest human message and the newest e
   assert.equal(side.lastReply, end.lastReply, "a sub-agent's text is not the card's reply")
   const long = reduceClaudeLine(end, JSON.stringify({ type: 'assistant', message: { id: 'lx', content: [{ type: 'text', text: 'x'.repeat(5000) }] } }))
   assert.equal(long.lastReply.length, PROGRESS_TEXT_MAX)
+  const report = reduceClaudeLine(end, JSON.stringify({ type: 'assistant', message: { id: 'ly', content: [{ type: 'text', text: `改好了。${'x'.repeat(5000)}要不要一起改 mobile？` }] } }))
+  assert.ok(report.lastReply.startsWith('改好了。'))
+  assert.ok(report.lastReply.endsWith('要不要一起改 mobile？'), 'the question at the end is never what gets cut')
 })
 
 test('Codex last prompt and reply — user_message and task_complete', () => {

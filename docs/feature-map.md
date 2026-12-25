@@ -63,7 +63,7 @@
 - **02.6｜單卡／多卡** ✅：任務詳情預設單卡；多卡只能在設定 › 實驗功能開啟（頂列的切換鈕已移除）。**預期：** 每四張進行中的卡片排成一組，每格有自己的 inspector 和版面選單；切換模式時終端機不會重新掛載。規格：[multi-card-workspace](features/multi-card-workspace/spec.md)。元件：`kanban-board.tsx`、`layout-menu.tsx`。
 - **02.7｜多卡的 master／slave 辨識**：多卡模式下，master 的標題列有「Master」標籤，它派出的卡有「Master 標題」標籤（點一下切到 master），兩者 pane 頂端有 master 色的細條。元件：`task-workspace-panel.tsx`、`kanban-board.tsx`。規格：[text-drag-and-pane-identity](features/text-drag-and-pane-identity/spec.md)。
 
-- **02.9｜決定列** ✅：進行中卡有等你的事時，琥珀色的決定列（種類、標題、依據、按鈕）出現在兩處：在看板點卡片打開的卡片詳情最上方，以及任務詳情終端機上方。多件時右側「下一件（i/n）」輪換。終端機上方不顯示「打開終端機」；卡片詳情裡按會離開的動作（打開終端機、看留言、看這段 diff）會關掉卡片詳情並切到任務詳情。送出失敗時下方一行寫原因與「重試」。**預期：** 處理完決定列消失，終端機不重新掛載。元件：`decision-bar.tsx`、`edit-task-dialog.tsx`、`attention-failure-line.tsx`。
+- **02.9｜決定列** ✅：進行中卡有等你的事時，琥珀色的決定列（種類、標題、依據、按鈕）出現在兩處：在看板點卡片打開的卡片詳情最上方，以及任務詳情終端機上方。多件時右側「下一件（i/n）」輪換。卡片詳情裡，已停下的卡顯示 agent 的完整回覆，游標直接在回覆欄，Enter 送出後關掉卡片詳情；送不出去時文字留著並寫出原因。agent 用選擇題問人時寫「卡住：等你回答：<問題>」。終端機上方不顯示「打開終端機」與回覆全文；卡片詳情裡按會離開的動作（打開終端機、看留言、看這段 diff）會關掉卡片詳情並切到任務詳情。送出失敗時下方一行寫原因與「重試」。**預期：** 處理完決定列消失，終端機不重新掛載。元件：`decision-bar.tsx`、`edit-task-dialog.tsx`、`attention-failure-line.tsx`。
 
 ## 02a｜等你的事（不另開頁面）
 

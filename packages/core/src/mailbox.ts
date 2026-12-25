@@ -45,6 +45,9 @@ export interface DeliverOptions {
 /** typed = into the terminal; queued = waiting in the inbox for the agent's next hook; hook = a hook already took it. */
 export type DeliveryVia = 'typed' | 'queued' | 'hook'
 
+/** The agent is on a dialog, still working, has a person's unsent text in its input box, or is open in another terminal. */
+export type Unready = 'dialog' | 'working' | 'draft' | 'elsewhere'
+
 export interface Mailbox {
   /** A person's keys: written now, or held while a delivery is mid-way. */
   userInput(key: string, data: string): void
@@ -55,6 +58,8 @@ export interface Mailbox {
    * refused over a permission dialog or text the person has not sent.
    */
   sendNow(key: string, upTo?: string): Promise<{ via: 'typed' | 'queued' | 'none' }>
+  /** Why a message handed over now would not be read at once; null = it would be. */
+  unready(key: string): Promise<Unready | null>
   /** The agent's state changed: an inbox message may now be typed to wake it. */
   poke(key: string): void
   /** The session is gone: drop what was kept for it. */
@@ -188,16 +193,19 @@ export function createMailbox(options: MailboxOptions): Mailbox {
     return run
   }
 
-  async function canWake(key: string): Promise<boolean> {
-    if (!isIdle(options.activity(key)) || drafts.has(key)) return false
-    return !(await options.typedElsewhere?.(key))
+  async function unready(key: string): Promise<Unready | null> {
+    const activity = options.activity(key)
+    if (isBlocked(activity)) return 'dialog'
+    if (!isIdle(activity)) return 'working'
+    if (drafts.has(key)) return 'draft'
+    return (await options.typedElsewhere?.(key)) ? 'elsewhere' : null
   }
 
   /** Type what waits in the inbox only if the agent would otherwise not see it until someone types. */
   async function wake(key: string, dir: string): Promise<DeliveryVia> {
     const quiet = options.quietMs ?? quietFromEnv()
     for (;;) {
-      if (!(await canWake(key))) {
+      if (await unready(key)) {
         retryLater(key)
         return 'queued'
       }
@@ -282,6 +290,8 @@ export function createMailbox(options: MailboxOptions): Mailbox {
         return { via: (await typeInbox(key, dir, upTo)) ? 'typed' : 'none' }
       })
     },
+
+    unready,
 
     poke,
 

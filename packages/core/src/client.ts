@@ -289,6 +289,9 @@ export function createBridge(t: BridgeTransport) {
   /** Cards as a master sees them; filter by master or a single card. */
   taskSummaries: (filter?: { masterId?: string; taskId?: string }): Promise<TaskSummary[]> =>
     t.invoke('task:summaries', filter),
+  /** The person's answer to a card whose agent stopped, typed for them; refused (`NOT_READY`) rather than queued. */
+  replyToTask: (payload: { taskId: string; text: string }): Promise<{ via: DeliveryVia }> =>
+    t.invoke('vibeflow:replyToTask', payload),
   /** Type a message into another card's agent: a master to its cards, a card to its master. */
   sendMessage: (payload: { from: string; to: string; text: string; force?: boolean }): Promise<{ delivered: true; queuedMs: number; via: DeliveryVia }> =>
     t.invoke('vibeflow:sendMessage', payload),
