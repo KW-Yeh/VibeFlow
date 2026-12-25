@@ -7,7 +7,7 @@ import { WebSocket } from 'ws'
 export const REGISTRATION_CODE = 'test-registration-code'
 
 /** The real relay in workerd, on a local port. */
-export async function startRelay(t, { registration = REGISTRATION_CODE, outbound } = {}) {
+export async function startRelay(t, { registration = REGISTRATION_CODE, outbound, perMinute } = {}) {
   const { outputFiles } = await build({
     entryPoints: [fileURLToPath(new URL('../../packages/relay/src/worker.ts', import.meta.url))],
     bundle: true, format: 'esm', write: false, external: ['cloudflare:workers'], logLevel: 'error',
@@ -21,6 +21,7 @@ export async function startRelay(t, { registration = REGISTRATION_CODE, outbound
     durableObjects: { ROOM: { className: 'Room', useSQLite: true }, PAIRING: { className: 'Pairing', useSQLite: true } },
     bindings: registration ? { REGISTRATION_HASH: createHash('sha256').update(registration).digest('base64url') } : {},
     ...(outbound ? { outboundService: outbound } : {}),
+    ...(perMinute ? { ratelimits: { CONNECTIONS: { namespace_id: '1', simple: { limit: perMinute, period: 60 } } } } : {}),
     serviceBindings: { ASSETS: () => new Response('app') },
   }))
   t.after(() => mf.dispose())

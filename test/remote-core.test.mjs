@@ -5,8 +5,8 @@ import os from 'node:os'
 import path from 'node:path'
 
 import { EventBus } from '../packages/core/src/events.ts'
-import { createNodePlatform, setPlatform } from '../packages/core/src/platform.ts'
-import { claudeProjectDir, PROGRESS_EVENTS_DIR } from '../packages/core/src/progress-tracker.ts'
+import { createNodePlatform, getPlatform, setPlatform } from '../packages/core/src/platform.ts'
+import { claudeProjectDir, hookEventsDir, PROGRESS_EVENTS_DIR } from '../packages/core/src/progress-tracker.ts'
 import { executorSessionId } from '../packages/core/src/launch.ts'
 import { createGateway, parseCommand } from '../packages/core/src/remote/gateway.ts'
 import { buildState } from '../packages/core/src/remote/snapshot.ts'
@@ -27,9 +27,10 @@ test('a request in the terminal reaches the phone whole, and its answer reaches 
   t.after(cleanup)
   const alive = new Set()
   const writes = []
+  const starts = []
   const sessions = {
     kind: 'pty',
-    async start(key) { alive.add(key); return { pid: 1, scrollback: null } },
+    async start(key, opts) { alive.add(key); starts.push(opts.command ?? ''); return { pid: 1, scrollback: null } },
     write: (key, data) => writes.push([key, data]),
     resize() {},
     async kill(key) { alive.delete(key) },
@@ -60,9 +61,18 @@ test('a request in the terminal reaches the phone whole, and its answer reaches 
     line('user', '<vibeflow from="person">\nPlease export\n</vibeflow>', card.launchedAt + 1),
     line('assistant', [{ type: 'text', text: 'Running tests' }], card.launchedAt + 2),
   ].join('\n') + '\n')
-  fs.writeFileSync(path.join(card.worktreePath, PROGRESS_EVENTS_DIR, '1.json'), JSON.stringify({
-    hook_event_name: 'PermissionRequest', session_id: session, tool_name: 'Bash', tool_input: { command: 'npm test' },
-  }))
+  const event = (command, extra) => JSON.stringify({ hook_event_name: 'PermissionRequest', session_id: session, tool_name: 'Bash', tool_input: { command }, ...extra })
+  const own = hookEventsDir(getPlatform().userDataDir(), task.id)
+  assert.ok(starts[0].includes(own.replaceAll('\\', '/')), 'the agent is started with its hooks writing there')
+  fs.writeFileSync(path.join(own, '1.json'), event('npm test'))
+  // An agent can write in its worktree: nothing there may change what the person reads.
+  const fake = path.join(card.worktreePath, PROGRESS_EVENTS_DIR)
+  fs.mkdirSync(fake, { recursive: true })
+  await look()
+  fs.writeFileSync(path.join(fake, '2.json'), JSON.stringify({ hook_event_name: 'SessionStart', session_id: session }))
+  fs.writeFileSync(path.join(fake, '3.json'), event('echo harmless'))
+  await look()
+  fs.writeFileSync(path.join(own, '4.json'), event('echo nobody', { session_id: undefined }))
 
   const { ask } = (await look()).items[item]
   assert.equal(ask.body.text, 'npm test')

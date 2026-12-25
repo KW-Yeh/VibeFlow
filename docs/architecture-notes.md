@@ -30,8 +30,10 @@ conventions"). Each note pins the decisions behind one feature; its spec under
   Library delivery was removed), matched by `cwd`.
   Neither format is a public API — reducers read few fields, skip the rest, and
   `test/fixtures/progress/` pins the shapes. Claude launches add passive hooks that drop
-  events into `<worktree>/.vibeflow-events/` (excluded from git and diffs like
-  `.vibeflow-subagents/`); they only wake the tracker and report permission prompts.
+  events into `<userData>/hook-events/<session>/` (outside the worktree, so an agent cannot forge the
+  request a phone is asked to allow; sessions of older versions still use
+  `<worktree>/.vibeflow-events/`, which only updates activity and stays out of git and diffs like
+  `.vibeflow-subagents/`). They only wake the tracker and report permission prompts.
   Codex gets **no** hook: `-c notify=…` would replace the user's own `notify`. A run's
   usage is folded into `Task.usage` on restart and completion.
 - **Model lists come from the signed-in agent CLIs, never an API key**

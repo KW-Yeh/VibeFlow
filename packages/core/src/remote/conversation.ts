@@ -5,6 +5,7 @@
 import fs from 'node:fs'
 import { readTurns } from '../headless-answer'
 import { MAX_TURNS, type RemoteTurn } from './protocol'
+import { cutText } from './snapshot'
 
 const TURN_MAX = 6_000
 
@@ -33,10 +34,7 @@ export function createConversationReader() {
     const turns = all
       .filter((_, i) => i !== first)
       .slice(-MAX_TURNS)
-      .map((t): RemoteTurn => {
-        const text = unframe(t.text).trim()
-        return { role: t.role, text: text.length > TURN_MAX ? `${text.slice(0, TURN_MAX)}…（後面略過，完整內容在電腦上）` : text }
-      })
+      .map((t): RemoteTurn => ({ role: t.role, text: cutText(unframe(t.text).trim(), TURN_MAX, '…（後面略過，完整內容在電腦上）') }))
     // One conversation is open at a time per phone; the rest is not worth holding.
     if (cache.size > 8) cache.clear()
     cache.set(key, { stamp, turns })

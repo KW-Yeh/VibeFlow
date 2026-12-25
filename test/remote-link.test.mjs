@@ -8,7 +8,7 @@ import { Response } from 'miniflare'
 import { EventBus } from '../packages/core/src/events.ts'
 import { executorSessionId } from '../packages/core/src/launch.ts'
 import { createNodePlatform, setPlatform } from '../packages/core/src/platform.ts'
-import { claudeProjectDir, PROGRESS_EVENTS_DIR } from '../packages/core/src/progress-tracker.ts'
+import { claudeProjectDir, hookEventsDir } from '../packages/core/src/progress-tracker.ts'
 import { toBase64Url } from '../packages/core/src/remote/bytes.ts'
 import { createIdentity } from '../packages/core/src/remote/crypto.ts'
 import { createNotifier } from '../packages/core/src/remote/notifier.ts'
@@ -81,11 +81,11 @@ async function computer(t, { outbound, now } = {}) {
   return { url, projectPath, core, bus, remote, call, alive, writes, awake, dir, setScreen: (s) => { screen = s } }
 }
 
-async function pair(pc, { answer = true, identity } = {}) {
+async function pair(pc, { answer = true, same = true, identity } = {}) {
   identity ??= await createIdentity(false)
   const { pairing } = await pc.call('pair:start')
   let number
-  const paired = pairPhone({ origin: pc.url, code: pairing.code, identity, name: 'My\u202e phone\n', onNumber: (n) => { number = n } })
+  const paired = pairPhone({ origin: pc.url, code: pairing.code, identity, name: 'My\u202e phone\n', onNumber: async (n) => { number = n; return same } })
   let failed
   paired.catch((err) => { failed = err })
   const shown = await until(() => { if (failed) throw failed; return pc.call('status').pairing?.stage === 'compare' && number && pc.call('status').pairing }, 'the number')
@@ -120,7 +120,7 @@ async function runningCard(pc, title) {
   return {
     id: task.id, key: `card:${task.id}`,
     ask(command) {
-      fs.writeFileSync(path.join(card.worktreePath, PROGRESS_EVENTS_DIR, `${n += 1}.json`), JSON.stringify({ hook_event_name: 'PermissionRequest', session_id: session, tool_name: 'Bash', tool_input: { command } }))
+      fs.writeFileSync(path.join(hookEventsDir(path.join(root, 'store'), card.id), `${n += 1}.json`), JSON.stringify({ hook_event_name: 'PermissionRequest', session_id: session, tool_name: 'Bash', tool_input: { command } }))
       pc.bus.emit('progress:update', {})
     },
   }
@@ -149,8 +149,9 @@ test('pair, read, allow, talk, drop, revoke: the whole way through the real rela
   await until(() => pc.call('status').link === 'online', 'the relay')
 
   await assert.rejects(pair(pc, { answer: false }), { code: 'REFUSED' })
+  await assert.rejects(pair(pc, { answer: false, same: false }), { code: 'REFUSED' })
+  await until(() => pc.call('status').pairing.stage === 'failed', 'the computer to hear that the phone said no')
   assert.equal(pc.call('status').devices.length, 0)
-  assert.equal(pc.call('status').pairing.stage, 'failed')
 
   const keys = await pair(pc)
   assert.equal(keys.host.name, 'Desk')
@@ -185,7 +186,7 @@ test('pair, read, allow, talk, drop, revoke: the whole way through the real rela
   // The connection breaks while a command is on its way: it runs once (AC-15).
   const before = pc.writes.length
   const stage2 = []
-  const sent = p.link.send({ name: 'key', item: card.key, key: 'down' }, (s) => stage2.push(s))
+  const sent = p.link.send({ name: 'key', item: card.key, key: 'down', seen: p.screens.at(-1).id }, (s) => stage2.push(s))
   await until(() => pc.writes.length > before, 'the key')
   const seen = p.views.length
   p.link.socket.close()
@@ -199,7 +200,7 @@ test('pair, read, allow, talk, drop, revoke: the whole way through the real rela
   await pc.call('configure', { enabled: false })
   await p.until((v) => v.phase === 'host-offline', 'offline')
   assert.ok(p.link.current.state.items[card.key], 'the last view stays')
-  assert.equal((await p.link.send({ name: 'key', item: card.key, key: 'down' })).code, 'OFFLINE')
+  assert.equal((await p.link.send({ name: 'key', item: card.key, key: 'down', seen: 'x' })).code, 'OFFLINE')
   await pc.call('configure', { enabled: true })
   await p.online()
   assert.equal(pc.writes.length, before + 1)
@@ -214,9 +215,11 @@ test('pair, read, allow, talk, drop, revoke: the whole way through the real rela
 
   const log = pc.call('audit')
   assert.deepEqual(log.map((e) => [e.device, e.what, e.target, e.failed]).at(-1), ['My phone', '決定：允許一次', 'Zebra export', undefined])
+  assert.ok(log.some((e) => e.what === '看終端機畫面' && e.target === 'Zebra export'))
 
   const all = wire.join('\n')
   assert.ok(wire.length > 30)
+  assert.equal(fs.existsSync(path.join(root, 'store', 'hook-events')), true)
   for (const word of ['Zebra', 'giraffe', 'Working on', path.basename(pc.projectPath), '"action"', card.id]) assert.ok(!all.includes(word), `${word} went over the wire in the clear (AC-6)`)
 })
 

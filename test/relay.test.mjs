@@ -54,7 +54,7 @@ test('a phone gets in only while the computer lists it (AC-3)', async (t) => {
   const [pc, mine, stranger] = await Promise.all([someone(), someone(), someone()])
   const line = await host(url, pc)
   await line.next()
-  assert.equal(await (await phone(url, pc.id, mine)).closed, CLOSE.revoked)
+  assert.equal(await (await phone(url, pc.id, mine)).closed, CLOSE.denied, 'no list yet: nobody was taken off it')
   line.send({ t: 'devices', list: [{ id: mine.id, sign: mine.sign }] })
   assert.deepEqual(await line.next(), { t: 'devices-saved' })
 

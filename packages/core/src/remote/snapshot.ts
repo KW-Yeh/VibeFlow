@@ -47,6 +47,14 @@ export function sessionKeyOf(item: { kind: 'card'; card: Task } | FactoryItem): 
 
 const escape = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
+/** Shorter without leaving half of a word: half a folder's name would no longer be hidden. Cut first, then hide. */
+export function cutText(text: string, max: number, note: string): string {
+  if (text.length <= max) return text
+  const cut = text.slice(0, max)
+  const space = Math.max(cut.lastIndexOf(' '), cut.lastIndexOf('\n'))
+  return `${space > max - Math.min(1000, max / 2) ? cut.slice(0, space) : cut.slice(0, max - Math.min(1000, max / 2))}${note}`
+}
+
 /** Every way this machine's tools write a folder: C:\a, C:/a, C:\\a in JSON, /c/a in Git Bash. */
 function spellings(folder: string): string[] {
   const plain = folder.replace(/[\\/]+$/, '')
@@ -54,25 +62,66 @@ function spellings(folder: string): string[] {
   const drive = plain.match(/^([A-Za-z]):[\\/]/)
   const parts = plain.split(/[\\/]+/)
   const any = parts.map(escape).join('[\\\\/]+')
-  if (!drive) return [any]
+  // From where a run of slashes starts, or a long run would be tried again at each of them.
+  if (!drive) return [`(?<![\\\\/])${any}`]
   return [any, `/${drive[1]}/${parts.slice(1).map(escape).join('/')}`]
 }
 
-export function createHider(source: Pick<SnapshotSource, 'board' | 'canvas' | 'projects' | 'home'>): (text: string) => string {
-  const labels = new Map<string, string>()
-  const add = (folder: string | undefined, label: string) => { if (folder) labels.set(folder, label) }
-  add(source.home, '~')
-  for (const p of source.projects) add(p.path, `<${p.name}>`)
-  for (const t of [...source.board.backlog, ...source.board.in_progress, ...source.board.done, ...source.canvas.tasks]) {
-    add(t.projectPath, `<${t.projectName ?? '專案'}>`)
-    add(t.workspacePath, '<工作區>')
-    add(t.worktreePath, '<工作目錄>')
+/** The same folder, however it is written. */
+const sameFolder = (folder: string) => folder.replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase()
+
+type Places = Pick<SnapshotSource, 'board' | 'canvas' | 'projects' | 'home'>
+
+/** One name per folder: a person who allows a command must see which one it touches. */
+function distinct(folders: Iterable<readonly [folder: string | undefined, name: string]>): Map<string, string> {
+  const found = new Map<string, { folder: string; name: string }>()
+  for (const [folder, name] of folders) if (folder && !found.has(sameFolder(folder))) found.set(sameFolder(folder), { folder, name })
+  const used = new Map<string, number>()
+  // In the order of their paths, so a number stays with its folder.
+  return new Map([...found.keys()].sort().map((key) => {
+    const { folder, name } = found.get(key)!
+    const n = (used.get(name) ?? 0) + 1
+    used.set(name, n)
+    return [folder, n === 1 ? name : `${name} ${n}`]
+  }))
+}
+
+const allTasks = ({ board, canvas }: Places) => [...board.backlog, ...board.in_progress, ...board.done, ...canvas.tasks]
+
+/** A project's name, the same everywhere on the phone. */
+export function projectNames(source: Places): (folder: string | undefined, name?: string) => string {
+  const names = distinct([
+    ...source.projects.map((p) => [p.path, p.name] as const),
+    ...allTasks(source).map((t) => [t.projectPath, t.projectName ?? '專案'] as const),
+    ...source.canvas.researches.map((r) => [r.projectPath, r.projectName] as const),
+  ])
+  const byFolder = new Map([...names].map(([folder, name]) => [sameFolder(folder), name]))
+  return (folder, name = '') => (folder ? byFolder.get(sameFolder(folder)) : undefined) ?? name
+}
+
+/** Takes this computer's folders out of a text. `own` is the item's own worktree. */
+export type Hide = (text: string, own?: string) => string
+
+export function createHider(source: Places): Hide {
+  const tasks = allTasks(source)
+  const projects = projectNames(source)
+  const labels = new Map<string, { folder: string; label: string; worktree?: boolean }>()
+  const add = (folder: string | undefined, label: string, worktree = false) => {
+    // The first one stays: a card that works in the project's own folder is not a worktree.
+    if (folder && !labels.has(sameFolder(folder))) labels.set(sameFolder(folder), { folder, label, worktree })
   }
-  for (const r of source.canvas.researches) add(r.projectPath, `<${r.projectName}>`)
+  add(source.home, '~')
+  for (const { path } of source.projects) add(path, `<${projects(path)}>`)
+  for (const { projectPath } of [...tasks, ...source.canvas.researches]) add(projectPath, `<${projects(projectPath)}>`)
+  for (const [folder, name] of distinct(tasks.map((t) => [t.worktreePath, t.worktreePath?.split(/[\\/]/).filter(Boolean).pop() ?? '']))) add(folder, `<其他工作目錄 ${name}>`, true)
+  for (const [folder, name] of distinct(tasks.map((t) => [t.workspacePath, `${projects(t.projectPath)} 的工作區`]))) add(folder, `<${name}>`)
   // The longest first, so a worktree is not half-hidden by its project.
   const rules = [...labels].sort((a, b) => b[0].length - a[0].length)
-    .flatMap(([folder, label]) => spellings(folder).map((s) => ({ re: new RegExp(`${s}(?![A-Za-z0-9_-])`, 'gi'), label })))
-  return (text) => rules.reduce((out, { re, label }) => out.replace(re, () => label), text)
+    .flatMap(([key, { folder, label, worktree }]) => spellings(folder).map((s) => ({ re: new RegExp(`${s}(?![A-Za-z0-9_-])`, 'gi'), key, label, worktree })))
+  return (text, own) => {
+    const mine = own ? sameFolder(own) : null
+    return rules.reduce((out, { re, key, label, worktree }) => out.replace(re, () => (worktree && key === mine ? '<工作目錄>' : label)), text)
+  }
 }
 
 // ---------------------------------------------------------------- cards
@@ -130,7 +179,9 @@ function cardAsk(task: Task, progress: TaskProgress | null, source: SnapshotSour
   return undefined
 }
 
-function runningCard(task: Task, source: SnapshotSource, hide: (t: string) => string): RemoteItem {
+type ProjectNames = ReturnType<typeof projectNames>
+
+function runningCard(task: Task, source: SnapshotSource, hide: (t: string) => string, projects: ProjectNames): RemoteItem {
   const progress = source.progress(task.id)
   const state = cardState(task, progress)
   const alive = source.alive.has(task.id)
@@ -142,7 +193,7 @@ function runningCard(task: Task, source: SnapshotSource, hide: (t: string) => st
     placeholder: '傳訊息給 agent',
     ...(!alive ? { off: 'agent 沒有在執行，訊息送不進去。' } : blocked ? { off: '先處理上面的請求，才能傳訊息。' } : {}),
   }
-  const base = card(task, state.kind === 'stopped' ? 'stopped' : ask ? 'waiting' : 'working')
+  const base = card(task, state.kind === 'stopped' ? 'stopped' : ask ? 'waiting' : 'working', projects)
   return {
     ...base,
     line: hide(state.kind === 'working' ? state.detail ?? state.label : state.detail ? `${state.label} · ${state.detail}` : state.label),
@@ -154,8 +205,8 @@ function runningCard(task: Task, source: SnapshotSource, hide: (t: string) => st
   }
 }
 
-const card = (task: Task, state: RemoteItem['state']): RemoteItem => ({
-  key: itemKey('card', task.id), kind: 'card', title: task.title, project: task.projectName ?? '', state, line: '',
+const card = (task: Task, state: RemoteItem['state'], projects: ProjectNames): RemoteItem => ({
+  key: itemKey('card', task.id), kind: 'card', title: task.title, project: projects(task.projectPath, task.projectName), state, line: '',
   ...(task.outcome?.pr ? { pr: { number: task.outcome.pr.number, url: task.outcome.pr.url } } : {}),
 })
 
@@ -224,7 +275,7 @@ function factoryComposer(item: FactoryItem): RemoteComposer | undefined {
   return { mode: 'adjust', placeholder: '追加或調整', hint: task.status === 'running' ? '送出後會暫停目前的步驟，先評估要不要改規格。' : '送出後會先評估要不要改規格。' }
 }
 
-function factoryItem(item: FactoryItem, source: SnapshotSource, hide: (t: string) => string): RemoteItem {
+function factoryItem(item: FactoryItem, source: SnapshotSource, hide: (t: string) => string, projects: ProjectNames): RemoteItem {
   const ask = factoryAsk(item, source, hide)
   const done = item.kind === 'task' ? item.task.status === 'done' : ['confirmed', 'concluded'].includes(item.plan.status)
   const idle = item.kind === 'task' && (item.task.status === 'confirmed' || item.task.status === 'queued')
@@ -233,7 +284,7 @@ function factoryItem(item: FactoryItem, source: SnapshotSource, hide: (t: string
   const pr = item.kind === 'task' ? item.task.pr : undefined
   const at = item.kind === 'task' ? item.task.doneAt : undefined
   return {
-    key: itemKey(item.kind, item.id), kind: item.kind, title: item.title, project: item.projectName,
+    key: itemKey(item.kind, item.id), kind: item.kind, title: item.title, project: projects(item.projectPath, item.projectName),
     state: done ? 'done' : ask ? 'waiting' : idle ? 'idle' : 'working',
     line: hide(done ? outcomeLine(item) : statusLine(item, source.canvas.tasks, source.now)),
     ...(at ? { at } : {}),
@@ -253,24 +304,27 @@ function factoryItem(item: FactoryItem, source: SnapshotSource, hide: (t: string
 const doneFirst = (tasks: readonly Task[]) => [...tasks].sort((a, b) => (b.outcome?.capturedAt ?? 0) - (a.outcome?.capturedAt ?? 0)).slice(0, MAX_DONE)
 
 export function buildState(source: SnapshotSource): RemoteState {
-  const hide = createHider(source)
+  const hideAll = createHider(source)
+  const projects = projectNames(source)
+  const hideFor = (own?: string) => (text: string) => hideAll(text, own)
+  const hide = hideFor()
   const items: Record<ItemKey, RemoteItem> = {}
-  const put = (item: RemoteItem): ItemKey => { items[item.key] = { ...item, title: hide(item.title).slice(0, 200) }; return item.key }
+  const put = (item: RemoteItem): ItemKey => { items[item.key] = { ...item, title: hide(cutText(item.title, 2000, '')).slice(0, 200) }; return item.key }
   const { board, canvas } = source
 
   const todo = board.backlog.map((t) => put({
-    ...card(t, 'idle'),
-    line: hide(t.launchError ? `開始失敗：${t.launchError}` : (t.description ?? '').split('\n').find((l) => l.trim())?.trim().slice(0, 140) ?? ''),
+    ...card(t, 'idle', projects),
+    line: hide(cutText(t.launchError ? `開始失敗：${t.launchError}` : (t.description ?? '').split('\n').find((l) => l.trim())?.trim() ?? '', 1000, '…')).slice(0, t.launchError ? 1000 : 140),
     canStart: true,
   }))
-  const running = board.in_progress.map((t) => put(runningCard(t, source, hide)))
-  const done = doneFirst(board.done).map((t) => put({ ...card(t, 'done'), line: t.outcome?.pr ? `完成 · PR #${t.outcome.pr.number}` : '完成', ...(t.outcome ? { at: t.outcome.capturedAt } : {}) }))
+  const running = board.in_progress.map((t) => put(runningCard(t, source, hideFor(t.worktreePath), projects)))
+  const done = doneFirst(board.done).map((t) => put({ ...card(t, 'done', projects), line: t.outcome?.pr ? `完成 · PR #${t.outcome.pr.number}` : '完成', ...(t.outcome ? { at: t.outcome.capturedAt } : {}) }))
 
   const lists = factoryLists(canvas)
-  const factory = (list: FactoryItem[]) => list.map((i) => put(factoryItem(i, source, hide)))
+  const factory = (list: FactoryItem[]) => list.map((i) => put(factoryItem(i, source, hideFor(i.kind === 'task' ? i.task.worktreePath : undefined), projects)))
   const night = nightTasks(canvas).filter((t) => t.status !== 'waiting').map((task, i) => {
     const item: FactoryItem = { kind: 'task', id: task.id, title: task.title, projectName: task.projectName, projectPath: task.projectPath, task }
-    return put({ ...factoryItem(item, source, hide), line: `夜班第 ${i + 1} 張` })
+    return put({ ...factoryItem(item, source, hideFor(task.worktreePath), projects), line: `夜班第 ${i + 1} 張` })
   })
   const shift = shiftOpen(canvas) ? canvas.shift : null
   return {
@@ -280,14 +334,16 @@ export function buildState(source: SnapshotSource): RemoteState {
       factory: { waiting: factory(lists.waiting), running: factory(lists.running), night, done: factory(lists.done.slice(0, MAX_DONE)) },
     },
     night: { active: Boolean(shift), ...(shift ? { until: clock(shift.endsAt) } : {}) },
-    projects: source.projects.map((p) => ({ id: projectId(p.path), name: p.name })),
+    projects: source.projects.map((p) => ({ id: projectId(p.path), name: projects(p.path, p.name) })),
   }
 }
 
 
 /** An open item: what the list has no room for. */
 export function buildDetail(source: SnapshotSource, target: { kind: 'card'; id: string; card: Task } | FactoryItem, turns: RemoteTurn[]): RemoteDetail {
-  const hide = createHider(source)
+  const hideAll = createHider(source)
+  const own = target.kind === 'card' ? target.card.worktreePath : target.kind === 'task' ? target.task.worktreePath : undefined
+  const hide = (text: string) => hideAll(text, own)
   const description = target.kind === 'card' ? target.card.description : target.kind === 'plan' ? target.plan.background : undefined
   const said = turns.map((t) => ({ role: t.role, text: hide(t.text) }))
   if (target.kind === 'card') return { item: itemKey('card', target.id), ...(description ? { description: hide(description) } : {}), turns: said }

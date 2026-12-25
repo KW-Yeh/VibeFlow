@@ -38,8 +38,11 @@ export interface PairOptions {
   identity: Identity
   /** What the computer calls this phone. */
   name: string
-  /** Show these six digits; the person compares them and answers on the computer. */
-  onNumber: (number: string, hostName: string) => void
+  /**
+   * Show these six digits; resolve true once the person says the computer shows
+   * the same. Both ends must say so: the relay alone could claim the computer did.
+   */
+  onNumber: (number: string, hostName: string) => Promise<boolean>
   signal?: AbortSignal
 }
 
@@ -50,6 +53,8 @@ export function pairPhone(options: PairOptions): Promise<PairedHost> {
     let host: PairedHost | null = null
     let phone: (PublicIdentity & { nonce: string }) | null = null
     let settled = false
+    let same = false
+    let allowed = false
     const end = (error: PairFailure | null, value?: PairedHost) => {
       if (settled) return
       settled = true
@@ -71,10 +76,21 @@ export function pairPhone(options: PairOptions): Promise<PairedHost> {
         const keys = await checkPublicIdentity(side)
         if ((await pairingCommitment(side)) !== commit.commitment) return end('TAMPERED')
         const [number, room, device] = await Promise.all([pairingNumber(side, phone), keyId(keys.sign), keyId(phone.sign)])
-        host = { ...keys, room, device, name: commit.host }
-        return options.onNumber(number, commit.host)
+        const made = { ...keys, room, device, name: commit.host }
+        host = made
+        // Not waited for here: the computer may answer first.
+        options.onNumber(number, commit.host).then((yes) => {
+          if (!yes) return end('REFUSED')
+          same = true
+          if (allowed) end(null, made)
+        }, () => end('REFUSED'))
+        return
       }
-      if (s.step === 'allowed' && host) return end(null, host)
+      if (s.step === 'allowed' && host && !allowed) {
+        allowed = true
+        if (same) end(null, host)
+        return
+      }
       end('TAMPERED')
     }
     let turn = Promise.resolve()
@@ -85,7 +101,8 @@ export function pairPhone(options: PairOptions): Promise<PairedHost> {
       }).catch(() => end('TAMPERED'))
     }
     socket.onclose = (event) => {
-      void turn.then(() => end(event.code === CLOSE.badCode ? 'BAD_CODE' : event.code === CLOSE.timeout ? 'TIMEOUT' : event.code === 1000 ? 'REFUSED' : 'OFFLINE'))
+      // Allowed by the computer, which then closes: only the person's yes is still missing.
+      void turn.then(() => allowed ? undefined : end(event.code === CLOSE.badCode ? 'BAD_CODE' : event.code === CLOSE.timeout ? 'TIMEOUT' : event.code === 1000 ? 'REFUSED' : 'OFFLINE'))
     }
   })
 }
@@ -125,6 +142,8 @@ export type SendResult =
 
 export interface Screen {
   item: ItemKey
+  /** Send it with every key as `seen`. */
+  id: string
   cols: number
   rows: number
   /** What to write; `reset` first when it is a whole new screen. */
@@ -252,10 +271,10 @@ export class PhoneLink {
     socket.close()
   }
 
-  private retry(): void {
+  private retry(quietly = false): void {
     this.drop()
     if (this.closed) return
-    if (this.view.phase !== 'connecting') this.show({ phase: 'connecting' })
+    if (!quietly && this.view.phase !== 'connecting') this.show({ phase: 'connecting' })
     for (const p of this.pending.values()) p.onStage?.('checking')
     const wait = RETRY_MS[Math.min(this.retries++, RETRY_MS.length - 1)]
     this.retryTimer = setTimeout(() => this.connect(), wait * (0.75 + Math.random() / 2))
@@ -324,10 +343,14 @@ export class PhoneLink {
     }
     socket.onclose = (event) => {
       if (this.socket !== socket) return
-      if (event.code === CLOSE.revoked || event.code === CLOSE.denied || event.code === CLOSE.replaced) {
+      if (event.code === CLOSE.revoked || event.code === CLOSE.replaced) {
         this.drop()
         this.show({ phase: event.code === CLOSE.replaced ? 'replaced' : 'revoked' })
-      } else this.retry()
+        return
+      }
+      // A relay set up again does not know this phone until the computer has been there.
+      if (event.code === CLOSE.denied) this.show({ phase: 'host-offline' })
+      this.retry(event.code === CLOSE.denied)
     }
   }
 
@@ -399,7 +422,7 @@ export class PhoneLink {
         if (this.watching.get('detail') === m.detail.item) this.options.onDetail(m.detail)
         return
       case 'screen':
-        if (this.watching.get('screen') === m.item) this.options.onScreen({ item: m.item, cols: m.cols, rows: m.rows, data: m.data, reset: !m.append })
+        if (this.watching.get('screen') === m.item) this.options.onScreen({ item: m.item, id: m.id, cols: m.cols, rows: m.rows, data: m.data, reset: !m.append })
         return
       case 'ended':
         if (this.watching.get('screen') === m.item) this.options.onScreenEnded(m.item)

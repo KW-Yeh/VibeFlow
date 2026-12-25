@@ -116,6 +116,8 @@ export interface RemoteDetail {
 
 export const SCREEN_KEYS = { enter: '\r', esc: '\x1b', up: '\x1b[A', down: '\x1b[B', 1: '1', 2: '2', 3: '3' } as const
 export type ScreenKey = `${keyof typeof SCREEN_KEYS}`
+/** These answer what is on the screen, so it must still be the screen that was seen. */
+export const ANSWER_KEYS: readonly ScreenKey[] = ['enter', '1', '2', '3']
 
 export interface PushPrefs {
   waiting: boolean
@@ -134,7 +136,8 @@ export type RemoteCommand =
   | { name: 'create'; kind: 'card'; project: string; title: string; description?: string; start: boolean }
   | { name: 'create'; kind: 'factory'; project: string; text: string; schedule: 'now' | 'night' }
   | { name: 'night'; on: boolean }
-  | { name: 'key'; item: ItemKey; key: ScreenKey }
+  /** `seen`: the `id` of the screen the person was looking at. */
+  | { name: 'key'; item: ItemKey; key: ScreenKey; seen: string }
   | { name: 'read'; item: ItemKey; what: 'spec' | 'plan' | 'report'; seq?: number }
   | { name: 'push'; subscription: { endpoint: string; p256dh: string; auth: string } | null; prefs: PushPrefs }
 
@@ -171,8 +174,8 @@ export type HostMessage =
   /** The answer to `outcome` for a command this host never got. */
   | { type: 'unknown'; id: string }
   | { type: 'detail'; detail: RemoteDetail }
-  /** `append` adds to the last one instead of replacing it. */
-  | { type: 'screen'; item: ItemKey; cols: number; rows: number; data: string; append?: boolean }
+  /** `append` adds to the last one instead of replacing it. `id` stands for all of what is shown after it. */
+  | { type: 'screen'; item: ItemKey; id: string; cols: number; rows: number; data: string; append?: boolean }
   | { type: 'ended'; what: 'screen'; item: ItemKey }
 
 export const itemKey = (kind: ItemKind, id: string): ItemKey => `${kind}:${id}`

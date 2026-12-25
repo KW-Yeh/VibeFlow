@@ -2,7 +2,7 @@
 import type { SessionScreen } from '../session-backend'
 import { concat, type Bytes } from './bytes'
 import { answerHandshake, type Channel, type Identity } from './crypto'
-import type { Ledger, Outcome } from './gateway'
+import { screenId, type Ledger, type Outcome } from './gateway'
 import { MAX_FRAME, PROTOCOL, type HostMessage, type ItemKey, type PhoneMessage, type RemoteCommand, type RemoteDetail, type RemoteItem, type RemoteState } from './protocol'
 import { FRAME, sealContext } from './relay-protocol'
 
@@ -19,6 +19,8 @@ export interface PhoneSessionOptions {
   state: () => Promise<RemoteState>
   detail: (item: ItemKey) => Promise<RemoteDetail | null>
   screen: (item: ItemKey) => Promise<SessionScreen | null>
+  /** It opened an item's terminal. */
+  onWatch: (item: ItemKey) => void
   /** A command ended: look again now rather than at the next event. */
   refresh: () => void
 }
@@ -47,6 +49,9 @@ export function createPhoneSession(options: PhoneSessionOptions) {
   let screenOf: ItemKey | null = null
   let screenShown: SessionScreen | null = null
   let screenTimer: ReturnType<typeof setTimeout> | undefined
+  /** Goes up at every end: what was still being opened then must not bring the session back. */
+  let life = 0
+  let closed = false
   let turn: Promise<unknown> = Promise.resolve()
   let outbox: Promise<unknown> = Promise.resolve()
 
@@ -60,10 +65,11 @@ export function createPhoneSession(options: PhoneSessionOptions) {
     outbox = outbox.then(async () => {
       const body = await sealed
       if (channel === to) options.send(concat(new Uint8Array([FRAME.sealed]), body))
-    })
+    }).catch((err) => console.error('[remote] could not send to a phone:', (err as Error).message))
   }
 
   function end(): void {
+    life += 1
     clearTimeout(screenTimer)
     const was = channel
     channel = candidate = null
@@ -131,11 +137,18 @@ export function createPhoneSession(options: PhoneSessionOptions) {
     if (last && last.cols === now.cols && last.rows === now.rows && (added === 0 || (added < 0 && last.data === now.data))) {
       // Nothing new.
     } else if (last && last.cols === now.cols && last.rows === now.rows && added > 0 && added <= now.data.length) {
-      say({ type: 'screen', item, cols: now.cols, rows: now.rows, data: now.data.slice(-added), append: true })
+      say({ type: 'screen', item, id: screenId(now), cols: now.cols, rows: now.rows, data: now.data.slice(-added), append: true })
     } else {
-      say({ type: 'screen', item, cols: now.cols, rows: now.rows, data: now.data })
+      say({ type: 'screen', item, id: screenId(now), cols: now.cols, rows: now.rows, data: now.data })
     }
-    screenTimer = setTimeout(() => void sendScreen(), SCREEN_MS)
+    showSoon(SCREEN_MS)
+  }
+
+  const failed = (err: unknown) => console.error('[remote] could not update a phone:', (err as Error).message)
+
+  function showSoon(ms: number): void {
+    clearTimeout(screenTimer)
+    screenTimer = setTimeout(() => void sendScreen().catch(failed), ms)
   }
 
   const settled = (id: string, outcome: Outcome) => {
@@ -163,7 +176,9 @@ export function createPhoneSession(options: PhoneSessionOptions) {
         void running.then((outcome) => {
           settled(m.id, outcome)
           options.refresh()
-        })
+          // The next key answers the screen this one left.
+          if (screenOf) showSoon(150)
+        }).catch(failed)
         return
       }
       case 'presence':
@@ -178,6 +193,7 @@ export function createPhoneSession(options: PhoneSessionOptions) {
         }
         screenOf = m.item
         screenShown = null
+        options.onWatch(m.item)
         return sendScreen()
       case 'unwatch':
         if (m.what === 'detail') detailOf = null
@@ -186,11 +202,13 @@ export function createPhoneSession(options: PhoneSessionOptions) {
   }
 
   async function open(body: Bytes): Promise<string | null> {
+    const now = life
     if (candidate) {
       const trying = candidate
       candidate = null
       try {
         const text = await trying.open(body)
+        if (life !== now) return null
         if (channel) end()
         channel = trying
         outbox = Promise.resolve()
@@ -202,9 +220,10 @@ export function createPhoneSession(options: PhoneSessionOptions) {
     }
     if (!channel) return null
     try {
-      return await channel.open(body)
+      const text = await channel.open(body)
+      return life === now ? text : null
     } catch {
-      end()
+      if (life === now) end()
       return null
     }
   }
@@ -217,10 +236,13 @@ export function createPhoneSession(options: PhoneSessionOptions) {
       if (channel && Date.now() - heardAt > GONE_MS) end()
     },
     receive(frame: Uint8Array<ArrayBuffer>): void {
+      if (closed) return
       turn = turn.then(async () => {
+        const now = life
         const body = frame.slice(1)
         if (frame[0] === FRAME.start) {
           const { reply, channel: made } = await answerHandshake({ local: options.identity, remote: options.device.dh, context: sealContext(options.room, options.device.id) }, body)
+          if (life !== now || closed) return
           candidate = made
           return options.send(concat(new Uint8Array([FRAME.answer]), reply))
         }
@@ -233,9 +255,14 @@ export function createPhoneSession(options: PhoneSessionOptions) {
     update(state: RemoteState): void {
       if (!channel) return
       sendState(state)
-      void sendDetail()
+      void sendDetail().catch(failed)
     },
     end,
+    /** For good: this phone is off the list, or remote is off. */
+    close(): void {
+      closed = true
+      end()
+    },
   }
 }
 

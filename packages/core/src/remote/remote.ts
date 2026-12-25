@@ -3,7 +3,7 @@
  * the phones, and what they are told. Off means no connection at all. Owned by
  * the host process, which merges `handlers` into its table.
  */
-import { randomInt, randomUUID } from 'node:crypto'
+import { createHash, randomInt, randomUUID } from 'node:crypto'
 import os from 'node:os'
 import type { EventBus } from '../events'
 import { createKeepAwake, type KeepAwake } from '../keep-awake'
@@ -42,11 +42,14 @@ const PUSH_TTL_S = 4 * 3600
 const NOISE = /^(pty:data|pty:reset|chat:|subagents:|remote:|update:|github-auth:|jira-auth:)/
 
 const COMMANDS: Record<string, string> = {
-  act: '決定', message: '傳訊息', start: '開始', resume: '恢復 session', create: '新增', night: '夜班', key: '終端機按鍵', read: '閱讀規格或報告', push: '通知設定', invalid: '無法辨識的指令',
+  act: '決定', message: '傳訊息', start: '開始', resume: '恢復 session', create: '新增', night: '夜班', key: '終端機按鍵', read: '閱讀規格或報告', push: '通知設定', watch: '看終端機畫面', invalid: '無法辨識的指令',
 }
 const FAILURES: Record<string, string> = {
   BAD_COMMAND: '指令不被接受', UNKNOWN_ITEM: '項目已經不在', STALE_PROMPT: '請求已經換了', ALREADY_SETTLED: '已經處理了', BLOCKED: '當時不能執行', NOT_RUNNING: 'agent 沒有在執行', FAILED: '執行失敗',
 }
+
+/** What a relay says is shown and logged: plain and short. */
+const plain = (value: unknown) => String(value ?? '').replace(/[\p{C}\p{Zl}\p{Zp}]/gu, '').slice(0, 100)
 
 const pairCode = () => Array.from({ length: PAIR_CODE_LENGTH }, () => PAIR_ALPHABET[randomInt(PAIR_ALPHABET.length)]).join('')
 
@@ -119,6 +122,16 @@ export function createRemote(options: RemoteOptions) {
     return s
   }
 
+  /** Runs what a socket or a timer started: an error there (a locked file, a full disk) must not end the host. */
+  function safely(job: () => unknown): void {
+    const failed = (err: unknown) => console.error('[remote]', (err as Error).message)
+    try {
+      Promise.resolve(job()).catch(failed)
+    } catch (err) {
+      failed(err)
+    }
+  }
+
   function editDevice(id: string, change: Partial<RemoteDevice>): void {
     const devices = store.devices()
     const found = devices.find((d) => d.id === id)
@@ -138,7 +151,7 @@ export function createRemote(options: RemoteOptions) {
     store.saveDevices(kept)
     for (const d of devices) {
       if (kept.includes(d)) continue
-      sessions.get(d.id)?.end()
+      sessions.get(d.id)?.close()
       sessions.delete(d.id)
       ledgers.delete(d.id)
     }
@@ -169,7 +182,7 @@ export function createRemote(options: RemoteOptions) {
     for (const s of sessions.values()) s.update(state)
     const { notices, next } = notifier.look(state, now())
     clearTimeout(lookTimer)
-    if (next !== null) lookTimer = setTimeout(refreshSoon, Math.max(0, next - now()) + 50)
+    if (next !== null) lookTimer = setTimeout(() => safely(refreshSoon), Math.max(0, next - now()) + 50)
     for (const notice of notices) for (const device of store.devices()) await notify(device, notice)
   }
 
@@ -181,7 +194,7 @@ export function createRemote(options: RemoteOptions) {
       const body = await encryptPush(device.push, JSON.stringify({ v: 1, kind: notice.kind, host: room, item: notice.item, tag: notice.tag, ...shown }))
       const id = randomUUID()
       pushes.set(id, device.id)
-      client?.control({ t: 'push', id, endpoint: device.push.endpoint, body: toBase64Url(body), topic: `${room}/${notice.tag}`, ttl: PUSH_TTL_S })
+      client?.control({ t: 'push', id, endpoint: device.push.endpoint, body: toBase64Url(body), topic: createHash('sha256').update(`${host.run}/${notice.tag}`).digest('base64url'), ttl: PUSH_TTL_S })
     } catch (err) {
       console.error('[remote] could not prepare a notice:', (err as Error).message)
     }
@@ -189,12 +202,17 @@ export function createRemote(options: RemoteOptions) {
 
   // -------------------------------------------------------------- phones
 
+  /** Still switched on, and still the phone that was paired then. */
+  function mayAct(device: RemoteDevice): boolean {
+    return !stopped && client !== null && store.devices().some((d) => d.id === device.id && d.pairedAt === device.pairedAt)
+  }
+
   function sessionFor(id: string): PhoneSession | null {
     const known = sessions.get(id)
     if (known) return known
     const device = store.devices().find((d) => d.id === id)
     if (!device || !identity) return null
-    const ledger = ledgers.get(id) ?? createLedger(gateway, id, (entry) => store.addAudit({ ...entry, name: device.name }), now)
+    const ledger = ledgers.get(id) ?? createLedger(gateway, id, (entry) => store.addAudit({ ...entry, name: device.name }), now, () => mayAct(device))
     ledgers.set(id, ledger)
     const target = async (item: ItemKey) => {
       const source = await port.source()
@@ -204,10 +222,15 @@ export function createRemote(options: RemoteOptions) {
     const session = createPhoneSession({
       identity, room, device, host, ledger,
       send: (frame) => client?.frame(id, frame),
-      onLive: () => {
+      onLive: () => safely(() => {
         editDevice(id, { lastSeenAt: now() })
         changed()
-      },
+      }),
+      onWatch: (item) => safely(async () => {
+        const source = await port.source()
+        const found = findTarget(source, item)
+        if (found) ledger.watched(item, found.title)
+      }),
       savePush: async ({ subscription, prefs }) => {
         editDevice(id, { push: subscription ?? undefined, prefs })
         changed()
@@ -263,7 +286,7 @@ export function createRemote(options: RemoteOptions) {
     const { url } = store.config()
     pairing = {
       view: { stage: 'code', code, url: `${url}/#pair=${code}`, expiresAt },
-      timer: setTimeout(() => failPairing('配對碼已經過期'), PAIR_CODE_TTL_MS),
+      timer: setTimeout(() => safely(() => failPairing('配對碼已經過期')), PAIR_CODE_TTL_MS),
     }
     return changed()
   }
@@ -289,13 +312,14 @@ export function createRemote(options: RemoteOptions) {
     const run = pairing
     if (run?.view.stage !== 'compare' || !run.phone || run.view.number !== number) throw new Error('這次配對已經結束，請重新產生配對碼')
     if (!allow) {
-      failPairing('數字不相符，這次配對已經取消。兩邊數字不同代表中間有人替換了內容，請不要重複嘗試同一個網路。')
+      failPairing('數字不相符，這次配對已經取消，手機上也請按「不相同」。兩邊數字不同代表中間有人替換了內容，請先確認中繼是你自己的，再重新配對。')
       return status()
     }
     run.allowed = true
     const device: RemoteDevice = { ...run.phone, pairedAt: now() }
-    sessions.get(device.id)?.end()
+    sessions.get(device.id)?.close()
     sessions.delete(device.id)
+    ledgers.delete(device.id)
     store.saveDevices([...store.devices().filter((d) => d.id !== device.id), device])
     // Told only after the relay lets it in, or its first connection would be turned away as revoked.
     const saved = new Promise<void>((resolve) => { whenSaved.push(resolve) })
@@ -349,7 +373,7 @@ export function createRemote(options: RemoteOptions) {
         if (device && (m.status === 404 || m.status === 410)) {
           editDevice(device, { push: undefined })
           changed()
-        } else if (m.status >= 400 || m.status === 0) console.error(`[remote] a push service refused a notice: ${m.status} ${m.reason}`)
+        } else if (m.status >= 400 || m.status === 0) console.error(`[remote] a push service refused a notice: ${Number(m.status)} ${plain(m.reason)}`)
       }
     }
   }
@@ -368,7 +392,7 @@ export function createRemote(options: RemoteOptions) {
     keepAwake.set(store.config().keepAwake)
     client = createRelayClient({
       url, code, identity,
-      onLink: (next, why) => {
+      onLink: (next, why) => safely(() => {
         link = next
         problem = why
         if (next !== 'online') {
@@ -376,9 +400,9 @@ export function createRemote(options: RemoteOptions) {
           failPairing('與中繼的連線中斷')
         }
         changed()
-      },
-      onControl: (m) => void onControl(m).catch((err) => console.error('[remote]', (err as Error).message)),
-      onFrame: (device, frame) => sessionFor(device)?.receive(frame),
+      }),
+      onControl: (m) => safely(() => onControl(m)),
+      onFrame: (device, frame) => safely(() => sessionFor(device)?.receive(frame)),
     })
   }
 
@@ -392,7 +416,7 @@ export function createRemote(options: RemoteOptions) {
       clearTimeout(pairing.timer)
       pairing = null
     }
-    for (const s of sessions.values()) s.end()
+    for (const s of sessions.values()) s.close()
     sessions.clear()
     old?.close()
     link = 'off'
@@ -400,8 +424,8 @@ export function createRemote(options: RemoteOptions) {
     keepAwake.set(false)
   }
 
-  const unlisten = bus.on((channel) => { if (!NOISE.test(channel)) refreshSoon() })
-  const daily = setInterval(() => removeDevices((d) => !sessions.get(d.id)?.live && now() - Math.max(d.pairedAt, d.lastSeenAt ?? 0) > UNUSED_MS), DAY_MS)
+  const unlisten = bus.on((channel) => { if (!NOISE.test(channel)) safely(refreshSoon) })
+  const daily = setInterval(() => safely(() => removeDevices((d) => !sessions.get(d.id)?.live && now() - Math.max(d.pairedAt, d.lastSeenAt ?? 0) > UNUSED_MS)), DAY_MS)
   daily.unref()
   const quiet = setInterval(() => { for (const s of sessions.values()) s.expire() }, 30_000)
   quiet.unref()

@@ -3,9 +3,11 @@
  * files, so the board's store never holds a key and removing the folder removes
  * the feature.
  */
+import { execFileSync } from 'node:child_process'
 import { randomUUID } from 'node:crypto'
 import fs from 'node:fs'
 import path from 'node:path'
+import { renameWithRetry } from '../json-store'
 import { createIdentity, exportIdentity, importIdentity, type Identity, type StoredIdentity } from './crypto'
 import type { AuditEntry } from './gateway'
 import type { PushPrefs } from './protocol'
@@ -30,7 +32,24 @@ export interface RemoteConfig {
   keepAwake: boolean
 }
 
-const AUDIT_KEPT = 2000
+/** What the settings page shows; the file goes back further. */
+const AUDIT_SHOWN = 2000
+const AUDIT_KEPT = 20_000
+const AUDIT_BYTES = 8_000_000
+
+/**
+ * Only this account may read the folder. Windows ignores file modes, and a
+ * folder under %APPDATA% may be readable by others: the accounts Codex runs its
+ * sandbox under, for one.
+ */
+function ownerOnly(dir: string): void {
+  if (process.platform !== 'win32') return fs.chmodSync(dir, 0o700)
+  const tool = (name: string, args: string[]) => execFileSync(path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', name), args, { encoding: 'utf8', windowsHide: true, timeout: 15_000 })
+  // By SID: names differ between languages and domains.
+  const sid = /S-1-[\d-]+/.exec(tool('whoami.exe', ['/user', '/fo', 'csv', '/nh']))?.[0]
+  if (!sid) throw new Error('no account id')
+  tool('icacls.exe', [dir, '/inheritance:r', '/grant:r', `*${sid}:(OI)(CI)F`, '*S-1-5-18:(OI)(CI)F', '/q'])
+}
 
 export function createRemoteStore(userDataDir: string) {
   const dir = path.join(userDataDir, 'remote')
@@ -45,12 +64,25 @@ export function createRemoteStore(userDataDir: string) {
     }
   }
 
-  function write(name: string, content: string): void {
+  let ready = false
+  /** Before the first write of a run: no key is ever saved where others can read it. */
+  function prepare(): void {
+    if (ready && fs.existsSync(dir)) return
     fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+    try {
+      ownerOnly(dir)
+    } catch (err) {
+      throw new Error(`沒辦法把手機遠端的資料夾設成只有你能讀取，所以沒有儲存：${dir}（${(err as Error).message.slice(0, 200)}）`)
+    }
+    ready = true
+  }
+
+  function write(name: string, content: string): void {
+    prepare()
     const tmp = at(`${name}.${randomUUID()}.tmp`)
     try {
       fs.writeFileSync(tmp, content, { mode: 0o600, flag: 'wx' })
-      fs.renameSync(tmp, at(name))
+      renameWithRetry(tmp, at(name))
     } finally {
       fs.rmSync(tmp, { force: true })
     }
@@ -64,7 +96,10 @@ export function createRemoteStore(userDataDir: string) {
   return {
     async identity(): Promise<Identity> {
       const saved = json<StoredIdentity>('identity.json')
-      if (saved) return importIdentity(saved)
+      if (saved) {
+        prepare()
+        return importIdentity(saved)
+      }
       const made = await createIdentity(true)
       write('identity.json', JSON.stringify(await exportIdentity(made)))
       return made
@@ -84,13 +119,14 @@ export function createRemoteStore(userDataDir: string) {
         } catch {
           return []
         }
-      }).slice(-AUDIT_KEPT).reverse()
+      }).slice(-AUDIT_SHOWN).reverse()
     },
     addAudit(entry: StoredAudit): void {
-      fs.mkdirSync(dir, { recursive: true, mode: 0o700 })
+      prepare()
       fs.appendFileSync(at('audit.jsonl'), `${JSON.stringify(entry)}\n`, { mode: 0o600 })
+      if (fs.statSync(at('audit.jsonl')).size < AUDIT_BYTES) return
       const lines = (read('audit.jsonl') ?? '').split('\n').filter(Boolean)
-      if (lines.length > AUDIT_KEPT * 1.25) write('audit.jsonl', `${lines.slice(-AUDIT_KEPT).join('\n')}\n`)
+      write('audit.jsonl', `${lines.slice(-AUDIT_KEPT).join('\n')}\n`)
     },
   }
 }

@@ -16,6 +16,8 @@ export interface Env {
   ROOM: DurableObjectNamespace<Room>
   PAIRING: DurableObjectNamespace<Pairing>
   ASSETS: Fetcher
+  /** Connections per address: strangers must not use up the day's free requests to the rooms. */
+  CONNECTIONS?: RateLimit
   /** SHA-256 of the registration code, base64url. Unset = no new computer can register. */
   REGISTRATION_HASH?: string
 }
@@ -35,6 +37,7 @@ interface Attachment {
 
 const AUTH_MS = 15_000
 const MAX_DEVICES = 20
+const MAX_UNPROVEN = 50
 const MAX_CONTROL = 16_000
 /** The computer pings every 30 seconds; one that fell asleep never says goodbye. */
 const HOST_SILENT_MS = 80_000
@@ -74,11 +77,20 @@ export class Room extends DurableObject<Env> {
       this.send<RelayToPairing>(server, { t: 'joined' })
       this.toHost({ t: 'pair-joined' })
     } else {
+      this.makeRoom()
       this.accept(server, { role, origin: url.origin, room, id, nonce, until: Date.now() + AUTH_MS })
       server.send(JSON.stringify({ t: 'challenge', nonce }))
     }
     await this.wakeAt((server.deserializeAttachment() as Attachment).until!)
     return new Response(null, { status: 101, webSocket: client })
+  }
+
+  /** Anyone may ask to come in; the one who asked longest ago without proof makes room. */
+  private makeRoom(): void {
+    const waiting = this.ctx.getWebSockets('member').filter((s) => s.readyState === WebSocket.OPEN && (s.deserializeAttachment() as Attachment).until)
+    if (waiting.length < MAX_UNPROVEN) return
+    const until = (s: WebSocket) => (s.deserializeAttachment() as Attachment).until!
+    waiting.reduce((a, b) => (until(b) < until(a) ? b : a)).close(CLOSE.timeout, 'too many')
   }
 
   private accept(socket: WebSocket, attachment: Attachment): void {
@@ -171,7 +183,8 @@ export class Room extends DurableObject<Env> {
 
   private async proveDevice(socket: WebSocket, a: Attachment, m: Record<string, unknown>): Promise<void> {
     const sign = await this.ctx.storage.get<string>(`device:${a.id}`)
-    if (!sign) return socket.close(CLOSE.revoked, 'revoked')
+    // Without a list from the computer nobody was taken off it: a relay set up again starts empty.
+    if (!sign) return (await this.ctx.storage.get('listed')) ? socket.close(CLOSE.revoked, 'revoked') : socket.close(CLOSE.denied, 'no list yet')
     if (m.t !== 'auth' || !isText(m.signature, 200) || !(await verifyChallenge(sign, { origin: a.origin, room: a.room, role: 'device', nonce: a.nonce }, m.signature))) {
       return socket.close(CLOSE.denied, 'signature')
     }
@@ -243,7 +256,7 @@ export class Room extends DurableObject<Env> {
     const saved = await this.ctx.storage.list<string>({ prefix: 'device:' })
     const gone = [...saved.keys()].filter((k) => !wanted.has(k))
     if (gone.length) await this.ctx.storage.delete(gone)
-    if (wanted.size) await this.ctx.storage.put(Object.fromEntries(wanted))
+    await this.ctx.storage.put({ ...Object.fromEntries(wanted), listed: true })
     for (const socket of this.sockets('device')) {
       if (!wanted.has(`device:${(socket.deserializeAttachment() as Attachment).id}`)) socket.close(CLOSE.revoked, 'revoked')
     }

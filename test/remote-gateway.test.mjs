@@ -3,8 +3,8 @@ import assert from 'node:assert/strict'
 
 import { builtinNodes, defaultCanvasState, nodeSessionKey } from '../packages/core/src/canvas.ts'
 import { WAIT_ACTIONS } from '../packages/core/src/factory-view.ts'
-import { createGateway, createLedger, parseCommand } from '../packages/core/src/remote/gateway.ts'
-import { buildState, createHider, projectId } from '../packages/core/src/remote/snapshot.ts'
+import { createGateway, createLedger, parseCommand, screenId } from '../packages/core/src/remote/gateway.ts'
+import { buildState, createHider, cutText, projectId } from '../packages/core/src/remote/snapshot.ts'
 
 const NOW = 10_000_000
 const HOME = 'C:\\Users\\someone'
@@ -25,11 +25,13 @@ function world() {
     progress: new Map([['run', reading({ state: 'working', tool: 'Edit', at: NOW })]]),
     alive: new Set(['run']),
     calls: [],
+    screen: { cols: 80, rows: 24, data: 'one' },
   }
-  const call = (name, result) => async (...args) => { w.calls.push([name, ...args]); return result }
+  const call = (name, result) => async (...args) => { w.calls.push([name, ...args.filter((a) => typeof a !== 'function')]); return result }
   w.port = {
     source: async () => ({ board: w.board, canvas: w.canvas, progress: (k) => w.progress.get(k) ?? null, alive: w.alive, projects: [{ path: PROJECT, name: 'reports-web' }], home: HOME, tasteOf: () => null, now: NOW }),
     isAlive: async (k) => w.alive.has(k),
+    screen: async () => w.screen,
     keys: (...args) => { w.calls.push(['keys', ...args]) },
     message: call('message', { via: 'typed' }),
     startCard: call('startCard'), resumeCard: call('resumeCard'), verifyAgain: call('verifyAgain'), acceptVerify: call('acceptVerify'),
@@ -52,7 +54,7 @@ test('nothing but the known commands gets in, and no handler name does (AC-7)', 
   const handlers = [...names].map((m) => m[1])
   assert.ok(handlers.length > 100, `found ${handlers.length} handlers`)
   for (const name of [...handlers, 'constructor', '__proto__', '', null, 7]) assert.throws(() => parseCommand({ name, item: 'card:run', taskId: 'run' }), { code: 'BAD_COMMAND' }, String(name))
-  for (const c of [null, [], 'act', { name: 'start', item: '../x' }, { name: 'key', item: 'card:run', key: 'ctrl-c' }, { name: 'create', kind: 'card', project: 'p', title: 'x'.repeat(201), start: true },
+  for (const c of [null, [], 'act', { name: 'start', item: '../x' }, { name: 'key', item: 'card:run', key: 'ctrl-c', seen: 'x' }, { name: 'key', item: 'card:run', key: 'enter' }, { name: 'create', kind: 'card', project: 'p', title: 'x'.repeat(201), start: true },
     { name: 'message', item: 'card:run', mode: 'card', text: 'x'.repeat(20_001) }, { name: 'message', item: 'card:run', mode: 'card', text: '  ' }]) assert.throws(() => parseCommand(c), { code: 'BAD_COMMAND' })
   assert.deepEqual(parseCommand({ name: 'start', item: 'card:a', cwd: 'C:\\', command: 'rm' }), { name: 'start', item: 'card:a' }, 'extra fields are dropped')
 })
@@ -228,4 +230,96 @@ test('the tabs: what waits, what runs, what is over', async () => {
   assert.equal(s.items['card:stop'].ask.body.text, 'All done')
   assert.equal(s.items['card:stop'].canResume, true)
   assert.equal(s.items['card:todo'].canStart, true)
+})
+
+test('a key that answers goes only to the screen that was seen', async () => {
+  const w = world()
+  const press = (key, seen) => w.run({ name: 'key', item: 'card:run', key, seen })
+  const seen = screenId(w.screen)
+  assert.equal((await press('enter', seen)).state, 'done')
+  w.screen = { ...w.screen, data: 'one\x1b]0;a new title\x07' }
+  assert.equal((await press('1', seen)).state, 'done', 'a title is not on the screen')
+  w.screen = { ...w.screen, data: 'rm -rf x ?' }
+  for (const key of ['enter', '1', '2', '3']) assert.equal((await press(key, seen)).error.code, 'STALE_PROMPT')
+  assert.deepEqual(w.calls.map((c) => c[2]), ['\r', '1'])
+  for (const key of ['esc', 'up', 'down']) assert.equal((await press(key, seen)).state, 'done', 'these approve nothing')
+})
+
+test('a phone taken off the list runs nothing more, whatever it had queued', async () => {
+  const w = world()
+  let allowed = true
+  let release
+  w.port.message = async (id, text, still) => { w.calls.push(['message', text]); if (w.calls.length === 1) await new Promise((r) => { release = r }); if (!still()) throw Object.assign(new Error('no'), { code: 'NOT_ALLOWED' }); w.calls.push(['typed', text]) ; return { via: 'typed' } }
+  const ledger = createLedger(w.gateway, 'phone', () => {}, () => 0, () => allowed)
+  const all = Array.from({ length: 5 }, (_, i) => ledger.run(`m${i}`, { name: 'message', item: 'card:run', mode: 'card', text: `m${i}` }, async () => {}))
+  while (!release) await new Promise((r) => setTimeout(r, 5))
+  allowed = false
+  release()
+  for (const outcome of await Promise.all(all)) assert.equal(outcome.error.code, 'BLOCKED')
+  assert.deepEqual(w.calls, [['message', 'm0']])
+})
+
+test('nobody can flood the computer, or push the log out with noise', async () => {
+  const w = world()
+  const audit = []
+  let now = 0
+  const ledger = createLedger(w.gateway, 'phone', (e) => audit.push(e), () => now)
+  const bad = (i) => ledger.run(`b${i}`, { name: 'nope' }, async () => {})
+  for (let i = 0; i < 200; i += 1) await bad(i)
+  assert.equal(audit.length, 2, 'one line for the bad command, one for too many')
+  assert.equal((await ledger.run('x', { name: 'start', item: 'card:todo' }, async () => {})).error.code, 'BLOCKED')
+  assert.deepEqual(w.calls, [])
+  now += 5000
+  assert.equal((await ledger.run('y', { name: 'start', item: 'card:todo' }, async () => {})).state, 'done')
+
+  w.port.message = () => new Promise(() => {})
+  now += 60_000
+  for (let i = 0; i < 20; i += 1) void ledger.run(`w${i}`, { name: 'message', item: 'card:run', mode: 'card', text: 'hi' }, async () => {})
+  assert.equal((await ledger.run('z', { name: 'start', item: 'card:todo' }, async () => {})).error.code, 'BLOCKED', 'twenty are still running')
+})
+
+test('a log that cannot be written stops nothing', async (t) => {
+  t.mock.method(console, 'error', () => {})
+  const w = world()
+  const ledger = createLedger(w.gateway, 'phone', () => { throw new Error('ENOSPC') })
+  assert.equal((await ledger.run('a', { name: 'start', item: 'card:todo' }, async () => {})).state, 'done')
+})
+
+test('what happened on the computer is told without its folders', async () => {
+  const w = world()
+  w.port.startCard = async () => { throw new Error(`cannot create ${PROJECT}\\x`) }
+  const made = await w.run({ name: 'create', kind: 'card', project: projectId(PROJECT), title: 'T', start: true })
+  assert.match(made.note, /cannot create <reports-web>/)
+  const ledger = createLedger(w.gateway, 'phone', () => {})
+  const pushed = await ledger.run('p', { name: 'push', subscription: null, prefs: { waiting: true, done: true, night: true, hideTitle: false } }, async () => { throw new Error(`EPERM ${HOME}`) })
+  assert.ok(!pushed.error.message.includes('someone'))
+})
+
+test('two folders never look the same', async () => {
+  const w = world()
+  const other = 'D:\\work\\reports-web'
+  w.board.in_progress.push(card('two', { projectPath: other, worktreePath: `${other}\\.vibeflow\\vf-2` }), card('here', { projectPath: other, worktreePath: other, inPlace: true }))
+  w.progress.set('run', asking('a', `rm -rf ${WORKTREE} ${other}\\.vibeflow\\vf-2 ${PROJECT} ${other}`))
+  w.progress.set('here', asking('b', `rm -rf ${other}`))
+  const state = await w.state()
+  assert.equal(state.items['card:run'].ask.body.text, 'rm -rf <工作目錄> <其他工作目錄 vf-2> <reports-web> <reports-web 2>')
+  assert.equal(state.items['card:here'].ask.body.text, 'rm -rf <reports-web 2>', 'the project folder itself is no worktree')
+  assert.equal(state.items['card:two'].project, 'reports-web 2')
+})
+
+test('hiding folders takes no longer on text made to be slow', async () => {
+  const w = world()
+  w.board.in_progress = Array.from({ length: 100 }, (_, i) => card(`p${i}`, { projectPath: '/srv/app', worktreePath: `/srv/app/.vibeflow/vf-${i}` }))
+  const hide = createHider({ ...(await w.port.source()), home: '/home/me' })
+  const started = performance.now()
+  hide('/'.repeat(100_000))
+  hide('/srv'.repeat(25_000))
+  assert.ok(performance.now() - started < 2000)
+  assert.equal(hide('see ///srv//app/x'), 'see <reports-web>/x')
+})
+
+test('text is cut between words, so no half folder is left', () => {
+  assert.equal(cutText('short', 10, '…'), 'short')
+  assert.equal(cutText(`${'a '.repeat(50)}/home/someone/x`, 108, '…').includes('/home'), false)
+  assert.ok(cutText('字'.repeat(5000), 2000, '…').length > 900)
 })

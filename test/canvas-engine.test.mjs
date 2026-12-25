@@ -576,7 +576,7 @@ test('a turn that ends on a question waits with the agent\'s message, and the re
   await assert.rejects(h.engine.decide('tq', 'pass'), /不適用/)
 
   await h.engine.decide('tq', 'reply', { note: ' 送出，但把 abc123 換成完整連結 ' })
-  assert.deepEqual(h.log.delivered.at(-1), { key, text: '送出，但把 abc123 換成完整連結' })
+  assert.deepEqual(h.log.delivered.at(-1), { key, text: '<vibeflow from="person">\n送出，但把 abc123 換成完整連結\n</vibeflow>' })
   assert.equal(h.task('tq').status, 'running')
   assert.equal(h.task('tq').waiting, undefined)
   assert.equal(h.task('tq').runs.at(-1).endedAt, undefined)

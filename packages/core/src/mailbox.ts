@@ -79,7 +79,7 @@ export function isBlocked(activity: Activity | null): boolean {
  * paste early and turns the rest of it into keys.
  */
 export function bracketedPaste(text: string): string {
-  return PASTE_START + text.replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '') + PASTE_END
+  return PASTE_START + text.replace(/\x1b\[20[01]~/g, '').replace(/\r\n?/g, '\n').replace(/[\x00-\x08\x0b-\x1f\x7f-\x9f]/g, '') + PASTE_END
 }
 
 /**

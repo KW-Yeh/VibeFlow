@@ -22,6 +22,9 @@ export default {
     const from = request.headers.get('Origin')
     if (from && from !== url.origin) return new Response('Forbidden', { status: 403 })
 
+    const address = request.headers.get('CF-Connecting-IP') ?? ''
+    if (env.CONNECTIONS && !(await env.CONNECTIONS.limit({ key: address })).success) return new Response('Too many connections', { status: 429 })
+
     const join = (role: string, room: string, id = '') => {
       const to = new URL(url.origin)
       to.search = new URLSearchParams({ role, room, id }).toString()
