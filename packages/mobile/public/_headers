@@ -14,7 +14,5 @@
   Strict-Transport-Security: max-age=31536000
   Cache-Control: no-cache
 
-# Names carry a hash of what is inside.
-/assets/*
-  ! Cache-Control
-  Cache-Control: public, max-age=31536000, immutable
+# No longer cache for /assets: the rule would also cover the 404 of a file that a
+# deploy has not uploaded yet, and the service worker keeps the files anyway.
