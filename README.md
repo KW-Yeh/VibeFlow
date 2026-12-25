@@ -8,7 +8,7 @@
 
 每張卡片是一個任務。卡片一開始，VibeFlow 就幫它開一條獨立的 Git 分支與 worktree，在裡面啟動 Claude Code 或 Codex，並把即時終端機放在卡片旁邊。好幾張卡可以同時跑，彼此不會改到同一份檔案，你的專案資料夾本身也不會被切換分支。
 
-[![觀看 80 秒的 VibeFlow 介紹影片（無聲音，有字幕）](docs/media/vibeflow-intro-thumb.jpg)](https://cdn.jsdelivr.net/gh/KW-Yeh/VibeFlow@main/docs/media/vibeflow-intro-web.mp4)
+https://github.com/user-attachments/assets/ed1e417e-1c49-4713-b986-5a576eb2d8b6
 
 ```bash
 npm i -g @kw-yeh/vibeflow@latest
