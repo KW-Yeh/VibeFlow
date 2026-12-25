@@ -42,6 +42,7 @@ the project folder is chosen **per task** at creation time (there is no global
 | Build Web UI | `npm run build:web` | Static export of the renderer into `app/` (what `vibeflow` serves). `-- --webpack` on restricted runners. |
 | Build npm package | `npm run build:npm` | esbuild bundle of core+cli+tui + the Web UI into `dist-npm/`; then `npm pack ./dist-npm`. Never `npm publish` locally — CI publishes with provenance. |
 | E2E | `npm run test:e2e` | Playwright (playwright-core, the installed Edge/Chrome) drives the Web UI against a real host with a fake agent. Needs `npm run build:web` first. |
+| Phone app (手機遠端) | `npm run build:mobile`; `npm run relay:setup` / `npm run relay:deploy` | The app the relay serves, into `dist-mobile/`; the other two deploy it and the relay to the user's own Cloudflare account, so only on the user's word (`docs/features/mobile-remote/setup.md`). `-- --dry-run` checks without deploying |
 | Doctor | `npm run doctor` | Environment checks; `-- --skip agents` where no agent CLI is installed |
 | Update npm install | `vibeflow update` | Only from the globally installed npm package; installs its `@latest` release and asks the user to restart a running host. Source, npx, and local installs are refused. |
 | Create task via CLI | `npm run vibeflow -- task create --project <path> --title <text> --prompt <text> --profile dev` | Creates a board card plus git branch/worktree; use `--profile dev` for the dev store and omit it for the default store. `--help` lists every option |
@@ -120,12 +121,15 @@ packages/                  npm workspaces (see packages/core/IPC_API_MAP.md)
 │   ├── release.ts / report.ts  release slots and order; batch reports (table, narrative, retention)
 │   ├── progress-tracker.ts finds and tails each running card's transcripts + hook events
 │   ├── canvas.ts / canvas-engine.ts / canvas-store.ts  the factory (工廠): types and rules, the step engine, its own state file
+│   ├── remote/            手機遠端, the computer's side: gateway.ts (the only commands a phone has), snapshot.ts (the only fields it sees), session / relay-client / store; phone.ts and protocol.ts are the phone's side and renderer-safe
 │   └── artifacts.ts, decisions.ts, recent-projects.ts, library.ts, subagents.ts, …
 ├── core/builtin-skills/   skills VibeFlow ships (copied to dist/builtin-skills by build:npm)
 ├── cli/src/               `vibeflow` command: main.ts (dispatch), host.ts (lock+core+server),
 │                          remote.ts (client of a running host), doctor.ts, task-command.ts
 ├── tui/src/index.ts       Ink board; Enter = tmux attach, or pty passthrough (Ctrl+] back)
 │   └── task-form.ts       n / e: the new-task and edit-task forms (Web UI fields; description in $EDITOR)
+├── mobile/                the phone's PWA (own build: scripts/build-mobile.mjs)
+├── relay/                 Cloudflare Worker + Durable Objects joining a computer and its phones; reads no content
 └── web/                   placeholder — the Web UI is still /renderer
 
 renderer/                  Next.js app (Pages Router)
@@ -160,6 +164,7 @@ renderer/                  Next.js app (Pages Router)
 └── preload.d.ts           declares window.vibeflow (core's VibeFlowApi)
 
 e2e/web.e2e.mjs            Playwright: the Web UI's main flow against a real host
+e2e/mobile.e2e.mjs         Playwright: a phone, the relay in workerd and a real host together
 test/                      node --test suites (test/README.md maps each suite to its target)
 
 docs/                      everything that is not code (index: docs/README.md)

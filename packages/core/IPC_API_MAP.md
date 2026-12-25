@@ -18,6 +18,9 @@ import, where no task exists yet. The two **drop** rows are gone.
 both `dialog:*` channels: the Web UI asks for a typed path instead of a native
 picker.
 
+A phone never reaches this table: its commands are the fixed list in `packages/core/src/remote/protocol.ts`,
+checked by `gateway.ts`, which uses `core.remote` (`RemotePort`).
+
 Channels added since the inventory:
 
 | Channel | Purpose |
@@ -35,6 +38,11 @@ Channels added since the inventory:
 | `host:openUpdateTerminal` | Host opens a native terminal that updates the host's own install (its node and CLI entry); `sudo` only when a directory npm rewrites is not writable |
 | `host:tmuxSetup` | Whether a pty host should suggest tmux: `needed`, `restartToUse` (installed after the host started), `canInstall` (macOS with Homebrew), `installHint` |
 | `host:openTmuxInstallTerminal` | Host opens a native terminal running Homebrew's `install tmux`; refused unless `canInstall` |
+| `remote:status` / event `remote:changed` | Host only (`packages/core/src/remote/remote.ts`, merged in `packages/cli/src/host.ts`), 手機遠端 (spec: `docs/features/mobile-remote/`): switch, relay url, whether a registration code is saved (never the code), connection and why not, paired phones, the pairing in progress |
+| `remote:configure` | `{ enabled?, url?, code?, keepAwake? }`; https origins only (http for 127.0.0.1); turning on needs a url and a code. Off closes the connection to the relay |
+| `remote:pair:start` / `remote:pair:answer` / `remote:pair:cancel` | An 8-character code for ten minutes; `answer` takes `{ allow, number }` and is refused unless `number` is the one on screen |
+| `remote:revoke` | `(deviceId)`: cut off at once, its key no longer works |
+| `remote:audit` | The last 2,000 things phones did, newest first, without message text |
 | `progress:get` | A running card's progress (todos, token usage, activity) read from its agent transcript; `null` until there is one (`progress-tracker.ts`) |
 | event `progress:update` | `{ taskId, progress }` on every change to a tracked card's progress |
 | event `progress:notify` | `{ taskId, title, notifications }` stage notifications, already filtered by `settings.notifications` |

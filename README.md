@@ -148,6 +148,14 @@ vibeflow taste metrics       # 品味循環的一行摘要；taste --help 列出
 
 再次執行 `vibeflow` 或 `vibeflow tui` 時，會連到已在執行的那一個，不會開出第二份。
 
+**手機遠端（預設關閉）**
+
+- 離開座位時，用手機查看看板與工廠、允許或拒絕 agent 的權限請求、回答問題、傳訊息、新增工作，也可以收通知。
+- 需要你自己的 Cloudflare 帳號，免費方案即可：中繼部署在那裡，負責轉送電腦與手機之間的內容。內容端對端加密，中繼看不到。電腦只往外連線，不開 port。
+- 每支手機都要在電腦上比對數字並允許後才能使用，可以隨時在「設定 → 手機遠端」撤銷。手機不能完成或刪除卡片，也不能 commit 或 push。
+- 沒有開啟時，不會有任何連往中繼的連線。
+- 設定方式見 [docs/features/mobile-remote/setup.md](docs/features/mobile-remote/setup.md)，規格與安全設計見 [docs/features/mobile-remote/](docs/features/mobile-remote/spec.md)。
+
 **本機伺服器的安全性**
 
 VibeFlow 的本機伺服器能啟動 agent、寫入終端機，因此：
