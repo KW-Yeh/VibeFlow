@@ -180,9 +180,10 @@ async function assertFactoryFits(page) {
   await page.setViewportSize({ width, height })
 }
 
+/** Only a terminal on screen: another card's stays mounted while hidden, and keys typed before this one attaches are lost. */
 async function waitForTerminal(page, needle, timeout = 30_000) {
   await page.waitForFunction(
-    (n) => Array.from(document.querySelectorAll('.xterm-rows')).some((r) => r.textContent.includes(n)),
+    (n) => Array.from(document.querySelectorAll('.xterm-rows')).some((r) => r.getClientRects().length > 0 && r.textContent.includes(n)),
     needle,
     { timeout }
   )
