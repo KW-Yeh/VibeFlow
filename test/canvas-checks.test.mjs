@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { checkNode } from '../packages/core/src/canvas-checks.ts'
+import { checkNode, worktreeMark } from '../packages/core/src/canvas-checks.ts'
 import { makeNode } from '../packages/core/src/canvas.ts'
 import { git, makeRepo, writeFile } from './support/repo.mjs'
 
@@ -18,12 +18,11 @@ async function lockedRepo(t) {
   const lockSha = await commit(projectPath, 'test/locked.test.ts', 'v1')
   const handoff = await commit(projectPath, 'test/locked.test.ts', 'v2 for the new signature')
   const locks = [{ nodeId: 'char', sha: lockSha, files: ['test/locked.test.ts'] }]
-  const check = (lockBase) => checkNode({
+  const check = (handoffSha, theirs) => checkNode({
     worktree: projectPath,
     node: makeNode('watch_pr', 'watch'),
-    startSha: lockBase,
-    lockBase,
-    locks,
+    startSha: handoffSha,
+    grounds: { locks, handoffSha, theirs },
     hasReport: true,
     pr: async () => null,
   })
@@ -60,4 +59,23 @@ test('without a hand-off base the lock commit is the base, as before', async (t)
   const { check } = await lockedRepo(t)
   const result = await check(undefined)
   assert.deepEqual(result.lockedChanged, ['test/locked.test.ts'])
+})
+
+test('what the person left counts against nobody for as long as it stays as they left it (factory-first AC-35)', async (t) => {
+  const { repo, handoff, check } = await lockedRepo(t)
+  await writeFile(repo, 'test/locked.test.ts', 'put right by hand')
+  await writeFile(repo, 'notes.md', 'mine')
+  const { files: theirs } = await worktreeMark(repo)
+  let result = await check(handoff, theirs)
+  assert.deepEqual([result.lockedChanged, result.files], [[], []])
+
+  // Changed again after that, both are an agent's doing; so is putting back what the person had changed.
+  await writeFile(repo, 'notes.md', 'by an agent')
+  await git(repo, 'checkout', '--', 'test/locked.test.ts')
+  result = await check(handoff, theirs)
+  assert.deepEqual([result.lockedChanged, result.files], [['test/locked.test.ts'], ['notes.md', 'test/locked.test.ts']])
+
+  // More than can be named was let pass at once: nothing uncommitted is held against anybody.
+  result = await check(handoff, { '*': '' })
+  assert.deepEqual(result.files, [])
 })

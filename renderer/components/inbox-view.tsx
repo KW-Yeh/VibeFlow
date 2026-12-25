@@ -14,7 +14,7 @@ const TABS: { id: InboxTab; label: string }[] = [
   { id: 'jira', label: 'Jira' }, { id: 'issues', label: 'Issues' }, { id: 'prs', label: 'Pull Requests' },
 ]
 
-export function InboxView({ view, onViewChange, tab, onTabChange, jira, github, githubFilters, onGithubFiltersChange, jiraCards, githubCards, onCreateJira, onConvertGithub, onOpenTask, onOpenSettings, onNewTask }: {
+export function InboxView({ view, onViewChange, tab, onTabChange, jira, github, githubFilters, onGithubFiltersChange, jiraCards, githubCards, onCreateJira, onConvertGithub, onOpenTask, onHandToFactory, onOpenInFactory, onOpenSettings, onNewTask }: {
   view: BoardView
   onViewChange: (view: BoardView) => void
   tab: InboxTab
@@ -28,6 +28,8 @@ export function InboxView({ view, onViewChange, tab, onTabChange, jira, github, 
   onCreateJira: (ticket: JiraTicket) => void
   onConvertGithub: (item: GithubItem, projectPath?: string) => void
   onOpenTask: (taskId: string) => void
+  onHandToFactory: (text: string, projectPath?: string) => void
+  onOpenInFactory: (id: string) => void
   onOpenSettings: () => void
   onNewTask: () => void
 }) {
@@ -57,10 +59,12 @@ export function InboxView({ view, onViewChange, tab, onTabChange, jira, github, 
       </button>)}
     </div></LayoutGroup>
     {tab === 'jira' ? <JiraPanel {...jira} onRefresh={jira.refresh}
-      boardCards={jiraCards} onCreate={onCreateJira} onOpenTask={onOpenTask} onOpenSettings={onOpenSettings} />
+      boardCards={jiraCards} onCreate={onCreateJira} onOpenTask={onOpenTask} onOpenSettings={onOpenSettings}
+      onHandToFactory={onHandToFactory} onOpenInFactory={onOpenInFactory} />
       : <GithubView view={view} onViewChange={onViewChange} inbox={github.inbox} loading={github.loading} error={github.error}
         onRefresh={github.refresh} filters={githubFilters[tab]} onFiltersChange={(filters) => onGithubFiltersChange(tab, filters)}
         boardCards={githubCards} onConvert={onConvertGithub} onOpenTask={onOpenTask} onOpenSettings={onOpenSettings}
+        onHandToFactory={onHandToFactory} onOpenInFactory={onOpenInFactory}
         sourceKind={tab} embedded />}
   </div>
 }

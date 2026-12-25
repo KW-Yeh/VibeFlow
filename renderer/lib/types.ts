@@ -138,6 +138,7 @@ export type {
   PlanningAgent,
   PlanSchedule,
   PlanScope,
+  ScopeQuestion,
   Research,
   ResearchKind,
   ResearchStatus,
@@ -154,5 +155,5 @@ export type {
   RemoteSettingsPatch,
   RemoteStatus,
 } from '../../packages/core/src/remote/status'
-export type { DecideAction } from '../../packages/core/src/canvas-engine'
+export type { DecideAction, PlanAction } from '../../packages/core/src/canvas-engine'
 export type { CanvasNotifyPayload, CanvasResearchFiles, CanvasSpecVersions, CanvasTaskFiles } from '../../packages/core/src/client'

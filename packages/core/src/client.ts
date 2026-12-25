@@ -44,7 +44,7 @@ import type { RemoteStatus, RemoteAuditEntry, RemoteSettingsPatch } from './remo
 import type { SubAgentRun } from './subagents'
 import type { AdjustEffect } from './canvas-adjust'
 import type { AdjustmentRecord, CanvasSettings, CanvasState, CanvasTask, LoopNode, LoopTemplate, NightSettings, PlanGate, PlanningAgent, PlanSchedule, Research, ResearchKind, TaskProposal, TemplateProblems } from './canvas'
-import type { DecideAction } from './canvas-engine'
+import type { DecideAction, PlanAction } from './canvas-engine'
 import type { DeliveryVia } from './mailbox'
 import type { ProgressNotification, TaskProgress } from './progress'
 import type { ChatAttachment, Conversation } from './chat-store'
@@ -454,17 +454,20 @@ export function createBridge(t: BridgeTransport) {
     onNotify: (callback: (payload: CanvasNotifyPayload) => void): (() => void) => t.on('canvas:notify', (p) => callback(p as CanvasNotifyPayload)),
     createResearch: (input: { title: string; background?: string; projectPath: string; agent?: AgentCliId; model?: string; effort?: AgentEffort }): Promise<Research> => t.invoke('canvas:research:create', input),
     /** One text: a link to the person's own PR goes to PR 照護, anything else is planned first. Answers the id of what it made. */
-    submit: (input: { text: string; projectPath: string; agent?: AgentCliId; model?: string; effort?: AgentEffort; schedule?: PlanSchedule }): Promise<{ id: string }> => t.invoke('canvas:submit', input),
+    submit: (input: { text: string; projectPath: string; agent?: AgentCliId; model?: string; effort?: AgentEffort; schedule?: PlanSchedule; kind?: ResearchKind; attachments?: AttachmentInput[] }): Promise<{ id: string }> => t.invoke('canvas:submit', input),
     setResearchKind: (input: { researchId: string; kind: ResearchKind }): Promise<Research> => t.invoke('canvas:research:kind', input),
     continueResearch: (input: { researchId: string; text?: string }): Promise<Research> => t.invoke('canvas:research:continue', input),
+    /** The person's answer to a plan that stopped. */
+    decideResearch: (input: { researchId: string; action: PlanAction; note?: string; requestId?: string }): Promise<void> => t.invoke('canvas:research:decide', input),
     recheckResearch: (researchId: string): Promise<{ ok: boolean; problems: string[]; files?: string[] }> => t.invoke('canvas:research:recheck', researchId),
     saveProposals: (input: { researchId: string; proposals: TaskProposal[] }): Promise<Research> => t.invoke('canvas:research:proposals', input),
     confirmResearch: (input: { researchId: string; proposals: TaskProposal[]; start?: boolean; schedule?: PlanSchedule }): Promise<CanvasTask[]> => t.invoke('canvas:research:confirm', input),
     deleteResearch: (researchId: string): Promise<void> => t.invoke('canvas:research:delete', researchId),
     researchFiles: (researchId: string): Promise<CanvasResearchFiles> => t.invoke('canvas:research:files', researchId),
     place: (input: { taskId: string; templateId: string }): Promise<CanvasTask> => t.invoke('canvas:task:place', input),
-    unplace: (taskId: string): Promise<CanvasTask> => t.invoke('canvas:task:unplace', taskId),
     stop: (taskId: string): Promise<void> => t.invoke('canvas:task:stop', taskId),
+    /** A stopped task goes on from the step it was stopped at. */
+    continueTask: (taskId: string): Promise<void> => t.invoke('canvas:task:continue', taskId),
     rerun: (taskId: string): Promise<void> => t.invoke('canvas:task:rerun', taskId),
     goBack: (input: { taskId: string; nodeId: string; note?: string }): Promise<void> => t.invoke('canvas:task:goBack', input),
     decide: (input: { taskId: string; action: DecideAction; note?: string; nodeId?: string; requestId?: string }): Promise<void> => t.invoke('canvas:task:decide', input),
@@ -485,8 +488,12 @@ export function createBridge(t: BridgeTransport) {
     adjustReport: (input: { sessionKey: string; effect: AdjustEffect; kind?: ResearchKind; reason?: string }): Promise<{ ok: boolean; problems: string[] }> =>
       t.invoke('canvas:adjust:report', input),
     taskFiles: (taskId: string): Promise<CanvasTaskFiles> => t.invoke('canvas:task:files', taskId),
-    taskDiff: (taskId: string): Promise<string | null> => t.invoke('canvas:task:diff', taskId),
-    /** A finished task's whole change: its local branch, else its PR's files. */
+    /** What the task's steps left for the person: screenshots, recordings, files. */
+    artifacts: (taskId: string): Promise<{ dir: string; files: TaskArtifact[] }> => t.invoke('canvas:task:artifacts', taskId),
+    artifact: (taskId: string, name: string): Promise<ArtifactContent | null> => t.invoke('canvas:task:artifact', taskId, name),
+    /** Answers why the folder did not open, or ''. */
+    openArtifacts: (taskId: string): Promise<string> => t.invoke('canvas:task:openArtifacts', taskId),
+    /** The task's whole change: its worktree while it has one, its local branch, else its PR's files. */
     rangeDiff: (taskId: string): Promise<RangeDiff> => t.invoke('canvas:task:rangeDiff', taskId),
     rangeFile: (taskId: string, filePath: string): Promise<DiffFile | null> => t.invoke('canvas:task:rangeFile', taskId, filePath),
     /** The task's PR, as the card's PR chip shows it; `force` skips the 30-second cache. */
@@ -666,7 +673,7 @@ export type VibeFlowApi = ReturnType<typeof createBridge>
 
 export interface CanvasNotifyPayload {
   taskId: string
-  kind: 'waiting' | 'done'
+  kind: 'waiting' | 'done' | 'ready'
   title: string
   reason: string | null
 }

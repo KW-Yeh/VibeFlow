@@ -84,6 +84,21 @@ export interface PlanApproval {
   at: number
 }
 
+/** Why a plan stopped for the person; absent on one stopped before the reason was kept. */
+export type PlanWaitKind = 'question' | 'no_report' | 'permission' | 'session_lost' | 'launch_failed' | 'files_changed'
+
+export interface PlanWaiting {
+  kind?: PlanWaitKind
+  reason: string
+  files?: string[]
+  /** What the agent said when it stopped. */
+  message?: string
+  /** permission: as CanvasWaiting.request and silent. */
+  request?: PermissionRequest
+  silent?: boolean
+  at: number
+}
+
 export interface Research {
   id: string
   title: string
@@ -116,8 +131,20 @@ export interface Research {
   baseline: string[]
   /** What the last report was missing. */
   problems?: string[]
-  /** Why the research stopped for the person (Codex changed project files). */
-  waiting?: { reason: string; files?: string[]; at: number }
+  waiting?: PlanWaiting
+  /** When it was last given something to do: a turn that ended earlier is not the answer to it. */
+  askedAt?: number
+  /** What it is being told, until that has gone out: a host that ends in between tells it again. */
+  telling?: string
+  /** It stopped without reporting and was told so once; `firstReply` is what it had said. */
+  reminded?: boolean
+  firstReply?: string
+  /** Times its session was brought back since the person last acted. */
+  reopened?: number
+  /** What planning cost, kept once its session is closed. */
+  usage?: TokenUsage
+  /** Files the person attached, by name in its `attachments/`. */
+  attachments?: string[]
   reportedAt?: number
   /** The first turn end after the report: talking to it after that reopens the research. */
   settledAt?: number
@@ -231,7 +258,7 @@ export type CanvasTaskStatus = 'confirmed' | 'queued' | 'running' | 'waiting' | 
 export type WaitKind =
   | 'permission' | 'check_failed' | 'rounds_exhausted' | 'no_report' | 'question' | 'confirm'
   | 'deps_stopped' | 'launch_failed' | 'session_lost' | 'pr_watch_failed'
-  | 'repeated_failure' | 'scope_exceeded' | 'adjust' | 'preflight'
+  | 'repeated_failure' | 'scope_exceeded' | 'adjust' | 'preflight' | 'pr_blocked'
 
 export interface CanvasWaiting {
   kind: WaitKind
@@ -241,6 +268,8 @@ export interface CanvasWaiting {
   command?: string
   /** The open dialog's whole request; absent = a question or an unknown dialog, answered in the terminal only. */
   request?: PermissionRequest
+  /** permission: the agent shows no sign of life, so there may be no dialog at all. */
+  silent?: boolean
   /** The report that led here (rounds_exhausted, confirm). */
   report?: string
   /** The agent's last reply when its turn ended (question). */
@@ -275,6 +304,17 @@ export interface NodeRun {
   prEvents?: number
   /** When it went on after a pause: a turn that ended earlier is not its answer. */
   resumedAt?: number
+  /** Times it was sent back to finish what the hand-off check missed. */
+  fixes?: number
+  /** It stopped without reporting and was told so once; `firstReply` is what it had said. */
+  reminded?: boolean
+  firstReply?: string
+  /** Times its session was brought back since the person last acted. */
+  reopened?: number
+  /** What it is being told, until that has gone out: a host that ends in between tells it again. */
+  telling?: string
+  /** Locked files an earlier session had changed, which this one was told to put back first. */
+  restore?: string[]
   /** The spec it worked from; absent = 1. */
   specVersion?: number
   /** watch_pr: set while the session waits for the next PR event; it stays open and nothing is asked of it. */
@@ -285,6 +325,16 @@ export interface CanvasLock {
   nodeId: string
   sha: string
   files: string[]
+}
+
+/** How many files a list in the state names. Every page is sent the state, and a forgotten node_modules holds tens of thousands. */
+export const FILES_KEPT = 500
+
+/** A worktree at one moment: HEAD, and what each uncommitted file held (`contentIds`). */
+export interface WorktreeMark {
+  /** Absent = git could not say. */
+  sha?: string
+  files: Record<string, string>
 }
 
 export interface CanvasPlacement {
@@ -298,13 +348,23 @@ export interface CanvasPlacement {
   /** Why it waits at the start node. */
   /** `night`: on the night list; `held`: 待開始, taken off it with work already on the branch. */
   queued?: 'deps' | 'slot' | 'quota' | 'night' | 'held'
-  /** What the step it waits to start was sent back with. */
+  /** What the step was sent back with, until its session has it. */
   feedback?: string
+  /** watch_pr: the PR event, or what the person wrote with the link, until its session has it. */
+  prEvent?: string
   /** Rounds used per judging node. */
   rounds: Record<string, number>
   locks: CanvasLock[]
-  /** HEAD when a node was last handed off: locked files are judged on what changed since. */
+  /** HEAD at the last hand-off: locked files are judged on what changed since. */
   handoffSha?: string
+  /**
+   * Files that are not the step's doing for as long as they hold this: the person
+   * changed them, or let them pass uncommitted at the last hand-off. An agent
+   * that changes one after that makes it its own.
+   */
+  theirs?: Record<string, string>
+  /** The worktree as the last agent left it, while none has the step in hand: what changes from here on is the person's. */
+  left?: WorktreeMark
 }
 
 export interface CanvasTask {
@@ -348,6 +408,10 @@ export interface CanvasTask {
   status: CanvasTaskStatus
   createdAt: number
   placement?: CanvasPlacement
+  /** Where it stood when the person stopped it. */
+  parked?: CanvasPlacement
+  /** Files the person attached, by name in its `attachments/`. */
+  attachments?: string[]
   branch?: string
   worktreePath?: string
   workspacePath?: string
@@ -401,6 +465,8 @@ export interface CanvasAdjustment {
   /** effect flow: the branch already holds work, so the flow cannot simply change. */
   hasWork?: boolean
   quotaWait?: QuotaWait
+  /** Times its session was brought back since the person last acted. */
+  reopened?: number
   paused: { status: CanvasTaskStatus; waiting?: CanvasWaiting }
 }
 
@@ -752,6 +818,28 @@ export function currentRun(task: Pick<CanvasTask, 'runs'>): NodeRun | undefined 
   return last && !last.endedAt ? last : undefined
 }
 
+/** Why no PR can come of a project; the way on is then to finish without one. */
+export const NO_REMOTE = '這個專案沒有 GitHub remote，開不了 PR'
+
+/** Its session can come back as the same conversation: Codex has none to return to. */
+export function canGoOn(task: Pick<CanvasTask, 'placement' | 'runs'>): boolean {
+  return currentNode(task)?.agent === 'claude' && Boolean(currentRun(task)?.sessionId)
+}
+
+/** Longest tail of a reply that is read for a question: agents put it last. */
+const QUESTION_TAIL = 600
+const ASKS = /[?？]|請(你|您|先)?(確認|選|決定|回覆|回答|告訴|提供|說明)|等(你|您|使用者)|需要(你|您|使用者)|要不要|是否要|\b(let me know|please (confirm|choose|advise|provide)|should i|do you want|would you like|waiting for (you|your))\b/i
+
+/** Whether a reply ends by asking the person something, rather than saying the work is over. */
+export function asksPerson(reply: string): boolean {
+  return ASKS.test(reply.trim().slice(-QUESTION_TAIL))
+}
+
+/** A question in so many words: 「請確認」 under finished work only says that it is finished. */
+export function endsOnQuestion(reply: string): boolean {
+  return /[?？]/.test(reply.trim().slice(-200))
+}
+
 /** At watch_pr with nothing to handle. */
 export function idleWatch(task: Pick<CanvasTask, 'placement' | 'provisionedAt' | 'runs'>): boolean {
   if (!task.provisionedAt || currentNode(task)?.kind !== 'watch_pr') return false
@@ -823,6 +911,22 @@ export function writeViolations(node: Pick<LoopNode, 'write' | 'testPatterns'>, 
   if (node.write === 'none') return [...changed]
   const patterns = node.testPatterns?.length ? node.testPatterns : DEFAULT_TEST_PATTERNS
   return changed.filter((f) => !patterns.some((p) => matchesPattern(f, p)))
+}
+
+/** Keys more than one task has: what waits on such a key could mean either. */
+export function repeatedKeys(items: readonly { key: string }[]): string[] {
+  const keys = items.map((i) => i.key)
+  return [...new Set(keys.filter((key, i) => keys.indexOf(key) !== i))]
+}
+
+/** Tasks that wait on each other in a ring, with whatever waits on those: none of them could ever start. */
+export function waitingRing(items: readonly { key: string; after: readonly string[] }[]): string[] {
+  const left = new Map(items.map((i) => [i.key, i.after]))
+  for (;;) {
+    const free = [...left].filter(([, after]) => !after.some((key) => left.has(key))).map(([key]) => key)
+    if (!free.length) return [...left.keys()]
+    for (const key of free) left.delete(key)
+  }
 }
 
 /** Unfinished tasks a task still waits on; a task that is gone does not hold it. */
@@ -994,7 +1098,8 @@ export function gatePass(gates: readonly (PlanGate | undefined)[], size: ScopeSi
   return null
 }
 
-const FILE_LINE = /[\w./-]+\.[A-Za-z0-9]+:\d+/
+// Only from where a path begins: tried from every letter, one long unbroken word takes minutes.
+const FILE_LINE = /(?<![\w./-])[\w./-]+\.[A-Za-z0-9]+:\d+/
 
 function section(text: string, heading: RegExp): string | null {
   const lines = text.split('\n')
@@ -1176,7 +1281,13 @@ export function researchProblems(kind: ResearchKind | undefined, files: Research
   else {
     const parsed = parseProposals(files.tasks)
     if ('error' in parsed) out.push(parsed.error)
-    else out.push(...assignmentProblems(criteriaIds(spec), parsed.proposals))
+    else {
+      const twice = repeatedKeys(parsed.proposals)
+      if (twice.length) out.push(`tasks.json 的 key 重複：${twice.join('、')}`)
+      const ring = waitingRing(parsed.proposals)
+      if (ring.length) out.push(`tasks.json 的 after 讓這些任務互相等待，沒有一張能開始：${ring.map((key) => `「${parsed.proposals.find((p) => p.key === key)!.title}」`).join('、')}`)
+      out.push(...assignmentProblems(criteriaIds(spec), parsed.proposals))
+    }
   }
   if (files.scope === null) out.push('缺少 scope.json（這次改動的範圍）')
   else if (files.scope !== undefined) {

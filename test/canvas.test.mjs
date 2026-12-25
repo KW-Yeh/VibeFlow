@@ -17,6 +17,8 @@ import {
   startable,
   validateTemplate,
   writeViolations,
+  asksPerson,
+  waitingRing,
 } from '../packages/core/src/canvas.ts'
 import { BUILTIN_REVISION, deliverableProblems, gatePass, holdsSlot, parseScope, refreshBuiltins, repeatedFailure, scopeSize } from '../packages/core/src/canvas.ts'
 import { nodeBrief } from '../packages/core/src/canvas-brief.ts'
@@ -315,4 +317,21 @@ test('a judge never sees the report of the step that wrote the code (factory-aut
   assert.match(brief('open_pr'), /TRUST-ME[\s\S]*PR 內文的全文[\s\S]*## 沒驗證與風險/)
   assert.match(brief('implement'), /## 判斷準則\n- 規格是約束/)
   assert.doesNotMatch(brief('implement', { principles: undefined }), /判斷準則/)
+})
+
+test('a reply that asks is told from one that only says it is done (factory-first AC-13)', () => {
+  for (const asks of ['要送出這則回覆嗎？', 'Which one do you want?', '擬好的草稿：…\n\n請確認後我再發出。', '有兩種做法，需要你決定。', 'Let me know how to proceed.', `${'x'.repeat(5000)}\n要用哪一個？`]) {
+    assert.ok(asksPerson(asks), asks.slice(-40))
+  }
+  for (const done of ['匯出按鈕做好了，測試都過。', 'All done. 12 tests pass.', `為什麼會慢？因為沒有分頁。\n${'已經改好。'.repeat(200)}`, '']) {
+    assert.ok(!asksPerson(done), done.slice(-40))
+  }
+})
+
+test('tasks that wait on each other are found, however long the ring is', () => {
+  const item = (key, ...after) => ({ key, after })
+  assert.deepEqual(waitingRing([item('a'), item('b', 'a'), item('c', 'a', 'b')]), [])
+  assert.deepEqual(waitingRing([item('a', 'b'), item('b', 'a')]), ['a', 'b'])
+  assert.deepEqual(waitingRing([item('free'), item('a', 'c'), item('b', 'a'), item('c', 'b'), item('later', 'c')]), ['a', 'b', 'c', 'later'])
+  assert.deepEqual(waitingRing([item('a', 'gone')]), [], 'one that is not in the list holds nobody up')
 })

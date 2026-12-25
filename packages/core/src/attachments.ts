@@ -47,7 +47,6 @@ export function fileToAttachmentInput(filePath: string): AttachmentInput {
   }
 }
 
-const BASE64_PATTERN = /^(?:[A-Za-z0-9+/]{4})*(?:[A-Za-z0-9+/]{2}==|[A-Za-z0-9+/]{3}=)?$/
 const MAX_FILENAME_BYTES = 200
 
 function truncateUtf8(value: string, maxBytes: number): string {
@@ -69,10 +68,13 @@ function safeAttachmentName(name: string): string {
 }
 
 function decodeAttachment(input: AttachmentInput): Buffer {
-  if (input.dataBase64.length % 4 !== 0 || !BASE64_PATTERN.test(input.dataBase64)) {
+  // Decoding skips what is not base64, so only what encodes back to the same text was. A pattern
+  // over the whole text overflows the stack from a few megabytes on.
+  const bytes = Buffer.from(input.dataBase64, 'base64')
+  if (bytes.toString('base64') !== input.dataBase64) {
     throw new Error(`附件格式無效：${safeAttachmentName(input.name)}`)
   }
-  return Buffer.from(input.dataBase64, 'base64')
+  return bytes
 }
 
 function ensureAttachmentExclude(worktreePath: string): void {

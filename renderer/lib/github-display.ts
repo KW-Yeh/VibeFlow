@@ -75,3 +75,12 @@ export function draftFromItem(item: GithubItem) {
     github: githubRefOf(item),
   }
 }
+
+/**
+ * What goes in the factory's box for an Issue/PR; null when the factory must not take it.
+ * A PR is only its link, which sends it straight to PR care, so it has to be the signed-in user's own.
+ */
+export function factoryTextFromItem(item: GithubItem, login: string | undefined): string | null {
+  if (item.kind === 'issue') return `${item.title}\n\n${draftFromItem(item).description}`
+  return login && item.author?.login === login ? item.url : null
+}

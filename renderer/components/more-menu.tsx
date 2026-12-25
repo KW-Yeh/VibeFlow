@@ -22,6 +22,10 @@ export interface MoreEntry {
   title?: string
 }
 
+/** The menu's width (`w-48`) and the room it keeps to the edge of the window. */
+const MENU_WIDTH = 192
+const EDGE = 8
+
 /** What the page puts under 更多; provided once by the home page. */
 export const MoreMenuContext = createContext<MoreEntry[]>([])
 
@@ -34,6 +38,13 @@ export function MoreMenu({ value, onChange }: { value: BoardView; onChange: (nex
     : shared
   const [open, setOpen] = useState(false)
   const rootRef = useRef<HTMLDivElement>(null)
+  // On a phone's width the tab can stand near the right edge, once the ones before it carry counts.
+  const [left, setLeft] = useState(0)
+  const toggle = () => {
+    const at = rootRef.current?.getBoundingClientRect().left ?? 0
+    setLeft(Math.max(EDGE - at, Math.min(0, window.innerWidth - EDGE - MENU_WIDTH - at)))
+    setOpen((v) => !v)
+  }
   const current = entries.find((entry) => entry.page === value)
 
   useEffect(() => {
@@ -68,7 +79,7 @@ export function MoreMenu({ value, onChange }: { value: BoardView; onChange: (nex
         aria-selected={Boolean(current)}
         aria-haspopup="menu"
         aria-expanded={open}
-        onClick={() => setOpen((v) => !v)}
+        onClick={toggle}
         className={cn(
           'flex items-center gap-1 px-1 text-sm font-medium outline-none transition-colors motion-reduce:transition-none focus-visible:ring-[3px] focus-visible:ring-ring/50',
           current ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
@@ -85,7 +96,7 @@ export function MoreMenu({ value, onChange }: { value: BoardView; onChange: (nex
         <ChevronDown aria-hidden="true" className="size-3.5 shrink-0" />
       </button>
       {open && (
-        <div role="menu" aria-label="更多" className="absolute left-0 top-full z-50 mt-1 w-48 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-xl">
+        <div role="menu" aria-label="更多" style={{ left }} className="absolute top-full z-50 mt-1 w-48 rounded-lg border border-border bg-popover p-1 text-popover-foreground shadow-xl">
           {entries.map((entry) => (
             <button
               key={entry.id}

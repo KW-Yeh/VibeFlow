@@ -26,6 +26,7 @@ export function AttentionItemView({
   hideActions = [],
   locked = false,
   wrap = false,
+  focusOpen = true,
   onPerform,
   className,
   body,
@@ -39,6 +40,8 @@ export function AttentionItemView({
   locked?: boolean
   /** Show the title and evidence in full instead of one line each. */
   wrap?: boolean
+  /** Put the cursor in a field that is open from the start; off where several items show at once. */
+  focusOpen?: boolean
   onPerform: (action: AttentionAction, value?: string) => void
   className?: string
   /** Shown between the evidence and the actions, always open. */
@@ -50,6 +53,7 @@ export function AttentionItemView({
   const isOpen = (a: AttentionAction) => a.input?.kind === 'text' && Boolean(a.input.open)
   const alwaysOpen = actions.find(isOpen)
   const open = (asking?.itemKey === item.key ? actions.find((a) => a.id === asking.actionId) : undefined) ?? alwaysOpen
+  const ready = Boolean(text.trim()) || (open?.input?.kind === 'text' && open.input.optional === true)
   const submit = (action: AttentionAction, value: string) => {
     setAsking(null)
     // An open field goes away with its item once sent; until then the words stay in case it fails.
@@ -81,26 +85,43 @@ export function AttentionItemView({
       )}
       {open?.input?.kind === 'text' && (
         <form
-          className="flex flex-wrap items-center gap-2"
+          className="flex flex-wrap items-end gap-2"
           onSubmit={(e) => {
             e.preventDefault()
-            if (text.trim() && !locked) submit(open, text.trim())
+            if (ready && !locked) submit(open, text.trim())
           }}
         >
-          <input
-            autoFocus
-            data-autofocus={open === alwaysOpen || undefined}
-            value={text}
-            onChange={(e) => setText(e.target.value)}
-            onKeyDown={(e) => {
-              // Enter picks an IME candidate; Safari would submit the form with it.
-              if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) e.preventDefault()
-            }}
-            placeholder={open.input.placeholder}
-            aria-label={open.input.placeholder}
-            className="h-8 min-w-48 flex-1 rounded-md border border-input bg-transparent px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
-          />
-          <Button type="submit" size="sm" disabled={locked || !text.trim()}>{open.input.submitLabel}</Button>
+          {open.input.multiline ? (
+            <textarea
+              rows={1}
+              autoFocus={focusOpen || open !== alwaysOpen}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key !== 'Enter' || e.shiftKey || e.nativeEvent.isComposing || e.keyCode === 229) return
+                e.preventDefault()
+                e.currentTarget.form?.requestSubmit()
+              }}
+              placeholder={open.input.placeholder}
+              aria-label={open.input.placeholder}
+              className="field-sizing-content max-h-40 min-h-8 min-w-48 flex-1 resize-none rounded-md border border-input bg-transparent px-2 py-1.5 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            />
+          ) : (
+            <input
+              autoFocus={focusOpen || open !== alwaysOpen}
+              data-autofocus={open === alwaysOpen || undefined}
+              value={text}
+              onChange={(e) => setText(e.target.value)}
+              onKeyDown={(e) => {
+                // Enter picks an IME candidate; Safari would submit the form with it.
+                if (e.key === 'Enter' && (e.nativeEvent.isComposing || e.keyCode === 229)) e.preventDefault()
+              }}
+              placeholder={open.input.placeholder}
+              aria-label={open.input.placeholder}
+              className="h-8 min-w-48 flex-1 rounded-md border border-input bg-transparent px-2 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+            />
+          )}
+          <Button type="submit" size="sm" disabled={locked || !ready}>{open.input.submitLabel}</Button>
           {open !== alwaysOpen && <Button type="button" size="sm" variant="ghost" onClick={() => setAsking(null)}>取消</Button>}
         </form>
       )}
@@ -118,7 +139,7 @@ export function AttentionItemView({
             <Button
               key={action.id}
               size="sm"
-              variant={action.primary ? 'default' : 'outline'}
+              variant={action.primary ? 'default' : action.quiet ? 'ghost' : 'outline'}
               disabled={locked}
               onClick={() => {
                 if (!action.input) return onPerform(action)

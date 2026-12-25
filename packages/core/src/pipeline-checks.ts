@@ -13,7 +13,7 @@ export async function headSha(worktree: string): Promise<string | undefined> {
 export interface StageGitFacts {
   /** Commits made since the stage began. */
   commits: number
-  /** Files the stage changed: its commits plus tracked edits not committed yet. */
+  /** Files changed since then: commits plus tracked edits not committed yet. */
   changed: string[]
   /** Uncommitted changes, untracked files included. */
   dirty: string[]

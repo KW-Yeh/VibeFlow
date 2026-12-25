@@ -1,5 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
+import { randomBytes } from 'node:crypto'
 import path from 'node:path'
 import fs from 'node:fs/promises'
 
@@ -74,6 +75,21 @@ test('fileToAttachmentInput falls back to octet-stream for unknown extensions', 
     await fs.writeFile(source, 'x')
     assert.equal(fileToAttachmentInput(source).mime, 'application/octet-stream')
     assert.throws(() => fileToAttachmentInput(path.join(projectPath, 'nope.txt')), /ENOENT/)
+  } finally {
+    await cleanup()
+  }
+})
+
+test('a large file is written whole, and broken base64 is still refused', async () => {
+  const { projectPath, cleanup } = await makeRepo({ withRemote: false })
+  try {
+    // A pattern over the whole text runs out of stack from a few megabytes on.
+    const bytes = randomBytes(10 * 1024 * 1024)
+    const [attachment] = writeAttachments(projectPath, [{ name: 'recording.mp4', mime: 'video/mp4', dataBase64: bytes.toString('base64') }])
+    assert.ok(bytes.equals(await fs.readFile(attachment.path)))
+    for (const dataBase64 of ['a', 'ab=c', 'ab!d', '====', 'YWJj\n']) {
+      assert.throws(() => writeAttachments(projectPath, [{ name: 'x', mime: '', dataBase64 }]), /附件格式無效/, JSON.stringify(dataBase64))
+    }
   } finally {
     await cleanup()
   }

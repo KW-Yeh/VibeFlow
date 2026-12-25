@@ -9,6 +9,7 @@ import {
   collectCommitEntries,
   collectRangeEntries,
   collectWorkingEntries,
+  collectWorktreeEntries,
   fetchBase,
   firstParent,
   readEntryFile,
@@ -370,12 +371,15 @@ export async function getDoneCommitFile(
 
 /** A finished task's whole change, base to branch tip, without a single commit to name. */
 export type RangeDiff =
+  | { source: 'worktree'; files: DiffEntry[]; truncated: boolean }
   | { source: 'git'; files: DiffEntry[]; truncated: boolean }
   | { source: 'github'; files: PatchFile[]; truncated: boolean }
   | { source: 'none'; reason: string }
 
 export interface RangeInput {
   projectPath: string
+  /** Where the task still works: read first, with what it has not committed. */
+  worktree?: string
   /** HEAD when the task's worktree was made. */
   baseSha?: string
   branch?: string
@@ -394,8 +398,18 @@ async function localRange(input: RangeInput): Promise<{ base: string; tip: strin
   return base && tip ? { base, tip } : null
 }
 
-/** Local branch first; once it is gone, the PR's files through gh; else a reason the UI can show. */
+async function worktreeBase(input: RangeInput): Promise<string | null> {
+  return input.worktree && input.baseSha && isCommitSha(input.baseSha) ? verifiedCommit(input.worktree, input.baseSha) : null
+}
+
+/** The worktree while there is one, then the local branch; once that is gone, the PR's files through gh; else a reason the UI can show. */
 export async function getRangeDiff(input: RangeInput): Promise<RangeDiff> {
+  const from = await worktreeBase(input)
+  if (from) {
+    const entries = await collectWorktreeEntries(input.worktree!, from)
+    return { source: 'worktree', files: entries.slice(0, MAX_DIFF_FILES), truncated: entries.length > MAX_DIFF_FILES }
+  }
+  if (!input.branch) return { source: 'none', reason: '還沒開始，沒有變動。' }
   const range = await localRange(input)
   if (range) {
     const entries = await collectRangeEntries(input.projectPath, range.base, range.tip)
@@ -412,8 +426,13 @@ export async function getRangeDiff(input: RangeInput): Promise<RangeDiff> {
   }
 }
 
-/** Old/new content of one file of a finished task's local range. */
+/** Old/new content of one file of a task's worktree or local range. */
 export async function getRangeFile(input: RangeInput, filePath: string): Promise<DiffFile | null> {
+  const from = await worktreeBase(input)
+  if (from) {
+    const found = (await collectWorktreeEntries(input.worktree!, from)).find((e) => e.path === filePath)
+    return found ? readEntryFile(input.worktree!, from, null, found) : null
+  }
   const range = await localRange(input)
   if (!range) return null
   const entry = (await collectRangeEntries(input.projectPath, range.base, range.tip)).find((e) => e.path === filePath)

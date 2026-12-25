@@ -36,7 +36,7 @@ function world() {
     message: call('message', { via: 'typed' }),
     startCard: call('startCard'), resumeCard: call('resumeCard'), verifyAgain: call('verifyAgain'), acceptVerify: call('acceptVerify'),
     createCard: call('createCard', { id: 'new1' }), submitFactory: call('submitFactory', { id: 'plan1', kind: 'plan' }),
-    decide: call('decide'), adjust: call('adjust'), place: call('place'), continuePlan: call('continuePlan'), confirmPlan: call('confirmPlan'), night: call('night'),
+    decide: call('decide'), adjust: call('adjust'), place: call('place'), continueTask: call('continueTask'), continuePlan: call('continuePlan'), decidePlan: call('decidePlan'), confirmPlan: call('confirmPlan'), night: call('night'),
     readItem: call('readItem', `see ${PROJECT}\\spec.md`),
   }
   w.gateway = createGateway(w.port)
@@ -155,6 +155,48 @@ test('a plan is confirmed with the split on the computer', async () => {
   assert.deepEqual(w.calls, [['confirmPlan', 'p1', 'night']])
   w.canvas.researches[0].proposals.push({ key: 'b', title: 'More', after: [] })
   assert.equal((await w.run({ name: 'act', item: 'plan:p1', ask: ask.id, action: 'confirm_now' })).error.code, 'STALE_PROMPT', 'the split changed since it was read')
+})
+
+test('a plan that stopped is answered from the phone, whatever it stopped for (factory-first AC-31)', async () => {
+  for (const kind of ['question', 'no_report', 'permission', 'session_lost', 'launch_failed', 'files_changed', undefined]) {
+    const w = world()
+    w.canvas.researches = [{ id: 'p1', title: 'Paging', projectPath: PROJECT, projectName: 'reports-web', agent: 'claude', status: 'waiting', createdAt: 1, sessionId: 's', baseline: [],
+      waiting: { ...(kind ? { kind } : {}), reason: `see ${PROJECT}`, message: 'which one?', at: 5, ...(kind === 'permission' ? { request: request('r') } : {}) } }]
+    const item = (await w.state()).items['plan:p1']
+    assert.equal(item.state, 'waiting')
+    assert.ok(!JSON.stringify(item).includes('someone'))
+    if (kind === 'question') {
+      assert.equal(item.ask.body.text, 'which one?')
+      assert.equal(item.composer.placeholder, '回答 agent')
+    }
+    const buttons = item.ask.actions.filter((a) => !a.local)
+    assert.ok(buttons.length > 0, String(kind))
+    for (const b of buttons) {
+      const outcome = await w.run({ name: 'act', item: 'plan:p1', ask: item.ask.id, action: b.id, ...(b.input ? { value: 'the first' } : {}) })
+      assert.equal(outcome.state, 'done', `${kind} ${b.id}`)
+      const [name, id, action, opts] = w.calls.at(-1)
+      assert.deepEqual([name, id, action], ['decidePlan', 'p1', b.id])
+      if (b.input) assert.equal(opts.note, 'the first')
+      if (kind === 'permission') assert.equal(opts.requestId, 'r')
+    }
+  }
+})
+
+test('factory work says what its agent does, and a stopped task goes on from its place (factory-first AC-18, AC-31)', async () => {
+  const w = world()
+  w.canvas.tasks = [running({ status: 'running', waiting: undefined })]
+  const key = nodeSessionKey('t1', 1)
+  w.alive.add(key)
+  w.progress.set(key, reading({ state: 'working', tool: 'Edit', at: NOW }, { todos: [{ content: 'a', status: 'completed' }, { content: 'b', activeForm: 'Writing b', status: 'in_progress' }] }))
+  const item = (await w.state()).items['task:t1']
+  assert.deepEqual(item.todos, { done: 1, total: 2 })
+  assert.match(item.line, /Writing b$/)
+
+  const { placement } = w.canvas.tasks[0]
+  w.canvas.tasks = [running({ status: 'confirmed', waiting: undefined, placement: undefined, parked: placement, runs: [] })]
+  assert.equal((await w.state()).items['task:t1'].canStart, true)
+  assert.equal((await w.run({ name: 'start', item: 'task:t1' })).state, 'done')
+  assert.deepEqual(w.calls.at(-1), ['continueTask', 't1'])
 })
 
 test('new work goes only to a project the computer listed (AC-18)', async () => {

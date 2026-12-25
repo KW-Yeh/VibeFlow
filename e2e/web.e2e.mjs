@@ -112,9 +112,21 @@ async function openPage(browser, options) {
   return page
 }
 
+/** VibeFlow opens on the factory; a flow that starts on the board asks for it. */
+function boardUrl(address) {
+  const url = new URL(address)
+  url.searchParams.set('view', 'board')
+  return url.href
+}
+
+/** A tab by the start of its name, which a waiting count may follow. */
+const tabNamed = (page, name) => page.getByRole('tab', { name: new RegExp(`^${name}`) }).filter({ visible: true })
+
 /** Pages other than the first three live under 更多. */
 async function goMore(page, label) {
   await page.locator('[role="tab"][aria-haspopup="menu"]').filter({ visible: true }).click()
+  const { left, right } = await page.getByRole('menu', { name: '更多', exact: true }).filter({ visible: true }).evaluate((menu) => menu.getBoundingClientRect().toJSON())
+  assert.ok(left >= 0 && right <= page.viewportSize().width, `更多 runs off a ${page.viewportSize().width}px screen: ${left} to ${right}`)
   await page.getByRole('menuitem', { name: new RegExp(`^${label}`) }).click()
 }
 
@@ -370,7 +382,7 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
   await usagePanel.getByRole('region', { name: 'Codex' }).waitFor()
   await page.keyboard.press('Escape')
   await usagePanel.waitFor({ state: 'detached' })
-  const sidebar = { getByRole: (role, { name }) => page.getByRole('tab', { name, exact: true }).filter({ visible: true }) }
+  const sidebar = { getByRole: (role, { name }) => tabNamed(page, name) }
 
   if (canFakeGh) {
     // Models: the host asked the (fake) claude CLI at startup; the picker
@@ -423,7 +435,7 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
   // A new Backlog card stays on the board: only running cards open in the workspace.
   await page.getByRole('button', { name: '開啟任務：E2E card', exact: true }).waitFor()
   assert.equal(await sidebar.getByRole('button', { name: '看板' }).getAttribute('aria-selected'), 'true')
-  assert.equal(new URL(page.url()).searchParams.get('view'), null)
+  assert.equal(new URL(page.url()).searchParams.get('view'), 'board')
 
   // The card's extra shell is independent of its not-yet-provisioned worktree.
   await page.getByRole('button', { name: '在專案目錄開啟 Terminal：E2E card' }).click()
@@ -717,7 +729,7 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
     // clcom-frontend has no board card; global search still discovers it.
     await page.getByRole('button', { name: /#431/ }).click()
     await page.getByRole('dialog').waitFor()
-    await page.getByRole('button', { name: '建立卡片' }).click()
+    await page.getByRole('button', { name: '建立看板卡片' }).click()
     const unmatched = page.getByRole('dialog', { name: '新增任務' })
     await unmatched.waitFor()
     assert.equal(await unmatched.getByRole('button', { name: '建立任務' }).isDisabled(), true, 'no local project yet')
@@ -725,7 +737,7 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
     await unmatched.waitFor({ state: 'detached' })
     await page.getByRole('button', { name: /#112/ }).click()
     await page.getByRole('dialog').waitFor()
-    await page.getByRole('button', { name: '建立卡片' }).click()
+    await page.getByRole('button', { name: '建立看板卡片' }).click()
     const fromIssue = page.getByRole('dialog', { name: '新增任務' })
     assert.equal(await fromIssue.getByLabel('任務標題').inputValue(), '側邊欄搜尋在中文輸入法組字時會閃爍')
     assert.equal(await fromIssue.getByLabel('詳細描述').inputValue(), '參考 GitHub Issue e2e/VibeFlow#112：https://github.com/e2e/VibeFlow/issues/112')
@@ -821,7 +833,7 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
     const { board } = await window.vibeflow.getState()
     return board.in_progress.some((task) => task.title === 'Drag starts agent' && task.worktreePath)
   })
-  assert.equal(await page.getByRole('tab', { name: '看板', exact: true }).filter({ visible: true }).getAttribute('aria-selected'), 'true')
+  assert.equal(await tabNamed(page, '看板').getAttribute('aria-selected'), 'true')
   await page.waitForFunction(() => document.querySelectorAll('[aria-label="開啟任務：Drag starts agent"]').length === 1)
   await draggedCard.click()
   await waitForTerminal(page, 'fake-claude ready')
@@ -909,7 +921,7 @@ test('Web UI: update notice, version, Jira status columns, attachment links and 
   t.after(async () => { await cleanup(); await cleanupNewProject(); await removeDir(tmp) })
   await core.handlers['vibeflow:createTask']({ title: 'Seed project', projectPath, baseBranch: null })
   const page = await openPage(browser, { viewport: { width: 1280, height: 800 } })
-  await page.goto(server.loginUrl())
+  await page.goto(boardUrl(server.loginUrl()))
   await page.getByText('VibeFlow v10.0.0 已發布', { exact: false }).waitFor()
   await page.getByRole('button', { name: '更新 VibeFlow' }).click()
   await page.getByRole('alert').getByText('找不到可用的終端機').waitFor()
@@ -984,7 +996,7 @@ test('Web UI: update notice, version, Jira status columns, attachment links and 
     'https://example.atlassian.net/rest/api/3/attachment/content/12345',
   ])
   assert.equal(await page.getByRole('button', { name: '在 Jira 開啟' }).count(), 0)
-  await page.getByRole('button', { name: '建立卡片' }).click()
+  await page.getByRole('button', { name: '建立看板卡片' }).click()
   const fromTicket = page.getByRole('dialog', { name: '新增任務' })
   await fromTicket.waitFor()
   assert.equal(await fromTicket.getByLabel('詳細描述').inputValue(), '參考 Jira WR-5729：https://example.atlassian.net/browse/WR-5729')
@@ -1010,12 +1022,32 @@ test('Web UI: update notice, version, Jira status columns, attachment links and 
   await page.getByRole('tab', { name: /Issues/ }).last().click()
   await page.getByRole('button', { name: /#112/ }).click()
   await page.getByRole('dialog').waitFor()
-  await page.getByRole('button', { name: '建立卡片' }).click()
+  await page.getByRole('button', { name: '建立看板卡片' }).click()
   const fromIssue = page.getByRole('dialog', { name: '新增任務' })
   await fromIssue.getByRole('button', { name: '建立任務' }).click({ timeout: 10_000 })
   await fromIssue.waitFor({ state: 'detached' })
   const afterGithub = await page.evaluate(() => window.vibeflow.getState())
   assert.equal(afterGithub.board.backlog[0].github.number, 112)
+
+  // factory-first AC-29, AC-30: work is handed to the factory's box, apart from what is already there, and nothing is sent.
+  await page.setViewportSize({ width: 1280, height: 800 })
+  await page.getByRole('button', { name: /#112/ }).click()
+  await page.getByRole('dialog').getByRole('button', { name: '交給工廠' }).click()
+  const box = page.getByRole('textbox', { name: '要完成什麼？' })
+  await page.waitForFunction(() => document.activeElement?.id === 'canvas-submit-text')
+  assert.match(await box.inputValue(), /^Fix sidebar\n\n參考 GitHub Issue e2e\/VibeFlow#112：https:/)
+  await tabNamed(page, '看板').click()
+  await page.getByRole('button', { name: '開啟任務：Seed project', exact: true }).click()
+  await page.getByRole('dialog', { name: '編輯任務' }).getByRole('button', { name: '交給工廠' }).click()
+  await page.waitForFunction(() => document.activeElement?.id === 'canvas-submit-text')
+  assert.match(await box.inputValue(), /^Seed project/)
+  assert.ok(!(await box.inputValue()).includes('#112'), 'two pieces of work are never sent as one')
+  await page.getByText('你原本寫的「Fix sidebar」先收起來了').waitFor()
+  await page.getByRole('button', { name: '現在放回來' }).click()
+  assert.match(await box.inputValue(), /^Fix sidebar/)
+  const kept = await page.evaluate(() => window.vibeflow.getState())
+  assert.ok(kept.board.backlog.some((task) => task.title === 'Seed project'), 'the card stays')
+  assert.equal((await page.evaluate(() => window.vibeflow.canvas.state())).researches.length, 0)
 })
 
 test('Web UI: board cards close gaps after completing or deleting in the workspace', { skip: !hasWeb && 'run npm run build:web first', timeout: 60_000 }, async (t) => {
@@ -1041,8 +1073,8 @@ test('Web UI: board cards close gaps after completing or deleting in the workspa
   const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'board-layout-e2e' })
   t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
   const page = await openPage(browser, { viewport: { width: 1280, height: 900 }, reducedMotion: 'no-preference' })
-  await page.goto(server.loginUrl())
-  const tab = (name) => page.getByRole('tab', { name, exact: true }).filter({ visible: true })
+  await page.goto(boardUrl(server.loginUrl()))
+  const tab = (name) => tabNamed(page, name)
   const card = (title) => page.getByRole('button', { name: `開啟任務：${title}`, exact: true })
   // Check visual positions, not only DOM order: stale layout transforms leave
   // the right cards in the DOM but paint them over empty slots or each other.
@@ -1094,7 +1126,7 @@ test('Web UI: board cards close gaps after completing or deleting in the workspa
   assert.equal(await sheet.getByLabel('任務標題').inputValue(), 'Sheet card renamed', 'the typed title survives the sheet settling')
   await sheet.getByRole('button', { name: '儲存變更' }).click()
   await sheet.waitFor({ state: 'detached' })
-  assert.equal(await page.getByRole('tab', { name: '看板', exact: true }).filter({ visible: true }).getAttribute('aria-selected'), 'true')
+  assert.equal(await tabNamed(page, '看板').getAttribute('aria-selected'), 'true')
   await card('Sheet card renamed').click()
   assert.equal(await sheet.getByRole('button', { name: '取消' }).count(), 0)
   await sheet.getByRole('button', { name: /^按住刪除任務/ }).click({ delay: 1400 })
@@ -1122,7 +1154,7 @@ test('Web UI: board cards close gaps after completing or deleting in the workspa
     assert.equal(await card(title).count(), 1)
   }
   await waitForColumn('Started from sheet', 'in_progress')
-  assert.equal(await page.getByRole('tab', { name: '看板', exact: true }).filter({ visible: true }).getAttribute('aria-selected'), 'true')
+  assert.equal(await tabNamed(page, '看板').getAttribute('aria-selected'), 'true')
 
   // Only the grip drags, and only the allowed columns take the card.
   const drag = (title, column) => card(title).getByTitle('拖拉以移動卡片')
@@ -1193,7 +1225,7 @@ test('Web UI: terminal grid opens the card column directory and selected folders
   t.after(async () => { core.shutdown(); await server.close() })
   t.after(async () => { await cleanup(); await removeDir(tmp) })
   const page = await openPage(browser, { viewport: { width: 1280, height: 800 } })
-  await page.goto(server.loginUrl())
+  await page.goto(boardUrl(server.loginUrl()))
   assert.equal(await page.getByText(/個任務 · .*個專案/).count(), 0)
 
   for (const title of ['Backlog terminal', 'Running terminal', 'Done terminal']) {
@@ -1206,10 +1238,7 @@ test('Web UI: terminal grid opens the card column directory and selected folders
       .getByRole('button', { name: `查看 Terminal：${path.basename(projectPath)}` }).waitFor()
   }
   await page.waitForFunction(() => document.querySelectorAll('.xterm').length === 3)
-  for (let attempt = 0; starts.length < 3 && attempt < 50; attempt++) {
-    await new Promise((resolve) => setTimeout(resolve, 100))
-  }
-  assert.equal(starts.length, 3)
+  await eventually(() => starts.length === 3, 'every terminal starts its session')
   const runningCard = core.handlers['vibeflow:getState']().board.in_progress[0]
   assert.ok(runningCard.worktreePath)
   assert.deepEqual(
@@ -1329,7 +1358,7 @@ test('Web UI: terminal grid opens the card column directory and selected folders
   assert.equal(await page.getByRole('tab', { name: '收件匣' }).getAttribute('aria-selected'), 'true')
 
   // Workspace page: with nothing picked it opens on the first running card.
-  const menu = { getByRole: (role, { name }) => page.getByRole('tab', { name, exact: true }).filter({ visible: true }) }
+  const menu = { getByRole: (role, { name }) => tabNamed(page, name) }
   await menu.getByRole('button', { name: '任務詳情' }).click()
   const running = page.getByRole('navigation', { name: '進行中的任務' })
   await running.getByRole('button', { name: /Running terminal/ }).waitFor()
@@ -1407,7 +1436,7 @@ test('Web UI: cards reorder within a column and carry tags until Done', { skip: 
   const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'tags-e2e' })
   t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
   const page = await openPage(browser, { viewport: { width: 1280, height: 900 } })
-  await page.goto(server.loginUrl())
+  await page.goto(boardUrl(server.loginUrl()))
   const card = (title) => page.getByRole('button', { name: `開啟任務：${title}`, exact: true })
   // The card's own tags, not the picker it opens, which renders inside it.
   const chips = (title) => card(title).getByLabel('標籤', { exact: true })
@@ -1480,7 +1509,7 @@ test('Web UI: multi-card workspace groups running cards, moves one to a half and
   const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'multi-card-e2e' })
   t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
   const page = await openPage(browser, { viewport: { width: 1440, height: 900 } })
-  await page.goto(server.loginUrl())
+  await page.goto(boardUrl(server.loginUrl()))
   const state = () => core.handlers['vibeflow:getState']()
   const groups = () => page.locator('[data-workspace-group]').allTextContents()
   const pane = (title) => page.locator('[data-workspace-pane]', { has: page.locator('h1', { hasText: title }) })
@@ -1521,7 +1550,7 @@ test('Web UI: the settings footer saves the night shift section, and the tab und
   const server = await startWebServer({ handlers, bus, staticDir: webDir, token: 'settings-e2e' })
   t.after(async () => { core.shutdown(); await server.close(); await removeDir(tmp) })
   const page = await openPage(browser, { viewport: { width: 1280, height: 900 } })
-  await page.goto(server.loginUrl())
+  await page.goto(boardUrl(server.loginUrl()))
 
   // One save covers every category; a refused save keeps the dialog and the draft.
   const saved = () => core.handlers['vibeflow:getState']().settings.autonomous
@@ -1584,7 +1613,7 @@ test('Web UI: open a retro card from the new-task menu', { skip: !hasWeb && 'run
   const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'retro-e2e' })
   t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
   const page = await openPage(browser, { viewport: { width: 1280, height: 900 } })
-  await page.goto(server.loginUrl())
+  await page.goto(boardUrl(server.loginUrl()))
   await page.getByRole('button', { name: '更多新增方式' }).filter({ visible: true }).first().click()
   await page.getByRole('menuitem', { name: '開回溯卡…' }).click()
   const dialog = page.getByRole('dialog', { name: '開回溯卡' })
@@ -1641,7 +1670,7 @@ test('Web UI: waiting cards lead the board and wait in a decision bar, with no �
 
   // A new browser has never opened the Done column: it is the narrow strip.
   const fresh = await browser.newPage({ viewport: { width: 1280, height: 900 } })
-  await fresh.goto(server.loginUrl())
+  await fresh.goto(boardUrl(server.loginUrl()))
   await fresh.getByRole('button', { name: '展開已完成' }).waitFor()
   await fresh.getByRole('button', { name: '展開已完成' }).click()
   await fresh.reload()
@@ -1650,7 +1679,7 @@ test('Web UI: waiting cards lead the board and wait in a decision bar, with no �
   await fresh.close()
 
   const page = await openPage(browser, { viewport: { width: 1280, height: 900 } })
-  await page.goto(server.loginUrl())
+  await page.goto(boardUrl(server.loginUrl()))
   await page.getByRole('button', { name: '開啟任務：Stuck', exact: true }).waitFor()
   const sendProgress = () => {
     progress(quiet.id, { state: 'working', tool: 'Edit', at: Date.now() })
@@ -1666,15 +1695,17 @@ test('Web UI: waiting cards lead the board and wait in a decision bar, with no �
   assert.deepEqual(order.slice(0, 2), [stuck.id, stopped.id])
   assert.deepEqual(state().board.in_progress.map((task) => task.id), [quiet.id, stopped.id, stuck.id], 'the stored order is untouched')
 
-  // An address saved on the old 等你 page opens the board and drops the item.
+  // An address saved on the old 等你 page opens the factory and drops the item.
   const old = new URL(page.url())
   old.searchParams.set('view', 'queue')
   old.searchParams.set('item', `stuck:${stuck.id}`)
   await page.goto(old.href)
+  await page.locator('[data-canvas-page]').waitFor()
+  await page.waitForURL((url) => !url.searchParams.has('view') && !url.searchParams.has('item'))
+  await tabNamed(page, '看板').click()
   await page.getByRole('button', { name: '開啟任務：Stuck', exact: true }).waitFor()
   sendProgress()
   await page.getByText('· 2 張等你').first().waitFor()
-  await page.waitForURL((url) => !url.searchParams.has('view') && !url.searchParams.has('item'))
 
   // The card's sheet shows the wait; 打開終端機 goes to the workspace, whose decision bar does not repeat that button.
   await page.getByRole('button', { name: '開啟任務：Stuck', exact: true }).click()
@@ -1786,7 +1817,7 @@ test('Web UI: running cards open the workspace, an empty search says so, finishi
   t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
 
   const page = await browser.newPage({ viewport: { width: 1440, height: 900 } })
-  await page.goto(server.loginUrl())
+  await page.goto(boardUrl(server.loginUrl()))
   const card = (title) => page.getByRole('button', { name: `開啟任務：${title}`, exact: true })
   const boardTab = page.getByRole('tab', { name: '看板' }).filter({ visible: true })
   const search = page.getByRole('searchbox', { name: '搜尋卡片' })
@@ -1814,9 +1845,15 @@ test('Web UI: running cards open the workspace, an empty search says so, finishi
   await page.keyboard.press('Escape')
   await page.getByRole('dialog').waitFor({ state: 'detached' })
 
-  // Shortcuts work from any page, and not while typing or with a dialog open.
-  await page.getByRole('tab', { name: '工廠' }).filter({ visible: true }).click()
+  // On the factory's side `n` means the factory's box, not the board's form.
+  await tabNamed(page, '工廠').click()
   await page.locator('[data-canvas-page]').waitFor()
+  await page.keyboard.press('n')
+  await page.waitForFunction(() => document.activeElement?.tagName === 'TEXTAREA' && document.activeElement.closest('[data-canvas-page]'))
+  assert.equal(await page.getByRole('dialog').count(), 0)
+
+  // On the board shortcuts stay the board's, and not while typing or with a dialog open.
+  await boardTab.click()
   await page.keyboard.press('/')
   await page.waitForFunction(() => document.activeElement?.matches('[data-board-search]'))
   assert.equal(await search.inputValue(), '')
@@ -1887,7 +1924,6 @@ test('Web UI: running cards open the workspace, an empty search says so, finishi
   // An empty factory opens on its box, with examples to try, and fits every width.
   const first = await browser.newPage({ viewport: { width: 1440, height: 900 } })
   await first.goto(server.loginUrl())
-  await first.getByRole('tab', { name: '工廠' }).filter({ visible: true }).click()
   const box = first.getByRole('textbox', { name: '要完成什麼？' })
   await box.waitFor()
   assert.ok(await first.getByRole('button', { name: '開始規劃' }).isDisabled())
@@ -1948,7 +1984,7 @@ test('Web UI: taste verify waits in the decision bar, a cardless proposal under 
   const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'taste-e2e' })
   t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
   const page = await openPage(browser, { viewport: { width: 1280, height: 900 } })
-  await page.goto(server.loginUrl())
+  await page.goto(boardUrl(server.loginUrl()))
   await page.getByText('· 1 張等你').first().waitFor()
 
   await page.getByRole('button', { name: '開啟任務：Checked card', exact: true }).click()
@@ -2018,7 +2054,7 @@ test('Web UI: taste verify waits in the decision bar, a cardless proposal under 
   assert.equal(await page.getByRole('menuitem', { name: /品味提案/ }).count(), 0, 'the entry goes once nothing waits')
 })
 
-test('Web UI: canvas — plan, confirm, a custom flow with a send-back and a confirm step, settings, the gate, the night, reload', { skip: !hasWeb && 'run npm run build:web first', timeout: 180_000 }, async (t) => {
+test('Web UI: canvas — plan, confirm, a custom flow with a send-back and a confirm step, settings, the gate, the night, reload', { skip: !hasWeb && 'run npm run build:web first', timeout: 300_000 }, async (t) => {
   const browser = await launchBrowser()
   if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
   t.after(() => browser.close())
@@ -2066,10 +2102,9 @@ test('Web UI: canvas — plan, confirm, a custom flow with a send-back and a con
   const lock = await waitForLock(storeDir)
   const page = await openPage(browser, { viewport: { width: 1440, height: 900 } })
   await page.goto(`http://127.0.0.1:${lock.port}/home/?token=${encodeURIComponent(lock.token)}`)
-  await page.getByRole('tab', { name: '工廠' }).filter({ visible: true }).click()
   const composer = page.getByRole('textbox', { name: '要完成什麼？' })
   await composer.waitFor()
-  assert.equal(new URL(page.url()).searchParams.get('view'), 'canvas')
+  assert.equal(new URL(page.url()).searchParams.get('view'), null, 'the factory is what an address without a view opens')
 
   // AC-1, AC-2: a plan from the box, by keyboard alone; the fake agent writes spec, plan and tasks and reports done.
   await composer.focus()
@@ -2109,7 +2144,10 @@ test('Web UI: canvas — plan, confirm, a custom flow with a send-back and a con
   assert.equal((await planDrawer.boundingBox()).width, 1440)
   await assertFactoryFits(page)
   await planDrawer.getByRole('button', { name: '縮回側邊欄' }).click()
-  assert.equal((await planDrawer.boundingBox()).width, 960)
+  // Beside the list, which keeps 40% of the page.
+  assert.equal((await planDrawer.boundingBox()).width, 864)
+  const list = await page.locator('[data-canvas-page]').boundingBox()
+  assert.ok(list.x + list.width <= (await planDrawer.boundingBox()).x + 1, 'the drawer covers nothing')
   await planDrawer.getByRole('button', { name: '追加或調整' }).click()
   await page.waitForFunction(() => document.activeElement?.id === 'canvas-adjust-text')
   await page.keyboard.press('Escape')
@@ -2142,10 +2180,10 @@ test('Web UI: canvas — plan, confirm, a custom flow with a send-back and a con
   await planTerm.click()
   await page.keyboard.type('finish-turn\n')
   await tab(planDrawer, '概覽')
-  await planDrawer.getByText('上次檢查還缺：缺少 plan.md').waitFor()
+  await planDrawer.getByText(/缺：缺少 plan\.md/).first().waitFor()
   assert.equal(await confirmButton.count(), 0)
   fs.writeFileSync(path.join(storeDir, 'canvas', 'research', research().id, 'plan.md'), '# Plan\n')
-  await planDrawer.getByRole('button', { name: '重新檢查' }).click()
+  await planDrawer.getByRole('button', { name: '重新檢查' }).first().click()
 
   // AC-32: the task's scope can be edited here and goes with it.
   const scope = planDrawer.getByRole('textbox', { name: '「匯出按鈕（改）」的範圍' })
@@ -2425,7 +2463,6 @@ test('Web UI: canvas — a node that stops on a question shows it and takes the 
   const lock = await waitForLock(storeDir)
   const page = await openPage(browser, { viewport: { width: 1440, height: 900 } })
   await page.goto(`http://127.0.0.1:${lock.port}/home/?token=${encodeURIComponent(lock.token)}`)
-  await page.getByRole('tab', { name: '工廠' }).filter({ visible: true }).click()
   const composer = page.getByRole('textbox', { name: '要完成什麼？' })
   await composer.waitFor()
   await page.evaluate(async () => {
@@ -2456,7 +2493,6 @@ test('Web UI: canvas — a node that stops on a question shows it and takes the 
     await nodeDrawer.getByRole('button', { name: '收合 PR 狀態' }).click()
   }
 
-  await bar.getByRole('button', { name: '回覆…' }).click()
   await bar.getByRole('textbox').fill('送出')
   await bar.getByRole('button', { name: '送出' }).click()
   await eventually(async () => !(await bar.isVisible()), 'the decision bar goes once answered')
@@ -2498,4 +2534,157 @@ test('Web UI: canvas — a node that stops on a question shows it and takes the 
   await page.getByText('已和 VibeFlow 斷線').waitFor()
   assert.ok(await composer.isDisabled())
   assert.ok(await nodeDrawer.getByRole('textbox', { name: '以這張為基礎開新任務' }).isDisabled())
+})
+
+test('Web UI: factory — planning asks on the page, work survives the host ending, a project without a remote can finish (factory-first)', { skip: !hasWeb && 'run npm run build:web first', timeout: 180_000 }, async (t) => {
+  const browser = await launchBrowser()
+  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
+  t.after(() => browser.close())
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-factory-e2e-'))
+  const storeDir = path.join(tmp, 'store')
+  const fakeBin = path.join(tmp, 'bin')
+  const home = path.join(tmp, 'home')
+  for (const d of [storeDir, fakeBin, home]) fs.mkdirSync(d, { recursive: true })
+  installFakeAgents(fakeBin)
+  const { projectPath, cleanup } = await makeRepo({ withRemote: false })
+  fs.writeFileSync(
+    path.join(storeDir, 'vibeflow-state.json'),
+    JSON.stringify({
+      version: 7,
+      board: { backlog: [], in_progress: [], done: [] },
+      settings: { autoMode: true, workstationPath: path.join(tmp, 'ws') },
+      recentProjects: [{ path: projectPath, name: path.basename(projectPath), lastUsedAt: Date.now() }],
+    })
+  )
+  const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') ?? 'PATH'
+  let hostLog = ''
+  const startHost = () => {
+    const child = spawn(
+      process.execPath,
+      [
+        '--experimental-strip-types', '--no-warnings',
+        '--import', pathToFileURL(path.join(root, 'test', 'support', 'register.mjs')).href,
+        path.join(root, 'packages', 'cli', 'src', 'bin.ts'),
+        '--store-path', storeDir, '--backend', 'pty', '--no-open',
+      ],
+      {
+        env: { ...process.env, [pathKey]: `${fakeBin}${path.delimiter}${process.env[pathKey]}`, HOME: home, USERPROFILE: home, VIBEFLOW_WEB_DIR: webDir },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }
+    )
+    child.stdout.on('data', (d) => (hostLog += d))
+    child.stderr.on('data', (d) => (hostLog += d))
+    return child
+  }
+  let host = startHost()
+  t.after(async () => {
+    host.kill()
+    await cleanup()
+    await removeDir(tmp)
+  })
+  const canvas = () => JSON.parse(fs.readFileSync(path.join(storeDir, 'canvas-state.json'), 'utf8'))
+  const plan = () => canvas().researches[0]
+  const task = () => canvas().tasks[0]
+
+  const page = await openPage(browser, { viewport: { width: 1440, height: 900 } })
+  const open = async () => {
+    const lock = await waitForLock(storeDir)
+    await page.goto(`http://127.0.0.1:${lock.port}/home/?token=${encodeURIComponent(lock.token)}`)
+    await page.locator('[data-canvas-page]').waitFor()
+  }
+  await open()
+  const composer = page.getByRole('textbox', { name: '要完成什麼？' })
+  // AC-7, AC-8, AC-27: the first visit explains itself, says what this project lacks, and keeps a draft.
+  await page.getByRole('region', { name: '工廠怎麼運作' }).getByText('Draft PR', { exact: false }).first().waitFor()
+  await page.getByText('這個專案沒有 GitHub remote').waitFor()
+  await composer.fill('規劃先問、做到一半：匯出月報')
+  await page.reload()
+  await page.getByText('會先判斷類型並寫好規格').waitFor()
+  assert.equal(await composer.inputValue(), '規劃先問、做到一半：匯出月報')
+  await composer.focus()
+  await page.keyboard.press('Control+Enter')
+
+  // AC-9: its question stands on the page, and is answered there.
+  const card = () => page.locator(`[data-canvas-decision="${plan().id}"]`)
+  await eventually(() => plan()?.waiting?.kind === 'question', `planning asks\n${hostLog.slice(-2000)}`, 30_000)
+  await card().getByText('匯出要用哪一種編碼？').waitFor()
+  assert.equal(await page.title(), '(1) VibeFlow')
+  await page.getByRole('tab', { name: '工廠，1 件等你決定' }).or(page.getByRole('tab', { name: /^工廠/ })).filter({ visible: true }).first().waitFor()
+  await card().getByRole('textbox').fill('用 1')
+  await page.keyboard.press('Enter')
+  await eventually(() => plan().status === 'awaiting_confirm', `the answer goes on\n${hostLog.slice(-2000)}`, 30_000)
+
+  // AC-11: another answer than the one suggested goes back into the spec before anything starts.
+  const reported = plan().reportedAt
+  await card().getByRole('textbox').fill('不要')
+  assert.equal(await card().getByRole('button', { name: /^確認並/ }).count(), 0)
+  await card().getByRole('button', { name: '送出答案，更新規格' }).click()
+  await eventually(() => plan().status === 'awaiting_confirm' && plan().reportedAt > reported, `the spec takes the answer\n${hostLog.slice(-2000)}`, 30_000)
+  assert.equal(plan().scope.questions[0].suggestion, '不要')
+  await card().getByText('驗收條件與 1 張任務').click()
+  await card().getByText('AC-1').first().waitFor()
+  await card().getByRole('button', { name: '確認並開始 1 張任務' }).click()
+
+  // AC-15: the host ends in the middle of the step; the next one goes on in the same conversation and run.
+  await eventually(() => task()?.runs[0]?.sessionId && fs.existsSync(path.join(home, '.claude', 'projects', task().worktreePath.replace(/[^a-zA-Z0-9]/g, '-'), `${task().runs[0].sessionId}.jsonl`)), `the step is at work\n${hostLog.slice(-2000)}`, 60_000)
+  const ended = new Promise((resolve) => host.once('exit', resolve))
+  host.kill('SIGKILL')
+  await ended
+  host = startHost()
+  await eventually(() => task().runs[0].reopened === 1, `the step comes back\n${hostLog.slice(-2000)}`, 30_000)
+  await open()
+  await eventually(() => task().waiting, `the step ends and the flow goes on\n${hostLog.slice(-2000)}`, 90_000)
+  assert.deepEqual(task().runs.slice(0, 2).map((r) => [r.nodeName, r.result]), [['實作', 'done'], ['驗收', 'fail']])
+
+  // AC-14: there is nowhere to push, which is said without starting an agent; the branch stays.
+  assert.equal(task().waiting.kind, 'pr_blocked', JSON.stringify(task().waiting))
+  assert.ok(!task().runs.some((r) => r.nodeName === '開 PR'))
+  const { id, branch } = task()
+  const decision = page.locator(`[data-canvas-decision="${id}"]`)
+  await decision.getByRole('button', { name: '不開 PR，直接收工' }).click()
+  await eventually(() => task().status === 'done', () => `it finishes without one\n${JSON.stringify(task().waiting)}\n${hostLog.slice(-2000)}`, 60_000)
+  assert.ok((await git(projectPath, 'branch', '--list', branch)).includes(branch), 'branch kept')
+
+  // AC-23, AC-25, AC-28: its screenshots outlive it, the drawer stands beside the list, and the keyboard is enough.
+  await page.locator(`[data-canvas-done="${id}"] [data-canvas-open]`).focus()
+  await page.keyboard.press('Enter')
+  const drawer = page.locator('[data-canvas-drawer="task"]')
+  await drawer.getByRole('tab', { name: '概覽' }).focus()
+  for (let i = 0; i < 3; i += 1) await page.keyboard.press('ArrowRight')
+  assert.match(await drawer.getByRole('tab', { selected: true }).textContent(), /^產出/)
+  await drawer.getByText('AC-1.png').waitFor()
+  const beside = async () => {
+    const list = await page.locator('[data-canvas-page]').boundingBox()
+    return list.x + list.width <= (await drawer.boundingBox()).x + 1
+  }
+  assert.ok(await beside())
+  await page.setViewportSize({ width: 1024, height: 800 })
+  assert.ok(!(await beside()), 'over the list where there is no room')
+  await assertFactoryFits(page)
+
+  // AC-24: the search reaches a finished task by its branch, and says when nothing fits.
+  await page.setViewportSize({ width: 1440, height: 900 })
+  await page.keyboard.press('Escape')
+  await page.keyboard.press('/')
+  await page.keyboard.type(branch.slice(0, 8))
+  await page.getByText('找到 1 張').waitFor()
+  await page.keyboard.type('zzz')
+  await page.getByText('沒有符合條件的任務。').waitFor()
+  await page.getByRole('button', { name: '清除條件' }).click()
+
+  // AC-19: a finished task's record can go; its branch does not.
+  await page.locator(`[data-canvas-done="${id}"] [data-canvas-open]`).click()
+  await drawer.getByRole('tab', { name: '概覽' }).click()
+  await drawer.getByRole('button', { name: '刪除紀錄' }).click({ delay: 1500 })
+  await eventually(() => canvas().tasks.length === 0, 'the record is deleted')
+  assert.ok((await git(projectPath, 'branch', '--list', branch)).includes(branch))
+
+  // AC-16: an agent that ends by itself is said so, and goes on from there.
+  await composer.fill('規劃中斷：匯出週報')
+  await page.getByRole('button', { name: '開始規劃' }).click()
+  const second = () => canvas().researches[1]
+  await eventually(() => second()?.waiting?.kind === 'session_lost', `the exit is noticed\n${hostLog.slice(-2000)}`, 30_000)
+  await page.locator(`[data-canvas-decision="${second().id}"]`).getByRole('button', { name: '繼續規劃' }).click()
+  await eventually(() => second().status === 'awaiting_confirm', `planning goes on\n${hostLog.slice(-2000)}`, 30_000)
 })

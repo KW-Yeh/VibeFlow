@@ -5,8 +5,7 @@
  * phone sends is ever a handler's name, a path or a command line.
  */
 import { createHash } from 'node:crypto'
-import type { DecideAction } from '../factory-view'
-import { findItem, type FactoryItem } from '../factory-view'
+import { findItem, type DecideAction, type FactoryItem, type PlanAction } from '../factory-view'
 import type { SessionScreen } from '../session-backend'
 import type { Task } from '../store'
 import { ANSWER_KEYS, itemKey, MAX_TEXT, SCREEN_KEYS, type ItemKey, type RemoteCommand, type RemoteErrorCode, type RemoteFailure, type RemoteItem, type ScreenKey } from './protocol'
@@ -30,7 +29,11 @@ export interface GatewayPort {
   decide(taskId: string, action: DecideAction, opts: { note?: string; nodeId?: string; requestId?: string }): Promise<void>
   adjust(taskId: string, text: string): Promise<void>
   place(taskId: string, templateId: string): Promise<void>
+  /** A stopped task goes on from where it was. */
+  continueTask(taskId: string): Promise<void>
   continuePlan(researchId: string, text?: string): Promise<void>
+  /** The answer to a plan that stopped. */
+  decidePlan(researchId: string, action: PlanAction, opts: { note?: string; requestId?: string }): Promise<void>
   confirmPlan(researchId: string, schedule: 'now' | 'night'): Promise<void>
   night(on: boolean): Promise<void>
   readItem(item: { kind: 'plan' | 'task'; id: string }, what: 'spec' | 'plan' | 'report', seq?: number): Promise<string | null>
@@ -191,8 +194,9 @@ export function createGateway(port: GatewayPort) {
       return {}
     }
     if (target.kind === 'plan') {
-      if (c.action === 'continue') await port.continuePlan(target.id)
-      else await port.confirmPlan(target.id, c.action === 'confirm_night' ? 'night' : 'now')
+      const request = target.plan.waiting?.request?.id
+      if (c.action === 'confirm_night' || c.action === 'confirm_now') await port.confirmPlan(target.id, c.action === 'confirm_night' ? 'night' : 'now')
+      else await port.decidePlan(target.id, c.action as PlanAction, { ...(value ? { note: value } : {}), ...(request ? { requestId: request } : {}) })
       return {}
     }
     const requestId = target.task.waiting?.request?.id
@@ -239,7 +243,7 @@ export function createGateway(port: GatewayPort) {
         const { target, shown } = await look(c.item)
         if (!shown.canStart) return refuse('ALREADY_SETTLED', '已經開始了')
         if (target.kind === 'card') await port.startCard(target.id)
-        else if (target.kind === 'task') await port.place(target.id, target.task.suggestedLoop!)
+        else if (target.kind === 'task') await (target.task.parked ? port.continueTask(target.id) : port.place(target.id, target.task.suggestedLoop!))
         return {}
       }
       case 'resume': {

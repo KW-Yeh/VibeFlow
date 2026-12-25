@@ -15,6 +15,9 @@ import { ensurePtySpawnHelper } from '../../core/src/pty-helper'
 import { runTaskCommand, resolveStorePath, TASK_USAGE } from './task-command'
 import { runDispatchCommand, runReleaseCommand, runReportCommand } from './release-command'
 import { runTasteCommand } from './taste-command'
+import { parseCanvasKey, type CanvasState } from '../../core/src/canvas'
+import { readCanvas } from '../../core/src/canvas-store'
+import { factoryLists, findItem } from '../../core/src/factory-view'
 import { runCanvasCommand } from './canvas-command'
 import { runTagCommand } from './tag-command'
 import { isWebDir, loginUrl, startHost, type HostOptions, type RunningHost } from './host'
@@ -300,10 +303,13 @@ async function cmdStatus(values: Values, userDataDir: string): Promise<number> {
   const running = liveHost(userDataDir)
   let backend: string
   let sessions: string[]
+  // The running host owns the factory's file: reading it here could upgrade it under a host of another version.
+  let factory: CanvasState | null = null
   if (running?.port) {
-    const info = await withHost(running, (r) => r.api.term.list())
+    const info = await withHost(running, async (r) => ({ ...(await r.api.term.list()), factory: await r.api.canvas.state().catch(() => null) }))
     backend = info.backend
     sessions = info.sessions
+    factory = info.factory
   } else if (hasTmux()) {
     // tmux sessions outlive the host; they are still worth reporting.
     backend = 'tmux'
@@ -313,8 +319,13 @@ async function cmdStatus(values: Values, userDataDir: string): Promise<number> {
     sessions = []
   }
   const board = getState().board
-  const title = (id: string) =>
-    [...board.backlog, ...board.in_progress, ...board.done].find((t) => t.id === id.split(':')[0])?.title ?? '（不在看板上）'
+  if (!running?.port) factory = readCanvas()
+  const lists = factory && factoryLists(factory)
+  const title = (key: string) => {
+    const parsed = parseCanvasKey(key)
+    if (parsed) return `工廠：${factory && findItem(factory, parsed.kind === 'research' ? parsed.id : parsed.taskId)?.title || '（已刪除）'}`
+    return [...board.backlog, ...board.in_progress, ...board.done].find((t) => t.id === key.split(':')[0])?.title ?? '（不在看板上）'
+  }
   if (values.json) {
     console.log(
       JSON.stringify(
@@ -323,6 +334,7 @@ async function cmdStatus(values: Values, userDataDir: string): Promise<number> {
           backend,
           sessions: sessions.map((key) => ({ key, title: title(key) })),
           board: { backlog: board.backlog.length, in_progress: board.in_progress.length, done: board.done.length },
+          factory: lists && { waiting: lists.waiting.length, running: lists.running.length, done: lists.done.length },
         },
         null,
         2
@@ -333,6 +345,7 @@ async function cmdStatus(values: Values, userDataDir: string): Promise<number> {
   console.log(running ? `Host：執行中（pid ${running.pid}，port ${running.port}，v${running.version}）` : 'Host：未執行')
   console.log(`Sessions（${backend}）：${sessions.length === 0 ? '無' : ''}`)
   for (const key of sessions) console.log(`  ● ${key}  ${title(key)}`)
+  if (lists) console.log(`工廠：等你決定 ${lists.waiting.length} · 進行中 ${lists.running.length} · 已完成 ${lists.done.length}`)
   console.log(`看板：待辦 ${board.backlog.length} · 進行中 ${board.in_progress.length} · 已完成 ${board.done.length}`)
   return 0
 }

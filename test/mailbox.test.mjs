@@ -297,6 +297,19 @@ test('a message whose sender may no longer send is not typed', async () => {
   assert.deepEqual(writes.map((w) => w.data), ['\r'])
 })
 
+test('a message that waits for unsent text is given up as soon as it is no longer wanted', async () => {
+  const { mailbox, writes } = setup({ quietMs: 10 })
+  let still = true
+  mailbox.userInput('t1', 'half a sentence')
+  const sent = mailbox.deliver('t1', 'hi', { still: () => still })
+  await new Promise((r) => setTimeout(r, 60))
+  still = false
+  const began = Date.now()
+  await assert.rejects(sent, { code: 'NOT_ALLOWED' })
+  assert.ok(Date.now() - began < 1000)
+  assert.deepEqual(writes.map((w) => w.data), ['half a sentence'])
+})
+
 test('unready says why a message would wait: a dialog, work, a draft, another terminal', async () => {
   const { mailbox, state } = setup({ activity: { state: 'waiting', waitingFor: 'input' } })
   assert.equal(await mailbox.unready('t1'), null)

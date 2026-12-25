@@ -38,7 +38,7 @@ export interface MailboxOptions {
 export interface DeliverOptions {
   /** Type even into a permission dialog (the text may answer it). Only where there is no inbox. */
   force?: boolean
-  /** Asked again right before it goes out: false = its sender may no longer send. */
+  /** Asked while it waits its turn, and again right before it goes out: false = its sender may no longer send, or no longer wants to. */
   still?: () => boolean
 }
 
@@ -168,10 +168,11 @@ export function createMailbox(options: MailboxOptions): Mailbox {
     void enqueue(key, () => wake(key, dir)).catch(() => {})
   }
 
-  async function waitForQuiet(key: string, started: number): Promise<void> {
+  async function waitForQuiet(key: string, started: number, opts: DeliverOptions): Promise<void> {
     const quiet = options.quietMs ?? quietFromEnv()
     const timeout = options.timeoutMs ?? DEFAULT_TIMEOUT_MS
     for (;;) {
+      stillWanted(opts)
       if (hurry(key)) return
       const left = drafts.has(key) ? 250 : (lastInput.get(key) ?? 0) + quiet - Date.now()
       if (left <= 0) return
@@ -232,7 +233,7 @@ export function createMailbox(options: MailboxOptions): Mailbox {
   }
 
   async function type(key: string, text: string, opts: DeliverOptions, started: number) {
-    await waitForQuiet(key, started)
+    await waitForQuiet(key, started, opts)
     stillWanted(opts)
     if (!opts.force && isBlocked(options.activity(key))) {
       throw coded('TARGET_BLOCKED', 'the agent is on a permission dialog; typing could answer it')

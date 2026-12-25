@@ -130,10 +130,10 @@ import type { GatewayPort } from './remote/gateway'
 import type { RemoteTurn } from './remote/protocol'
 import type { SessionScreen } from './session-backend'
 import { createTasteService } from './taste-service'
-import { createCanvasEngine, CanvasError, type DecideAction } from './canvas-engine'
+import { createCanvasEngine, CanvasError, type DecideAction, type PlanAction } from './canvas-engine'
 import { mutateCanvas, readCanvas, readText, researchDir, taskDir } from './canvas-store'
 import { ADJUST_EFFECTS, type AdjustEffect } from './canvas-adjust'
-import { extractCriteria, isCanvasKey, MAX_SIGNALS, parseCanvasKey, parseNodes, parseProposalInput, PLAN_GATES, RESEARCH_KINDS, validateTemplate, type PlanGate, type PlanSchedule, type ResearchKind } from './canvas'
+import { extractCriteria, isCanvasKey, MAX_SIGNALS, NO_REMOTE, parseCanvasKey, parseNodes, parseProposalInput, PLAN_GATES, RESEARCH_KINDS, validateTemplate, type CanvasTask, type PlanGate, type PlanSchedule, type ResearchKind } from './canvas'
 import { buildLaunchCommand } from './launch'
 import { runPreflight } from './canvas-preflight'
 import { shiftOpen } from './canvas-night'
@@ -304,6 +304,8 @@ const REPLY_REFUSED: Record<Unready, string> = {
   elsewhere: '這個 session 正在別的終端機打開，請在那裡回覆',
 }
 const NIGHT_CLOCK_MS = 15_000
+const MAX_CANVAS_ATTACHMENTS = 10
+const MAX_CANVAS_ATTACHMENT_BYTES = 10 * 1024 * 1024
 
 function coded(code: string, message: string): Error {
   return Object.assign(new Error(message), { code })
@@ -486,7 +488,14 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       bus.emit('progress:update', { taskId, progress: value })
       if (isCanvasKey(taskId)) {
         mailbox.poke(taskId)
-        canvas.onActivity(taskId, value.activity)
+        // Not from inside the reading that found it: the engine may be the one asking, halfway through a change.
+        queueMicrotask(() => {
+          try {
+            canvas.onActivity(taskId, value.activity)
+          } catch (err) {
+            console.error('[canvas]', err)
+          }
+        })
         return
       }
       notifier.retry(taskId)
@@ -1066,6 +1075,19 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     now: () => Date.now(),
   })
 
+  /** Who has a branch out in a worktree of VibeFlow's own, as a person knows it: Git only names the folder. */
+  function branchHolder(projectPath: string, branch: string, except: string): string | null {
+    const has = (t: { projectPath?: string; branch?: string; worktreePath?: string }) =>
+      t.branch === branch && Boolean(t.projectPath && t.worktreePath) && path.resolve(t.projectPath!) === path.resolve(projectPath) && fs.existsSync(t.worktreePath!)
+    const task = readCanvas().tasks.find((t) => t.id !== except && has(t))
+    if (task) return `工廠任務「${task.title}」`
+    const { board } = getState()
+    const card = COLUMNS.flatMap((col) => board[col]).find((t) => !t.inPlace && has(t))
+    return card ? `看板卡片「${card.title}」` : null
+  }
+
+  /** Every client of a factory session carries this: the last one started is the one that hears it end. */
+  const canvasExit = (key: string) => () => void canvas.sessionEnded(key).catch(() => {})
   const keepAwake = createKeepAwake()
   const canvasWatcher = createPrWatcher(builtinPrScripts(builtinSkillsDir))
   const canvas = createCanvasEngine({
@@ -1073,10 +1095,11 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     read: readCanvas,
     mutate: mutateCanvas,
     changed: () => bus.emit('canvas:changed', readCanvas()),
-    notify: (kind, task) => {
+    notify: (kind, item) => {
       const prefs = resolveNotificationSettings(getSettings())
       if (!prefs.enabled) return
-      bus.emit('canvas:notify', { taskId: task.id, kind, title: task.title, reason: task.waiting?.reason ?? null })
+      const reason = kind === 'ready' ? (item.kind === 'investigation' ? '調查有結論了' : '規格寫好了，等你確認') : item.waiting?.reason ?? null
+      bus.emit('canvas:notify', { taskId: item.id, kind, title: item.title, reason })
     },
     researchDir,
     taskDir,
@@ -1086,11 +1109,14 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       const [library, board] = await Promise.all([libraryLaunchInfo(spec.cwd), boardCliLaunchInfo()])
       return buildLaunchCommand({
         ...spec,
+        // `--resume` is only tried where the conversation is: under the folder the links lead to.
+        cwd: physicalPath(spec.cwd),
         library: library ?? undefined,
         autoMode: settings.autoMode,
         claudeFullscreen: settings.claudeFullscreen === true,
         eventsDir: eventsDirOf(key),
         env: {
+          ...spec.env,
           VIBEFLOW_CANVAS_KEY: key,
           VIBEFLOW_PROJECT_PATH: projectPath,
           VIBEFLOW_STORE_DIR: board.storeDir,
@@ -1102,7 +1128,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     canWrite: async () => Boolean((await boardCliLaunchInfo()).cliPath),
     startSession: async (key, cwd, command) => {
       bus.emit('pty:reset', { sessionKey: key })
-      await sessions.start(key, { cwd, command, fresh: true })
+      await sessions.start(key, { cwd, command, fresh: true, onExit: canvasExit(key) })
       terminalDirectories.set(key, cwd)
     },
     killSession: async (key) => {
@@ -1111,9 +1137,14 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       mailbox.forget(key)
     },
     sessionAlive: (key) => sessions.isAlive(key),
-    deliver: async (key, text) => {
-      if (sessions.isAttached?.(key) === false) await sessions.start(key, { cwd: canvas.sessionCwd(key) ?? os.homedir() })
-      await mailbox.deliver(key, text)
+    deliver: async (key, text, still) => {
+      if (sessions.isAttached?.(key) === false) await sessions.start(key, { cwd: canvas.sessionCwd(key) ?? os.homedir(), onExit: canvasExit(key) })
+      await mailbox.deliver(key, text, { still })
+    },
+    unready: async (key) => {
+      const why = await mailbox.unready(key)
+      // An agent at work reads what is typed when it gets to it.
+      return why && why !== 'working' ? REPLY_REFUSED[why] : null
     },
     keys: (key, data) => {
       sessions.write(key, data)
@@ -1122,6 +1153,9 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     track: (target) => progress.track(target),
     untrack: (key) => progress.untrack(key),
     activity: (key) => agentActivity(key),
+    pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+    // Claude files a conversation under the folder its links lead to.
+    conversationExists: (cwd, sessionId) => fs.existsSync(path.join(claudeProjectDir(home, physicalPath(cwd)), `${sessionId}.jsonl`)),
     transcripts: (key) => {
       if (!progress.isTracking(key)) return []
       progress.snapshot(key)
@@ -1132,12 +1166,16 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     provision: async (task) => {
       const workspacePath = projectWorkstationPath(resolveWorkstationPath(getSettings()), task.projectName)
       fs.mkdirSync(workspacePath, { recursive: true })
-      const preferred = task.adoptedBranch
-        ? null
-        : await generateBranchName(task.title, task.kind === 'bug' ? 'bug' : undefined, titleTranslator)
-      const made = await inProjectTurn(task.projectPath, () => task.adoptedBranch
-        ? provisionExistingBranch(task.projectPath, workspacePath, task.adoptedBranch, task.baseBranch ?? 'main')
-        : provisionWorktree(task.projectPath, workspacePath, task.id, task.baseBranch ?? null, preferred))
+      const branch = task.adoptedBranch ?? task.branch
+      const holder = branch && branchHolder(task.projectPath, branch, task.id)
+      if (holder) throw new CanvasError('BRANCH_IN_USE', `分支「${branch}」還在${holder}的 worktree 裡。先處理好那邊的內容，再重試`)
+      const preferred = branch ? null : await generateBranchName(task.title, task.kind === 'bug' ? 'bug' : undefined, titleTranslator)
+      const made = await inProjectTurn(task.projectPath, () => branch
+        ? provisionExistingBranch(task.projectPath, workspacePath, branch, task.baseBranch ?? 'main')
+        : provisionWorktree(task.projectPath, workspacePath, task.id, task.baseBranch ?? null, preferred)).catch((err: unknown) => {
+        const at = /already (?:used by worktree|checked out) at '([^']+)'/.exec((err as Error).message)?.[1]
+        throw at ? new CanvasError('BRANCH_IN_USE', `分支「${branch}」正在 ${at} 使用。先在那裡切到別的分支，再重試`) : err
+      })
       return { branch: made.branch, worktreePath: made.worktreePath, workspacePath, baseBranch: made.baseBranch }
     },
     removeWorktree,
@@ -1159,7 +1197,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     },
     pushProblem: async (projectPath) => {
       const repo = parseGithubRepo((await getGitInfo(projectPath)).remoteUrl)
-      if (!repo) return '這個專案沒有 GitHub remote，開不了 PR'
+      if (!repo) return NO_REMOTE
       try {
         const raw = await (ghRunner ?? defaultGhRunner)(['repo', 'view', repo, '--json', 'viewerPermission'])
         const permission = (JSON.parse(raw) as { viewerPermission?: string }).viewerPermission ?? ''
@@ -1194,7 +1232,10 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   queueMicrotask(() => {
     void canvas.resume().catch(() => {})
   })
-  const nightClock = setInterval(() => canvas.night.tick(), NIGHT_CLOCK_MS)
+  const nightClock = setInterval(() => {
+    canvas.night.tick()
+    void canvas.checkSessions().catch(() => {})
+  }, NIGHT_CLOCK_MS)
   nightClock.unref()
 
   // Cards already running when the host starts (tmux kept them alive, or an
@@ -1494,6 +1535,15 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     return { master: { id: master.id, title: master.title }, siblings, ...(task.after?.length ? { after: task.after } : {}) }
   }
 
+  /** With its links resolved, which is how an agent knows its own folder. */
+  function physicalPath(dir: string): string {
+    try {
+      return fs.realpathSync(dir)
+    } catch {
+      return dir
+    }
+  }
+
   function claudeSessionFile(cwd: string, sessionId: string): string {
     // Claude stores each session at ~/.claude/projects/<cwd-with-non-alphanumerics-as-dashes>/<id>.jsonl.
     const munged = cwd.replace(/[^a-zA-Z0-9]/g, '-')
@@ -1592,11 +1642,32 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   })
   /** A canvas task's PR: by number once it has one, else by the branch its worktree has checked out. */
   /** A finished 工廠 task's range, resolved from the task alone: the frontend names the task, never a path or ref. */
-  function finishedRange(taskId: unknown): RangeInput {
+  function canvasTask(taskId: unknown): CanvasTask {
     const task = readCanvas().tasks.find((t) => t.id === str(taskId, 'taskId'))
     if (!task) invalid(`unknown canvas task ${String(taskId)}`)
-    if (task.status !== 'done') invalid('這張工廠任務還沒收工')
-    return { projectPath: task.projectPath, baseSha: task.baseSha, branch: task.branch, prUrl: task.pr?.url, runGh: (args) => (ghRunner ?? defaultGhRunner)(args) }
+    return task
+  }
+
+  /** A task's whole change: its worktree while it has one, else its branch or its PR. */
+  function canvasRange(taskId: unknown): RangeInput {
+    const task = canvasTask(taskId)
+    const worktree = task.worktreePath && fs.existsSync(task.worktreePath) ? task.worktreePath : undefined
+    return { projectPath: task.projectPath, worktree, baseSha: task.baseSha, branch: task.branch, prUrl: task.pr?.url, runGh: (args) => (ghRunner ?? defaultGhRunner)(args) }
+  }
+
+  const canvasArtifactsDir = (taskId: unknown) => path.join(taskDir(canvasTask(taskId).id), 'artifacts')
+
+  /** Files attached to new work: sizes are checked before anything is written. */
+  function canvasAttachments(value: unknown): AttachmentInput[] {
+    if (value === undefined) return []
+    if (!Array.isArray(value) || value.length > MAX_CANVAS_ATTACHMENTS) invalid(`attachments must be a list of at most ${MAX_CANVAS_ATTACHMENTS} files`)
+    return value.map((raw) => {
+      const f = obj<{ name: unknown; mime?: unknown; dataBase64: unknown }>(raw, 'attachment')
+      const dataBase64 = str(f.dataBase64, 'dataBase64')
+      const name = str(f.name, 'name')
+      if (dataBase64.length > (MAX_CANVAS_ATTACHMENT_BYTES * 4) / 3 + 4) invalid(`附件「${name}」超過 10 MB`)
+      return { name, mime: typeof f.mime === 'string' ? f.mime : '', dataBase64 }
+    })
   }
 
   function canvasPrSource(taskId: string): PrSource | null {
@@ -2266,7 +2337,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         ...(saved?.forkSessionId ? { forkSessionId: saved.forkSessionId } : {}),
       })
       standaloneTerminals.set(key, cwd)
-      if (!p.taskId && projectPath) recordRecentProject(getStore(), cwd)
+      // A shell in a factory task's worktree is not a project to come back to.
+      if (!p.taskId && projectPath && !readCanvas().tasks.some((t) => t.worktreePath === projectPath)) recordRecentProject(getStore(), cwd)
       const cols = typeof p.cols === 'number' ? p.cols : undefined
       const rows = typeof p.rows === 'number' ? p.rows : undefined
       // Starting a pty again would end the shell a reloaded page wants back.
@@ -2804,12 +2876,13 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return canvas.createResearch({ title, background, projectPath, ...chosen })
     },
     'canvas:submit': (payload) => {
-      const p = obj<{ text: unknown; projectPath: unknown; agent?: unknown; model?: unknown; effort?: unknown; schedule?: unknown }>(payload, 'payload')
+      const p = obj<{ text: unknown; projectPath: unknown; agent?: unknown; model?: unknown; effort?: unknown; schedule?: unknown; kind?: unknown; attachments?: unknown }>(payload, 'payload')
       const text = str(p.text, 'text').trim()
       if (!text || text.length > 20000) invalid('text must be 1 to 20000 characters')
       const projectPath = canvasProject(p.projectPath)
+      const attachments = canvasAttachments(p.attachments)
       recordRecentProject(getStore(), projectPath)
-      return canvas.submit({ text, projectPath, ...planningAgent(p), schedule: planSchedule(p.schedule) })
+      return canvas.submit({ text, projectPath, ...planningAgent(p), schedule: planSchedule(p.schedule), ...(p.kind === undefined ? {} : { kind: researchKind(p.kind) }), attachments })
     },
     'canvas:research:kind': (payload) => {
       const p = obj<{ researchId: unknown; kind: unknown }>(payload, 'payload')
@@ -2822,6 +2895,13 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return canvas.continueResearch(str(p.researchId, 'researchId'), text)
     },
     'canvas:research:recheck': (researchId) => canvas.recheckResearch(str(researchId, 'researchId')),
+    'canvas:research:decide': (payload) => {
+      const p = obj<{ researchId: unknown; action: unknown; note?: unknown; requestId?: unknown }>(payload, 'payload')
+      return canvas.decideResearch(str(p.researchId, 'researchId'), str(p.action, 'action') as PlanAction, {
+        ...(p.note === undefined ? {} : { note: str(p.note, 'note').slice(0, MAX_MESSAGE_LENGTH) }),
+        ...(p.requestId === undefined ? {} : { requestId: str(p.requestId, 'requestId') }),
+      })
+    },
     'canvas:research:proposals': (payload) => {
       const p = obj<{ researchId: unknown; proposals: unknown }>(payload, 'payload')
       return canvas.saveProposals(str(p.researchId, 'researchId'), checked(() => parseProposalInput(p.proposals)))
@@ -2848,8 +2928,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       const p = obj<{ taskId: unknown; templateId: unknown }>(payload, 'payload')
       return canvas.place(str(p.taskId, 'taskId'), str(p.templateId, 'templateId'))
     },
-    'canvas:task:unplace': (taskId) => canvas.unplace(str(taskId, 'taskId')),
     'canvas:task:stop': (taskId) => canvas.stopLoop(str(taskId, 'taskId')),
+    'canvas:task:continue': (taskId) => canvas.continueTask(str(taskId, 'taskId')),
     'canvas:task:rerun': (taskId) => canvas.rerun(str(taskId, 'taskId')),
     'canvas:task:goBack': (payload) => {
       const p = obj<{ taskId: unknown; nodeId: unknown; note?: unknown }>(payload, 'payload')
@@ -2907,15 +2987,17 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       await github.markPrReadyFor(source)
     },
     'canvas:task:checkPr': (taskId) => canvas.checkPrNow(str(taskId, 'taskId')),
-    'canvas:task:diff': async (taskId) => {
-      const task = readCanvas().tasks.find((t) => t.id === str(taskId, 'taskId'))
-      if (!task) invalid(`unknown canvas task ${String(taskId)}`)
-      if (!task.worktreePath || !task.baseSha || !fs.existsSync(task.worktreePath)) return null
-      const text = await runGit(task.worktreePath, ['diff', task.baseSha]).catch(() => '')
-      return text.length > 400_000 ? `${text.slice(0, 400_000)}\n…` : text
+    'canvas:task:rangeDiff': (taskId) => getRangeDiff(canvasRange(taskId)),
+    'canvas:task:rangeFile': (taskId, filePath) => getRangeFile(canvasRange(taskId), str(filePath, 'filePath')),
+    'canvas:task:artifacts': (taskId) => {
+      const dir = canvasArtifactsDir(taskId)
+      return { dir, files: listArtifacts(dir) }
     },
-    'canvas:task:rangeDiff': (taskId) => getRangeDiff(finishedRange(taskId)),
-    'canvas:task:rangeFile': (taskId, filePath) => getRangeFile(finishedRange(taskId), str(filePath, 'filePath')),
+    'canvas:task:artifact': (taskId, name) => readArtifact(canvasArtifactsDir(taskId), str(name, 'name')),
+    'canvas:task:openArtifacts': (taskId) => {
+      const dir = canvasArtifactsDir(taskId)
+      return fs.existsSync(dir) ? getPlatform().openPath(dir) : '還沒有產出'
+    },
     'canvas:template:save': (payload) => {
       const p = obj<{ templateId: unknown; name?: unknown; nodes: unknown; signals?: unknown }>(payload, 'payload')
       const name = p.name === undefined ? undefined : str(p.name, 'name').slice(0, 60)
@@ -2979,7 +3061,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         if (cols && rows) sessions.resize(key, cols, rows)
         return { pid: 0, scrollback: sessions.scrollback(key), attached: true }
       }
-      return sessions.start(key, { cwd, cols, rows })
+      return sessions.start(key, { cwd, cols, rows, onExit: canvasExit(key) })
     },
     // From the CLI inside a canvas session: VIBEFLOW_CANVAS_KEY says which one.
     'canvas:report': (payload) => {
@@ -3073,6 +3155,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     async place(taskId, templateId) {
       await canvas.place(taskId, templateId)
     },
+    continueTask: (taskId) => canvas.continueTask(taskId),
+    decidePlan: (researchId, action, opts) => canvas.decideResearch(researchId, action, opts),
     async continuePlan(researchId, text) {
       await canvas.continueResearch(researchId, text)
     },

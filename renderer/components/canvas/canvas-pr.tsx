@@ -7,8 +7,8 @@ import { CANVAS_SEEN_PREFIX, useSeenPrComments } from '@/lib/seen-pr-comments'
 import type { CanvasTask } from '@/lib/types'
 import { usePrPanel, type PrPanelHandle } from '@/lib/use-pr-panel'
 
-/** Whether a canvas task has, or can have, a PR to show. */
-export const canvasTaskHasPr = (task: CanvasTask) => Boolean(task.pr || (task.branch && task.provisionedAt))
+/** Whether a canvas task has, or can still get, a PR to show. */
+export const canvasTaskHasPr = (task: CanvasTask) => Boolean(task.pr || (task.status !== 'done' && task.branch && task.provisionedAt))
 
 /**
  * The card's PR chip for a canvas task (D23). Refreshing also makes a task

@@ -1,5 +1,5 @@
 import { AnimatePresence } from 'motion/react'
-import { CircleDot, ExternalLink, Paperclip, Plus, RefreshCw, SquareArrowOutUpRight } from 'lucide-react'
+import { CircleDot, ExternalLink, Paperclip, Plus, RefreshCw, SquareArrowOutUpRight, Workflow } from 'lucide-react'
 import { useEffect, useState } from 'react'
 import { MarkdownContent } from '@/components/markdown-content'
 import { Button } from '@/components/ui/button'
@@ -8,12 +8,13 @@ import { IconButton } from '@/components/ui/icon-button'
 import { Select } from '@/components/ui/select'
 import { openExternal } from '@/lib/api'
 import { jiraStatusColumns } from '@/lib/jira-columns'
-import { JIRA_CATEGORY_CLASS, dueInfo } from '@/lib/jira-display'
+import { useFactoryLink } from '@/lib/factory-links'
+import { JIRA_CATEGORY_CLASS, dueInfo, factoryTextFromTicket } from '@/lib/jira-display'
 import { cn } from '@/lib/utils'
 import type { JiraInbox, JiraTicket, JiraScope } from '@/lib/types'
 import { FadeSwap } from '@/components/ui/fade-swap'
 
-export function JiraPanel({ inbox, loading, error, scope, onScopeChange, onRefresh, boardCards, onCreate, onOpenTask, onOpenSettings }: {
+export function JiraPanel({ inbox, loading, error, scope, onScopeChange, onRefresh, boardCards, onCreate, onOpenTask, onHandToFactory, onOpenInFactory, onOpenSettings }: {
   inbox: JiraInbox | null
   loading: boolean
   error: string | null
@@ -24,6 +25,9 @@ export function JiraPanel({ inbox, loading, error, scope, onScopeChange, onRefre
   /** Opens the create sheet for the ticket. */
   onCreate: (ticket: JiraTicket) => void
   onOpenTask: (taskId: string) => void
+  onHandToFactory: (text: string) => void
+  /** Opens the plan or task the factory already has for a ticket. */
+  onOpenInFactory: (id: string) => void
   onOpenSettings: () => void
 }) {
   const [selectedKey, setSelectedKey] = useState<string | null>(null)
@@ -31,6 +35,8 @@ export function JiraPanel({ inbox, loading, error, scope, onScopeChange, onRefre
   const columns = jiraStatusColumns(tickets)
   const selected = tickets.find((ticket) => ticket.key === selectedKey)
   const taskId = selected ? boardCards.get(selected.key) : undefined
+  const factoryLink = useFactoryLink()
+  const factoryId = selected ? factoryLink(selected.url) : undefined
 
   useEffect(() => {
     if (selectedKey && inbox?.status === 'ok' && !selected) setSelectedKey(null)
@@ -110,10 +116,15 @@ export function JiraPanel({ inbox, loading, error, scope, onScopeChange, onRefre
       description={`${selected.issueType} · ${selected.status.name}`} onClose={() => setSelectedKey(null)}
       contentClassName="max-w-3xl" bodyClassName="min-h-0"
       footer={<div className="flex w-full flex-wrap items-center gap-2">
-        {taskId ? <div className="ml-auto flex items-center gap-2">
-          <Button variant="ghost" size="sm" title="已經有對應卡片，仍可再建一張" onClick={create}>再建一張</Button>
-          <Button size="sm" onClick={() => { setSelectedKey(null); onOpenTask(taskId) }}><SquareArrowOutUpRight />前往卡片</Button>
-        </div> : <Button size="sm" className="ml-auto" onClick={create}><Plus />建立卡片</Button>}
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {taskId ? <>
+            <Button variant="ghost" size="sm" title="已經有對應卡片，仍可再建一張" onClick={create}>再建一張</Button>
+            <Button variant="outline" size="sm" onClick={() => { setSelectedKey(null); onOpenTask(taskId) }}><SquareArrowOutUpRight />前往卡片</Button>
+          </> : <Button variant="outline" size="sm" onClick={create}><Plus />建立看板卡片</Button>}
+          {factoryId !== undefined
+            ? <Button size="sm" onClick={() => { setSelectedKey(null); onOpenInFactory(factoryId) }}><Workflow />在工廠查看</Button>
+            : <Button size="sm" onClick={() => { setSelectedKey(null); onHandToFactory(factoryTextFromTicket(selected)) }}><Workflow />交給工廠</Button>}
+        </div>
       </div>}>
       <div className="space-y-4">
         <dl className="grid grid-cols-[90px_minmax(0,1fr)] gap-2 text-sm">

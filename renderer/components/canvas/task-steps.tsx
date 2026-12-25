@@ -1,8 +1,8 @@
 import { CHECK_LABELS, READ_LABELS, SESSIONLESS, WRITE_LABELS } from '../../../packages/core/src/canvas'
 import { STEP_CLASS } from '@/components/canvas/task-row'
 import { MarkdownContent } from '@/components/markdown-content'
-import { formatTokens } from '@/components/task-progress'
-import { STEP_STATE_LABELS, type StepView } from '@/lib/canvas-view'
+import { formatTokens, usageTotal } from '@/components/task-progress'
+import { STEP_STATE_LABELS, duration, spent, workedFor, type StepView } from '@/lib/canvas-view'
 import type { CanvasTask, CanvasTaskFiles, LoopNode, NodeRun, RunResult } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
@@ -51,7 +51,13 @@ function NodeFacts({ node, nodes, rounds = 0 }: { node: LoopNode; nodes: readonl
 }
 
 /** 步驟與交付物: every step in order; opening one reads what it handed over. */
-export function StepList({ steps, planDocs, task, files }: { steps: readonly StepView[]; planDocs: StepDoc[]; task?: CanvasTask; files?: CanvasTaskFiles | null }) {
+export function StepList({ steps, planDocs, task, files, now }: { steps: readonly StepView[]; planDocs: StepDoc[]; task?: CanvasTask; files?: CanvasTaskFiles | null; now: number }) {
+  /** What a step took so far, all its runs together. */
+  const cost = (step: StepView): string => {
+    if (!task?.runs.some((r) => r.nodeId === step.id)) return ''
+    const used = spent(task.runs.filter((r) => r.nodeId === step.id).map((r) => r.usage))
+    return [step.node?.kind === 'watch_pr' ? '' : duration(workedFor(task, now, step.id)), used ? `${formatTokens(usageTotal(used))} tok` : ''].filter(Boolean).join(' · ')
+  }
   const nodes = steps.flatMap((s) => (s.node ? [s.node] : []))
   const reports = (step: StepView): StepDoc[] =>
     (task?.runs ?? [])
@@ -72,6 +78,7 @@ export function StepList({ steps, planDocs, task, files }: { steps: readonly Ste
             <summary className="flex cursor-pointer select-none flex-wrap items-center gap-x-3 gap-y-1 rounded-sm py-2.5 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
               <span className={cn('rounded-full px-2 py-0.5 text-xs', STEP_CLASS[step.state])}>{step.label}</span>
               <span className="min-w-0 flex-1 text-muted-foreground">{name}</span>
+              <span className="text-xs tabular-nums text-muted-foreground">{cost(step)}</span>
               <span className={cn('text-xs', docs.some((d) => d.body) ? 'text-primary' : 'text-muted-foreground')}>
                 {docs.some((d) => d.body) ? '閱讀' : STEP_STATE_LABELS[step.state] || '還沒開始'}
               </span>
@@ -99,7 +106,7 @@ export function History({ runs, files, version = 1 }: { runs: NodeRun[]; files: 
     <ol className="flex flex-col gap-2 text-sm">
       {[...runs].reverse().map((run) => {
         const report = files?.reports.find((r) => r.seq === run.seq)
-        const usage = run.usage ? run.usage.input + run.usage.output + run.usage.cacheRead + run.usage.cacheWrite : 0
+        const usage = run.usage ? usageTotal(run.usage) : 0
         return (
           <li key={run.seq} className="rounded-md border border-border px-3 py-2">
             <div className="flex flex-wrap items-baseline gap-x-2">
@@ -115,6 +122,9 @@ export function History({ runs, files, version = 1 }: { runs: NodeRun[]; files: 
               {usage > 0 && ` · ${formatTokens(usage)} tok`}
               {run.prEvents ? ` · 處理 ${run.prEvents} 次 PR 狀況` : ''}
               {run.feedback && ' · 帶著退回的報告'}
+              {run.restore && ' · 先還原鎖定的檔案'}
+              {run.fixes ? ` · 換手前補做 ${run.fixes} 次` : ''}
+              {run.reopened ? ` · 中斷後自動接續 ${run.reopened} 次` : ''}
               {version > 1 && ` · 規格 v${run.specVersion ?? 1}${run.verdict && (run.specVersion ?? 1) < version ? '（舊版，不算數）' : ''}`}
             </div>
             {report && (

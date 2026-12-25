@@ -76,6 +76,9 @@ export function createShift(c: ShiftContext) {
         c.patchTask(taskId, (t) => ({ ...t, night: { at: deps.now(), afterStep: true } }))
       } else if (task.status === 'queued') {
         c.patchTask(taskId, (t) => ({ ...t, night: { at: deps.now() }, placement: { ...t.placement!, queued: 'night' } }))
+      } else if (task.parked && (templateId ?? task.parked.templateId) === task.parked.templateId) {
+        // Stopped with work done: tonight it goes on from there.
+        c.patchTask(taskId, (t) => ({ ...t, status: 'queued', night: { at: deps.now() }, parked: undefined, placement: { ...t.parked!, placedAt: deps.now(), queued: 'night' } }))
       } else {
         const loop = templateId ?? task.suggestedLoop
         if (!loop) fail('NO_LOOP', '這張任務還沒有指定流程')
@@ -94,13 +97,14 @@ export function createShift(c: ShiftContext) {
   function take(taskId: string): void {
     const task = c.requireTask(taskId)
     if (!task.night) fail('NOT_ON_LIST', '這張任務不在夜班清單')
-    c.patchTask(taskId, (t) => ({
-      ...t,
-      night: undefined,
-      ...(task.night!.afterStep ? {} : t.worktreePath
-        ? { status: 'queued' as const, waiting: undefined, placement: { ...t.placement!, queued: 'held' as const } }
-        : { status: 'confirmed' as const, waiting: undefined, placement: undefined }),
-    }))
+    c.patchTask(taskId, (t) => {
+      if (task.night!.afterStep) return { ...t, night: undefined }
+      const status = t.worktreePath ? 'queued' as const : 'confirmed' as const
+      const off = { ...t, night: undefined, placement: t.worktreePath ? { ...t.placement!, queued: 'held' as const } : undefined }
+      // A change to it is still being settled: that goes on, and then the task is where it is put now.
+      if (t.adjustment) return { ...off, status: t.status === 'waiting' ? t.status : status, adjustment: { ...t.adjustment, paused: { status } } }
+      return { ...off, status, waiting: undefined }
+    })
     deps.changed()
     c.pump()
   }
@@ -128,15 +132,9 @@ export function createShift(c: ShiftContext) {
     c.pump()
   }
 
-  /** 做完這一步後排進夜班: the step handed off, so the task leaves the floor here. */
-  function park(taskId: string, index: number, feedback?: string): void {
-    c.patchTask(taskId, (t) => ({
-      ...t,
-      status: 'queued',
-      waiting: undefined,
-      night: { at: t.night!.at },
-      placement: { ...t.placement!, index, queued: 'night', ...(feedback ? { feedback } : {}) },
-    }))
+  /** 做完這一步後排進夜班: the step handed off and the next one is assigned, so the task leaves the floor here. */
+  function park(taskId: string): void {
+    c.patchTask(taskId, (t) => ({ ...t, status: 'queued', waiting: undefined, night: { at: t.night!.at }, placement: { ...t.placement!, queued: 'night' } }))
     deps.changed()
     c.pump()
   }
@@ -267,7 +265,7 @@ export function createShift(c: ShiftContext) {
   /** The same trouble starting task after task is the machine's, not theirs. */
   function noteWait(taskId: string, w: Omit<CanvasWaiting, 'at'>): void {
     if (!onDuty(taskId)) return
-    const cause = w.kind === 'launch_failed' ? failureCause(w.reason) : environmentCause(`${w.reason}\n${w.message ?? ''}`)
+    const cause = w.silent ? w.reason : w.kind === 'launch_failed' ? failureCause(w.reason) : environmentCause(`${w.reason}\n${w.message ?? ''}`)
     if (!cause) return
     patchShift((s) => {
       const failures = [...s.failures, cause]
@@ -286,20 +284,26 @@ export function createShift(c: ShiftContext) {
   }
 
   /** Review comments wait for the morning; CI and conflicts do not. */
-  function holds(taskId: string, event: PrWatchEvent): boolean {
-    if (event.event !== 'comments' || !open()) return false
+  const holds = (event: PrWatchEvent) => event.event === 'comments' && open()
+
+  /** Kept until `nextHeld` hands it out. */
+  function hold(taskId: string, event: PrWatchEvent): void {
     c.patchTask(taskId, (t) => ({ ...t, heldPrEvents: [...(t.heldPrEvents ?? []), event] }))
     deps.changed()
-    return true
   }
 
+  /** One thing at a time, all its comments together; once the PR is closed nothing else about it matters. */
   function nextHeld(taskId: string): PrWatchEvent | null {
-    const held = c.findTask(taskId)?.heldPrEvents
-    if (!held?.length || open()) return null
-    c.patchTask(taskId, (t) => ({ ...t, heldPrEvents: undefined }))
+    const held = c.findTask(taskId)?.heldPrEvents ?? []
+    const over = held.find((e) => e.event === 'merged' || e.event === 'closed')
+    const due = over ?? held.find((e) => !holds(e))
+    if (!due) return null
+    const same = held.filter((e) => e.event === due.event)
+    const rest = over ? [] : held.filter((e) => e.event !== due.event)
+    c.patchTask(taskId, (t) => ({ ...t, heldPrEvents: rest.length ? rest : undefined }))
     deps.changed()
-    const count = held.reduce((n, e) => n + (e.count ?? 0), 0)
-    return { ...held[held.length - 1], ...(count ? { count } : {}) }
+    const count = same.reduce((n, e) => n + (e.count ?? 0), 0)
+    return { ...same[same.length - 1], ...(count ? { count } : {}) }
   }
 
   function settings(patch: Partial<Omit<NightSettings, 'autoSince'>>): void {
@@ -332,5 +336,5 @@ export function createShift(c: ShiftContext) {
     for (const c of checking.values()) c.stop.abort()
   }
 
-  return { stopChecks, add, remove, take, startNow, begin, order, park, parks, recheck, start, end, tick, expire, sync, noteWait, mayRerun, holds, nextHeld, onDuty, settings, seen, checksDone: () => queue }
+  return { stopChecks, add, remove, take, startNow, begin, order, park, parks, recheck, start, end, tick, expire, sync, noteWait, mayRerun, holds, hold, nextHeld, onDuty, settings, seen, checksDone: () => queue }
 }

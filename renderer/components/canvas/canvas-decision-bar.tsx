@@ -15,8 +15,9 @@ const NO_PAGE_ACTIONS: AttentionActions = {
 }
 
 /**
- * The decision bar of a waiting canvas task: the card's bar (#142) fed from the
- * canvas. A task waits on one thing at a time, so there is no 下一件 here.
+ * The decision bar of a waiting plan or task: the card's bar (#142) fed from the
+ * canvas. Each waits on one thing at a time, so there is no 下一件 here, and its
+ * open answer field never takes the cursor from where the person is.
  */
 export function CanvasDecisionBar({ item, message, request, card = false, onOpenTerminal }: { item: AttentionItem; message?: string; request?: string; card?: boolean; onOpenTerminal: () => void }) {
   const [sending, setSending] = useState<string | null>(null)
@@ -43,9 +44,11 @@ export function CanvasDecisionBar({ item, message, request, card = false, onOpen
         item={item}
         compact={!card}
         wrap
+        focusOpen={false}
         locked={sending === item.key}
         onPerform={perform}
-        className="min-w-0"
+        // On a card it sits among finished plans, which set the size of its title and buttons.
+        className={cn('min-w-0', card && 'space-y-3 [&_button]:text-sm [&_h2]:text-lg')}
         body={request ? (
           <pre role="region" aria-label="請求的完整內容" tabIndex={0} className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-md border border-border/60 bg-background/60 px-3 py-2 font-mono text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">{request}</pre>
         ) : message ? (

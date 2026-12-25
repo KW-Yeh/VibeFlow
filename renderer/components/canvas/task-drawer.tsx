@@ -1,10 +1,11 @@
 import { X } from 'lucide-react'
-import { useEffect, useMemo, useRef, useState } from 'react'
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 
 import { SCOPE_LABELS, SESSIONLESS, adjustSessionKey, currentNode, currentRun, nodeSessionKey, researchSessionKey } from '../../../packages/core/src/canvas'
 import { currentVersion } from '../../../packages/core/src/canvas-adjust'
 import { AttentionFailureLine } from '@/components/attention-failure-line'
 import { AttentionItemView } from '@/components/attention-item-view'
+import { ArtifactsContent, type ArtifactSource } from '@/components/artifacts-view'
 import { ADJUST_FIELD_ID, AdjustBox, FlowPicker, SpecVersions, useSpecVersions } from '@/components/canvas/adjust-panel'
 import { CanvasDecisionBar } from '@/components/canvas/canvas-decision-bar'
 import { CanvasPrChip, canvasTaskHasPr } from '@/components/canvas/canvas-pr'
@@ -13,6 +14,7 @@ import { PlanPane } from '@/components/canvas/plan-pane'
 import type { DrawerTab, OpenItem } from '@/components/canvas/task-row'
 import { History, StepList } from '@/components/canvas/task-steps'
 import { RangeDiffContent } from '@/components/commit-diff'
+import { TaskProgressDetail, formatTokens, usageTotal } from '@/components/task-progress'
 import { Button } from '@/components/ui/button'
 import { fieldClass } from '@/components/ui/field'
 import { HoldButton } from '@/components/ui/hold-button'
@@ -20,17 +22,69 @@ import { IconButton } from '@/components/ui/icon-button'
 import { Select } from '@/components/ui/select'
 import { canvasApi } from '@/lib/api'
 import { useAttention } from '@/lib/attention-context'
-import { backTargets, canvasAttentionItem, findItem, statusLine, stepsOf, tasteScoringLabel, typeLabel, type CanvasDecisions, type FactoryItem } from '@/lib/canvas-view'
+import {
+  LEFT_WORK, attentionOf, backTargets, duration, findItem, leftWork, sessionOf, spent, statusLine, stepsOf, tasteScoringLabel, typeLabel, workedFor, type CanvasDecisions, type FactoryItem,
+} from '@/lib/canvas-view'
 import { TASTE_KINDS, useTasteEntries } from '@/lib/taste-attention'
-import type { CanvasState, CanvasTask, CanvasTaskFiles } from '@/lib/types'
+import type { CanvasState, CanvasTask, CanvasTaskFiles, TaskArtifact, TaskProgress } from '@/lib/types'
 import { errorText } from '@/lib/use-canvas'
+import { useSessionProgress } from '@/lib/use-session-progress'
 import { cn } from '@/lib/utils'
 
-const TAB_LABELS: Record<DrawerTab, string> = { info: '概覽', terminal: 'Terminal', diff: 'Git diff', history: '歷程', taste: '品味' }
+const TAB_LABELS: Record<DrawerTab, string> = { info: '概覽', terminal: 'Terminal', diff: 'Git diff', files: '產出', history: '歷程', taste: '品味' }
 
 function tabsOf(item: FactoryItem): DrawerTab[] {
   if (item.kind === 'plan') return ['info', 'terminal']
-  return ['info', 'terminal', 'diff', 'history', ...(item.task.status === 'done' ? ['taste' as const] : [])]
+  return ['info', 'terminal', 'diff', 'files', 'history', ...(item.task.status === 'done' ? ['taste' as const] : [])]
+}
+
+const FILES_EVERY_MS = 5000
+
+interface Artifacts {
+  id: string
+  dir: string | null
+  files: TaskArtifact[]
+  error?: string
+}
+
+/** What the task's steps left to look at, read again while it runs; null until it was read once. */
+function useArtifacts(taskId: string | undefined, active: boolean, live: boolean) {
+  const [found, setFound] = useState<Artifacts | null>(null)
+  useEffect(() => {
+    if (!taskId || !active) return
+    let current = true
+    const adopt = (next: Artifacts) => { if (current) setFound((was) => (JSON.stringify(was) === JSON.stringify(next) ? was : next)) }
+    const read = () => void canvasApi()?.artifacts(taskId).then(
+      (next) => adopt({ id: taskId, ...next }),
+      (err: unknown) => adopt({ id: taskId, dir: null, files: [], error: errorText(err) })
+    )
+    const load = () => { if (!document.hidden) read() }
+    read()
+    const timer = live ? setInterval(load, FILES_EVERY_MS) : undefined
+    return () => {
+      current = false
+      clearInterval(timer)
+    }
+  }, [taskId, active, live])
+  return found?.id === taskId ? found : null
+}
+
+function FilesPane({ taskId, found }: { taskId: string; found: Artifacts | null }) {
+  const source = useMemo<ArtifactSource>(() => ({
+    id: taskId,
+    read: async (name) => (await canvasApi()?.artifact(taskId, name)) ?? null,
+    openDir: async () => (await canvasApi()?.openArtifacts(taskId)) ?? '沒有連上 VibeFlow',
+  }), [taskId])
+  if (!found) return <p role="status" className="text-sm text-muted-foreground">讀取中…</p>
+  if (found.error) return <p role="alert" className="text-sm text-destructive">讀不到產出：{found.error}</p>
+  return (
+    <ArtifactsContent
+      source={source}
+      artifacts={found.files}
+      artifactsDir={found.dir}
+      empty={<p className="text-sm text-muted-foreground">還沒有產出。驗收有畫面的條件時，agent 會把截圖放在這裡。</p>}
+    />
+  )
 }
 
 const ENTRY_STATUS: Record<string, string> = {
@@ -81,23 +135,6 @@ function TastePane({ task }: { task: CanvasTask }) {
   )
 }
 
-/** A running task's change so far; a finished one's comes from its branch or PR. */
-function LiveDiff({ task }: { task: CanvasTask }) {
-  const [diff, setDiff] = useState<string | null | undefined>(undefined)
-  const { id } = task
-  const progress = task.runs.length + (task.runs.at(-1)?.endedAt ?? 0)
-  useEffect(() => {
-    let active = true
-    void canvasApi()?.taskDiff(id).then((d) => { if (active) setDiff(d) }, () => { if (active) setDiff(null) })
-    return () => {
-      active = false
-    }
-  }, [id, progress])
-  if (!task.provisionedAt) return <p className="text-sm text-muted-foreground">還沒開始，沒有變動。</p>
-  if (diff === undefined) return <p className="text-sm text-muted-foreground">讀取中…</p>
-  return diff ? <pre className="overflow-x-auto whitespace-pre text-xs">{diff}</pre> : <p className="text-sm text-muted-foreground">分支上還沒有變動。</p>
-}
-
 function canJoinNight(task: CanvasTask, state: CanvasState): boolean {
   if (task.adjustment) return false
   if (task.status === 'confirmed') return state.templates.some((t) => t.id === task.suggestedLoop)
@@ -106,7 +143,29 @@ function canJoinNight(task: CanvasTask, state: CanvasState): boolean {
   return task.status === 'queued'
 }
 
-function TaskActions({ task, state, onOpen, onClose }: { task: CanvasTask; state: CanvasState; onOpen: OpenItem; onClose: () => void }) {
+const DANGER = 'relative h-8 overflow-hidden rounded-lg border border-destructive/50 px-3 text-sm text-destructive outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50'
+
+/** A finished task's record; its branch and PR are not touched. */
+function DeleteRecord({ taskId, onClose }: { taskId: string; onClose: () => void }) {
+  const [error, setError] = useState<string | null>(null)
+  return (
+    <section aria-label="任務操作" className="flex flex-wrap items-center justify-end gap-3 border-t border-border pt-4">
+      {error && <p role="alert" className="min-w-0 flex-1 text-sm text-destructive">{error}</p>}
+      <HoldButton
+        onConfirm={() => {
+          setError(null)
+          Promise.resolve(canvasApi()?.deleteTask(taskId)).then(onClose, (err: unknown) => setError(errorText(err)))
+        }}
+        title="按住以刪除這張任務的規格、報告與產出；分支與 PR 不動"
+        className={DANGER}
+      >
+        刪除紀錄
+      </HoldButton>
+    </section>
+  )
+}
+
+function TaskActions({ task, state, onOpen, onOpenShell, onClose }: { task: CanvasTask; state: CanvasState; onOpen: OpenItem; onOpenShell: (folder: string) => void; onClose: () => void }) {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const [loop, setLoop] = useState('')
@@ -126,7 +185,8 @@ function TaskActions({ task, state, onOpen, onClose }: { task: CanvasTask; state
   const chosen = loop || suggested
 
   return (
-    <section aria-label="任務操作" className="flex flex-col gap-2 border-t border-border pt-4">
+    // Always in reach: the steps above can be a long list. On a phone's width it would take too much of the screen.
+    <section aria-label="任務操作" className="-mx-4 -mb-4 flex flex-col gap-2 border-t border-border bg-background px-4 py-3 sm:sticky sm:bottom-[-1rem] sm:z-10 [&_button]:text-sm">
       {backOpen && (
         <form
           className="flex flex-col gap-2"
@@ -155,6 +215,9 @@ function TaskActions({ task, state, onOpen, onClose }: { task: CanvasTask; state
         </form>
       )}
       <div className="flex flex-wrap items-center gap-2">
+        {task.parked && !task.adjustment && (
+          <Button size="sm" className="text-sm" disabled={busy} onClick={() => act(() => canvasApi()?.continueTask(task.id))}>從「{task.parked.nodes[task.parked.index]?.name}」接著做</Button>
+        )}
         {task.status === 'confirmed' && !task.adjustment && (
           <>
             <Select
@@ -165,7 +228,7 @@ function TaskActions({ task, state, onOpen, onClose }: { task: CanvasTask; state
               className={cn(fieldClass, 'h-8 w-40 px-2 py-1 text-sm')}
               options={[...(chosen ? [] : [{ value: '', label: '選流程' }]), ...state.templates.map((t) => ({ value: t.id, label: t.name }))]}
             />
-            <Button size="sm" disabled={busy || !chosen} onClick={() => act(() => canvasApi()?.place({ taskId: task.id, templateId: chosen }))}>開始</Button>
+            <Button size="sm" variant={task.parked ? 'outline' : 'default'} disabled={busy || !chosen} onClick={() => act(() => canvasApi()?.place({ taskId: task.id, templateId: chosen }))}>{task.parked ? '從頭開始' : '開始'}</Button>
           </>
         )}
         {(task.night && !task.night.afterStep || task.placement?.queued === 'held') && !task.adjustment && (
@@ -176,11 +239,14 @@ function TaskActions({ task, state, onOpen, onClose }: { task: CanvasTask; state
         ) : canJoinNight(task, state) && (
           <Button size="sm" variant="outline" disabled={busy} onClick={() => act(() => canvasApi()?.nightAdd({ taskId: task.id, ...(task.status === 'confirmed' ? { templateId: chosen } : {}) }))}>{task.status === 'running' ? '做完這一步後排進夜班' : '排進夜班'}</Button>
         )}
-        {(task.status === 'running' || task.status === 'waiting') && !task.night && (
+        {(task.status === 'running' || task.status === 'waiting') && !task.night && !task.placement?.queued && (
           <>
             <Button size="sm" variant="outline" disabled={busy || Boolean(task.adjustment)} onClick={() => act(() => canvasApi()?.rerun(task.id))}>重跑這一步</Button>
             <Button size="sm" variant="outline" disabled={busy || targets.length === 0 || Boolean(task.adjustment)} onClick={() => setBackOpen((v) => !v)}>退回到…</Button>
           </>
+        )}
+        {task.worktreePath && (
+          <Button size="sm" variant="ghost" title="在終端機頁開一個自己用的 shell，位置是這張任務的 worktree" onClick={() => onOpenShell(task.worktreePath!)}>開 shell</Button>
         )}
         {state.researches.some((r) => r.id === task.researchId) && (
           <Button size="sm" variant="ghost" onClick={() => onOpen(task.researchId!)}>看原本的規劃</Button>
@@ -190,8 +256,8 @@ function TaskActions({ task, state, onOpen, onClose }: { task: CanvasTask; state
           <HoldButton
             onConfirm={() => act(() => canvasApi()?.stop(task.id))}
             disabled={busy}
-            title="按住以停止：結束 session，任務回到「待開始」，branch 與 worktree 保留"
-            className="relative h-8 overflow-hidden rounded-lg border border-destructive/50 px-3 text-sm text-destructive outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
+            title="按住以停止：結束 session，記住目前的步驟，branch 與 worktree 保留；之後可以從這裡接著做"
+            className={DANGER}
           >
             停止
           </HoldButton>
@@ -199,13 +265,12 @@ function TaskActions({ task, state, onOpen, onClose }: { task: CanvasTask; state
         {task.status === 'confirmed' && (
           <HoldButton
             onConfirm={() => act(async () => {
-              if (task.worktreePath) await canvasApi()?.unplace(task.id)
               await canvasApi()?.deleteTask(task.id)
               onClose()
             })}
             disabled={busy}
-            title="按住以刪除這張任務與它的 worktree；分支上已經有變動時不會刪除"
-            className="relative h-8 overflow-hidden rounded-lg border border-destructive/50 px-3 text-sm text-destructive outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 disabled:opacity-50"
+            title="按住以刪除這張任務與它的 worktree。已經 commit 的內容留在分支上；有還沒 commit 的變動時不會刪除"
+            className={DANGER}
           >
             刪除任務
           </HoldButton>
@@ -216,11 +281,32 @@ function TaskActions({ task, state, onOpen, onClose }: { task: CanvasTask; state
   )
 }
 
-function TaskPane({ item, task, state, files, open, onOpen, onClose }: { item: FactoryItem; task: CanvasTask; state: CanvasState; files: CanvasTaskFiles | null; open: boolean; onOpen: OpenItem; onClose: () => void }) {
+function TaskPane({ item, task, state, files, now, progress, open, onOpen, onOpenShell, onClose }: {
+  item: FactoryItem
+  task: CanvasTask
+  state: CanvasState
+  files: CanvasTaskFiles | null
+  now: number
+  progress: TaskProgress | null
+  open: boolean
+  onOpen: OpenItem
+  onOpenShell: (folder: string) => void
+  onClose: () => void
+}) {
   const versions = useSpecVersions(task, open)
   const size = task.approval?.size
   return (
     <div className="flex flex-col gap-6">
+      {leftWork(item) && (
+        <section aria-label={LEFT_WORK} className="flex flex-wrap items-center gap-3 rounded-lg border border-warning/40 px-4 py-3 text-sm">
+          <p className="min-w-0 flex-[1_1_260px] break-words">
+            收工時{LEFT_WORK}，所以保留 worktree。看 Git diff 決定要不要留；處理好之後，刪除紀錄會一併移除它。
+            <code className="mt-1 block text-xs text-muted-foreground">{task.worktreePath}</code>
+          </p>
+          <Button size="sm" variant="outline" className="text-sm" onClick={() => onOpenShell(task.worktreePath!)}>開 shell</Button>
+        </section>
+      )}
+      {task.status === 'running' && progress && <TaskProgressDetail progress={progress} hideUsage />}
       <section aria-label="流程" className="flex flex-col gap-2 rounded-lg bg-card px-4 py-3 text-sm">
         <div className="flex flex-wrap items-center gap-3">
           <strong className="text-base">{typeLabel(item, state.templates)}</strong>
@@ -247,8 +333,9 @@ function TaskPane({ item, task, state, files, open, onOpen, onClose }: { item: F
         ]}
         task={task}
         files={files}
+        now={now}
       />
-      {task.status !== 'done' && <TaskActions task={task} state={state} onOpen={onOpen} onClose={onClose} />}
+      {task.status === 'done' ? <DeleteRecord taskId={task.id} onClose={onClose} /> : <TaskActions task={task} state={state} onOpen={onOpen} onOpenShell={onOpenShell} onClose={onClose} />}
     </div>
   )
 }
@@ -293,17 +380,46 @@ function terminalOf(item: FactoryItem, tasks: readonly CanvasTask[], assessor: b
   return { entry: null, note: '', empty, readOnly: false }
 }
 
+/** When it began, how long its steps worked and what everything cost, planning included. */
+function Facts({ item, state, progress, now }: { item: FactoryItem; state: CanvasState; progress: TaskProgress | null; now: number }) {
+  const plan = item.kind === 'plan' ? item.plan : state.researches.find((r) => r.id === item.task.researchId)
+  const task = item.kind === 'task' ? item.task : null
+  // A session's usage joins its step or plan once that is over.
+  const live = progress && (task ? currentRun(task) : !plan?.usage) ? progress.runUsage : null
+  const cost = spent([plan?.usage, ...(task?.runs.map((r) => r.usage) ?? []), live])
+  const tokens = cost ? usageTotal(cost) : 0
+  const facts = [
+    `${new Date(task?.createdAt ?? plan!.createdAt).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })} 交辦`,
+    task?.runs.length ? `執行 ${duration(workedFor(task, now))}` : null,
+    tokens ? `用量 ${formatTokens(tokens)} tok` : null,
+  ]
+  return <div data-canvas-facts className="text-xs tabular-nums text-muted-foreground">{facts.filter(Boolean).join(' · ')}</div>
+}
+
+/** Left and right go through the tabs, as in any tab list. */
+function stepTabs(event: ReactKeyboardEvent<HTMLElement>): void {
+  const tabs = [...event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')]
+  const at = tabs.indexOf(event.target as HTMLElement)
+  const to = event.key === 'ArrowRight' ? (at + 1) % tabs.length : event.key === 'ArrowLeft' ? (at - 1 + tabs.length) % tabs.length : event.key === 'Home' ? 0 : event.key === 'End' ? tabs.length - 1 : -1
+  if (at === -1 || to === -1) return
+  event.preventDefault()
+  tabs[to].focus()
+  tabs[to].click()
+}
+
 /**
  * One drawer for every item. It stays mounted while closed, so terminals and
  * unsent text survive closing it, switching tabs and widening it.
  */
-export function TaskDrawer({ state, selected, tab: asked, visible, decisions, onOpen, onClose, connected }: {
+export function TaskDrawer({ state, now, selected, tab: asked, visible, decisions, onOpen, onOpenShell, onClose, connected }: {
   state: CanvasState
+  now: number
   selected: string | null
   tab: DrawerTab
   visible: boolean
   decisions: CanvasDecisions
   onOpen: OpenItem
+  onOpenShell: (folder: string) => void
   onClose: () => void
   connected: boolean
 }) {
@@ -320,6 +436,8 @@ export function TaskDrawer({ state, selected, tab: asked, visible, decisions, on
   const task = item?.kind === 'task' ? item.task : null
   const taskId = task?.id
   const id = item?.id
+  const progress = useSessionProgress(open && item && !(task?.status === 'done') ? sessionOf(item) : null)
+  const artifacts = useArtifacts(taskId, open, task?.status !== 'done')
 
   useEffect(() => {
     setAssessor(false)
@@ -329,7 +447,7 @@ export function TaskDrawer({ state, selected, tab: asked, visible, decisions, on
   useEffect(() => { if (tab !== 'terminal') setFull(false) }, [tab])
   useEffect(() => { if (open && tab === 'info') heading.current?.focus({ preventScroll: true }) }, [open, id])
 
-  const progress = task ? `${task.runs.length}:${task.runs.at(-1)?.endedAt ?? 0}:${task.runs.at(-1)?.reportedAt ?? 0}:${currentVersion(task)}` : ''
+  const stamp = task ? `${task.runs.length}:${task.runs.at(-1)?.endedAt ?? 0}:${task.runs.at(-1)?.reportedAt ?? 0}:${currentVersion(task)}` : ''
   useEffect(() => {
     const api = canvasApi()
     if (!api || !taskId || !open) return
@@ -338,7 +456,7 @@ export function TaskDrawer({ state, selected, tab: asked, visible, decisions, on
     return () => {
       active = false
     }
-  }, [taskId, open, progress])
+  }, [taskId, open, stamp])
 
   useEffect(() => {
     if (!open) return
@@ -366,7 +484,8 @@ export function TaskDrawer({ state, selected, tab: asked, visible, decisions, on
   const key = terminal?.entry?.key ?? null
   const current = useMemo<PoolEntry | null>(() => (key && id ? { key, ownerId: id } : null), [key, id])
 
-  const waiting = task ? canvasAttentionItem(task, decisions) : null
+  const waiting = item ? attentionOf(item, decisions) : null
+  const wait = item?.kind === 'plan' ? item.plan.waiting : task?.waiting
   const toAdjust = () => {
     if (!item) return
     onOpen(item.id, 'info')
@@ -377,9 +496,10 @@ export function TaskDrawer({ state, selected, tab: asked, visible, decisions, on
     <aside
       aria-label={item ? `任務：${item.title}` : '任務'}
       data-canvas-drawer={item?.kind ?? 'none'}
+      data-canvas-full={(open && full && tab === 'terminal') || undefined}
       className={cn(
         'inset-y-0 right-0 flex w-full flex-col border-l border-border bg-background shadow-2xl',
-        full && tab === 'terminal' ? 'fixed z-40' : cn('absolute z-20', tab === 'terminal' ? 'max-w-[960px]' : 'max-w-[600px]'),
+        full && tab === 'terminal' ? 'fixed z-40' : cn('absolute z-20 @min-[1180px]/page:shadow-none', tab === 'terminal' ? 'max-w-[960px] @min-[1180px]/page:max-w-[min(960px,60%)]' : 'max-w-[600px]'),
         !open && 'hidden'
       )}
     >
@@ -389,24 +509,27 @@ export function TaskDrawer({ state, selected, tab: asked, visible, decisions, on
             <div className="min-w-0 flex-1">
               <h2 ref={heading} tabIndex={-1} className="break-words text-lg font-semibold outline-none">{item.title}</h2>
               <div className="break-words text-xs text-muted-foreground">
-                {typeLabel(item, state.templates)} · {item.projectName} · {statusLine(item, state.tasks, Date.now())}{task?.branch ? ` · ${task.branch}` : ''}
+                {typeLabel(item, state.templates)} · {item.projectName} · {statusLine(item, state.tasks, now)}{task?.branch ? ` · ${task.branch}` : ''}
               </div>
+              <Facts item={item} state={state} progress={progress} now={now} />
             </div>
             <IconButton aria-label="關閉側邊欄" onClick={onClose}><X className="size-4" /></IconButton>
           </div>
           {open && task && canvasTaskHasPr(task) && <CanvasPrChip key={task.id} task={task} />}
           <div className="flex flex-wrap items-center gap-1">
-            <div role="tablist" aria-label="任務內容" className="flex flex-wrap gap-1">
+            <div role="tablist" aria-label="任務內容" onKeyDown={stepTabs} className="flex flex-wrap gap-1">
               {tabs.map((t) => (
                 <button
                   key={t}
                   type="button"
                   role="tab"
                   aria-selected={tab === t}
+                  tabIndex={tab === t ? 0 : -1}
                   onClick={() => onOpen(item.id, t)}
                   className={cn('rounded-sm px-2 py-1 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50', tab === t ? 'bg-accent font-medium text-foreground' : 'text-muted-foreground hover:text-foreground')}
                 >
                   {TAB_LABELS[t]}
+                  {t === 'files' && Boolean(artifacts?.files.length) && <span className="ml-1 text-xs tabular-nums text-muted-foreground">{artifacts!.files.filter((f) => !f.scratch).length}</span>}
                 </button>
               ))}
             </div>
@@ -417,7 +540,8 @@ export function TaskDrawer({ state, selected, tab: asked, visible, decisions, on
       )}
       {item && waiting && (
         <fieldset disabled={!connected} className="contents">
-          <CanvasDecisionBar item={waiting} message={task?.waiting?.message} request={task?.waiting?.request?.text} onOpenTerminal={() => onOpen(item.id, 'terminal')} />
+          {/* One bar per wait: what was typed for one must never be sent to another. */}
+          <CanvasDecisionBar key={`${waiting.key}:${waiting.since}`} item={waiting} message={wait?.message} request={wait?.request?.text} onOpenTerminal={() => onOpen(item.id, 'terminal')} />
         </fieldset>
       )}
       <div className={cn('flex min-h-0 flex-1 flex-col', tab !== 'terminal' && 'hidden')}>
@@ -445,10 +569,15 @@ export function TaskDrawer({ state, selected, tab: asked, visible, decisions, on
         <div className={cn('min-h-0 flex-1 overflow-y-auto px-4 py-4', tab === 'terminal' && 'hidden')}>
           <fieldset disabled={!connected} className={cn('min-w-0', tab !== 'info' && 'hidden')}>
             {item.kind === 'plan'
-              ? <PlanPane key={item.id} plan={item.plan} state={state} open={open} onOpen={onOpen} onClose={onClose} />
-              : <TaskPane key={item.id} item={item} task={item.task} state={state} files={files} open={open} onOpen={onOpen} onClose={onClose} />}
+              ? <PlanPane key={item.id} plan={item.plan} state={state} now={now} open={open} onOpen={onOpen} onClose={onClose} />
+              : <TaskPane key={item.id} item={item} task={item.task} state={state} files={files} now={now} progress={progress} open={open} onOpen={onOpen} onOpenShell={onOpenShell} onClose={onClose} />}
           </fieldset>
-          {open && task && tab === 'diff' && (task.status === 'done' ? <RangeDiffContent key={task.id} taskId={task.id} prNumber={task.pr?.number} /> : <LiveDiff key={task.id} task={task} />)}
+          {open && task && tab === 'diff' && (
+            task.branch || task.pr
+              ? <RangeDiffContent key={task.id} taskId={task.id} prNumber={task.pr?.number} live={task.status !== 'done'} />
+              : <p className="text-sm text-muted-foreground">還沒開始，沒有變動。</p>
+          )}
+          {open && task && tab === 'files' && <FilesPane key={task.id} taskId={task.id} found={artifacts} />}
           {task && tab === 'history' && <History runs={task.runs} files={files} version={currentVersion(task)} />}
           {task && tab === 'taste' && <TastePane task={task} />}
         </div>

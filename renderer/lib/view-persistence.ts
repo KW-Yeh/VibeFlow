@@ -30,16 +30,16 @@ export function readViewUrl(): { view: BoardView; taskId: string | null } {
   const taskId = params.get('task') || null
   if (view && VIEWS.includes(view)) return { view, taskId }
   // The retired 等你 page (`view=queue`) and Agent page (`view=agents`) have no card to show here.
-  if (raw === 'queue' || raw === 'agents') return { view: 'board', taskId: null }
+  if (raw === 'queue' || raw === 'agents') return { view: 'canvas', taskId: null }
   // Before the workspace had its own page, a card with no view named meant "show this card's workspace".
-  return { view: taskId ? 'workspace' : 'board', taskId }
+  return { view: taskId ? 'workspace' : 'canvas', taskId }
 }
 
 /** Replace, not push: switching views is not navigation the back button should step through. */
 export function writeViewUrl(view: BoardView, taskId: string | null): void {
   const url = new URL(window.location.href)
-  // The board keeps a bare address only without a card: a bare `?task=` now opens the workspace.
-  if (view === 'board' && !taskId) url.searchParams.delete('view')
+  // Only the factory with no drawer keeps a bare address: a bare `?task=` opens the workspace.
+  if (view === 'canvas' && !taskId) url.searchParams.delete('view')
   else url.searchParams.set('view', view)
   if (taskId) url.searchParams.set('task', taskId)
   else url.searchParams.delete('task')

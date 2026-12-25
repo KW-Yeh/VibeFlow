@@ -85,3 +85,54 @@ conventions"). Each note pins the decisions behind one feature; its spec under
   panel a second time, which reads as a scrollbar flicker.
 
 ---
+- **Factory sessions** (`canvas-engine.ts`, `canvas-adjusting.ts`; spec: `docs/features/factory-first/`):
+  - Everything that changes a plan or a task runs inside `guarded(id, …)`, one at a time per id. It is
+    not re-entrant: a function that takes it must not be called from inside it. State is read again after
+    each `await`. Work nobody waits for goes through `soon`: a rejected promise left alone ends the host.
+  - A session's end reaches `sessionEnded` through the backend's `onExit`, passed at every `start` and
+    `attach`. tmux reports the engine's own kills too, so what tells them apart is the state: a run that is
+    still open when its turn comes was ended by something else. `checkSessions` (every 15 s) finds the ends
+    nobody heard and agents that show no sign of life since their process began (`startSession` notes when),
+    which is how a trust or login screen looks. VibeFlow never answers such a screen.
+    An end is acted on 3 s later (`EXIT_MS`) and not at all once `stopAll` ran: a computer that shuts down
+    ends the agents before the host, and what the next host finds still running it brings back.
+  - Reading from the tracker (`usage`, `lastReply`, `activity`, `track`) can turn up news of the very item
+    being changed. `service.ts` therefore hands it to `onActivity` in a microtask, never from inside the read.
+  - A turn's end can be heard before its last words are on the disk, so what the agent said is read through
+    `replyAt`, a moment later, and the state is looked at once more after it.
+  - `tellRun` is the one way to give a step's session more to do. It brings an ended Claude conversation
+    back (`conversationExists` first: resuming one that was never written starts an agent that only knows
+    「接著做」), clears the run's earlier report, and puts everything back when the message could not be sent.
+    It answers `false` when there is nothing to go on with (Codex); the caller runs the step again.
+  - What VibeFlow tries by itself is counted on the run or the plan (`fixes`, `reminded`, `reopened`) and
+    starts over (`FRESH`, `PLAN_FRESH`) only when the person acts. A new automatic retry needs its own count
+    and limit: at night nobody is there to stop a loop.
+  - `asksPerson` reads the end of a reply for a question. Reading it wrong costs one reminder or one stop,
+    never a lost question; a PR watch is always taken to ask. `endsOnQuestion` is the strict one, for where
+    something else speaks for going on: finished outputs, or a shell still running behind the turn.
+  - Whose change it is. A step answers for what its agents change, never for what the person does, and a lock
+    violation is sent back by itself, so getting it wrong makes an agent undo the person's work. Time tells
+    them apart: while no agent has the step in hand every change is the person's. `rest` takes down the
+    worktree when an agent stops (`placement.left`), `settle` notes what differs once one goes on
+    (`placement.theirs`: path → content id, so an agent that changes the file again makes it its own).
+    Whatever sends a step on goes through `launchRun`, `tellRun`, `complete` or `answerDialog`, which settle
+    first. Locked files are judged from `handoffSha`, the last hand-off, never from the step's own start, or
+    running it again would excuse what it did. Where git cannot say, it is the person's.
+  - A step ends and the next one is assigned in one write (`moveOn`, `endRun(…, to)`); what it was sent with
+    stays on the placement until its session has it, so a host that ends in between loses nothing. What is on
+    its way to an agent is kept as `telling` until it went out. `checkSessions` picks up what a failed write
+    left with nobody at work.
+  - `atOnce` is for the person's 停止, 重跑, 退回 and 刪除: a message that waits for the input box is given up
+    for it. Read the state inside: the task may have finished while the click waited its turn (`begun`).
+  - The watcher reports a thing once. What nobody can take at that moment is kept (`night.hold`) and handed
+    over when the watch goes on.
+  - Nothing that removes a worktree may trust `workingFiles`, which answers nothing where git fails.
+    `unsaved` says what would be lost, commits no branch holds included, and refuses when git cannot say.
+  - What a wait asks, its buttons and the first one come from `factory-view.ts` (`taskAsk`, `planStop`),
+    shared by the page and the phone. A new `WaitKind`, `PlanWaitKind` or action goes there and into the
+    engine's `decide` / `decideResearch`; the phone needs nothing else.
+- **What the page holds for the factory** (`renderer/lib/`): `use-canvas.ts` keeps the one subscription to
+  `canvas:changed`, `use-session-progress.ts` what each session is doing, `factory-draft.ts` the box's draft
+  and what was shelved for it, `plan-draft.ts` the person's changes to a finished plan. They are module
+  stores because the same thing shows in two places at once (a card and the drawer, a tab and the title);
+  component state there would let one place send what the other had changed.

@@ -83,7 +83,7 @@ function LineList({ items, label, max, maxLength, addLabel, onChange }: { items:
         </div>
       ))}
       <div className="flex flex-wrap items-center gap-2">
-        <Button size="sm" variant="outline" disabled={full || blank} onClick={() => onChange([...items, ''])}>{addLabel}</Button>
+        <Button size="sm" variant="outline" className="text-sm" disabled={full || blank} onClick={() => onChange([...items, ''])}>{addLabel}</Button>
         {(full || blank) && <span className="text-xs text-muted-foreground">{full ? `最多 ${max} 條，先刪掉一條才能新增。` : '先填完空白的那一條。'}</span>}
       </div>
     </>
@@ -99,7 +99,7 @@ function PrinciplesField({ node, shipped, onChange }: { node: LoopNode; shipped?
         <span className="text-sm font-semibold">判斷準則</span>
         <span className="text-xs text-muted-foreground">{items.length}／{MAX_PRINCIPLES} 條</span>
         <span className="flex-1" />
-        {changed && <Button size="sm" variant="ghost" onClick={() => onChange({ principles: shipped.principles })}>恢復內建準則</Button>}
+        {changed && <Button size="sm" variant="ghost" className="text-sm" onClick={() => onChange({ principles: shipped.principles })}>恢復內建準則</Button>}
       </div>
       <p className="text-xs text-muted-foreground">{items.length ? '流程沒寫到時，agent 照這些取捨。' : '這一步沒有準則，agent 只照流程內容做。'}</p>
       <LineList items={items} label="準則" max={MAX_PRINCIPLES} maxLength={300} addLabel="新增準則" onChange={(principles) => onChange({ principles })} />
@@ -115,14 +115,14 @@ function DeliverableField({ node, onChange }: { node: LoopNode; onChange: (patch
       {!doc ? (
         <>
           <p className="text-xs text-muted-foreground">這一步不檢查報告的段落。</p>
-          <Button size="sm" variant="outline" className="self-start" onClick={() => onChange({ deliverable: { name: '報告', sections: [''] } })}>加上交付物</Button>
+          <Button size="sm" variant="outline" className="self-start text-sm" onClick={() => onChange({ deliverable: { name: '報告', sections: [''] } })}>加上交付物</Button>
         </>
       ) : (
         <>
           <p className="text-xs text-muted-foreground">缺少這些段落時，agent 會被要求補齊才能交接。</p>
           <input aria-label="交付物名稱" maxLength={60} value={doc.name} onChange={(e) => onChange({ deliverable: { ...doc, name: e.target.value } })} className={ROW_INPUT} />
           <LineList items={doc.sections} label="段落" max={MAX_SECTIONS} maxLength={60} addLabel="新增段落" onChange={(sections) => onChange({ deliverable: { ...doc, sections } })} />
-          <Button size="sm" variant="ghost" className="self-start" onClick={() => onChange({ deliverable: undefined })}>不檢查交付物</Button>
+          <Button size="sm" variant="ghost" className="self-start text-sm" onClick={() => onChange({ deliverable: undefined })}>不檢查交付物</Button>
         </>
       )}
     </div>
@@ -143,7 +143,7 @@ function NodeForm({ node, nodes, shipped, onChange, onRemove }: { node: LoopNode
         <h3 className="text-base font-semibold">步驟 {index + 1} · {node.name}</h3>
         <span className="flex-1" />
         {node.kind !== 'finish' && (
-          <Button size="sm" variant="outline" onClick={onRemove}>移除步驟</Button>
+          <Button size="sm" variant="outline" className="text-sm" onClick={onRemove}>移除步驟</Button>
         )}
       </div>
       {node.kind === 'finish' ? (
@@ -349,6 +349,7 @@ function FlowEditor({ template, state, hidden, onDeleted }: { template: LoopTemp
         )}
         <Button
           size="sm"
+          className="text-sm"
           disabled={busy || !dirty || problems.errors.length > 0 || !name.trim()}
           onClick={() => act(async () => {
             const result = await canvasApi()?.saveTemplate({
@@ -538,7 +539,7 @@ export function FlowSettings({ state, connected, onBack }: { state: CanvasState;
     <main aria-label="流程設定" className="h-full overflow-y-auto">
       <fieldset disabled={!connected} className="mx-auto flex min-w-0 max-w-[1160px] flex-col gap-6 px-4 py-6 sm:px-6">
         <div className="flex items-center gap-3">
-          <Button size="sm" variant="ghost" onClick={onBack}><ArrowLeft className="size-4" />回到工廠</Button>
+          <Button size="sm" variant="ghost" className="text-sm" onClick={onBack}><ArrowLeft className="size-4" />回到工廠</Button>
           <h1 className="text-base font-semibold">流程設定</h1>
         </div>
         <div className="flex flex-col gap-8 lg:flex-row">
@@ -550,7 +551,7 @@ export function FlowSettings({ state, connected, onBack }: { state: CanvasState;
               </button>
             ))}
             <p className="px-3 py-2 text-xs text-muted-foreground">兩類都像時，依序選：調查、Bug 修正、重構、新功能。調查只寫結論，沒有後續步驟。</p>
-            <Button size="sm" variant="outline" className="mx-3 self-start" onClick={create}><Plus className="size-4" />新增流程</Button>
+            <Button size="sm" variant="outline" className="mx-3 self-start text-sm" onClick={create}><Plus className="size-4" />新增流程</Button>
             {error && <p role="alert" className="px-3 text-xs text-destructive">{error}</p>}
             <button type="button" aria-current={current === GENERAL ? 'page' : undefined} onClick={() => pick(GENERAL)} className={cn(row, 'mt-3 focus-visible:ring-[3px] focus-visible:ring-ring/50', current === GENERAL ? 'bg-accent' : 'hover:bg-accent/60')}>
               <span className="text-sm font-semibold">共用設定</span>

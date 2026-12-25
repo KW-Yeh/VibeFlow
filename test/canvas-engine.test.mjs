@@ -4,144 +4,10 @@ import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs'
 import { nightReport } from '../packages/core/src/canvas-night.ts'
-import { createCanvasEngine, REMIND_MESSAGE } from '../packages/core/src/canvas-engine.ts'
-import { currentNode, defaultCanvasState, makeNode, nodeSessionKey, parseCanvasKey } from '../packages/core/src/canvas.ts'
-import { deleteBranch, provisionExistingBranch, provisionWorktree, removeWorktree, runGit } from '../packages/core/src/git.ts'
-import { exists, git, makeRepo, writeFile } from './support/repo.mjs'
-
-const tick = () => new Promise((r) => setTimeout(r, 0))
-
-/** Every dependency of the engine, faked except git: the checks run on a real worktree. */
-async function harness(t, { templates } = {}) {
-  const { root, projectPath, cleanup } = await makeRepo({ withRemote: false })
-  t.after(cleanup)
-  const store = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-canvas-'))
-  t.after(() => fs.rmSync(store, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 }))
-  let now = 1000
-  let state = defaultCanvasState(0)
-  if (templates) state.templates.push(...templates)
-  const log = { starts: [], killed: [], delivered: [], keys: [], notes: [], tracked: [], scored: [], watching: [], scoreResult: true, pushProblem: null, preflights: [], preflightResult: { ok: true }, boardShift: false, awake: [] }
-  const alive = new Set()
-  const activity = new Map()
-  const replies = new Map()
-  const deps = {
-    now: () => (now += 10),
-    read: () => structuredClone(state),
-    mutate: (fn) => (state = fn(structuredClone(state))),
-    changed() {},
-    notify: (kind, task) => log.notes.push({ kind, id: task.id, waiting: task.waiting?.kind }),
-    researchDir: (id) => path.join(store, 'research', id),
-    taskDir: (id) => path.join(store, 'tasks', id),
-    readText: (file) => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : null),
-    command: async (spec) => `agent ${JSON.stringify(spec)}`,
-    canWrite: async () => true,
-    async startSession(key, cwd, command) { log.starts.push({ key, cwd, command }); alive.add(key) },
-    async killSession(key) { log.killed.push(key); alive.delete(key) },
-    sessionAlive: async (key) => alive.has(key),
-    async deliver(key, text) { log.delivered.push({ key, text }) },
-    keys: (key, data) => log.keys.push({ key, data }),
-    track: (target) => log.tracked.push(target),
-    untrack() {},
-    activity: (key) => activity.get(key) ?? null,
-    transcripts: (key) => [`/transcripts/${key}.jsonl`],
-    usage: () => undefined,
-    lastReply: (key) => replies.get(key),
-    provision: async (task) => {
-      const workspacePath = path.join(root, 'ws')
-      const made = task.adoptedBranch
-        ? await provisionExistingBranch(task.projectPath, workspacePath, task.adoptedBranch, task.baseBranch ?? 'main')
-        : await provisionWorktree(task.projectPath, workspacePath, task.id, task.baseBranch ?? null, null)
-      return { branch: made.branch, worktreePath: made.worktreePath, workspacePath, baseBranch: made.baseBranch }
-    },
-    removeWorktree,
-    deleteBranch,
-    git: runGit,
-    prStatus: async () => ({ number: 7, url: 'https://github.com/o/r/pull/7', state: 'OPEN' }),
-    lookUpPr: async (_p, number) => ({ number, url: `https://github.com/o/r/pull/${number}`, title: 'Fix it', branch: 'fix-it', base: 'main', repo: 'o/r', mine: true }),
-    quotaChanged() {},
-    pushProblem: async () => log.pushProblem,
-    preflight: async (task, commands) => {
-      log.preflights.push({ id: task.id, commands })
-      return log.preflightResult
-    },
-    boardShift: () => log.boardShift,
-    keepAwake: (on) => log.awake.push(on),
-    watcher: {
-      start: (key, target, onEvent) => log.watching.push({ key, target, onEvent }),
-      stop() {},
-      stopAll() {},
-      isWatching: () => false,
-    },
-    watchStateFile: (id) => path.join(store, 'tasks', id, 'pr-watch.json'),
-    scoreTaste: async (input, transcripts) => {
-      log.scored.push({ input, transcripts })
-      return log.scoreResult
-    },
-  }
-  const engine = createCanvasEngine(deps)
-  const task = (id) => state.tasks.find((x) => x.id === id)
-  /** The agent ends its turn; the engine reacts as it would to the tracker. */
-  async function turnEnds(key, extra = {}) {
-    const a = { state: 'waiting', waitingFor: 'input', at: (now += 10), ...extra }
-    activity.set(key, a)
-    engine.onActivity(key, a)
-    await settle()
-  }
-  async function settle() {
-    for (let round = 0; round < 3; round += 1) {
-      for (let i = 0; i < 10; i += 1) await tick()
-      await engine.idle()
-    }
-  }
-  function currentKey(id) {
-    const run = task(id).runs.at(-1)
-    return nodeSessionKey(id, run.seq)
-  }
-  /** A confirmed task, as if a research produced it. */
-  function addTask(id, extra = {}) {
-    state.tasks.push({ id, title: `task ${id}`, projectPath, projectName: 'project', after: [], status: 'confirmed', createdAt: 0, runs: [], ...extra })
-    fs.mkdirSync(deps.taskDir(id), { recursive: true })
-    fs.writeFileSync(path.join(deps.taskDir(id), 'spec.md'), '# spec\n## 不能改變的行為\n無\n## 驗收條件\n- AC-1 works\n')
-  }
-  /** What the current step owes, every section answered. */
-  function filled(key) {
-    const parsed = parseCanvasKey(key)
-    const node = parsed?.kind === 'node' ? currentNode(task(parsed.taskId)) : null
-    return node?.deliverable?.sections.map((s) => `## ${s}\n無\n`).join('') || undefined
-  }
-  const reporting = { ...engine, report: (key, input) => engine.report(key, { report: filled(key), ...input }) }
-  return { engine: reporting, bare: engine, deps, log, state: () => state, task, turnEnds, settle, currentKey, addTask, projectPath, root, alive, activity, replies, setNow: (at) => (now = at), setState: (s) => (state = s) }
-}
-
-const SMALL = { files: ['src/a.ts', 'test/a.test.ts'], contract: false, data: false, deps: false, reversible: true, checks: [], questions: [] }
-
-function writeScope(h, researchId, scope = SMALL) {
-  fs.writeFileSync(path.join(h.deps.researchDir(researchId), 'scope.json'), JSON.stringify(scope))
-}
-
-const FEATURE_SPEC = '# Export\n| 情境 | 預期 |\n|---|---|\n| a | b |\n## 範圍\n包含：csv\n不包含：xlsx\n## 不能改變的行為\n無\n## 驗收條件\n- AC-1 csv\n'
-
-/** A feature research that has written everything it owes, not reported yet. */
-async function plannedFeature(h, { scope = SMALL, tasks = [{ key: 'a', title: 'export', criteria: ['AC-1'] }] } = {}) {
-  const r = await h.engine.createResearch({ title: 'Add export', background: '', projectPath: h.projectPath, agent: 'claude' })
-  h.engine.reportKind(r.id, 'feature', '要新增匯出')
-  const dir = h.deps.researchDir(r.id)
-  fs.writeFileSync(path.join(dir, 'spec.md'), FEATURE_SPEC)
-  fs.writeFileSync(path.join(dir, 'plan.md'), '# plan')
-  fs.writeFileSync(path.join(dir, 'tasks.json'), JSON.stringify({ tasks }))
-  if (scope) writeScope(h, r.id, scope)
-  return { id: r.id, key: `canvas_r_${r.id}` }
-}
-
-function loop(id, nodes) {
-  return { id, name: id, version: 1, nodes, updatedAt: 0 }
-}
-
-async function commitIn(worktree, file, content, message = 'work') {
-  await writeFile(worktree, file, content)
-  await git(worktree, 'add', '-A')
-  await git(worktree, '-c', 'user.email=a@b.c', '-c', 'user.name=a', '-c', 'commit.gpgsign=false', 'commit', '-m', message)
-}
+import { REMIND_MESSAGE } from '../packages/core/src/canvas-engine.ts'
+import { makeNode, nodeSessionKey } from '../packages/core/src/canvas.ts'
+import { FEATURE_SPEC, SMALL, commitIn, harness, loop, plannedFeature, writeScope } from './support/canvas.mjs'
+import { exists, git, writeFile } from './support/repo.mjs'
 
 test('research: outputs are checked on report, confirmed into tasks, and the project stays untouched (AC-1, AC-2)', async (t) => {
   const h = await harness(t)
@@ -197,7 +63,7 @@ test('talking to a reported research reopens it, and the end of that turn checks
 
   await ends()
   assert.equal(research().status, 'researching')
-  assert.equal(research().problems, undefined, 'a research that never reported is not checked on its own')
+  assert.match(h.log.delivered.at(-1).text, /還缺：\n- 缺少 spec\.md/, 'stopping without a word is answered with what is missing')
 
   fs.writeFileSync(path.join(dir, 'spec.md'), '# Export\n| 情境 | 預期 |\n|---|---|\n| a | b |\n## 範圍\n包含：csv\n不包含：xlsx\n## 不能改變的行為\n無\n## 驗收條件\n- AC-1 csv\n')
   fs.writeFileSync(path.join(dir, 'plan.md'), '# plan')
@@ -222,6 +88,7 @@ test('talking to a reported research reopens it, and the end of that turn checks
   await ends()
   assert.equal(research().status, 'researching')
   assert.deepEqual(research().problems, ['缺少 plan.md'])
+  assert.match(h.log.delivered.at(-1).text, /缺少 plan\.md/)
   fs.writeFileSync(path.join(dir, 'plan.md'), '# plan')
   assert.deepEqual(await h.engine.recheckResearch(r.id), { ok: true, problems: [] })
   assert.equal(research().status, 'awaiting_confirm')
@@ -506,9 +373,13 @@ test('a turn that ends without a report, a permission prompt, and the person ans
   await h.settle()
   const key = h.currentKey('t4')
   await h.turnEnds(key)
+  assert.equal(h.task('t4').status, 'running', 'forgetting to report is answered before the person is')
+  assert.deepEqual(h.log.delivered.at(-1), { key, text: REMIND_MESSAGE })
+  await h.turnEnds(key)
   assert.equal(h.task('t4').waiting.kind, 'no_report')
   await h.engine.decide('t4', 'remind')
   assert.deepEqual(h.log.delivered.at(-1), { key, text: REMIND_MESSAGE })
+  assert.equal(h.log.delivered.length, 2)
   assert.equal(h.task('t4').status, 'running')
 
   const asks = (id, text) => {
@@ -587,7 +458,7 @@ test('a turn that ends on a question waits with the agent\'s message, and the re
   assert.equal(h.task('tq').status, 'done', JSON.stringify(h.task('tq').waiting))
 })
 
-test('a question clears itself when the agent is answered in the terminal, and a reply needs a live session', async (t) => {
+test('a question clears itself when the agent is answered in the terminal, and a reply brings an ended session back', async (t) => {
   const nodes = [makeNode('implement', 'i'), makeNode('finish', 'f')]
   const h = await harness(t, { templates: [loop('one', nodes)] })
   h.addTask('tr')
@@ -604,8 +475,10 @@ test('a question clears itself when the agent is answered in the terminal, and a
   await h.turnEnds(key)
   assert.equal(h.task('tr').waiting.kind, 'question')
   h.alive.delete(key)
-  await assert.rejects(h.engine.decide('tr', 'reply', { note: 'v2' }), /session 已經結束/)
-  assert.equal(h.task('tr').waiting.kind, 'question')
+  await h.engine.decide('tr', 'reply', { note: 'v2' })
+  assert.equal(h.task('tr').status, 'running')
+  assert.equal(h.log.starts.at(-1).key, key, 'the same run')
+  assert.match(h.log.starts.at(-1).command, /"resumePrompt":"<vibeflow from=\\"person\\">\\nv2/)
 })
 
 test('a watch_pr event tells the agent to stop with its draft instead of reporting (AC-23)', async (t) => {
@@ -648,25 +521,6 @@ test('refreshing the PR makes a watch between rounds check now, never while a no
   assert.equal(h.engine.checkPrNow(task.id), false, 'a node session is handling the PR')
   await h.settle()
   assert.equal(h.log.watching.length, 2)
-})
-
-test('drag back only while the branch holds no work (AC-5)', async (t) => {
-  const nodes = [makeNode('implement', 'i'), makeNode('finish', 'f')]
-  const h = await harness(t, { templates: [loop('one', nodes)] })
-  h.addTask('t5')
-  h.engine.place('t5', 'one')
-  await h.settle()
-  const wt = h.task('t5').worktreePath
-  await h.engine.unplace('t5')
-  assert.equal(h.task('t5').status, 'confirmed')
-  assert.equal(fs.existsSync(wt), false)
-  assert.equal(await git(h.projectPath, 'branch', '--list', 'vf-t5'), '')
-
-  h.engine.place('t5', 'one')
-  await h.settle()
-  await commitIn(h.task('t5').worktreePath, 'a.txt', 'x')
-  await assert.rejects(h.engine.unplace('t5'), /1 個 commit/)
-  assert.equal(h.task('t5').status, 'running')
 })
 
 test('dependencies and the running limit hold tasks at the start node (AC-4, AC-19)', async (t) => {
@@ -815,6 +669,7 @@ test('a PR event after the session ended resumes the Claude conversation; Codex 
   const claude = await watching(t)
   await claude.handled()
   claude.h.alive.clear()
+  claude.h.deps.watcher.stopAll()
   const before = claude.h.log.watching.length
   await claude.h.engine.resume()
   await claude.h.settle()
@@ -851,11 +706,11 @@ test('a PR event that did not reach the session is kept for the retry (AC-38)', 
   assert.match(h.log.delivered.at(-1).text, /CI 沒過/)
   assert.equal(run().prEvents, 2)
 
-  // The session dies mid-event: retry goes on with the conversation, 重跑 starts a new one; both keep the event.
+  // The session dies mid-event: 接著做 goes on with the conversation, 重跑 starts a new one; both keep the event.
   h.alive.clear()
-  await h.engine.resume()
+  await h.engine.sessionEnded(key)
   assert.equal(h.task(id).waiting.kind, 'session_lost')
-  await h.engine.decide(id, 'retry')
+  await h.engine.decide(id, 'go_on')
   assert.equal(h.log.starts.at(-1).key, key)
   assert.match(h.log.starts.at(-1).command, /"resume":true/)
   await h.engine.rerun(id)
@@ -979,7 +834,7 @@ test('a link to your own PR skips planning; anyone else\'s is refused (factory-a
   const h = await harness(t)
   await git(h.projectPath, 'branch', 'fix-it')
   const submit = (text) => h.engine.submit({ text, projectPath: h.projectPath, agent: 'claude' })
-  const { id } = await submit('幫我顧 https://github.com/o/r/pull/42')
+  const { id } = await submit('https://github.com/o/r/pull/42/files')
   await h.settle()
   assert.equal(h.state().researches.length, 0)
   assert.equal(h.log.starts.length, 0)
@@ -1269,6 +1124,13 @@ test('an assessment that stops short keeps the text and can be tried again', asy
   await h.engine.decide('a', 'adjust_retry')
   assert.equal(h.task('a').adjustment.status, 'assessing')
   assert.equal(h.task('a').adjustment.texts[0].text, '改一下')
+  // A host restart brings it back by itself, a few times.
+  for (let i = 0; i < 3; i += 1) {
+    h.alive.delete('canvas_a_a_1')
+    await h.engine.resume()
+    assert.equal(h.task('a').adjustment.status, 'assessing')
+    assert.ok(h.alive.has('canvas_a_a_1'))
+  }
   h.alive.delete('canvas_a_a_1')
   await h.engine.resume()
   assert.match(h.task('a').waiting.reason, /重新啟動/)
@@ -1409,7 +1271,7 @@ test('a running task joins the list after its step and goes on from the next (�
   assert.equal(h.task('a').placement.index, 1)
 })
 
-test('a restart keeps the shift: nothing runs twice, a lost session runs again once (factory-autopilot AC-30)', async (t) => {
+test('a restart keeps the shift: nothing runs twice, a lost session goes on in its own conversation (factory-autopilot AC-30)', async (t) => {
   const h = await tonight(t, ['a', 'b'])
   h.engine.night.start()
   await h.settle()
@@ -1421,11 +1283,9 @@ test('a restart keeps the shift: nothing runs twice, a lost session runs again o
   await h.engine.resume()
   await h.settle()
   assert.equal(h.log.starts.length, starts + 1)
+  assert.match(h.log.starts.at(-1).command, /"resume":true/)
   assert.equal(h.task('a').status, 'running')
-  h.alive.delete(h.currentKey('a'))
-  await h.engine.resume()
-  await h.settle()
-  assert.equal(h.task('a').waiting.kind, 'session_lost')
+  assert.equal(h.task('a').runs.length, 1)
   assert.deepEqual(h.state().shift.started, ['a', 'b'])
 })
 
@@ -1571,23 +1431,30 @@ test('every stop is counted, and a task says why it cannot change its flow (fact
   assert.match((await v.engine.versions('a')).flowBlocker, /沒有規格/)
 })
 
-test('a stopped task can be deleted while its branch holds nothing, and not once it does', async (t) => {
+test('a stopped task can be deleted: what it committed stays on its branch, what it never committed keeps it (factory-first AC-19)', async (t) => {
   const h = await harness(t)
-  for (const id of ['clean', 'worked']) {
+  const ids = ['clean', 'worked', 'dirty']
+  for (const id of ids) {
     h.addTask(id)
     h.engine.place(id, 'builtin:feature')
   }
   await h.settle()
   await commitIn(h.task('worked').worktreePath, 'src/a.ts', '1')
-  const { worktreePath } = h.task('clean')
-  for (const id of ['clean', 'worked']) await h.engine.stopLoop(id)
-  assert.equal(h.task('clean').worktreePath, worktreePath)
-  assert.throws(() => h.engine.deleteTask('clean'), /worktree/)
-  await h.engine.unplace('clean')
-  h.engine.deleteTask('clean')
-  assert.ok(!fs.existsSync(worktreePath))
-  await assert.rejects(h.engine.unplace('worked'), /commit/)
-  assert.ok(fs.existsSync(h.task('worked').worktreePath))
+  await writeFile(h.task('dirty').worktreePath, 'src/b.ts', '1')
+  const at = Object.fromEntries(ids.map((id) => [id, h.task(id)]))
+  await assert.rejects(h.engine.deleteTask('clean'), /先停止/)
+  for (const id of ids) await h.engine.stopLoop(id)
+  const branches = () => git(h.projectPath, 'branch', '--format=%(refname:short)')
+
+  await h.engine.deleteTask('clean')
+  await h.engine.deleteTask('worked')
+  await assert.rejects(h.engine.deleteTask('dirty'), /src\/b\.ts.*還沒 commit/)
+  assert.deepEqual(h.state().tasks.map((x) => x.id), ['dirty'])
+  assert.ok(!fs.existsSync(at.clean.worktreePath) && !fs.existsSync(at.worked.worktreePath))
+  assert.ok(fs.existsSync(at.dirty.worktreePath))
+  assert.ok(!(await branches()).split('\n').includes(at.clean.branch))
+  assert.ok((await branches()).split('\n').includes(at.worked.branch))
+  assert.ok(!fs.existsSync(h.deps.taskDir('worked')))
 })
 
 test('an assessment folder that cannot be removed never stops the next step', async (t) => {

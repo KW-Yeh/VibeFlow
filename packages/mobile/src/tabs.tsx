@@ -112,7 +112,7 @@ function FactoryTab({ state }: { state: RemoteState }) {
   )
 }
 
-const TABS = [['now', '現在', Zap], ['board', '看板', SquareKanban], ['factory', '工廠', Factory]] as const
+const TABS = [['now', '現在', Zap], ['factory', '工廠', Factory], ['board', '看板', SquareKanban]] as const
 
 /** Scroll positions, so coming back from an item lands where it was. */
 const scrolled: Record<string, number> = {}

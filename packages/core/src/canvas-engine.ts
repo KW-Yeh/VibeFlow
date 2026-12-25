@@ -23,6 +23,8 @@ import {
   deliverableProblems,
   parseNodes,
   BUILTIN_REVISION,
+  asksPerson,
+  endsOnQuestion,
   extractCriteria,
   gatePass,
   judgeOutcome,
@@ -34,14 +36,19 @@ import {
   parseProposals,
   parseScope,
   repeatedFailure,
+  repeatedKeys,
   researchProblems,
   adjustSessionKey,
   researchSessionKey,
   scopeSize,
   startable,
   stoppedDeps,
+  waitingRing,
+  FILES_KEPT,
   validateTemplate,
+  writeViolations,
   type BuiltinLoopId,
+  type CanvasPlacement,
   type CanvasState,
   type CanvasTask,
   type CanvasWaiting,
@@ -54,35 +61,45 @@ import {
   type PlanGate,
   type PlanningAgent,
   type PlanSchedule,
+  type PlanWaiting,
   type Research,
   type ResearchKind,
   type RunResult,
+  type WorktreeMark,
   type TaskProposal,
 } from './canvas'
+import { writeAttachmentsTo, type AttachmentInput } from './attachments'
 import {
+  PLAN_GO_ON,
+  STEP_GO_ON,
   criteriaReportFormat,
   deliverableFormat,
   kindChangedMessage,
   nodeBrief,
+  planReminder,
   prEventMessage,
   researchPrompt,
   researchSystemPrompt,
   runLine,
+  unfinishedMessage,
   type PriorReport,
+  type Restore,
 } from './canvas-brief'
-import { checkNode, researchChanges, workingFiles } from './canvas-checks'
+import { brokenLocks, changesSince, checkNode, foundFiles, researchChanges, workingFiles, worktreeMark } from './canvas-checks'
 import { currentVersion, type AdjustAction, type AdjustEffect } from './canvas-adjust'
-import { WAIT_ACTIONS, type DecideAction } from './factory-view'
+import { WAIT_ACTIONS, planActions, type DecideAction, type PlanAction } from './factory-view'
 import { createAdjusting } from './canvas-adjusting'
-import { nightOpenings } from './canvas-night'
+import { QUIT_AT_ONCE, nightOpenings } from './canvas-night'
 import type { PreflightResult } from './canvas-preflight'
 import { createShift } from './canvas-shift'
 import { scopeViolations, taskChanges } from './canvas-scope'
 import type { AgentCliId } from './agents'
+import { SCRATCH_DIR_NAME } from './artifacts'
 import type { AgentEffort } from './effort'
-import type { PrStatus } from './git'
+import { readUnsavedWork, type PrStatus } from './git'
 import type { LaunchSpec } from './launch'
 import { frameMessage } from './mailbox'
+import type { PermissionRequest } from './permission-request'
 import type { Activity, TokenUsage } from './progress'
 import type { ProgressTarget } from './progress-tracker'
 import type { ResumeResult } from './heartbeat'
@@ -114,8 +131,8 @@ export interface CanvasDeps {
   mutate(fn: (state: CanvasState) => CanvasState): CanvasState
   /** Something on the canvas changed: tell the frontends. */
   changed(): void
-  /** A task stopped for the person, or finished. */
-  notify(kind: 'waiting' | 'done', task: CanvasTask): void
+  /** A plan or a task stopped for the person or finished, or a plan is ready to be confirmed. */
+  notify(kind: 'waiting' | 'done' | 'ready', item: CanvasTask | Research): void
   researchDir(id: string): string
   taskDir(id: string): string
   readText(file: string): string | null
@@ -127,19 +144,25 @@ export interface CanvasDeps {
   startSession(key: string, cwd: string, command: string): Promise<void>
   killSession(key: string): Promise<void>
   sessionAlive(key: string): Promise<boolean>
-  /** Hand text to the agent as a person's message. */
-  deliver(key: string, text: string): Promise<void>
+  /** Hand text to the agent as a person's message, once its input box is free; given up as soon as `still` says no. */
+  deliver(key: string, text: string, still?: () => boolean): Promise<void>
+  /** Why a person's words would have to wait, or could not go to the agent at all; null = they go out at once. */
+  unready(key: string): Promise<string | null>
   /** Raw keys, for answering a permission prompt. */
   keys(key: string, data: string): void
   track(target: ProgressTarget): void
   untrack(key: string): void
   activity(key: string): Activity | null
+  /** Let a moment pass; tests do not wait. */
+  pause(ms: number): Promise<void>
+  /** Claude wrote this conversation down, so `--resume` finds it. */
+  conversationExists(cwd: string, sessionId: string): boolean
   transcripts(key: string): string[]
   usage(key: string): TokenUsage | undefined
-  /** What the agent asks permission to run, out of its transcript. */
   /** The agent's last reply in the session, out of its transcript. */
   lastReply(key: string): string | undefined
 
+  /** A worktree for the task: on its own `branch` where that is set, which exists then, else on a new one. */
   provision(task: CanvasTask): Promise<ProvisionedTask>
   removeWorktree(projectPath: string, worktreePath: string): Promise<void>
   deleteBranch(projectPath: string, branch: string): Promise<void>
@@ -171,27 +194,54 @@ export interface CreateResearchInput {
   model?: string
   effort?: AgentEffort
   schedule?: PlanSchedule
+  /** The person said what kind of work it is; the agent does not judge it. */
+  kind?: ResearchKind
+  attachments?: AttachmentInput[]
 }
 
-export interface SubmitInput {
+export interface SubmitInput extends Omit<CreateResearchInput, 'title' | 'background'> {
   text: string
-  projectPath: string
-  agent: AgentCliId
-  model?: string
-  effort?: AgentEffort
-  schedule?: PlanSchedule
 }
 
-export type { DecideAction }
+export type { DecideAction, PlanAction }
 
 export const REMIND_MESSAGE = '這個節點還沒回報結果。做完了請執行 VF canvas node done（判定節點加 --verdict 與 --report）；還沒做完就繼續。如果你在等使用者回答，就把問題寫在最後的回覆裡停下，不要回報完成。'
 
 export const QUOTA_RESUME_MESSAGE = '用量額度已經重置。請從中斷的地方繼續剛才的工作。'
 
-const PR_LINK = /https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)/i
+/** Only at the start: a link further on is something the text refers to. */
+const PR_LINK = /^<?https?:\/\/github\.com\/([\w.-]+\/[\w.-]+)\/pull\/(\d+)(?:[/?#][\w/?#=&.%+~-]*)?/i
+const ATTACHMENTS = 'attachments'
+const ARTIFACTS = 'artifacts'
+/** Times one step or plan is brought back by itself before the person is asked. */
+const MAX_REOPENS = 3
+/** Times a step is sent back to finish what the hand-off check missed. */
+const MAX_FIXES = 2
+/** An agent that shows nothing this long after its process began is held up by something. */
+const SILENT_MS = 90_000
+/** A turn's end can be heard before its last words are on the disk. */
+const REPLY_MS = 500
+/** A computer that shuts down ends the agents before the host: only an exit the host outlives is one to tell of. */
+const EXIT_MS = 3000
+/** Lets everything in a worktree pass: nobody can tell what it held before. */
+const UNKNOWN: WorktreeMark = { files: {} }
+/** How long a turn that left something running is taken to wait for it. */
+const BACKGROUND_MS = 15 * 60_000
+const UNREADABLE = 'git 讀不到這個 worktree 的狀態，沒辦法確認有沒有還沒保存的內容'
+const AT_ONCE = `的 agent ${QUIT_AT_ONCE}了，可能沒有安裝、沒有登入，或設定有問題`
+const SILENT = 'agent 一直沒有動靜，可能停在信任資料夾或登入的畫面'
+/** The person acted: what VibeFlow tried by itself starts over. */
+const FRESH = { fixes: undefined, reminded: undefined, firstReply: undefined, reopened: undefined }
+const PLAN_FRESH = { reminded: undefined, firstReply: undefined, reopened: undefined }
+/** At work again without the page: maybe the person in the terminal, maybe the agent by itself, so the limits stay. */
+const TALKED = { firstReply: undefined }
+/** Waits that end by themselves when the agent is seen at work again. */
+const PLAN_TALKS: readonly (PlanWaiting['kind'])[] = ['question', 'no_report', 'permission']
+const STEP_TALKS: readonly CanvasWaiting['kind'][] = ['question', 'no_report', 'permission', 'check_failed']
 const TITLE_MAX = 80
 const REASON_MAX = 500
 
+const CHECK_FAILED = '換手前的檢查沒過：'
 const REPORT_MAX = 64 * 1024
 const DIFF_MAX = 60_000
 
@@ -208,6 +258,24 @@ export function createCanvasEngine(deps: CanvasDeps) {
     void tail.then(() => { if (busy.get(id) === tail) busy.delete(id) })
     return mine
   }
+
+  /** Work nobody waits for. An error in it is written down: left alone it would end the host. */
+  function later(work: Promise<unknown>): void {
+    work.catch((err: unknown) => console.error('[canvas]', err))
+  }
+
+  const soon = (id: string, fn: () => Promise<unknown>) => later(guarded(id, fn))
+
+  /** What the person wants done at once: a message still waiting for the input box to be free is given up for it. */
+  const cutting = new Set<string>()
+  function atOnce<T>(id: string, fn: () => Promise<T>): Promise<T> {
+    cutting.add(id)
+    return guarded(id, () => {
+      cutting.delete(id)
+      return fn()
+    })
+  }
+  const deliver = (id: string, key: string, text: string) => deps.deliver(key, text, () => !cutting.has(id))
 
   const state = () => deps.read()
   const findTask = (id: string) => state().tasks.find((t) => t.id === id)
@@ -233,16 +301,157 @@ export function createCanvasEngine(deps: CanvasDeps) {
   function patchRun(taskId: string, seq: number, fn: (r: NodeRun) => NodeRun): void {
     patchTask(taskId, (t) => ({ ...t, runs: t.runs.map((r) => (r.seq === seq ? fn(r) : r)) }))
   }
+  function patchPlace(taskId: string, fn: (p: CanvasPlacement) => CanvasPlacement): void {
+    patchTask(taskId, (t) => (t.placement ? { ...t, placement: fn(t.placement) } : t))
+  }
 
   function wait(taskId: string, w: Omit<CanvasWaiting, 'at'>): void {
     const task = patchTask(taskId, (t) => ({ ...t, status: 'waiting', stops: (t.stops ?? 0) + 1, quotaWait: undefined, waiting: { ...w, at: deps.now() } }))
     deps.changed()
-    if (task) deps.notify('waiting', task)
+    // Not for a stop the person is ending the task over this very moment.
+    if (task && !cutting.has(taskId)) deps.notify('waiting', task)
     night.noteWait(taskId, w)
+    soon(taskId, () => rest(taskId))
     pump()
   }
 
+  // ----------------------------------------------------- whose change it is
+  //
+  // A step answers for what its agents change, never for what the person does.
+  // Git cannot tell the two apart, but time can: while no agent has the step in
+  // hand, every change is the person's. `rest` takes down how an agent left the
+  // worktree, and `settle` notes what is different once one goes on. Everything
+  // that sends a step on goes through `launchRun`, `tellRun`, `complete` or
+  // `answerDialog`, which settle first.
+
+  /** An agent has the task's step in hand, as far as anybody knows. */
+  function inHand(task: CanvasTask): boolean {
+    return task.status === 'running' && atWork(task) && !SESSIONLESS.includes(currentNode(task)?.kind ?? 'finish') && !task.quotaWait && !task.adjustment
+  }
+
+  /** No agent has the step in hand from here on: it waits, was stopped, or is between two events of its PR. */
+  async function rest(taskId: string): Promise<void> {
+    const resting = () => {
+      const task = findTask(taskId)
+      return task?.placement && !task.placement.left && task.worktreePath && !inHand(task) ? task : null
+    }
+    const task = resting()
+    if (!task) return
+    const left = (await worktreeMark(task.worktreePath!)) ?? UNKNOWN
+    if (resting()) patchPlace(taskId, (p) => ({ ...p, left }))
+  }
+
+  /** An agent, or the check of its work, comes next: what changed since the last one stopped is the person's. False when git cannot say. */
+  async function settle(taskId: string): Promise<boolean> {
+    const task = findTask(taskId)
+    const p = task?.placement
+    if (!p?.left || !task?.worktreePath) return true
+    const now = await worktreeMark(task.worktreePath)
+    // Asked again before the next check, which then counts all until there as the person's: never the other way round.
+    if (!now) return false
+    const locked = new Set(p.locks.flatMap((l) => l.files))
+    const changed = p.left.sha ? await changesSince(task.worktreePath, p.left, now, locked, atWork(task)).catch(() => null) : null
+    patchPlace(taskId, (q) => ({
+      ...q,
+      left: undefined,
+      ...(changed ? { theirs: Object.fromEntries(Object.entries({ ...q.theirs, ...changed }).slice(-2 * FILES_KEPT)) } : { handoffSha: now.sha, theirs: now.files }),
+    }))
+    return true
+  }
+
+  /** The step is done, or the person lets it pass: the next one starts from how everything is now. Null when git cannot say. */
+  async function handOver(taskId: string): Promise<string | null> {
+    const { worktreePath } = requireTask(taskId)
+    const now = worktreePath ? await worktreeMark(worktreePath) : null
+    if (!now?.sha) return null
+    patchPlace(taskId, (p) => ({ ...p, handoffSha: now.sha, theirs: now.files, left: undefined }))
+    return now.sha
+  }
+
+  // ---------------------------------------------------------------- sessions
+
+  /** Sessions this host follows: since when the process runs, since when anybody watches it, and whether it has shown any sign of life. */
+  const followed = new Map<string, { since: number; watched: number; lives?: boolean }>()
+
+  async function startSession(key: string, cwd: string, command: string): Promise<void> {
+    const now = deps.now()
+    followed.set(key, { since: now, watched: now })
+    await deps.startSession(key, cwd, command)
+  }
+
+  /** Follow a session that an earlier host started. */
+  function follow(target: ProgressTarget): void {
+    followed.set(target.taskId, { since: target.since ?? 0, watched: deps.now() })
+    deps.track(target)
+  }
+
+  function targetOf(key: string): ProgressTarget | null {
+    const parsed = parseCanvasKey(key)!
+    if (parsed.kind === 'research') {
+      const r = findResearch(parsed.id)
+      return r ? planTarget(r) : null
+    }
+    const task = findTask(parsed.taskId)
+    if (parsed.kind === 'adjust') return task?.adjustment ? adjusting.target(task) : null
+    const run = task && currentRun(task)
+    const node = task && currentNode(task)
+    return run && node && task.worktreePath ? runTarget(task, node, run) : null
+  }
+
+  /** An agent went on without the page: what the person changed before that is still theirs. */
+  async function settleAtWork(taskId: string): Promise<void> {
+    const task = findTask(taskId)
+    if (task && inHand(task)) await settle(taskId)
+  }
+
+  /** A person's words are refused where they would have to wait: they would take them as sent. */
+  async function requireReady(key: string): Promise<void> {
+    const why = (await deps.sessionAlive(key)) ? await deps.unready(key) : null
+    if (!why) return
+    showDialog(key)
+    fail('NOT_READY', why)
+  }
+
+  /** A dialog that came up while nobody asked about the session is what holds it up. */
+  function showDialog(key: string): void {
+    const a = deps.activity(key)
+    if (a?.state === 'waiting' && a.waitingFor === 'permission') onActivity(key, a)
+  }
+
+  /** What the agent said as its turn ended; undefined also when it is at work again. */
+  async function replyAt(key: string): Promise<string | undefined> {
+    await deps.pause(REPLY_MS)
+    return deps.lastReply(key)?.trim() || undefined
+  }
+
+  /**
+   * Whether a session can come back as the same conversation. One that ended
+   * before it was written down has nothing to return to: resuming it would
+   * start an agent that was told only to go on.
+   */
+  const canResume = ({ worktreePath, sessionId }: ProgressTarget): boolean => Boolean(sessionId && deps.conversationExists(worktreePath, sessionId))
+
+  /** Answer the dialog the person read and no other: Enter takes whatever is up. */
+  async function answerDialog(id: string, key: string, action: 'allow' | 'deny', request: PermissionRequest | undefined, opts: { note?: string; requestId?: string }, clear: () => void): Promise<void> {
+    if (action === 'allow') {
+      if (!request || request.truncated) fail('UNKNOWN_PROMPT', '看不到完整的請求，請在終端機裡處理')
+      if ((opts.requestId && opts.requestId !== request.id) || deps.activity(key)?.request?.id !== request.id) fail('STALE_PROMPT', '請求已經換了，請看新的內容')
+      deps.keys(key, '\r')
+      return clear()
+    }
+    deps.keys(key, '\x1b')
+    clear()
+    if (opts.note?.trim()) await deliver(id, key, frameMessage('person', opts.note.trim()))
+  }
+
   // ---------------------------------------------------------------- research
+
+  /** The plan cannot go on without the person. */
+  function planWait(id: string, w: Omit<PlanWaiting, 'at'>): void {
+    const plan = patchResearch(id, (r) => ({ ...r, status: 'waiting', waiting: { ...w, at: deps.now() } }))
+    deps.changed()
+    if (plan) deps.notify('waiting', plan)
+  }
 
   function researchFiles(id: string) {
     const dir = deps.researchDir(id)
@@ -250,11 +459,28 @@ export function createCanvasEngine(deps: CanvasDeps) {
     return { spec: read('spec.md'), plan: read('plan.md'), tasks: read('tasks.json'), conclusion: read('conclusion.md'), scope: read('scope.json') }
   }
 
-  async function launchResearch(r: Research, resume: boolean): Promise<void> {
+  function planTarget(r: Research): ProgressTarget {
+    return { taskId: researchSessionKey(r.id), agent: r.agent, worktreePath: deps.researchDir(r.id), sessionId: r.agent === 'claude' ? r.sessionId : undefined, since: r.createdAt }
+  }
+
+  /** Start planning, or with `back` go on in its own conversation where there is one; `say` is the next thing it is told. */
+  async function launchResearch(id: string, { back = false, say }: { back?: boolean; say?: string } = {}): Promise<void> {
+    const r = findResearch(id)
+    // Deleted while this waited its turn.
+    if (!r) return
     const key = researchSessionKey(r.id)
     const cwd = deps.researchDir(r.id)
     fs.mkdirSync(cwd, { recursive: true })
-    const brief = { title: r.title, background: r.background, projectPath: r.projectPath, kind: r.kindByUser ? r.kind : undefined, templates: state().templates, canWrite: await deps.canWrite() }
+    const target = planTarget(r)
+    const resume = back && canResume(target)
+    // With what it was being told when its session went away.
+    const owed = [r.telling === say ? undefined : r.telling, say].filter(Boolean).join('\n\n')
+    // A confirmed plan is only opened for the person to ask it things.
+    const told = resume ? owed || (r.status === 'confirmed' ? '' : PLAN_GO_ON) : ''
+    const brief = {
+      title: r.title, background: r.background, projectPath: r.projectPath, kind: r.kindByUser ? r.kind : undefined, templates: state().templates,
+      attachments: r.attachments?.map((name) => path.join(cwd, ATTACHMENTS, name)), canWrite: await deps.canWrite(),
+    }
     const command = await deps.command({
       key,
       projectPath: r.projectPath,
@@ -262,21 +488,36 @@ export function createCanvasEngine(deps: CanvasDeps) {
       model: r.model,
       effort: r.effort,
       systemPrompt: researchSystemPrompt(brief),
-      prompt: researchPrompt(brief),
+      // Started from the beginning it knows the brief, not what was said since.
+      prompt: [researchPrompt(brief), !resume && owed].filter(Boolean).join('\n\n'),
       cwd,
       sessionId: r.sessionId,
       resume,
+      ...(told ? { resumePrompt: told } : {}),
       readDirs: r.agent === 'claude' ? [r.projectPath] : [],
       denyWrite: [r.projectPath],
       codexSandbox: 'workspace-write',
     })
-    await deps.startSession(key, cwd, command)
-    deps.track({ taskId: key, agent: r.agent, worktreePath: cwd, sessionId: r.agent === 'claude' ? r.sessionId : undefined, since: r.createdAt })
+    patchResearch(r.id, (q) => ({ ...q, askedAt: deps.now(), ...(owed ? { telling: owed } : {}) }))
+    await startSession(key, cwd, command)
+    deps.track(target)
+    if (owed) heard(r.id)
+  }
+
+  /** It went out. */
+  function heard(id: string): void {
+    patchResearch(id, (q) => ({ ...q, telling: undefined }))
+  }
+
+  /** The files as they are named in `<dir>/attachments/`. */
+  function keepAttachments(dir: string, inputs: readonly AttachmentInput[] | undefined): string[] {
+    return inputs?.length ? writeAttachmentsTo(path.join(dir, ATTACHMENTS), [...inputs]).map((a) => path.basename(a.path)) : []
   }
 
   async function createResearch(input: CreateResearchInput, seed?: (dir: string) => void): Promise<Research> {
     const id = randomUUID().slice(0, 8)
     seed?.(deps.researchDir(id))
+    const attachments = keepAttachments(deps.researchDir(id), input.attachments)
     const planSha = (await deps.git(input.projectPath, ['rev-parse', 'HEAD']).catch(() => '')).trim()
     const research: Research = {
       id,
@@ -291,18 +532,17 @@ export function createCanvasEngine(deps: CanvasDeps) {
       createdAt: deps.now(),
       sessionId: randomUUID(),
       asksScope: true,
+      ...(input.kind ? { kind: input.kind, kindByUser: true, kindHistory: [{ kind: input.kind, by: 'user' as const, at: deps.now() }] } : {}),
+      ...(attachments.length ? { attachments } : {}),
       ...(input.schedule === 'night' ? { schedule: 'night' as const } : {}),
       ...(planSha ? { planSha } : {}),
       baseline: await workingFiles(input.projectPath),
     }
     deps.mutate((s) => ({ ...s, researches: [...s.researches, research] }))
     deps.changed()
-    try {
-      await launchResearch(research, false)
-    } catch (err) {
-      patchResearch(id, (r) => ({ ...r, status: 'waiting', waiting: { reason: `研究啟動失敗：${(err as Error).message}`, at: deps.now() } }))
-      deps.changed()
-    }
+    await guarded(id, () => launchResearch(id)).catch((err: unknown) => {
+      planWait(id, { kind: 'launch_failed', reason: `規劃啟動失敗：${(err as Error).message.slice(0, REASON_MAX)}` })
+    })
     return findResearch(id) ?? research
   }
 
@@ -324,14 +564,16 @@ export function createCanvasEngine(deps: CanvasDeps) {
   /** `vibeflow canvas research done`: checked at once, so the agent reads what is missing. */
   async function researchDone(id: string, opts: { settledAt?: number; when?: (r: Research) => boolean } = {}): Promise<{ ok: boolean; problems: string[]; files?: string[] }> {
     const result = await guarded(id, async () => {
+      const before = requireResearch(id)
+      const changed = await researchChanges(before.projectPath, before.baseline)
+      // Read again: while git was asked it may have been confirmed, or told something else to do.
       const r = requireResearch(id)
       if (opts.when && !opts.when(r)) return { ok: false, problems: [] }
       if (r.status === 'confirmed') fail('RESEARCH_CONFIRMED', '這個研究已經確認，不能再回報')
-      const changed = await researchChanges(r.projectPath, r.baseline)
+      if (r.askedAt !== before.askedAt) return { ok: false, problems: ['使用者剛才又補充了內容，先處理再回報一次'] }
       if (changed.length) {
-        patchResearch(id, (q) => ({ ...q, status: 'waiting', waiting: { reason: '研究改到了專案資料夾裡的檔案', files: changed, at: deps.now() } }))
-        deps.changed()
-        return { ok: false, problems: ['研究不能修改專案資料夾；已停下等使用者處理'], files: changed }
+        planWait(id, { kind: 'files_changed', reason: '規劃開始之後，專案資料夾裡的檔案有變動。是你自己改的就繼續；不是的話先還原', files: changed.slice(0, FILES_KEPT) })
+        return { ok: false, problems: ['規劃期間專案資料夾有變動；已停下等使用者處理'], files: changed }
       }
       const files = researchFiles(id)
       const problems = researchProblems(r.kind, { ...files, scope: r.asksScope ? files.scope : undefined })
@@ -350,8 +592,9 @@ export function createCanvasEngine(deps: CanvasDeps) {
       const scope = read && 'scope' in read ? read.scope : undefined
       const gates = proposals?.map((p) => gateOf(p.loop)) ?? []
       const autoPass = gatePass(gates, scopeSize(scope, gates.length), scope) ?? undefined
-      patchResearch(id, (q) => ({
+      const ready = patchResearch(id, (q) => ({
         ...q,
+        ...PLAN_FRESH,
         scope,
         autoPass,
         status: q.kind === 'investigation' ? 'concluded' : 'awaiting_confirm',
@@ -363,6 +606,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
         ...(proposals ? { proposals } : {}),
       }))
       deps.changed()
+      if (ready && !ready.autoPass) deps.notify('ready', ready)
       return { ok: true, problems: [] }
     })
     if (result.ok && opts.settledAt) await passGate(id)
@@ -380,61 +624,155 @@ export function createCanvasEngine(deps: CanvasDeps) {
     try {
       await confirmResearch(id, r.proposals, { start: true, auto: r.autoPass.reason, schedule: r.schedule })
     } catch {
-      patchResearch(id, (q) => ({ ...q, autoPass: undefined }))
+      // It cannot start by itself, so the person is asked after all.
+      const asked = patchResearch(id, (q) => ({ ...q, autoPass: undefined }))
       deps.changed()
+      if (asked) deps.notify('ready', asked)
     }
   }
 
   /** 重新檢查: the person asks for the check the agent did not report for. */
   async function recheckResearch(id: string): Promise<{ ok: boolean; problems: string[]; files?: string[] }> {
     const working = deps.activity(researchSessionKey(id))?.state === 'working'
-    return researchDone(id, working ? {} : { settledAt: deps.now() })
+    const r = requireResearch(id)
+    if (r.waiting?.kind === 'permission') fail('TARGET_BLOCKED', 'agent 正在等你處理請求，先回答再檢查')
+    const result = await researchDone(id, working ? {} : { settledAt: deps.now() })
+    const now = findResearch(id)
+    // It stopped before the check, and nothing has told it to go on.
+    if (!result.ok && !result.files && r.status === 'waiting' && !working && now?.status === 'researching' && now.askedAt === r.askedAt) {
+      planWait(id, { kind: 'no_report', reason: `規劃還缺：${result.problems.join('、')}` })
+    }
+    return result
+  }
+
+  /** What a plan is told goes out one at a time. Its own queue stays free: the agent may be reporting meanwhile. */
+  const telling = <T>(id: string, fn: () => Promise<T>) => guarded(`tell:${id}`, fn)
+
+  /** It never heard it, so the plan stands as it did, unless something happened meanwhile. */
+  function unheard(before: Research, told: Research): void {
+    const now = findResearch(before.id)
+    if (!now || now.askedAt !== told.askedAt || now.status !== told.status || now.reportedAt) return
+    patchResearch(before.id, (q) => ({ ...before, baseline: q.baseline, quotaWait: q.quotaWait }))
+    deps.changed()
   }
 
   /** The person changes the kind: the outputs it needs change with it (AC-15). */
   async function setResearchKind(id: string, kind: ResearchKind): Promise<Research> {
     if (!RESEARCH_KINDS.includes(kind)) fail('INVALID_KIND', `未知的研究類型 ${kind}`)
-    const r = requireResearch(id)
-    if (r.status === 'confirmed') fail('RESEARCH_CONFIRMED', '研究已經確認，不能改類型')
-    const next = patchResearch(id, (q) => ({
-      ...q,
-      kind,
-      kindByUser: true,
-      kindHistory: withKind(q, kind, 'user'),
-      autoPass: undefined,
-      status: q.status === 'waiting' ? 'waiting' : 'researching',
-      reportedAt: undefined,
-      reopenedAt: undefined,
-      problems: undefined,
-      proposals: undefined,
-    }))!
-    deps.changed()
-    if (await deps.sessionAlive(researchSessionKey(id))) await deps.deliver(researchSessionKey(id), kindChangedMessage(kind)).catch(() => {})
-    return next
+    return telling(id, async () => {
+      const key = researchSessionKey(id)
+      await requireReady(key)
+      const alive = await deps.sessionAlive(key)
+      const r = requireResearch(id)
+      if (r.status === 'confirmed') fail('RESEARCH_CONFIRMED', '研究已經確認，不能改類型')
+      // It could not be told over an open dialog, and would go on with the kind it had.
+      if (r.waiting?.kind === 'permission') fail('TARGET_BLOCKED', 'agent 正在等你處理請求，先回答再改流程')
+      const held = r.status === 'waiting' && !PLAN_TALKS.includes(r.waiting?.kind)
+      const say = kindChangedMessage(kind)
+      const next = patchResearch(id, (q) => ({
+        ...q,
+        ...PLAN_FRESH,
+        kind,
+        kindByUser: true,
+        kindHistory: withKind(q, kind, 'user'),
+        autoPass: undefined,
+        ...(held ? {} : { status: 'researching' as const, waiting: undefined }),
+        askedAt: deps.now(),
+        // Without a session it hears it with the next one.
+        telling: say,
+        reportedAt: undefined,
+        reopenedAt: undefined,
+        problems: undefined,
+        proposals: undefined,
+      }))!
+      deps.changed()
+      if (alive) {
+        await deliver(id, key, say).catch((err: unknown) => {
+          unheard(r, next)
+          throw err
+        })
+        heard(id)
+      } else if (!held) {
+        await guarded(id, () => launchResearch(id, { back: true, say })).catch((err: unknown) => {
+          planWait(id, { kind: 'launch_failed', reason: `規劃沒能接著做：${(err as Error).message.slice(0, REASON_MAX)}` })
+        })
+      }
+      return findResearch(id) ?? next
+    })
   }
 
   /** 繼續研究, or a follow-up from a task (回到研究追問): the session comes back if it ended. */
   async function continueResearch(id: string, text?: string): Promise<Research> {
-    const r = requireResearch(id)
     const key = researchSessionKey(id)
-    await guarded(id, async () => {
-      requireResearch(id)
-      if (!(await deps.sessionAlive(key))) await launchResearch(r, r.agent === 'claude')
+    const said = text?.trim() ? frameMessage('person', text.trim()) : undefined
+    return telling(id, async () => {
+      await requireReady(key)
+      const before = requireResearch(id)
+      if (before.waiting?.files?.length) {
+        // The person looked at the changes and goes on with them.
+        const baseline = await workingFiles(before.projectPath)
+        patchResearch(id, (q) => ({ ...q, baseline }))
+        if (!said && (await researchDone(id, { settledAt: deps.now() })).ok) return requireResearch(id)
+      }
+      const started = await guarded(id, async () => {
+        if (await deps.sessionAlive(key)) return false
+        await launchResearch(id, { back: true, say: said })
+        return true
+      }).catch((err: unknown) => {
+        unheard(before, requireResearch(id))
+        throw err
+      })
+      // Asked now: it may have been confirmed while this waited its turn, and a confirmed plan stays that way.
+      const talk = requireResearch(id).status === 'confirmed'
+      const say = started ? undefined : said ?? (talk ? undefined : PLAN_GO_ON)
+      const next = patchResearch(id, (q) => (talk ? { ...q, sessionClosed: undefined, telling: say } : {
+        ...q,
+        ...PLAN_FRESH,
+        status: 'researching',
+        waiting: undefined,
+        autoPass: undefined,
+        askedAt: deps.now(),
+        telling: say,
+        reportedAt: undefined,
+        settledAt: undefined,
+        ...(q.status === 'awaiting_confirm' || q.reopenedAt ? { reopenedAt: deps.now() } : {}),
+      }))!
+      deps.changed()
+      if (say) {
+        await deliver(id, key, say).catch((err: unknown) => {
+          if (talk) heard(id)
+          else unheard(before, next)
+          throw err
+        })
+        heard(id)
+      }
+      return findResearch(id) ?? next
     })
-    const next = r.status === 'confirmed'
-      ? patchResearch(id, (q) => ({ ...q, sessionClosed: undefined }))!
-      : patchResearch(id, (q) => ({
-          ...q,
-          status: 'researching',
-          waiting: undefined,
-          autoPass: undefined,
-          reportedAt: undefined,
-          settledAt: undefined,
-          ...(q.status === 'awaiting_confirm' || q.reopenedAt ? { reopenedAt: deps.now() } : {}),
-        }))!
-    deps.changed()
-    if (text?.trim()) await deps.deliver(key, frameMessage('person', text.trim()))
-    return next
+  }
+
+  /** The person's answer to a plan that stopped. */
+  async function decideResearch(id: string, action: PlanAction, opts: { note?: string; requestId?: string } = {}): Promise<void> {
+    const r = requireResearch(id)
+    const w = r.waiting
+    if (r.status !== 'waiting' || !w) fail('NOT_WAITING', '這份規劃沒有在等你')
+    if (!planActions(r).includes(action)) fail('INVALID_ACTION', `「${action}」不適用於這個狀況`)
+    switch (action) {
+      case 'allow':
+      case 'deny':
+        return answerDialog(id, researchSessionKey(id), action, w.request, opts, () => {
+          patchResearch(id, (q) => ({ ...q, ...PLAN_FRESH, status: 'researching', waiting: undefined, askedAt: deps.now() }))
+          deps.changed()
+        })
+      case 'reply':
+        if (!opts.note?.trim()) fail('MISSING_NOTE', '回覆不能是空的')
+        await continueResearch(id, opts.note)
+        return
+      case 'go_on':
+        await continueResearch(id)
+        return
+      case 'recheck':
+        await recheckResearch(id)
+    }
   }
 
   /** The person edits the proposed split before confirming. */
@@ -452,22 +790,28 @@ export function createCanvasEngine(deps: CanvasDeps) {
       const r = findResearch(id)
       if (r?.status !== 'confirmed' || r.agent !== 'claude' || r.sessionClosed) return
       const key = researchSessionKey(id)
+      const usage = deps.usage(key)
       try {
         await deps.killSession(key)
       } catch {
         return
       }
       deps.untrack(key)
-      patchResearch(id, (q) => ({ ...q, sessionClosed: true }))
+      patchResearch(id, (q) => ({ ...q, sessionClosed: true, ...(usage ? { usage } : {}) }))
       deps.changed()
     })
   }
 
   /** 確認，產出 N 張任務 (AC-2). */
   async function confirmResearch(id: string, proposals: TaskProposal[], opts: { start?: boolean; auto?: string; schedule?: PlanSchedule } = {}): Promise<CanvasTask[]> {
+    // Before anything is looked at: reading it can bring news of this very plan.
+    const usage = deps.usage(researchSessionKey(id))
     const r = requireResearch(id)
     if (r.status !== 'awaiting_confirm') fail('NOT_AWAITING', '研究還沒到「等你確認」')
     if (!proposals.length) fail('NO_TASKS', '至少要產出一張任務')
+    if (repeatedKeys(proposals).length) fail('SAME_KEY', '規劃把兩張任務寫成同一個代號，分不出誰等誰。請回覆規劃，讓它重新拆分')
+    const ring = waitingRing(proposals)
+    if (ring.length) fail('WAITING_RING', `這些任務互相等待，沒有一張能開始：${ring.map((key) => `「${proposals.find((p) => p.key === key)!.title}」`).join('、')}`)
     const files = researchFiles(id)
     const known = criteriaIds(files.spec)
     const ids = new Map(proposals.map((p) => [p.key, randomUUID().slice(0, 8)]))
@@ -494,6 +838,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       ...(r.kind ? { kind: r.kind } : {}),
       ...(r.scope ? { scope: r.scope } : {}),
       ...(r.planSha ? { planSha: r.planSha } : {}),
+      ...(r.attachments?.length ? { attachments: r.attachments } : {}),
       approval,
       status: 'confirmed',
       createdAt: now,
@@ -504,11 +849,14 @@ export function createCanvasEngine(deps: CanvasDeps) {
       fs.mkdirSync(dir, { recursive: true })
       if (files.spec !== null) fs.writeFileSync(path.join(dir, 'spec.md'), files.spec)
       if (files.plan !== null) fs.writeFileSync(path.join(dir, 'plan.md'), files.plan)
+      // A copy of its own: the plan can be deleted while the task goes on.
+      const attached = path.join(deps.researchDir(id), ATTACHMENTS)
+      if (r.attachments?.length && fs.existsSync(attached)) fs.cpSync(attached, path.join(dir, ATTACHMENTS), { recursive: true })
     }
     deps.mutate((s) => ({
       ...s,
       tasks: [...s.tasks, ...tasks],
-      researches: s.researches.map((q) => (q.id === id ? { ...q, status: 'confirmed', proposals, taskIds: tasks.map((t) => t.id), confirmedAt: now } : q)),
+      researches: s.researches.map((q) => (q.id === id ? { ...q, status: 'confirmed', proposals, taskIds: tasks.map((t) => t.id), confirmedAt: now, ...(usage ? { usage } : {}) } : q)),
     }))
     deps.changed()
     if (opts.start) startOnSuggested(tasks, opts.schedule === 'night')
@@ -517,12 +865,15 @@ export function createCanvasEngine(deps: CanvasDeps) {
   }
 
   async function deleteResearch(id: string): Promise<void> {
-    requireResearch(id)
-    const key = researchSessionKey(id)
-    deps.untrack(key)
-    await deps.killSession(key)
-    deps.mutate((s) => ({ ...s, researches: s.researches.filter((r) => r.id !== id) }))
-    deps.changed()
+    // In its turn: a session that is still starting would outlive the plan.
+    await atOnce(id, async () => {
+      requireResearch(id)
+      const key = researchSessionKey(id)
+      deps.untrack(key)
+      await deps.killSession(key)
+      deps.mutate((s) => ({ ...s, researches: s.researches.filter((r) => r.id !== id) }))
+      deps.changed()
+    })
     // Windows refuses to remove a folder while the agent that worked in it is still going away.
     await fs.promises.rm(deps.researchDir(id), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
   }
@@ -539,14 +890,18 @@ export function createCanvasEngine(deps: CanvasDeps) {
     placeAll(going.map((t) => ({ taskId: t.id, templateId: t.suggestedLoop! })), tonight)
   }
 
-  /** One text says what to get done: a link to the person's own PR goes straight to PR 照護, the rest is planned first. */
+  /** One text says what to get done: one that opens with a link to the person's own PR goes straight to PR 照護, the rest is planned first. */
   async function submit(input: SubmitInput): Promise<{ id: string }> {
     const text = input.text.trim()
     if (!text) fail('MISSING_TEXT', '要先寫想完成什麼')
     const link = PR_LINK.exec(text)
     if (link) {
-      const task = await adoptPr(input.projectPath, Number(link[2]), link[1])
-      return place(task.id, builtinTemplateId('pr'))
+      const task = await adoptPr(input.projectPath, Number(link[2]), link[1], input.attachments)
+      // Chinese follows a link without a space, often after a comma.
+      const wanted = text.slice(link[0].length).replace(/^[\s>)\]，。；：、）」』,.;:]+/, '').trim()
+      // The first event of its watch: the person asked for this now, whatever the PR says.
+      placeAll([{ taskId: task.id, templateId: builtinTemplateId('pr'), ...(wanted ? { prEvent: `使用者要你處理：\n${wanted}` } : {}) }])
+      return requireTask(task.id)
     }
     const first = text.split('\n')[0].trim()
     const title = first.length > TITLE_MAX ? `${first.slice(0, TITLE_MAX - 1)}…` : first
@@ -554,15 +909,17 @@ export function createCanvasEngine(deps: CanvasDeps) {
   }
 
   /** 接手既有 PR (AC-18): straight to a confirmed task bound to the PR's branch. */
-  async function adoptPr(projectPath: string, prNumber: number, repo?: string): Promise<CanvasTask> {
+  async function adoptPr(projectPath: string, prNumber: number, repo?: string, files?: AttachmentInput[]): Promise<CanvasTask> {
     const pr = await deps.lookUpPr(projectPath, prNumber)
     if (repo && repo.toLowerCase() !== pr.repo.toLowerCase()) fail('OTHER_REPO', `這個 PR 屬於 ${repo}，不是選擇的專案（${pr.repo}）`)
     if (!pr.mine) fail('NOT_YOUR_PR', `PR #${pr.number} 不是你開的，工廠只處理你自己的 PR`)
     if (state().tasks.some((t) => t.status !== 'done' && t.projectPath === projectPath && t.pr?.number === pr.number)) {
       fail('PR_TAKEN', `工廠裡已經有處理 PR #${pr.number} 的任務`)
     }
+    const id = randomUUID().slice(0, 8)
+    const attachments = keepAttachments(deps.taskDir(id), files)
     const task: CanvasTask = {
-      id: randomUUID().slice(0, 8),
+      id,
       title: pr.title || `PR #${pr.number}`,
       projectPath,
       projectName: path.basename(projectPath),
@@ -570,6 +927,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       adoptedBranch: pr.branch,
       pr: { number: pr.number, url: pr.url },
       after: [],
+      ...(attachments.length ? { attachments } : {}),
       suggestedLoop: builtinTemplateId('pr'),
       status: 'confirmed',
       createdAt: deps.now(),
@@ -584,22 +942,83 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const r = findResearch(id)
     if (!r) return
     if (noteQuota(researchSessionKey(id), activity)) return
-    const turnEnded = activity.state === 'waiting' && activity.waitingFor === 'input' && !activity.background
-    if (r.status === 'researching' && r.reopenedAt && turnEnded && (activity.at ?? 0) > r.reopenedAt) {
-      void researchDone(id, { settledAt: activity.at, when: (q) => q.status === 'researching' && q.reopenedAt === r.reopenedAt }).catch(() => {})
+    const at = activity.at ?? 0
+    const stopped = activity.state === 'waiting' && activity.waitingFor === 'input'
+    if (r.status === 'researching' || r.status === 'waiting') {
+      if (activity.state === 'waiting' && activity.waitingFor === 'permission') {
+        const { request } = activity
+        if (r.waiting?.kind === 'permission' && r.waiting.request?.id === request?.id) return
+        planWait(id, { kind: 'permission', reason: request ? 'agent 等你確認權限' : 'agent 跳出對話框，VibeFlow 看不到完整的內容', ...(request ? { request } : {}) })
+      } else if (r.status === 'researching') {
+        if (stopped && at > (r.askedAt ?? r.createdAt)) later(planTurnEnded(id, r.askedAt, at, Boolean(activity.background)))
+      } else if (stopped && r.waiting?.kind === 'permission' && at > r.waiting.at) {
+        // The dialog was closed in the terminal, and the turn ended with it.
+        patchResearch(id, (q) => ({ ...q, status: 'researching', waiting: undefined }))
+        deps.changed()
+        later(planTurnEnded(id, r.askedAt, at, Boolean(activity.background)))
+      } else if (activity.state === 'working' && r.waiting && PLAN_TALKS.includes(r.waiting.kind) && at > r.waiting.at) {
+        // Answered in the terminal, or it went on by itself.
+        patchResearch(id, (q) => ({ ...q, ...TALKED, status: 'researching', waiting: undefined, askedAt: at }))
+        deps.changed()
+      }
       return
     }
     if (!r.reportedAt || r.status !== 'awaiting_confirm') return
     // Talking to the research again after it reported sends it back to 研究中.
-    if (activity.state === 'working' && (activity.at ?? 0) > r.reportedAt + 1000) {
+    if (activity.state === 'working' && at > r.reportedAt + 1000) {
       const settled = r.settledAt
-      if (!settled || (activity.at ?? 0) <= settled) return
-      patchResearch(id, (q) => ({ ...q, status: 'researching', autoPass: undefined, reportedAt: undefined, settledAt: undefined, reopenedAt: activity.at }))
+      if (!settled || at <= settled) return
+      patchResearch(id, (q) => ({ ...q, status: 'researching', autoPass: undefined, reportedAt: undefined, settledAt: undefined, reopenedAt: activity.at, askedAt: activity.at }))
       deps.changed()
     } else if (activity.state === 'waiting' && activity.waitingFor === 'input' && !r.settledAt) {
       patchResearch(id, (q) => ({ ...q, settledAt: activity.at ?? deps.now() }))
     }
-    if (r.autoPass && turnEnded) void passGate(id)
+    // Nothing of the agent's own is cut off: its turn is over, or it wants to do something the finished plan does not need.
+    if (r.autoPass && activity.state === 'waiting') later(passGate(id))
+  }
+
+  /**
+   * Planning ended a turn without reporting. It may have written everything and
+   * only forgotten to say so, or be asking; anything else is told once what is
+   * missing before the person hears of it. One that left something running
+   * carries on by itself when that ends, unless it asked first.
+   */
+  async function planTurnEnded(id: string, askedAt: number | undefined, at: number, background: boolean): Promise<void> {
+    const same = (q: Research) => q.status === 'researching' && q.askedAt === askedAt
+    const key = researchSessionKey(id)
+    const complete = await guarded(id, async (): Promise<boolean> => {
+      if (!findResearch(id) || !same(requireResearch(id))) return false
+      const reply = await replyAt(key)
+      const r = findResearch(id)
+      if (!r || !same(r) || deps.activity(key)?.state === 'working') return false
+      const question = Boolean(reply && endsOnQuestion(reply))
+      if (background && !question) return false
+      const files = researchFiles(id)
+      const missing = researchProblems(r.kind, { ...files, scope: r.asksScope ? files.scope : undefined })
+      if (!missing.length && !question) return true
+      const asks = question || Boolean(reply && asksPerson(reply))
+      if (!asks && !r.reminded) {
+        const told = patchResearch(id, (q) => ({ ...q, problems: missing, reminded: true, ...(reply ? { firstReply: reply } : {}), askedAt: deps.now() }))!
+        deps.changed()
+        if (await deliver(id, key, planReminder(missing)).then(() => true, () => false)) return false
+        const now = findResearch(id)
+        // The person told it something themself while this waited for the input box.
+        if (!now || now.status !== 'researching' || now.askedAt !== told.askedAt) return false
+      }
+      const message = said(r.firstReply, reply)
+      planWait(id, {
+        kind: asks ? 'question' : 'no_report',
+        reason: asks ? '規劃停下來等你回覆' : `規劃停下來了，還缺：${missing.join('、')}`,
+        ...(message ? { message } : {}),
+      })
+      return false
+    })
+    if (complete) await researchDone(id, { settledAt: at, when: same }).catch(() => {})
+  }
+
+  /** What the agent said before and after it was reminded: the second often only points back at the first. */
+  function said(first: string | undefined, last: string | undefined): string | undefined {
+    return [...new Set([first, last].filter(Boolean))].join('\n\n') || undefined
   }
 
   // ----------------------------------------------------------- usage limits
@@ -620,7 +1039,10 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const parsed = parseCanvasKey(key)
     if (parsed?.kind === 'research') patchResearch(parsed.id, (r) => ({ ...r, quotaWait }))
     else if (parsed?.kind === 'adjust') patchTask(parsed.taskId, (t) => (t.adjustment ? { ...t, adjustment: { ...t.adjustment, quotaWait } } : t))
-    else if (parsed) patchTask(parsed.taskId, (t) => ({ ...t, quotaWait }))
+    else if (parsed) {
+      patchTask(parsed.taskId, (t) => ({ ...t, quotaWait }))
+      soon(parsed.taskId, () => (quotaWait ? rest(parsed.taskId) : settleAtWork(parsed.taskId)))
+    }
     if (!quotaWait) quotaSettled.set(key, deps.now())
     deps.changed()
     deps.quotaChanged()
@@ -678,15 +1100,16 @@ export function createCanvasEngine(deps: CanvasDeps) {
       }
       if (await deps.sessionAlive(key)) {
         const now = deps.activity(key)
-        if (!now || now.waitingFor === 'quota') await deps.deliver(key, QUOTA_RESUME_MESSAGE)
+        if (parsed.kind === 'node') await settle(parsed.taskId)
+        if (!now || now.waitingFor === 'quota') await deliver(parsed.kind === 'research' ? parsed.id : parsed.taskId, key, QUOTA_RESUME_MESSAGE)
       } else if (parsed.kind === 'research') {
-        await launchResearch(requireResearch(parsed.id), true)
-        await deps.deliver(key, QUOTA_RESUME_MESSAGE)
+        await launchResearch(parsed.id, { back: true, say: QUOTA_RESUME_MESSAGE })
       } else if (parsed.kind === 'adjust') {
-        await adjusting.decide(parsed.taskId, 'adjust_retry').catch(() => {})
-      } else {
-        const task = requireTask(parsed.taskId)
-        await reopenRun(task, currentNode(task)!, currentRun(task)!, QUOTA_RESUME_MESSAGE)
+        await adjusting.goOn(parsed.taskId)
+      } else if (currentRun(requireTask(parsed.taskId))!.reportedAt) {
+        await complete(parsed.taskId)
+      } else if (!(await tellRun(parsed.taskId, QUOTA_RESUME_MESSAGE))) {
+        await rerun(parsed.taskId)
       }
       setQuotaWait(key, undefined)
       return 'done'
@@ -706,20 +1129,21 @@ export function createCanvasEngine(deps: CanvasDeps) {
   }
 
   /** Placed together, then started: a task whose dependency comes later in the list must find it in the loop. */
-  function placeAll(entries: readonly { taskId: string; templateId: string }[], tonight = false): void {
+  function placeAll(entries: readonly { taskId: string; templateId: string; prEvent?: string }[], tonight = false): void {
     const templates = state().templates
-    const ready = entries.map(({ taskId, templateId }) => {
+    const ready = entries.map(({ taskId, templateId, prEvent }) => {
       const task = requireTask(taskId)
       requireSteady(taskId)
       if (task.status !== 'confirmed' || task.placement) fail('NOT_CONFIRMED', '只有「已確認」的任務可以放進流程')
-      return { taskId, template: templates.find((t) => t.id === templateId) ?? fail('UNKNOWN_TEMPLATE', `找不到流程 ${templateId}`) }
+      return { taskId, prEvent, template: templates.find((t) => t.id === templateId) ?? fail('UNKNOWN_TEMPLATE', `找不到流程 ${templateId}`) }
     })
-    for (const { taskId, template } of ready) {
+    for (const { taskId, prEvent, template } of ready) {
       patchTask(taskId, (t) => ({
         ...t,
         status: 'queued',
         launchError: undefined,
         waiting: undefined,
+        parked: undefined,
         ...(tonight ? { night: { at: deps.now() } } : {}),
         placement: {
           templateId: template.id,
@@ -731,6 +1155,9 @@ export function createCanvasEngine(deps: CanvasDeps) {
           queued: tonight ? 'night' : 'deps',
           rounds: {},
           locks: [],
+          // Begun anew in the worktree it had: what is in there is no step's doing.
+          ...(t.worktreePath ? { left: UNKNOWN } : {}),
+          ...(prEvent ? { prEvent } : {}),
         },
       }))
     }
@@ -738,8 +1165,27 @@ export function createCanvasEngine(deps: CanvasDeps) {
     pump()
   }
 
+  /** 接著做: back in its flow where the person stopped it. */
+  async function continueTask(taskId: string): Promise<void> {
+    return guarded(taskId, async () => {
+      const task = requireTask(taskId)
+      requireSteady(taskId)
+      const { parked } = task
+      if (task.status !== 'confirmed' || !parked) fail('NOT_STOPPED', '這張任務沒有停在流程裡')
+      patchTask(taskId, (t) => ({ ...t, status: 'queued', launchError: undefined, parked: undefined, placement: { ...parked, placedAt: deps.now(), queued: 'deps' } }))
+      deps.changed()
+      pump()
+    })
+  }
+
   /** Start what can start; queued tasks learn why they wait. */
   function pump(): void {
+    // Whatever stopped them goes on again, so they are back to waiting for it.
+    for (const task of state().tasks) {
+      if (task.waiting?.kind !== 'deps_stopped' || !task.placement || stoppedDeps(task, state().tasks).length) continue
+      patchTask(task.id, (t) => ({ ...t, status: 'queued', waiting: undefined, placement: { ...t.placement!, queued: t.night ? 'night' : 'deps' } }))
+      deps.changed()
+    }
     const s = state()
     const plan = startable(s, nightOpenings(s))
     let touched = false
@@ -774,30 +1220,58 @@ export function createCanvasEngine(deps: CanvasDeps) {
         }
       })
       touched = true
-      void guarded(id, () => startTask(id))
+      soon(id, () => startTask(id))
     }
     if (touched) deps.changed()
     night.sync()
   }
 
+  /** Begin, or go on, at the step the task stands at, with what that was sent with. */
   async function startTask(taskId: string): Promise<void> {
-    let task = findTask(taskId)
-    if (!task?.placement) return
-    if (!task.worktreePath) {
-      try {
-        const made = await deps.provision(task)
-        const baseSha = (await deps.git(made.worktreePath, ['rev-parse', 'HEAD']).catch(() => '')).trim() || undefined
-        const baseMoved = await movedSince(task, made.worktreePath, baseSha)
-        task = patchTask(taskId, (t) => ({ ...t, ...made, ...(baseSha ? { baseSha } : {}), ...(baseMoved.length ? { baseMoved } : {}), provisionedAt: deps.now() }))!
-      } catch (err) {
-        wait(taskId, { kind: 'launch_failed', reason: `建立 worktree 失敗：${(err as Error).message.slice(0, 500)}` })
-        return
-      }
+    const task = findTask(taskId)
+    // Two things may ask for it, one behind the other.
+    if (!task?.placement || atWork(task)) return
+    if (task.status !== 'running' || task.waiting) {
+      patchTask(taskId, (t) => ({ ...t, status: 'running', waiting: undefined }))
       deps.changed()
     }
-    const { index, feedback } = task.placement!
-    if (feedback) patchTask(taskId, (t) => ({ ...t, placement: { ...t.placement!, feedback: undefined } }))
-    await enterNode(taskId, index, feedback)
+    if (!hasFolder(task) && !(await makeWorktree(task))) return
+    const { index, feedback, prEvent } = requireTask(taskId).placement!
+    await enterNode(taskId, index, feedback, prEvent)
+  }
+
+  /** Its worktree is there: somebody can have deleted it. */
+  const hasFolder = (task: CanvasTask) => Boolean(task.worktreePath && fs.existsSync(task.worktreePath))
+
+  /** False when it could not be made, and the task waits for the person. */
+  async function makeWorktree(task: CanvasTask): Promise<boolean> {
+    // Its folder was deleted by hand: what was committed is still on the branch.
+    const lost = Boolean(task.worktreePath)
+    const kept = lost && task.branch && (await deps.git(task.projectPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${task.branch}`]).then(() => true, () => false)) ? task.branch : undefined
+    if (lost && !kept && !task.adoptedBranch && task.placement!.index > 0) {
+      wait(task.id, { kind: 'launch_failed', reason: `worktree 和分支「${task.branch}」都不在了，找不到前面步驟的成果。可以停止後從頭開始` })
+      return false
+    }
+    try {
+      const made = await deps.provision({ ...task, branch: kept })
+      const head = (await deps.git(made.worktreePath, ['rev-parse', 'HEAD']).catch(() => '')).trim() || undefined
+      const baseSha = kept ? task.baseSha ?? head : head
+      const baseMoved = kept ? [] : await movedSince(task, made.worktreePath, baseSha)
+      patchTask(task.id, (t) => ({
+        ...t,
+        ...made,
+        ...(baseSha ? { baseSha } : {}),
+        ...(baseMoved.length ? { baseMoved } : {}),
+        provisionedAt: deps.now(),
+        // What was never committed went with the folder.
+        ...(lost && t.placement ? { placement: { ...t.placement, theirs: undefined, left: UNKNOWN } } : {}),
+      }))
+    } catch (err) {
+      wait(task.id, { kind: 'launch_failed', reason: `建立 worktree 失敗：${(err as Error).message.slice(0, 500)}` })
+      return false
+    }
+    deps.changed()
+    return true
   }
 
   async function movedSince(task: CanvasTask, worktree: string, baseSha: string | undefined): Promise<string[]> {
@@ -849,14 +1323,37 @@ export function createCanvasEngine(deps: CanvasDeps) {
     return reports[reports.length - 1]?.text
   }
 
+  /** What the step at hand was sent with, for the session that takes it over: one that ended before it was done, or never began, had it. */
+  function assigned(task: CanvasTask): { feedback?: string; prEvent?: string } {
+    const p = task.placement!
+    const last = task.runs.at(-1)
+    const over = last?.result && !['stopped', 'sent_back'].includes(last.result)
+    // Still with the task: no session has had it yet.
+    const { feedback, prEvent } = p.feedback || p.prEvent || !last || over || last.nodeId !== p.nodes[p.index]?.id ? p : last
+    return { feedback, prEvent }
+  }
+
+  /** The step is over: its run is closed and the next one assigned in one write, so that nothing can come between; then that one begins. */
+  async function moveOn(taskId: string, result: RunResult, index: number, { feedback, rounds }: { feedback?: string; rounds?: Record<string, number> } = {}): Promise<void> {
+    const task = requireTask(taskId)
+    const elsewhere = index !== task.placement!.index
+    const parks = night.parks(task, index)
+    await endRun(taskId, result, { index, feedback, prEvent: undefined, ...(rounds ? { rounds } : {}) })
+    if (parks) {
+      night.park(taskId)
+      return rest(taskId)
+    }
+    if (elsewhere && task.night) patchTask(taskId, (t) => ({ ...t, night: undefined }))
+    await enterNode(taskId, index, feedback)
+  }
+
   async function enterNode(taskId: string, index: number, feedback?: string, prEvent?: string): Promise<void> {
     const task = findTask(taskId)
     if (!task?.placement) return
     const node = task.placement.nodes[index]
     if (!node) return finish(taskId)
-    if (night.parks(task, index)) return night.park(taskId, index, feedback)
-    if (task.night) patchTask(taskId, (t) => ({ ...t, night: index === t.placement!.index ? t.night : undefined }))
-    patchTask(taskId, (t) => ({ ...t, status: 'running', waiting: undefined, placement: { ...t.placement!, index } }))
+    // Kept with the task until the step's session has it.
+    patchTask(taskId, (t) => ({ ...t, status: 'running', waiting: undefined, placement: { ...t.placement!, index, queued: undefined, feedback, prEvent } }))
     deps.changed()
     if (node.kind === 'finish') return finish(taskId)
     if (node.kind === 'confirm') {
@@ -866,7 +1363,12 @@ export function createCanvasEngine(deps: CanvasDeps) {
       return
     }
     if (node.kind === 'watch_pr' && !prEvent && !feedback) return startWatch(taskId)
-    if (node.kind === 'open_pr' && !(await withinScope(taskId))) return
+    if (node.kind === 'open_pr') {
+      if (!(await withinScope(taskId))) return
+      // Known before an agent spends a session finding out.
+      const problem = task.pr ? null : await deps.pushProblem(task.projectPath).catch(() => null)
+      if (problem) return wait(taskId, { kind: 'pr_blocked', reason: problem })
+    }
     await launchRun(taskId, node, feedback, prEvent)
   }
 
@@ -891,7 +1393,43 @@ export function createCanvasEngine(deps: CanvasDeps) {
     return (task.runs[task.runs.length - 1]?.seq ?? 0) + 1
   }
 
+  /** What every launch of a step has in common, its first and any that brings it back. */
+  function stepLaunch(task: CanvasTask, node: LoopNode, key: string) {
+    const dir = deps.taskDir(task.id)
+    const artifacts = path.join(dir, ARTIFACTS)
+    fs.mkdirSync(path.join(artifacts, SCRATCH_DIR_NAME), { recursive: true })
+    return {
+      key,
+      projectPath: task.projectPath,
+      agent: node.agent,
+      model: node.model,
+      effort: node.effort,
+      systemPrompt: '',
+      cwd: task.worktreePath!,
+      allowedTools: node.tools,
+      disallowedTools: node.write === 'none' ? ['Edit', 'Write', 'NotebookEdit'] : undefined,
+      readDirs: node.agent === 'claude' ? [artifacts, ...(task.attachments?.length ? [path.join(dir, ATTACHMENTS)] : [])] : [],
+      env: { VIBEFLOW_ARTIFACTS_DIR: shellPath(artifacts), VIBEFLOW_SCRATCH_DIR: `${shellPath(artifacts)}/${SCRATCH_DIR_NAME}` },
+    }
+  }
+
+  const runTarget = (task: CanvasTask, node: LoopNode, run: NodeRun): ProgressTarget =>
+    ({ taskId: nodeSessionKey(task.id, run.seq), agent: node.agent, worktreePath: task.worktreePath!, sessionId: run.sessionId, since: run.startedAt })
+
+  const restoreOf = (p: CanvasPlacement, files: string[]): Restore => ({ files, sha: p.handoffSha, theirs: p.theirs })
+
   async function launchRun(taskId: string, node: LoopNode, feedback?: string, prEvent?: string): Promise<void> {
+    try {
+      await beginRun(taskId, node, feedback, prEvent)
+    } catch (err) {
+      const run = currentRun(requireTask(taskId))
+      if (run) patchRun(taskId, run.seq, (r) => ({ ...r, endedAt: deps.now(), result: 'stopped' }))
+      wait(taskId, { kind: 'launch_failed', reason: `「${node.name}」的 session 啟動失敗：${(err as Error).message.slice(0, 300)}` })
+    }
+  }
+
+  async function beginRun(taskId: string, node: LoopNode, feedback?: string, prEvent?: string): Promise<void> {
+    const settled = await settle(taskId)
     const task = findTask(taskId)
     if (!task?.placement || !task.worktreePath) return
     const seq = nextSeq(task)
@@ -901,6 +1439,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const dir = deps.taskDir(taskId)
     const spec = deps.readText(path.join(dir, 'spec.md'))
     const p = task.placement
+    const broken = settled && p.locks.length ? await brokenLocks(task.worktreePath, node, p) : []
+    const found = settled ? await foundFiles(task.worktreePath, p.theirs) : { others: [], unfinished: [] }
     const brief = nodeBrief({
       taskTitle: task.title,
       note: task.note,
@@ -921,10 +1461,14 @@ export function createCanvasEngine(deps: CanvasDeps) {
       feedback,
       locks: p.locks,
       lockNames: Object.fromEntries(p.nodes.map((n) => [n.id, n.name])),
+      restore: broken.length ? restoreOf(p, broken) : undefined,
+      // What it may not write itself it can neither finish nor put back.
+      found: { others: found.others, unfinished: found.unfinished.filter((f) => !broken.includes(f) && !writeViolations(node, [f]).length) },
       pr: task.pr,
       prEvent,
       specVersion: currentVersion(task),
       hints: task.hints,
+      attachments: task.attachments?.map((name) => path.join(dir, ATTACHMENTS, name)),
       unattended: night.onDuty(taskId),
       baseMoved: task.runs.some((r) => r.result === 'done' || r.result === 'pass') ? undefined : task.baseMoved,
       assumptions: task.scope?.questions,
@@ -941,72 +1485,96 @@ export function createCanvasEngine(deps: CanvasDeps) {
       ...(sessionId ? { sessionId } : {}),
       ...(startSha ? { startSha } : {}),
       ...(feedback ? { feedback } : {}),
+      ...(broken.length ? { restore: broken.slice(0, FILES_KEPT) } : {}),
       ...(prEvent ? { prEvent, prEventAt: deps.now(), prEvents: 1 } : {}),
     }
-    patchTask(taskId, (t) => ({ ...t, status: 'running', waiting: undefined, runs: [...t.runs, run] }))
+    patchTask(taskId, (t) => ({
+      ...t,
+      status: 'running',
+      waiting: undefined,
+      runs: [...t.runs, run],
+      placement: { ...t.placement!, feedback: undefined, prEvent: undefined },
+      // Not readable when the worktree was made: before the first step ran it is the same.
+      ...(!t.baseSha && !t.runs.length && startSha ? { baseSha: startSha } : {}),
+    }))
     deps.changed()
-    try {
-      const command = await deps.command({
-        key,
-        projectPath: task.projectPath,
-        agent: node.agent,
-        model: node.model,
-        effort: node.effort,
-        systemPrompt: '',
-        prompt: brief,
-        cwd: task.worktreePath,
-        sessionId,
-        allowedTools: node.tools,
-        disallowedTools: node.write === 'none' ? ['Edit', 'Write', 'NotebookEdit'] : undefined,
-      })
-      await deps.startSession(key, task.worktreePath, command)
-      deps.track({ taskId: key, agent: node.agent, worktreePath: task.worktreePath, sessionId, since: run.startedAt })
-    } catch (err) {
-      patchRun(taskId, seq, (r) => ({ ...r, endedAt: deps.now(), result: 'stopped' }))
-      wait(taskId, { kind: 'launch_failed', reason: `「${node.name}」的 session 啟動失敗：${(err as Error).message.slice(0, 300)}` })
-    }
+    const command = await deps.command({ ...stepLaunch(task, node, key), prompt: brief, sessionId })
+    await startSession(key, task.worktreePath, command)
+    deps.track(runTarget(task, node, run))
   }
 
   /** A run whose session ended goes on in the same Claude conversation. */
   async function reopenRun(task: CanvasTask, node: LoopNode, run: NodeRun, message: string): Promise<void> {
     const key = nodeSessionKey(task.id, run.seq)
-    const cwd = task.worktreePath!
-    const command = await deps.command({
-      key,
-      projectPath: task.projectPath,
-      agent: node.agent,
-      model: node.model,
-      effort: node.effort,
-      systemPrompt: '',
-      prompt: '',
-      resumePrompt: message,
-      cwd,
-      sessionId: run.sessionId,
-      resume: true,
-      allowedTools: node.tools,
-      disallowedTools: node.write === 'none' ? ['Edit', 'Write', 'NotebookEdit'] : undefined,
-    })
-    await deps.startSession(key, cwd, command)
-    deps.track({ taskId: key, agent: node.agent, worktreePath: cwd, sessionId: run.sessionId, since: run.startedAt })
+    // What its transcript says so far is from before: only a turn after this answers.
+    patchRun(task.id, run.seq, (r) => ({ ...r, resumedAt: deps.now() }))
+    const command = await deps.command({ ...stepLaunch(task, node, key), prompt: '', resumePrompt: message, sessionId: run.sessionId, resume: true })
+    await startSession(key, task.worktreePath!, command)
+    deps.track(runTarget(task, node, run))
   }
 
-  /** Close the current run: its session ends, its transcripts and usage are kept. */
-  async function endRun(taskId: string, result: RunResult, extra: Partial<NodeRun> = {}): Promise<void> {
+  /**
+   * Give the step's own session something more to do, bringing it back when it
+   * ended; false when there is no conversation, or no folder, to go on with. What the run had
+   * reported no longer counts, but its written report is kept.
+   */
+  async function tellRun(taskId: string, say: string, note: Partial<NodeRun> = {}): Promise<boolean> {
+    const task = requireTask(taskId)
+    const node = currentNode(task)
+    const run = currentRun(task)
+    // Without its folder no session can go on; a new one is given both.
+    if (!node || !run || !hasFolder(task)) return false
+    // With what it was told before and never got.
+    const message = [...new Set([run.telling, say].filter(Boolean))].join('\n\n')
+    const key = nodeSessionKey(taskId, run.seq)
+    const alive = await deps.sessionAlive(key)
+    if (!alive && !canResume(runTarget(task, node, run))) return false
+    await settle(taskId)
+    const told = deps.now()
+    patchTask(taskId, (t) => ({ ...t, status: 'running', waiting: undefined }))
+    patchRun(taskId, run.seq, (r) => ({ ...r, ...note, reportedAt: undefined, verdict: undefined, resumedAt: told, telling: message }))
+    deps.changed()
+    try {
+      if (alive) await deliver(taskId, key, message)
+      else await reopenRun(task, node, run, message)
+      patchRun(taskId, run.seq, (r) => ({ ...r, telling: undefined }))
+      return true
+    } catch (err) {
+      // It never heard it: everything stands as it did, unless something happened meanwhile.
+      const now = findTask(taskId)
+      const last = now && currentRun(now)
+      if (now?.status === 'running' && last?.seq === run.seq && !last.reportedAt) {
+        patchTask(taskId, (t) => ({ ...t, status: task.status, waiting: task.waiting }))
+        patchRun(taskId, run.seq, () => run)
+        deps.changed()
+        await rest(taskId)
+        showDialog(key)
+      }
+      throw err
+    }
+  }
+
+  /** Close the current run: its session ends, its transcripts and usage are kept. `to` is where the task stands from here on, taken down in the same write. */
+  async function endRun(taskId: string, result: RunResult, to?: Partial<CanvasPlacement>): Promise<void> {
     const task = findTask(taskId)
     const run = task && currentRun(task)
-    if (!task || !run) return
+    if (!task || !run) return to && patchPlace(taskId, (p) => ({ ...p, ...to }))
     const key = nodeSessionKey(taskId, run.seq)
     const transcripts = deps.transcripts(key)
     const usage = deps.usage(key)
     deps.untrack(key)
     await deps.killSession(key).catch(() => {})
-    patchRun(taskId, run.seq, (r) => ({
-      ...r,
-      ...extra,
-      endedAt: deps.now(),
-      result,
-      ...(transcripts.length ? { transcripts } : {}),
-      ...(usage ? { usage } : {}),
+    patchTask(taskId, (t) => ({
+      ...t,
+      runs: t.runs.map((r) => (r.seq === run.seq ? {
+        ...r,
+        telling: undefined,
+        endedAt: deps.now(),
+        result,
+        ...(transcripts.length ? { transcripts } : {}),
+        ...(usage ? { usage } : {}),
+      } : r)),
+      ...(to && t.placement ? { placement: { ...t.placement, ...to } } : {}),
     }))
     if (task.quotaWait) setQuotaWait(key, undefined)
   }
@@ -1022,7 +1590,9 @@ export function createCanvasEngine(deps: CanvasDeps) {
     if (!run || run.seq !== parsed.seq || !node) fail('NOT_CURRENT', '這個 session 已經不是任務目前的步驟')
     if (node.judge && !input.verdict) fail('MISSING_VERDICT', `「${node.name}」要帶 --verdict pass 或 --verdict fail`)
     if (!node.judge && input.verdict) fail('NO_VERDICT_HERE', `「${node.name}」不需要 --verdict`)
-    const text = input.report?.slice(0, REPORT_MAX)
+    const given = input.report?.slice(0, REPORT_MAX)
+    // Sent back to finish something, it need not write the same report again.
+    const text = given ?? (run.hasReport ? runReport(task.id, run.seq) : undefined)
     // Refused here, not at the hand-off: the agent is still in its turn and can send it again.
     const contract = input.verdict && contractOf(task, node)
     if (contract) {
@@ -1031,16 +1601,16 @@ export function createCanvasEngine(deps: CanvasDeps) {
     }
     const missing = deliverableProblems(node.deliverable, text ?? '')
     if (missing.length) fail('DELIVERABLE', `${node.deliverable!.name}不完整，沒有記下：${missing.join('；')}\n${deliverableFormat(node).join('\n')}`)
-    if (text?.trim()) {
+    if (given?.trim()) {
       const file = path.join(deps.taskDir(task.id), 'runs', `${run.seq}.md`)
       fs.mkdirSync(path.dirname(file), { recursive: true })
-      fs.writeFileSync(file, node.kind === 'watch_pr' ? withEvent(deps.readText(file) ?? '', run.prEvents ?? 1, text) : text)
+      fs.writeFileSync(file, node.kind === 'watch_pr' ? withEvent(deps.readText(file) ?? '', run.prEvents ?? 1, given) : given)
     }
     patchRun(task.id, run.seq, (r) => ({
       ...r,
       reportedAt: deps.now(),
       ...(input.verdict ? { verdict: input.verdict } : {}),
-      ...(text?.trim() ? { hasReport: true } : {}),
+      ...(given?.trim() ? { hasReport: true } : {}),
     }))
     deps.changed()
     return { taskId: task.id, node: node.name }
@@ -1053,61 +1623,61 @@ export function createCanvasEngine(deps: CanvasDeps) {
     return `${at === -1 ? before : before.slice(0, at)}${head}${text.trim()}\n\n`
   }
 
-  /** The node reported and its turn ended: check it and move on (or not). */
-  async function complete(taskId: string, force = false): Promise<void> {
+  /** The node reported and its turn ended, or the person wants its work looked at again: check it and move on (or not). */
+  async function complete(taskId: string, how: 'check' | 'force' | 'fix' = 'check'): Promise<void> {
+    const settled = await settle(taskId)
     const task = findTask(taskId)
     const run = task && currentRun(task)
     const node = task && currentNode(task)
     if (!task?.placement || !run || !node || !task.worktreePath || task.adjustment) return
+    if (!hasFolder(task)) return wait(taskId, { kind: 'session_lost', reason: `「${node.name}」的 worktree 被刪除了，還沒 commit 的變動也不在了` })
+    // Without it nobody could tell the step's doing from the person's, nor from what comes next.
+    const unreadable = () => wait(taskId, { kind: 'check_failed', reason: `${CHECK_FAILED}${UNREADABLE}` })
+    if (!settled) return unreadable()
     const p = task.placement
-    const lockBase = p.handoffSha ?? run.startSha
     const result = await checkNode({
       worktree: task.worktreePath,
       node,
       startSha: run.startSha,
-      lockBase,
-      locks: p.locks,
+      grounds: p,
       hasReport: Boolean(run.hasReport),
       pr: () => deps.prStatus(task.worktreePath!),
     })
-    if (!force && result.problems.length) {
-      const onlyLock = result.lockedChanged.length && result.problems.length === 1
-      if (onlyLock) {
+    const { files, lockedChanged } = result
+    // Sent to the agent, it goes to the agent: with what stopped it, should the person have seen to that themself.
+    const problems = how === 'fix' && !result.problems.length ? (task.waiting?.reason ?? '').replace(CHECK_FAILED, '').split('；') : result.problems
+    if (how !== 'force' && problems.length) {
+      if (how === 'check' && lockedChanged.length && problems.length === 1) {
         const outcome = lockOutcome(p)
-        if (outcome.kind === 'retry') {
-          const feedback = `換手前的檢查發現你改到了鎖定的檔案，這些檔案不能改：\n${result.lockedChanged.map((f) => `- ${f}`).join('\n')}\n請把這些檔案還原成上一次換手時的內容（git checkout ${lockBase ?? '<上一次換手時的 commit>'} -- <檔案>），用別的方式完成這個節點。`
-          await endRun(taskId, 'sent_back')
-          patchTask(taskId, (t) => ({ ...t, placement: { ...t.placement!, rounds: { ...t.placement!.rounds, [outcome.ruleNode]: outcome.round } } }))
-          await enterNode(taskId, p.index, feedback)
-          return
-        }
+        // The next session is told as it starts what to put back.
+        if (outcome.kind === 'retry') return moveOn(taskId, 'sent_back', p.index, { feedback: run.feedback, rounds: { ...p.rounds, [outcome.ruleNode]: outcome.round } })
       }
-      wait(taskId, { kind: 'check_failed', reason: `換手前的檢查沒過：${result.problems.join('；')}`, files: result.files })
+      const message = unfinishedMessage(problems, files, Boolean(node.judge), lockedChanged.length ? restoreOf(p, lockedChanged) : undefined)
+      if (how === 'fix') {
+        if (!(await tellRun(taskId, message, FRESH))) await rerun(taskId, message)
+        return
+      }
+      if (result.unfinished && (run.fixes ?? 0) < MAX_FIXES) {
+        const told = await tellRun(taskId, message, { fixes: (run.fixes ?? 0) + 1 }).catch(() => false)
+        if (told || findTask(taskId)?.status === 'waiting') return
+      }
+      wait(taskId, { kind: 'check_failed', reason: `${CHECK_FAILED}${problems.join('；')}`, files: files.slice(0, FILES_KEPT) })
       return
     }
-    const handoff = (await deps.git(task.worktreePath, ['rev-parse', 'HEAD']).catch(() => '')).trim()
-    if (handoff) patchTask(taskId, (t) => ({ ...t, placement: { ...t.placement!, handoffSha: handoff } }))
+    if (!(await handOver(taskId))) return unreadable()
     const pr = result.pr ?? (node.kind === 'open_pr' ? await deps.prStatus(task.worktreePath).catch(() => null) : null)
     if (pr && pr.state === 'OPEN') patchTask(taskId, (t) => ({ ...t, pr: { number: pr.number, url: pr.url } }))
-    if (node.lock && result.facts.changed.length && handoff) {
-      patchTask(taskId, (t) => ({
-        ...t,
-        placement: { ...t.placement!, locks: [...t.placement!.locks.filter((l) => l.nodeId !== node.id), { nodeId: node.id, sha: handoff, files: result.facts.changed }] },
-      }))
+    if (node.lock && result.written.length) {
+      patchPlace(taskId, (q) => ({ ...q, locks: [...q.locks.filter((l) => l.nodeId !== node.id), { nodeId: node.id, sha: q.handoffSha!, files: result.written }] }))
     }
     if (node.kind === 'watch_pr') {
       // One event handled: the session stays for the next one (D30).
       patchRun(taskId, run.seq, (r) => ({ ...r, prEvent: undefined, idleAt: deps.now() }))
       deps.changed()
-      startWatch(taskId)
-      return
+      return startWatch(taskId)
     }
     const outcome = node.judge ? judgeOutcome(p, run.verdict) : { kind: 'next' as const, index: p.index + 1 }
-    if (outcome.kind === 'next') {
-      await endRun(taskId, run.verdict === 'pass' ? 'pass' : 'done')
-      await enterNode(taskId, outcome.index)
-      return
-    }
+    if (outcome.kind === 'next') return moveOn(taskId, run.verdict === 'pass' ? 'pass' : 'done', outcome.index)
     const reportText = runReport(taskId, run.seq)
     const again = outcome.kind === 'send_back' && contractOf(task, node)
       ? repeatedFailure(lastFailed(task, node), parseCriteriaReport(reportText).filter((r) => r.result === 'fail').map((r) => r.id))
@@ -1118,12 +1688,12 @@ export function createCanvasEngine(deps: CanvasDeps) {
       return
     }
     if (outcome.kind === 'send_back') {
-      await endRun(taskId, 'fail')
-      patchTask(taskId, (t) => ({ ...t, placement: { ...t.placement!, rounds: { ...t.placement!.rounds, [node.id]: outcome.round } } }))
       const failed = contractOf(task, node) ? parseCriteriaReport(reportText).filter((r) => r.result === 'fail') : []
       const summary = failed.length ? `要修正的項目：\n${failed.map((r) => `- ${r.id}：${r.evidence}`).join('\n')}\n\n完整報告：\n` : ''
-      await enterNode(taskId, outcome.index, `「${node.name}」判定沒通過（第 ${outcome.round} 次退回）：\n\n${summary}${reportText}`)
-      return
+      return moveOn(taskId, 'fail', outcome.index, {
+        feedback: `「${node.name}」判定沒通過（第 ${outcome.round} 次退回）：\n\n${summary}${reportText}`,
+        rounds: { ...p.rounds, [node.id]: outcome.round },
+      })
     }
     await endRun(taskId, 'fail')
     wait(taskId, { kind: 'rounds_exhausted', reason: `「${node.name}」判定沒通過，退回次數用完了`, report: reportText })
@@ -1131,27 +1701,33 @@ export function createCanvasEngine(deps: CanvasDeps) {
 
   // ---------------------------------------------------------------- PR watch
 
+  /** Nothing is left to do but wait for news of the PR. */
+  function awaitsPr(task: CanvasTask): boolean {
+    const p = task.placement
+    return Boolean(task.worktreePath && p && !p.prEvent && !p.feedback) && task.status === 'running' && !task.adjustment && currentNode(task)?.kind === 'watch_pr' && !atWork(task)
+  }
+
   function startWatch(taskId: string): void {
-    const task = findTask(taskId)
-    if (!task?.worktreePath || task.adjustment) return
-    const held = night.nextHeld(taskId)
-    if (held) return void guarded(taskId, () => onPrEvent(taskId, held))
-    void guarded(`watch:${taskId}`, async () => {
-      let pr = task.pr
-      if (!pr) {
-        const found = await deps.prStatus(task.worktreePath!).catch(() => null)
-        if (found) {
-          pr = { number: found.number, url: found.url }
+    // Not in the task's own turn: GitHub can take its time to answer.
+    soon(`watch:${taskId}`, async () => {
+      const asked = findTask(taskId)
+      const found = asked?.worktreePath && !asked.pr ? await deps.prStatus(asked.worktreePath).catch(() => null) : null
+      await guarded(taskId, async () => {
+        const task = findTask(taskId)
+        // Stopped, or given something to do, in the meantime.
+        if (!task || !awaitsPr(task)) return
+        await rest(taskId)
+        const held = night.nextHeld(taskId)
+        if (held) return onPrEvent(taskId, held)
+        const pr = task.pr ?? (found ? { number: found.number, url: found.url } : undefined)
+        if (!pr) return wait(taskId, { kind: 'pr_watch_failed', reason: '這個 branch 沒有 PR，無法監看' })
+        if (!task.pr) {
           patchTask(taskId, (t) => ({ ...t, pr }))
           deps.changed()
         }
-      }
-      if (!pr) {
-        wait(taskId, { kind: 'pr_watch_failed', reason: '這個 branch 沒有 PR，無法監看' })
-        return
-      }
-      deps.watcher.start(taskId, { cwd: task.worktreePath!, pr: pr.number, stateFile: deps.watchStateFile(taskId) }, (event) => {
-        void guarded(taskId, () => onPrEvent(taskId, event))
+        deps.watcher.start(taskId, { cwd: task.worktreePath!, pr: pr.number, stateFile: deps.watchStateFile(taskId) }, (event) => {
+          soon(taskId, () => onPrEvent(taskId, event))
+        })
       })
     })
     pump()
@@ -1159,47 +1735,47 @@ export function createCanvasEngine(deps: CanvasDeps) {
 
   /** Hand a PR event to the node's session: the PR is one continuous piece of work, so every event joins the same conversation (D30). */
   async function handPrEvent(taskId: string, node: LoopNode, event: string): Promise<void> {
+    // A watch that goes on would report what nobody can take now, and it reports a thing only once.
+    deps.watcher.stop(taskId)
     const task = findTask(taskId)
     if (!task?.worktreePath) return
     const run = currentRun(task)
     if (!run) return launchRun(taskId, node, undefined, event)
-    const key = nodeSessionKey(taskId, run.seq)
-    const alive = await deps.sessionAlive(key)
-    if (!alive && !run.sessionId) {
-      // Codex has no pinned conversation to resume.
-      await endRun(taskId, 'done')
-      return launchRun(taskId, node, undefined, event)
-    }
+    // Before HEAD is read: from there on it is the session's own work.
+    await settle(taskId)
     const startSha = (await deps.git(task.worktreePath, ['rev-parse', 'HEAD']).catch(() => '')).trim() || run.startSha
-    patchTask(taskId, (t) => ({ ...t, status: 'running', waiting: undefined }))
-    patchRun(taskId, run.seq, (r) => ({
-      ...r,
+    const given: Partial<NodeRun> = {
       startSha,
       idleAt: undefined,
-      reportedAt: undefined,
       hasReport: undefined,
       prEvent: event,
       prEventAt: deps.now(),
       // The same event handed over again is not another one.
-      prEvents: (r.prEvents ?? 0) + (r.prEvent === undefined ? 1 : 0),
-    }))
-    deps.changed()
-    try {
-      const message = prEventMessage(event, await deps.canWrite(), node)
-      if (alive) {
-        await deps.deliver(key, message)
-        return
-      }
-      await reopenRun(task, node, run, message)
-    } catch (err) {
-      wait(taskId, { kind: 'pr_watch_failed', reason: `PR 的新狀況沒有送進「${node.name}」的 session：${(err as Error).message.slice(0, 300)}` })
+      prEvents: (run.prEvents ?? 0) + (run.prEvent === undefined ? 1 : 0),
     }
+    try {
+      if (await tellRun(taskId, prEventMessage(event, await deps.canWrite(), node), given)) return
+    } catch (err) {
+      // The event comes only once, so it stays with the run for the retry.
+      patchRun(taskId, run.seq, (r) => ({ ...r, ...given }))
+      wait(taskId, { kind: 'pr_watch_failed', reason: `PR 的新狀況沒有送進「${node.name}」的 session：${(err as Error).message.slice(0, 300)}` })
+      return
+    }
+    // No conversation to go on with.
+    await endRun(taskId, 'done')
+    await launchRun(taskId, node, undefined, event)
   }
 
   /** Whether the task's node session is at work, rather than waiting for the next PR event. */
   function atWork(task: CanvasTask): boolean {
     const run = currentRun(task)
     return Boolean(run && !run.idleAt)
+  }
+
+  /** A dialog that came up between two PR events is gone: the PR is waited on again. */
+  function watchAgain(taskId: string): void {
+    const task = findTask(taskId)
+    if (task && awaitsPr(task) && !deps.watcher.isWatching(taskId)) startWatch(taskId)
   }
 
   /** The person refreshed the PR: a watch waiting between rounds checks now instead of at its next poll. */
@@ -1213,25 +1789,28 @@ export function createCanvasEngine(deps: CanvasDeps) {
   async function onPrEvent(taskId: string, event: PrWatchEvent): Promise<void> {
     const task = findTask(taskId)
     const node = task && currentNode(task)
-    if (!task || node?.kind !== 'watch_pr' || atWork(task) || task.adjustment) return
-    if (event.event === 'merged' || event.event === 'closed') {
-      if (currentRun(task)) {
-        await endRun(taskId, 'done')
-      } else {
+    if (!task || task.status === 'done') return
+    const over = event.event === 'merged' || event.event === 'closed'
+    // The watcher reports a thing once: what nobody can take now is kept until the watch goes on.
+    if (node?.kind !== 'watch_pr' || atWork(task) || task.adjustment || (task.status !== 'running' && !over)) return event.event === 'error' ? undefined : night.hold(taskId, event)
+    if (over) {
+      if (!currentRun(task)) {
         const seq = nextSeq(task)
         patchTask(taskId, (t) => ({
           ...t,
           runs: [...t.runs, { seq, nodeId: node.id, nodeName: node.name, startedAt: deps.now(), endedAt: deps.now(), result: 'done', ...stamp(task) }],
         }))
       }
-      await enterNode(taskId, task.placement!.index + 1)
-      return
+      return moveOn(taskId, 'done', task.placement!.index + 1)
     }
     if (event.event === 'error') {
       wait(taskId, { kind: 'pr_watch_failed', reason: `PR 監看失敗：${event.message ?? '未知的錯誤'}` })
       return
     }
-    if (night.holds(taskId, event)) return startWatch(taskId)
+    if (night.holds(event)) {
+      night.hold(taskId, event)
+      return startWatch(taskId)
+    }
     const what = event.event === 'comments'
       ? `PR #${event.pr ?? task.pr?.number} 有 ${event.count ?? ''} 則新的 review comment。用 address-review skill 讀取並處理。skill 要你確認時，把問題和回覆草稿完整寫在最後的回覆裡停下，不要回報完成；使用者會在工廠上回答，回答後照答覆發出回覆再回報。`
       : event.event === 'checks'
@@ -1254,14 +1833,19 @@ export function createCanvasEngine(deps: CanvasDeps) {
       diff = (await deps.git(task.worktreePath, ['diff', `${task.baseSha}..HEAD`]).catch(() => '')).slice(0, DIFF_MAX)
     }
     const scored = await deps.scoreTaste({ id: task.id, title: task.title, projectPath: task.projectPath, ...(task.pr ? { prUrl: task.pr.url } : {}), diff }, transcripts).catch(() => true)
-    if (task.worktreePath) await deps.removeWorktree(task.projectPath, task.worktreePath).catch(() => {})
+    // A skipped check can leave work behind that only the worktree holds; unreadable counts as work.
+    const left = task.worktreePath && fs.existsSync(task.worktreePath) ? await unsaved(task) : null
+    if (task.worktreePath && !left) await deps.removeWorktree(task.projectPath, task.worktreePath).catch(() => {})
     const seq = nextSeq(task)
     const done = patchTask(taskId, (t) => ({
       ...t,
       status: 'done',
       waiting: undefined,
+      night: undefined,
+      heldPrEvents: undefined,
       doneAt: deps.now(),
-      worktreePath: undefined,
+      placement: { ...t.placement!, theirs: undefined, left: undefined },
+      worktreePath: left ? t.worktreePath : undefined,
       ...(scored ? {} : { tasteScoring: 'skipped' as const }),
       runs: [...t.runs, { seq, nodeId: node?.id ?? 'finish', nodeName: node?.name ?? '收工', startedAt: deps.now(), endedAt: deps.now(), result: 'done', ...stamp(task) }],
     }))
@@ -1274,11 +1858,14 @@ export function createCanvasEngine(deps: CanvasDeps) {
 
   async function stopLoop(taskId: string): Promise<void> {
     const task = requireTask(taskId)
+    if (task.status === 'done') fail('TASK_DONE', '這張任務已經收工了')
     if (!task.placement) return
     if (task.adjustment) await adjusting.endSession(taskId, task.adjustment)
     deps.watcher.stop(taskId)
-    await endRun(taskId, 'stopped')
-    patchTask(taskId, (t) => ({ ...t, status: 'confirmed', placement: undefined, waiting: undefined, adjustment: undefined, night: undefined }))
+    // Its place, and what the step had been sent with. A task that never began has none to keep.
+    await endRun(taskId, 'stopped', assigned(task))
+    await rest(taskId)
+    patchTask(taskId, (t) => ({ ...t, status: 'confirmed', placement: undefined, parked: t.worktreePath ? { ...t.placement!, queued: undefined } : undefined, waiting: undefined, adjustment: undefined, night: undefined }))
     deps.changed()
     pump()
   }
@@ -1314,33 +1901,33 @@ export function createCanvasEngine(deps: CanvasDeps) {
     return newTaskFrom(requireTask(taskId), text.trim())
   }
 
-  async function rerun(taskId: string, feedback?: string): Promise<void> {
+  /** A task with a step to run again or to go back from. It may have finished, or gone back into the queue, while the person's click waited its turn. */
+  function begun(taskId: string): CanvasPlacement {
     requireSteady(taskId)
     const task = requireTask(taskId)
+    if (task.status === 'done') fail('TASK_DONE', '這張任務已經收工了')
     const p = placementOf(task)
-    // A PR event the watcher already reported comes only once: the new session takes it over.
-    const last = task.runs.at(-1)
-    const prEvent = last?.nodeId === p.nodes[p.index]?.id ? last?.prEvent : undefined
+    if (p.queued) fail('NOT_BEGUN', '這張任務還沒開始，沒有可以重跑或退回的步驟')
+    return p
+  }
+
+  /** The step again, in a new session: it gets what the last one was given, a PR event included, which the watcher reports only once. */
+  async function rerun(taskId: string, feedback?: string): Promise<void> {
+    begun(taskId)
+    const sent = assigned(requireTask(taskId))
     deps.watcher.stop(taskId)
-    await endRun(taskId, 'stopped')
-    if (!task.worktreePath) {
-      patchTask(taskId, (t) => ({ ...t, status: 'running', waiting: undefined }))
-      return startTask(taskId)
-    }
-    await enterNode(taskId, p.index, feedback, prEvent)
+    await endRun(taskId, 'stopped', { ...sent, feedback: [...new Set([feedback, sent.feedback].filter(Boolean))].join('\n\n') || undefined })
+    await startTask(taskId)
   }
 
   async function goBack(taskId: string, nodeId: string, note?: string): Promise<void> {
-    requireSteady(taskId)
-    const task = requireTask(taskId)
-    const p = placementOf(task)
+    const p = begun(taskId)
     const target = p.nodes.findIndex((n) => n.id === nodeId)
     if (target === -1 || target > p.index) fail('INVALID_TARGET', '只能退回到目前或前面的步驟')
     if (SESSIONLESS.includes(p.nodes[target].kind)) fail('INVALID_TARGET', '不能退回到這個步驟')
     deps.watcher.stop(taskId)
-    await endRun(taskId, 'sent_back')
-    const report = note?.trim() || lastReport(task)
-    await enterNode(taskId, target, report ? `使用者把任務退回到這個節點：\n\n${report}` : '使用者把任務退回到這個節點重做。')
+    const report = note?.trim() || lastReport(requireTask(taskId))
+    await moveOn(taskId, 'sent_back', target, { feedback: report ? `使用者把任務退回到這個節點：\n\n${report}` : '使用者把任務退回到這個節點重做。' })
   }
 
   async function decide(taskId: string, action: DecideAction, opts: { note?: string; nodeId?: string; requestId?: string } = {}): Promise<void> {
@@ -1353,65 +1940,82 @@ export function createCanvasEngine(deps: CanvasDeps) {
       if (w.kind === 'preflight') return action === 'retry' ? night.recheck(taskId) : action === 'start' ? night.begin(taskId) : night.take(taskId)
       const run = currentRun(task)
       const key = run ? nodeSessionKey(taskId, run.seq) : null
+      if (key && (action === 'reply' || action === 'remind' || action === 'go_on' || action === 'fix')) await requireReady(key)
       const node = currentNode(task)
       const clear = () => {
         patchTask(taskId, (t) => ({ ...t, status: 'running', waiting: undefined }))
+        if (run) patchRun(taskId, run.seq, (r) => ({ ...r, ...FRESH }))
         deps.changed()
       }
       switch (action) {
         case 'stop':
           return stopLoop(taskId)
         case 'allow':
-          // Enter answers whatever dialog is up, so it must still be the one the person read.
-          if (!w.request || w.request.truncated) fail('UNKNOWN_PROMPT', '看不到完整的請求，請在終端機裡處理')
-          if ((opts.requestId && opts.requestId !== w.request.id) || (key && deps.activity(key)?.request?.id !== w.request.id)) fail('STALE_PROMPT', '請求已經換了，請看新的內容')
-          if (key) deps.keys(key, '\r')
-          return clear()
         case 'deny':
-          if (key) {
-            deps.keys(key, '\x1b')
-            clear()
-            if (opts.note?.trim()) await deps.deliver(key, frameMessage('person', opts.note.trim()))
-          }
-          return
+          if (!key) return
+          // Between two PR events whatever it does is asked of it by the person.
+          if (!run?.idleAt) await settle(taskId)
+          await answerDialog(taskId, key, action, w.request, opts, clear).catch(async (err: unknown) => {
+            await rest(taskId)
+            throw err
+          })
+          return watchAgain(taskId)
         case 'reply': {
           const text = opts.note?.trim()
           if (!text) fail('MISSING_NOTE', '回覆不能是空的')
-          if (!key || !(await deps.sessionAlive(key))) fail('SESSION_LOST', '這個步驟的 session 已經結束，改用重跑或停止')
-          clear()
           // Framed: text that starts with ! or / would be run by Claude Code itself.
-          await deps.deliver(key, frameMessage('person', text))
-          return
+          if (await tellRun(taskId, frameMessage('person', text), FRESH)) return
+          return rerun(taskId, `上一次的 session 已經結束。使用者回答了你最後的問題：\n${w.message ? `\n你問的是：\n${w.message}\n\n使用者的回答：\n` : ''}${text}`)
         }
         case 'remind':
-          clear()
-          if (key) await deps.deliver(key, REMIND_MESSAGE)
-          return
+          if (await tellRun(taskId, REMIND_MESSAGE, FRESH)) return
+          return rerun(taskId)
+        case 'go_on':
+          if (await tellRun(taskId, STEP_GO_ON, FRESH)) return
+          return rerun(taskId)
+        case 'fix':
+          return complete(taskId, 'fix')
+        case 'finish': {
+          const p = task.placement!
+          if (w.kind === 'check_failed' && node?.kind !== 'open_pr') fail('INVALID_ACTION', '這一步不是開 PR')
+          const next = p.nodes.findIndex((n, i) => i >= p.index && n.kind !== 'open_pr' && n.kind !== 'watch_pr')
+          deps.watcher.stop(taskId)
+          await endRun(taskId, 'skipped')
+          // Every step passed over is on record: nobody should read it as done.
+          const to = next === -1 ? p.nodes.length : next
+          patchTask(taskId, (t) => ({
+            ...t,
+            runs: p.nodes.slice(p.index, to).reduce((runs, n) => (runs.at(-1)?.nodeId === n.id && runs.at(-1)?.result === 'skipped' ? runs
+              : [...runs, { seq: (runs.at(-1)?.seq ?? 0) + 1, nodeId: n.id, nodeName: n.name, startedAt: deps.now(), endedAt: deps.now(), result: 'skipped' as const, ...stamp(t) }]), t.runs),
+          }))
+          return moveOn(taskId, 'skipped', to)
+        }
         case 'treat_done':
           clear()
           return complete(taskId)
         case 'force':
           clear()
-          return complete(taskId, true)
+          return complete(taskId, 'force')
         case 'retry':
-          if (w.kind === 'check_failed' && run?.reportedAt && key && (await deps.sessionAlive(key))) {
-            clear()
+          if (w.kind === 'check_failed' && run) {
+            patchTask(taskId, (t) => ({ ...t, status: 'running', waiting: undefined }))
+            deps.changed()
             return complete(taskId)
           }
-          if (node?.kind === 'watch_pr') {
+          if (w.kind === 'pr_watch_failed' && node?.kind === 'watch_pr') {
             // Retrying goes on with the same conversation; 重跑 is how the person asks for a new one.
-            if (run?.prEvent && (w.kind === 'pr_watch_failed' || w.kind === 'session_lost')) return handPrEvent(taskId, node, run.prEvent)
-            if (w.kind === 'pr_watch_failed') {
-              clear()
-              return startWatch(taskId)
-            }
+            if (run?.prEvent) return handPrEvent(taskId, node, run.prEvent)
+            clear()
+            return startWatch(taskId)
           }
           return rerun(taskId)
         case 'more': {
           if (!node?.sendBack) return rerun(taskId)
-          const target = task.placement!.nodes.findIndex((n) => n.id === node.sendBack!.to)
-          patchTask(taskId, (t) => ({ ...t, placement: { ...t.placement!, rounds: { ...t.placement!.rounds, [node.id]: Math.max(0, (t.placement!.rounds[node.id] ?? 0) + (w.kind === 'repeated_failure' ? 1 : -1)) } } }))
-          return enterNode(taskId, target, w.report ? `「${node.name}」判定沒通過：\n\n${w.report}` : undefined)
+          const { nodes, rounds } = task.placement!
+          return moveOn(taskId, 'sent_back', nodes.findIndex((n) => n.id === node.sendBack!.to), {
+            feedback: w.report ? `「${node.name}」判定沒通過：\n\n${w.report}` : undefined,
+            rounds: { ...rounds, [node.id]: Math.max(0, (rounds[node.id] ?? 0) + (w.kind === 'repeated_failure' ? 1 : -1)) },
+          })
         }
         case 'back': {
           const nodeId = opts.nodeId ?? (node?.sendBack?.to)
@@ -1421,10 +2025,9 @@ export function createCanvasEngine(deps: CanvasDeps) {
         case 'pass': {
           if (w.kind === 'scope_exceeded') {
             patchTask(taskId, (t) => ({ ...t, scopeAccepted: [...new Set([...(t.scopeAccepted ?? []), ...(w.files ?? [])])] }))
-            return enterNode(taskId, task.placement!.index)
+            return startTask(taskId)
           }
-          await endRun(taskId, 'pass')
-          return enterNode(taskId, task.placement!.index + 1)
+          return moveOn(taskId, 'pass', task.placement!.index + 1)
         }
         case 'start':
           patchTask(taskId, (t) => ({ ...t, after: [], status: 'queued', waiting: undefined }))
@@ -1434,68 +2037,67 @@ export function createCanvasEngine(deps: CanvasDeps) {
     })
   }
 
-  /** Out of its loop (AC-5): only while nothing on the branch is the task's work. */
-  async function unplace(taskId: string): Promise<CanvasTask> {
-    return guarded(taskId, async () => {
+  /** The task's own commits, on its branch or under HEAD wherever that stands. A taken-over PR's branch had commits before it; only new ones count. Null when git cannot say. */
+  async function commitsOf(task: CanvasTask): Promise<number | null> {
+    if (!task.baseSha) return null
+    // A worktree somebody deleted by hand still has its branch to ask.
+    const there = fs.existsSync(task.worktreePath!)
+    const cwd = there ? task.worktreePath! : task.projectPath
+    const branch = task.branch && (await deps.git(cwd, ['rev-parse', '--verify', '--quiet', `refs/heads/${task.branch}`]).catch(() => '')).trim()
+    const tips = [...(there ? ['HEAD'] : []), ...(branch ? [branch] : [])]
+    if (!tips.length) return 0
+    const count = Number.parseInt(await deps.git(cwd, ['rev-list', '--count', ...tips, '--not', task.baseSha]).catch(() => ''), 10)
+    return Number.isNaN(count) ? null : count
+  }
+
+  /** What removing the worktree would lose, in words: files never committed, commits no branch holds, or nobody can say. */
+  async function unsaved(task: CanvasTask): Promise<string | null> {
+    const worktree = task.worktreePath!
+    // `workingFiles` answers nothing where git fails, which must not read as clean.
+    if ((await readUnsavedWork(worktree, task.baseBranch)).uncommitted === null) return UNREADABLE
+    const dirty = await workingFiles(worktree)
+    if (dirty.length) return `worktree 有變動（${dirty.slice(0, 5).join('、')}${dirty.length > 5 ? '…' : ''}），還沒 commit`
+    const loose = Number.parseInt(await deps.git(worktree, ['rev-list', '--count', 'HEAD', '--not', '--branches', '--remotes']).catch(() => ''), 10)
+    return Number.isNaN(loose) ? UNREADABLE : loose ? `有 ${loose} 個 commit 不在任何分支上` : null
+  }
+
+  /** What of the task's own is on its branch or in its worktree, in words. */
+  async function workOn(task: CanvasTask): Promise<string | null> {
+    const commits = await commitsOf(task)
+    if (commits === null) return UNREADABLE
+    if (commits) return `branch 上已經有 ${commits} 個 commit`
+    return fs.existsSync(task.worktreePath!) ? unsaved(task) : null
+  }
+
+  /** Gone from the list; what it committed stays on its branch, and work never committed keeps the task. */
+  async function deleteTask(taskId: string): Promise<void> {
+    return atOnce(taskId, async () => {
       const task = requireTask(taskId)
       requireSteady(taskId)
-      if (!task.placement && !task.worktreePath) fail('NOT_PLACED', '這張任務不在流程裡')
-      if (task.status === 'done') fail('TASK_DONE', '已經收工的任務不能移出流程')
-      if (task.worktreePath) {
-        const reason = await unplaceBlocker(task)
-        if (reason) fail('HAS_CHANGES', `${reason}，不能移出流程`)
-      }
-      deps.watcher.stop(taskId)
-      await endRun(taskId, 'stopped')
-      if (task.worktreePath) {
+      if (task.status !== 'done' && task.status !== 'confirmed') fail('TASK_IN_LOOP', '任務還在流程裡，先停止再刪除')
+      if (task.worktreePath && fs.existsSync(task.worktreePath)) {
+        const loss = await unsaved(task)
+        if (loss) fail('HAS_CHANGES', `${loss}，刪除會遺失`)
+        const commits = await commitsOf(task)
         await deps.removeWorktree(task.projectPath, task.worktreePath)
-        if (task.branch && !task.adoptedBranch) await deps.deleteBranch(task.projectPath, task.branch)
+        if (commits === 0 && task.branch && !task.adoptedBranch) await deps.deleteBranch(task.projectPath, task.branch)
       }
-      const next = patchTask(taskId, (t) => ({
-        ...t,
-        status: 'confirmed',
-        placement: undefined,
-        waiting: undefined,
-        night: undefined,
-        baseMoved: undefined,
-        branch: undefined,
-        worktreePath: undefined,
-        workspacePath: undefined,
-        provisionedAt: undefined,
-        baseSha: undefined,
-      }))!
+      // A finished one no longer holds anybody up; a missing one would read as a dependency that was deleted.
+      const release = (t: CanvasTask) => (task.status === 'done' && t.after.includes(taskId) ? { ...t, after: t.after.filter((id) => id !== taskId) } : t)
+      deps.mutate((s) => ({ ...s, tasks: s.tasks.filter((t) => t.id !== taskId).map(release) }))
       deps.changed()
       pump()
-      return next
+      await fs.promises.rm(deps.taskDir(taskId), { recursive: true, force: true, maxRetries: 10, retryDelay: 100 })
     })
-  }
-
-  async function unplaceBlocker(task: CanvasTask): Promise<string | null> {
-    const wt = task.worktreePath!
-    // A taken-over PR's branch had commits before the task; only new ones count.
-    const commits = task.baseSha
-      ? Number.parseInt(await deps.git(wt, ['rev-list', '--count', `${task.baseSha}..HEAD`]).catch(() => '0'), 10) || 0
-      : 0
-    if (commits) return `branch 上已經有 ${commits} 個 commit`
-    const dirty = await workingFiles(wt)
-    if (dirty.length) return `worktree 有變動（${dirty.slice(0, 5).join('、')}${dirty.length > 5 ? '…' : ''}）`
-    return null
-  }
-
-  function deleteTask(taskId: string): void {
-    const task = requireTask(taskId)
-    requireSteady(taskId)
-    if (task.placement || task.worktreePath) fail('TASK_IN_LOOP', '任務還在流程裡或還有 worktree，先停止或移出流程')
-    deps.mutate((s) => ({ ...s, tasks: s.tasks.filter((t) => t.id !== taskId) }))
-    fs.rmSync(deps.taskDir(taskId), { recursive: true, force: true })
-    deps.changed()
-    pump()
   }
 
   function editTask(taskId: string, patch: { title?: string; baseBranch?: string; after?: string[] }): CanvasTask {
     const task = requireTask(taskId)
     if (task.status !== 'confirmed' || task.placement) fail('NOT_CONFIRMED', '只有還沒開始的任務可以修改')
     const ids = new Set(state().tasks.map((t) => t.id))
+    if (patch.after && waitingRing(state().tasks.map((t) => ({ key: t.id, after: t.id === taskId ? patch.after! : t.after }))).includes(taskId)) {
+      fail('WAITING_RING', '這樣會讓任務互相等待，沒有一張能開始')
+    }
     const next = patchTask(taskId, (t) => ({
       ...t,
       ...(patch.title?.trim() ? { title: patch.title.trim() } : {}),
@@ -1518,7 +2120,13 @@ export function createCanvasEngine(deps: CanvasDeps) {
     }
     const task = findTask(parsed.taskId)
     const run = task && currentRun(task)
-    if (!task || !run || run.seq !== parsed.seq || task.adjustment) return
+    if (!task || !run || run.seq !== parsed.seq) return
+    if (task.adjustment) {
+      // Paused, yet it had just been told something: nothing comes of its turn, but what it changes is its own.
+      if (activity.state === 'working') soon(task.id, () => settle(task.id))
+      else if (activity.state === 'waiting') soon(task.id, () => rest(task.id))
+      return
+    }
     if (noteQuota(key, activity)) return
     const at = activity.at ?? 0
     const w = task.waiting
@@ -1532,26 +2140,232 @@ export function createCanvasEngine(deps: CanvasDeps) {
       })
       return
     }
-    if (w && (w.kind === 'permission' || w.kind === 'no_report' || w.kind === 'question' || w.kind === 'check_failed') && activity.state === 'working' && at > w.at) {
+    const ended = activity.state === 'waiting' && activity.waitingFor === 'input'
+    // It went on without the page, or its dialog was closed in the terminal and the turn ended with it.
+    const over = w && at > w.at && (activity.state === 'working' ? STEP_TALKS.includes(w.kind) : w.kind === 'permission' && ended)
+    if (over) {
       patchTask(task.id, (t) => ({ ...t, status: 'running', waiting: undefined }))
+      if (activity.state === 'working') patchRun(task.id, run.seq, (r) => ({ ...r, ...TALKED }))
       deps.changed()
-      return
+      if (run.idleAt) watchAgain(task.id)
+      else soon(task.id, () => settleAtWork(task.id))
     }
     // Between PR events a turn is the person talking to the agent: it hands nothing off.
-    if (task.status !== 'running' || run.idleAt) return
-    if (activity.state !== 'waiting' || activity.waitingFor !== 'input') return
-    // A report is the agent's word that the node is done: a shell it left running must not hold the hand-off.
-    if (activity.background && !run.reportedAt) return
+    if (run.idleAt || !ended || (!over && task.status !== 'running')) return
     if (at <= Math.max(run.prEventAt ?? run.startedAt, run.resumedAt ?? 0)) return
-    void guarded(task.id, async () => {
+    soon(task.id, async () => {
       const fresh = findTask(task.id)
       const r = fresh && currentRun(fresh)
       if (!fresh || fresh.status !== 'running' || fresh.adjustment || !r || r.resumedAt !== run.resumedAt || r.seq !== run.seq || r.idleAt || r.prEventAt !== run.prEventAt) return
+      // A report is the agent's word that the node is done: a shell it left running must not hold the hand-off.
       if (r.reportedAt) return complete(task.id)
-      const message = deps.lastReply(nodeSessionKey(task.id, r.seq))?.trim()
-      if (message) wait(task.id, { kind: 'question', reason: `「${currentNode(fresh)?.name ?? '步驟'}」停下來等你回覆，還沒回報結果`, message })
-      else wait(task.id, { kind: 'no_report', reason: '沒有回報步驟結果' })
+      const node = currentNode(fresh)
+      const reply = await replyAt(key)
+      const now = findTask(task.id)
+      if (!now || now.status !== 'running' || now.adjustment || currentRun(now)?.seq !== r.seq || deps.activity(key)?.state === 'working') return
+      if (currentRun(now)!.reportedAt) return complete(task.id)
+      // One that left something running carries on by itself when that ends, unless it asked first.
+      if (activity.background && !(reply && endsOnQuestion(reply))) return
+      // A PR watch stops to show the person its draft, whatever words it ends on.
+      const asks = Boolean(reply && (node?.kind === 'watch_pr' || asksPerson(reply)))
+      if (!asks && !r.reminded && (await deps.canWrite())) {
+        const told = await tellRun(task.id, REMIND_MESSAGE, { reminded: true, ...(reply ? { firstReply: reply } : {}) }).catch(() => false)
+        if (told || findTask(task.id)?.status === 'waiting') return
+      }
+      const message = said(r.firstReply, reply)
+      wait(task.id, {
+        ...(asks ? { kind: 'question', reason: `「${node?.name ?? '步驟'}」停下來等你回覆，還沒回報結果` } : { kind: 'no_report', reason: '沒有回報步驟結果' }),
+        ...(message ? { message } : {}),
+      })
     })
+  }
+
+  // ------------------------------------------------------ sessions that end
+
+  /** The step's session is gone while the task still needs it; `why` follows the step's name. */
+  async function runLost(taskId: string, why: string): Promise<void> {
+    const task = requireTask(taskId)
+    const run = currentRun(task)
+    const node = currentNode(task)
+    if (!run || !node) return
+    // It had said it was done: what is left is the hand-off.
+    if (run.reportedAt) return complete(taskId)
+    if (night.mayRerun(taskId)) {
+      if (await tellRun(taskId, STEP_GO_ON, { reopened: (run.reopened ?? 0) + 1 }).catch(() => false)) return
+      return rerun(taskId)
+    }
+    const message = said(run.firstReply, deps.lastReply(nodeSessionKey(taskId, run.seq))?.trim())
+    wait(taskId, { kind: 'session_lost', reason: `「${node.name}」${why}`, ...(message ? { message } : {}) })
+  }
+
+  /**
+   * A session ended. The engine's own kills happen inside the task's turn, so by
+   * the time this one comes, a run that is still open was ended by something else:
+   * the agent crashed, or the person closed it.
+   */
+  async function sessionEnded(key: string): Promise<void> {
+    await deps.pause(EXIT_MS)
+    // The next host brings it back.
+    if (!closed) await settleEnd(key)
+  }
+
+  async function settleEnd(key: string): Promise<void> {
+    const parsed = parseCanvasKey(key)
+    if (!parsed) return
+    const id = parsed.kind === 'research' ? parsed.id : parsed.taskId
+    await guarded(id, async () => {
+      if (await deps.sessionAlive(key)) return
+      if (parsed.kind === 'adjust') return adjusting.sessionEnded(id, parsed.n)
+      if (parsed.kind === 'research') {
+        const r = findResearch(id)
+        if (!r || r.quotaWait) return
+        if (r.status !== 'researching' && r.waiting?.kind !== 'permission') return
+        const message = said(r.firstReply, deps.lastReply(key)?.trim())
+        return planWait(id, { kind: 'session_lost', reason: deps.activity(key) ? '規劃的 session 結束了，規格還沒寫完' : `規劃${AT_ONCE}`, ...(message ? { message } : {}) })
+      }
+      const task = findTask(id)
+      const run = task && currentRun(task)
+      if (!task || !run || run.seq !== parsed.seq || task.adjustment || task.quotaWait) return
+      // Between two PR events the next one brings it back; a dialog went with it.
+      if (run.idleAt) return task.waiting?.kind === 'permission' ? dialogGone(id) : undefined
+      if (task.status === 'running' || task.waiting?.kind === 'permission') await runLost(id, deps.activity(key) ? '的 session 結束了，還沒回報結果' : AT_ONCE)
+    })
+    const r = parsed.kind === 'research' ? findResearch(id) : undefined
+    if (r?.autoPass) await passGate(id)
+  }
+
+  function dialogGone(taskId: string): void {
+    patchTask(taskId, (t) => ({ ...t, status: 'running', waiting: undefined }))
+    deps.changed()
+    watchAgain(taskId)
+  }
+
+  /** Sessions that should be there: at work, or on a dialog the person was asked about. */
+  function neededSessions(): { key: string; id: string; asks: boolean }[] {
+    const s = state()
+    const asks = (x: CanvasTask | Research) => x.status === 'waiting' && x.waiting?.kind === 'permission'
+    return [
+      ...s.researches.filter((r) => (r.status === 'researching' || asks(r)) && !r.quotaWait).map((r) => ({ key: researchSessionKey(r.id), id: r.id, asks: asks(r) })),
+      ...s.tasks.flatMap((t) => {
+        const a = t.adjustment
+        if (a) return a.status === 'assessing' && !a.quotaWait ? [{ key: adjustSessionKey(t.id, a.n), id: t.id, asks: false }] : []
+        const run = currentRun(t)
+        return run && !t.quotaWait && (asks(t) || (t.status === 'running' && !run.idleAt)) && !SESSIONLESS.includes(currentNode(t)?.kind ?? 'finish')
+          ? [{ key: nodeSessionKey(t.id, run.seq), id: t.id, asks: asks(t) }] : []
+      }),
+    ]
+  }
+
+  /** Not one sign of life since its process began. One told something later may be deep in a long command. */
+  function isSilent(key: string): boolean {
+    const s = followed.get(key)
+    if (!s || s.lives || deps.now() - s.watched <= SILENT_MS) return false
+    s.lives = (deps.activity(key)?.at ?? 0) >= s.since
+    return !s.lives
+  }
+
+  /** When a session was last given something to do. */
+  function toldAt(key: string): number {
+    const parsed = parseCanvasKey(key)!
+    if (parsed.kind === 'research') {
+      const r = findResearch(parsed.id)
+      return r?.askedAt ?? r?.createdAt ?? 0
+    }
+    const task = findTask(parsed.taskId)
+    if (parsed.kind === 'adjust') return task?.adjustment?.askedAt ?? 0
+    const run = task && currentRun(task)
+    return run ? Math.max(run.prEventAt ?? run.startedAt, run.resumedAt ?? 0) : 0
+  }
+
+  /**
+   * A turn that ended and nothing came of it: a server it left running holds it
+   * up for longer than one waits for that, or its end could not be written down;
+   * nor could a dialog. One that sits at its prompt since before it was told
+   * something never got it.
+   */
+  function hearAgain(key: string): void {
+    showDialog(key)
+    const a = deps.activity(key)
+    if (a?.state !== 'waiting' || a.waitingFor !== 'input') return
+    const now = deps.now()
+    const at = a.at ?? 0
+    const told = toldAt(key)
+    if (at <= told ? now - told > SILENT_MS : !a.background || now - at > BACKGROUND_MS) onActivity(key, { ...a, background: undefined, at: Math.max(at, told + 1) })
+  }
+
+  /** Nobody is at work on it, and it waits for nothing: the host ended, or a write failed, between two steps. */
+  function adrift(task: CanvasTask): boolean {
+    if (task.adjustment) return task.adjustment.status !== 'assessing' && task.status !== 'waiting'
+    return Boolean(task.placement) && task.status === 'running' && !atWork(task) && !(awaitsPr(task) && deps.watcher.isWatching(task.id))
+  }
+
+  async function pickUp(id: string): Promise<void> {
+    const task = findTask(id)
+    if (!task || !adrift(task)) return
+    if (task.adjustment) return adjusting.askAgain(id)
+    if (awaitsPr(task)) return startWatch(id)
+    await startTask(id)
+  }
+
+  /**
+   * Called now and then, for what no event tells: an exit nobody heard, as with
+   * tmux once the host that started the session is gone, a turn's end nothing came
+   * of, a task nobody is at work on, and an agent held up by a trust or login
+   * screen, which leaves neither a transcript nor a hook.
+   */
+  async function checkSessions(): Promise<void> {
+    if (resuming) return
+    for (const { key, id, asks } of neededSessions()) {
+      if (!(await deps.sessionAlive(key))) {
+        await settleEnd(key)
+        continue
+      }
+      // Alive, and unknown to this host: it could not be looked up when that started.
+      const target = followed.has(key) ? null : targetOf(key)
+      if (target) follow(target)
+      if (asks) continue
+      if (isSilent(key)) {
+        await guarded(id, async () => {
+          if (!neededSessions().some((x) => x.key === key && !x.asks) || !isSilent(key)) return
+          const parsed = parseCanvasKey(key)!
+          if (parsed.kind === 'research') planWait(id, { kind: 'permission', reason: SILENT, silent: true })
+          else if (parsed.kind === 'adjust') adjusting.failed(id, SILENT)
+          else wait(id, { kind: 'permission', reason: SILENT, silent: true })
+        })
+      } else if (!busy.has(id) && !busy.has(`tell:${id}`)) hearAgain(key)
+    }
+    for (const t of state().tasks) {
+      if (busy.has(t.id) || busy.has(`watch:${t.id}`)) continue
+      if (adrift(t)) soon(t.id, () => pickUp(t.id))
+      else if (t.status === 'waiting' && t.placement && !t.placement.left && hasFolder(t)) soon(t.id, () => rest(t.id))
+    }
+  }
+
+  /** The host ended while this step was at work: its own conversation goes on, within limits. */
+  async function bringRunBack(taskId: string): Promise<void> {
+    const task = requireTask(taskId)
+    const run = currentRun(task)
+    // Stopped, or sent on by the person, while this waited its turn.
+    if (!run || task.adjustment || (await deps.sessionAlive(nodeSessionKey(taskId, run.seq)))) return
+    if (!run.reportedAt && (run.reopened ?? 0) < MAX_REOPENS) {
+      if (await tellRun(taskId, STEP_GO_ON, { reopened: (run.reopened ?? 0) + 1 }).catch(() => false)) return
+    }
+    await runLost(taskId, '的 session 已經結束（VibeFlow 重新啟動過）')
+  }
+
+  /** The host ended while it was planning. Planning only reads the project, so without a conversation it can simply begin again. */
+  async function bringPlanBack(id: string): Promise<void> {
+    const r = requireResearch(id)
+    if (await deps.sessionAlive(researchSessionKey(id))) return
+    const times = r.reopened ?? 0
+    if (times >= MAX_REOPENS) return planWait(id, { kind: 'session_lost', reason: '規劃的 session 已經結束（VibeFlow 重新啟動過）' })
+    patchResearch(id, (q) => ({ ...q, status: 'researching', waiting: undefined, reopened: times + 1 }))
+    deps.changed()
+    try {
+      await launchResearch(id, { back: true })
+    } catch (err) {
+      planWait(id, { kind: 'launch_failed', reason: `規劃沒能接著做：${(err as Error).message.slice(0, REASON_MAX)}` })
+    }
   }
 
   // -------------------------------------------------------------- templates
@@ -1624,51 +2438,89 @@ export function createCanvasEngine(deps: CanvasDeps) {
 
   // ------------------------------------------------------------- lifecycle
 
-  /** After a host restart: re-follow live sessions, flag the ones that died, restart PR watches. */
+  /** While the last host's sessions are brought back one by one, the clock must not take the rest for lost. */
+  let resuming = false
+  /** The host is ending. */
+  let closed = false
+
+  /** After a host restart: re-follow live sessions, bring back the ones that ended, restart PR watches. */
   async function resume(): Promise<void> {
-    night.expire()
-    const s = state()
-    for (const r of s.researches) {
-      const key = researchSessionKey(r.id)
-      if (await deps.sessionAlive(key)) {
-        deps.track({ taskId: key, agent: r.agent, worktreePath: deps.researchDir(r.id), sessionId: r.agent === 'claude' ? r.sessionId : undefined, since: r.createdAt })
-      }
-      const doing = deps.activity(key)
-      if (doing?.state !== 'working') await closeResearchSession(r.id)
-      if (r.autoPass && (doing?.state === 'waiting' || !(await deps.sessionAlive(key)))) await passGate(r.id)
-    }
-    for (const task of s.tasks) {
-      if (task.adjustment) {
-        await adjusting.resume(task)
-        continue
-      }
-      if (!task.placement || task.status === 'done' || task.status === 'confirmed' || task.status === 'queued') continue
-      const run = currentRun(task)
-      const node = currentNode(task)
-      if (run && node && !SESSIONLESS.includes(node.kind)) {
-        const key = nodeSessionKey(task.id, run.seq)
-        if (run.idleAt) {
-          // Between PR events: the next one resumes a session that ended meanwhile.
-          deps.track({ taskId: key, agent: node.agent, worktreePath: task.worktreePath!, sessionId: run.sessionId, since: run.startedAt })
-          if (task.status === 'running') startWatch(task.id)
-        } else if (await deps.sessionAlive(key)) {
-          deps.track({ taskId: key, agent: node.agent, worktreePath: task.worktreePath!, sessionId: run.sessionId, since: run.startedAt })
-          const a = deps.activity(key)
-          if (a) onActivity(key, a)
-        } else if (task.status === 'running' && !(task.quotaWait && run.sessionId)) {
-          if (night.mayRerun(task.id)) await guarded(task.id, () => rerun(task.id))
-          else wait(task.id, { kind: 'session_lost', reason: `「${node.name}」的 session 已經結束（VibeFlow 重新啟動過）` })
-        }
-      } else if (node?.kind === 'watch_pr' && task.status === 'running') {
-        startWatch(task.id)
-      } else if (!run && task.status === 'running') {
-        // The last host ended while making its worktree.
-        await guarded(task.id, () => startTask(task.id))
-      }
+    resuming = true
+    try {
+      await bringBack()
+    } finally {
+      resuming = false
     }
     pump()
     night.tick()
     deps.quotaChanged()
+  }
+
+  async function bringBack(): Promise<void> {
+    night.expire()
+    const s = state()
+    // One that cannot come back must not keep the rest from it.
+    for (const { id } of s.researches) {
+      await resumePlan(id).catch((err: unknown) => {
+        if (findResearch(id)?.status === 'researching') planWait(id, { kind: 'launch_failed', reason: `規劃沒能接著做：${(err as Error).message.slice(0, REASON_MAX)}` })
+      })
+    }
+    for (const { id } of s.tasks) {
+      await resumeTask(id).catch((err: unknown) => {
+        if (findTask(id)?.status === 'running') wait(id, { kind: 'launch_failed', reason: `沒能接著做：${(err as Error).message.slice(0, REASON_MAX)}` })
+      })
+    }
+  }
+
+  async function resumePlan(id: string): Promise<void> {
+    const r = findResearch(id)
+    if (!r) return
+    const key = researchSessionKey(id)
+    const alive = await deps.sessionAlive(key)
+    if (alive) follow(planTarget(r))
+    const doing = deps.activity(key)
+    if (doing?.state !== 'working') await closeResearchSession(id)
+    if (r.autoPass && (doing?.state === 'waiting' || !alive)) await passGate(id)
+    if (alive && r.telling) {
+      await telling(id, async () => {
+        const { telling: say } = requireResearch(id)
+        if (!say) return
+        await deliver(id, key, say)
+        heard(id)
+      })
+    }
+    // The dialog went with the session, so whoever asked has to ask again.
+    if (!alive && !r.quotaWait && (r.status === 'researching' || r.waiting?.kind === 'permission')) await guarded(id, () => bringPlanBack(id))
+  }
+
+  async function resumeTask(id: string): Promise<void> {
+    const task = findTask(id)
+    const run = task && currentRun(task)
+    const node = task && currentNode(task)
+    if (!task) return
+    const session = run && node && !SESSIONLESS.includes(node.kind) ? runTarget(task, node, run) : null
+    const alive = Boolean(session && (await deps.sessionAlive(session.taskId)))
+    // Between PR events the next one brings a session back that ended meanwhile; one that is paused is needed again afterwards.
+    if (session && (alive || run!.idleAt)) follow(session)
+    if (task.adjustment) return adjusting.resume(task)
+    if (!task.placement || !['running', 'waiting'].includes(task.status)) return
+    // One that waits since a version that did not take this down.
+    if (task.status === 'waiting') await guarded(id, () => rest(id))
+    // The last host ended while making its worktree, or between two steps. A free slot may have started it by now.
+    if (!session || !run) return guarded(id, () => pickUp(id))
+    if (run.idleAt) return task.waiting?.kind === 'permission' && !alive ? dialogGone(id) : watchAgain(id)
+    if (alive && run.telling) {
+      await guarded(id, async () => {
+        const now = requireTask(id)
+        const say = currentRun(now)?.telling
+        if (say && now.status === 'running') await tellRun(id, say)
+      })
+    } else if (alive) {
+      const a = deps.activity(session.taskId)
+      if (a) onActivity(session.taskId, a)
+    } else if ((task.status === 'running' && !(task.quotaWait && run.sessionId)) || task.waiting?.kind === 'permission') {
+      await guarded(id, () => bringRunBack(id))
+    }
   }
 
   /** Whether a session key is one the canvas is using now. */
@@ -1691,8 +2543,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
   }
 
   const adjusting = createAdjusting({
-    deps, fail, guarded, findTask, requireTask, patchTask, patchRun, wait, pump, enterNode, startTask, startWatch,
-    handPrEvent, reopenRun, endRun, stopLoop, workBlocker: unplaceBlocker, siblingsOf, gateOf, newTask: newTaskFrom,
+    deps, fail, guarded, findTask, requireTask, patchTask, wait, pump, startTask, startWatch, follow, rest, deliver,
+    handPrEvent, tellRun, rerun, endRun, stopLoop, workBlocker: workOn, startSession, replyAt, soon, siblingsOf, gateOf, newTask: newTaskFrom,
   })
 
   const night = createShift({
@@ -1729,21 +2581,24 @@ export function createCanvasEngine(deps: CanvasDeps) {
     recheckResearch,
     setResearchKind,
     continueResearch,
+    decideResearch,
     saveProposals,
     confirmResearch,
     deleteResearch,
     adoptPr,
     place,
-    unplace,
-    stopLoop: (id: string) => guarded(id, () => stopLoop(id)),
-    rerun: (id: string) => guarded(id, () => rerun(id)),
-    goBack: (id: string, nodeId: string, note?: string) => guarded(id, () => goBack(id, nodeId, note)),
+    continueTask,
+    stopLoop: (id: string) => atOnce(id, () => stopLoop(id)),
+    rerun: (id: string) => atOnce(id, () => rerun(id)),
+    goBack: (id: string, nodeId: string, note?: string) => atOnce(id, () => goBack(id, nodeId, note)),
     decide,
     deleteTask,
     editTask,
     checkPrNow,
     report,
     onActivity,
+    sessionEnded,
+    checkSessions,
     saveTemplate,
     setGate,
     setPlanning,
@@ -1765,6 +2620,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       return true
     },
     stopAll: () => {
+      closed = true
       night.stopChecks()
       deps.watcher.stopAll()
     },
@@ -1774,5 +2630,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
     },
   }
 }
+
+/** As the agent's shell writes a folder, on Windows too. */
+const shellPath = (dir: string) => dir.replace(/\\/g, '/')
 
 export type CanvasEngine = ReturnType<typeof createCanvasEngine>

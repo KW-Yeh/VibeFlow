@@ -111,11 +111,15 @@ export function nightOpenings(state: Pick<CanvasState, 'tasks' | 'nightOrder' | 
   }
 }
 
+/** In the reason of a session that ended before its agent showed any sign of life. */
+export const QUIT_AT_ONCE = '一啟動就結束'
+
 /** Trouble with the machine or an account rather than the task; null = the task's own. */
 export function environmentCause(text: string): string | null {
   if (/ENOSPC|no space left on device|disk quota exceeded/i.test(text)) return '磁碟空間不足'
   if (/please run \/login|not logged in|not logged into|gh auth login|invalid api key|authentication[_ ]error|authentication failed|could not read username|oauth token has expired/i.test(text)) return '沒有登入或登入已過期'
   if (/could not resolve host|ENOTFOUND|network is unreachable/i.test(text)) return '沒有網路連線'
+  if (text.includes(QUIT_AT_ONCE)) return `agent ${QUIT_AT_ONCE}`
   return null
 }
 

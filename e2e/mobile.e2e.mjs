@@ -78,6 +78,10 @@ if [ "$1" = "-p" ]; then ${run('fake-claude-models.mjs')}; fi
 if [ -n "$VIBEFLOW_CANVAS_KEY" ]; then ${run('fake-canvas-agent.mjs')} "$@"; fi
 ${run('fake-phone-agent.mjs')} "$@"
 `, { mode: 0o755 })
+  // Core asks for the models without a shell, and there Windows only finds a `.cmd`: the person's own CLI would answer.
+  if (process.platform === 'win32') {
+    fs.writeFileSync(path.join(bin, 'claude.cmd'), `@set NODE_OPTIONS=\r\n@"${process.execPath}" "${path.join(root, 'e2e', 'fake-claude-models.mjs')}"\r\n`)
+  }
   const { projectPath, cleanup } = await makeRepo({ withRemote: true })
   const project = path.basename(projectPath)
   fs.writeFileSync(path.join(store, 'vibeflow-state.json'), JSON.stringify({

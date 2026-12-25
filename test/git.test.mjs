@@ -7,7 +7,10 @@ import {
   getGitInfo,
   assertBranchAvailable,
   ensureLocalExclude,
+  provisionDetachedWorktree,
+  provisionExistingBranch,
   provisionWorktree,
+  contentIds,
   removeWorktree,
   deleteBranch,
   syncBaseBranch,
@@ -415,6 +418,21 @@ test('getWorktreeDiffEntries — reports numstat line counts for tracked files',
   } finally {
     await cleanup()
   }
+})
+
+test('a file name outside ASCII reads as it is, and its content is found (factory-first AC-34)', async (t) => {
+  const { projectPath, cleanup } = await makeRepo({ withRemote: false })
+  t.after(cleanup)
+  await writeFile(projectPath, 'docs/說明.md', 'one\n')
+  await git(projectPath, 'add', '-A')
+  await git(projectPath, '-c', 'user.email=a@b.c', '-c', 'user.name=a', '-c', 'commit.gpgsign=false', 'commit', '-m', 'docs')
+  const { worktreePath } = await provision(projectPath, 'abc12345', 'main', 'feature/names')
+  await writeFile(worktreePath, 'docs/說明.md', 'one\ntwo\n')
+  await writeFile(worktreePath, 'docs/新檔案.md', 'fresh\n')
+  const entries = await getWorktreeDiffEntries(worktreePath, 'main')
+  assert.deepEqual(entries.map((e) => [e.path, e.status, e.additions]).sort(), [['docs/新檔案.md', '?', 0], ['docs/說明.md', 'M', 1]].sort())
+  assert.equal((await getWorktreeDiffFile(worktreePath, 'main', 'docs/說明.md')).newValue, 'one\ntwo\n')
+  assert.equal((await getWorktreeDiffFile(worktreePath, 'main', 'docs/新檔案.md')).newValue, 'fresh\n')
 })
 
 test('getWorktreeDiffEntries — untracked files report zero line counts', async () => {
@@ -894,4 +912,94 @@ test('provisionWorktree — a branch named like the prefix, or below the name, d
   assert.equal((await provisionWorktree(projectPath, ws, 'aaaa1111', 'main', 'feature/login')).branch, 'feature-login')
   assert.equal((await provisionWorktree(projectPath, ws, 'bbbb2222', 'main', 'feature/login')).branch, 'feature-login-bbbb2222')
   assert.equal((await provisionWorktree(projectPath, ws, 'cccc3333', 'main', 'fix/cart')).branch, 'fix/cart-cccc3333')
+})
+
+// A failed provision takes back what it made. What was there before is
+// somebody's: a card at work, or a factory task that kept its worktree because
+// it held work no branch has.
+test('provisioning — a branch already out in its folder keeps that folder and the work in it', async () => {
+  const { projectPath, cleanup } = await makeRepo({ withRemote: true })
+  try {
+    const workspacePath = workspaceOf(projectPath)
+    await git(projectPath, 'branch', 'fix-it')
+    const first = await provisionExistingBranch(projectPath, workspacePath, 'fix-it', 'main')
+    await writeFile(first.worktreePath, 'notes.md', 'never committed')
+    await assert.rejects(provisionExistingBranch(projectPath, workspacePath, 'fix-it', 'main'), { code: 'WORKTREE_DIR_EXISTS' })
+    assert.ok(await exists(path.join(first.worktreePath, 'notes.md')))
+    assert.equal(await git(first.worktreePath, 'rev-parse', '--abbrev-ref', 'HEAD'), 'fix-it')
+  } finally {
+    await cleanup()
+  }
+})
+
+test('provisioning — another branch whose folder has the same name is left alone, whatever way the new one is made', async () => {
+  const { projectPath, cleanup } = await makeRepo({ withRemote: true })
+  try {
+    const workspacePath = workspaceOf(projectPath)
+    await pushRemoteOnlyBranch(projectPath, 'fix/a-b', 'remote.txt')
+    const mine = await provision(projectPath, 't1', 'main', 'fix/a/b')
+    await writeFile(mine.worktreePath, 'notes.md', 'never committed')
+    // `fix/a-b` and `fix/a/b` are both the folder fix-a-b.
+    await assert.rejects(provisionExistingBranch(projectPath, workspacePath, 'fix/a-b', 'main'), { code: 'WORKTREE_DIR_EXISTS' })
+    await assert.rejects(provision(projectPath, 't2', 'main', 'fix/a-b', { explicitBranch: true }), { code: 'WORKTREE_DIR_EXISTS' })
+    assert.ok(await exists(path.join(mine.worktreePath, 'notes.md')))
+    assert.equal(await git(projectPath, 'branch', '--list', 'fix/a-b'), '')
+  } finally {
+    await cleanup()
+  }
+})
+
+test('provisioning — a branch that was there before is never deleted by a failure', async () => {
+  const { projectPath, cleanup } = await makeRepo({ withRemote: false })
+  try {
+    await git(projectPath, 'checkout', '-q', '-b', 'vf-t1')
+    await writeFile(projectPath, 'work.txt', 'only here')
+    await git(projectPath, 'add', '-A')
+    await git(projectPath, 'commit', '-q', '-m', 'work')
+    await git(projectPath, 'checkout', '-q', 'main')
+    await assert.rejects(provision(projectPath, 't1', 'main'))
+    assert.match(await git(projectPath, 'log', '--oneline', '-1', 'vf-t1'), /work/)
+  } finally {
+    await cleanup()
+  }
+})
+
+test('provisioning — a worktree whose folder somebody deleted can be made again on its branch', async () => {
+  const { projectPath, cleanup } = await makeRepo({ withRemote: false })
+  try {
+    const made = await provision(projectPath, 't1', 'main')
+    await writeFile(made.worktreePath, 'work.txt', 'committed')
+    await git(made.worktreePath, 'add', '-A')
+    await git(made.worktreePath, 'commit', '-q', '-m', 'work')
+    await fs.rm(made.worktreePath, { recursive: true, force: true })
+    const again = await provisionExistingBranch(projectPath, workspaceOf(projectPath), made.branch, 'main')
+    assert.equal(again.worktreePath, made.worktreePath)
+    assert.ok(await exists(path.join(again.worktreePath, 'work.txt')))
+    const detached = await provisionDetachedWorktree(projectPath, workspaceOf(projectPath), 't2', 'main')
+    assert.ok(await exists(path.join(detached.worktreePath, 'README.md')))
+  } finally {
+    await cleanup()
+  }
+})
+
+test('contentIds — says what a file holds as git would store it, and which files are gone', async () => {
+  const { projectPath, cleanup } = await makeRepo({ withRemote: false })
+  try {
+    await git(projectPath, 'config', 'core.autocrlf', 'true')
+    await writeFile(projectPath, 'a.txt', 'one\ntwo\n')
+    await writeFile(projectPath, 'b.txt', 'one\r\ntwo\r\n')
+    await writeFile(projectPath, '新檔案 1.txt', 'other')
+    const many = Array.from({ length: 230 }, (_, i) => `many/${i}.txt`)
+    for (const [i, f] of many.entries()) await writeFile(projectPath, f, String(i))
+    const ids = await contentIds(projectPath, ['a.txt', 'b.txt', '新檔案 1.txt', 'gone.txt', 'many', ...many])
+    assert.equal(ids['a.txt'], ids['b.txt'], 'line endings do not count')
+    assert.equal(ids['a.txt'], await git(projectPath, 'hash-object', 'a.txt'))
+    assert.match(ids['新檔案 1.txt'], /^[0-9a-f]{40}$/)
+    assert.equal(ids['gone.txt'], '')
+    assert.ok(ids.many && !/^[0-9a-f]{40}$/.test(ids.many), 'a folder is not a file, nor gone')
+    assert.equal(ids['many/229.txt'], await git(projectPath, 'hash-object', 'many/229.txt'))
+    assert.deepEqual(await contentIds(projectPath, []), {})
+  } finally {
+    await cleanup()
+  }
 })

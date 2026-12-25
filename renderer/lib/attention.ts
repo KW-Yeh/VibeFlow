@@ -39,10 +39,12 @@ export interface AttentionAction {
   primary?: boolean
   /** Settling the item from the page: the queue moves on to the next one at once. */
   settles?: boolean
+  /** Drawn plainest: it gives the work up rather than moving it on. */
+  quiet?: boolean
   /** Asks for something before it runs: a reason in words, or one pick out of a few. */
   input?:
-    /** `open`: the field is the action, shown without a button to open it. */
-    | { kind: 'text'; placeholder: string; submitLabel: string; open?: boolean }
+    /** `open`: the field is the action, shown without a button to open it. `multiline`: Enter sends, Shift+Enter breaks the line. */
+    | { kind: 'text'; placeholder: string; submitLabel: string; open?: boolean; multiline?: boolean; optional?: boolean }
     | { kind: 'choice'; options: { value: string; label: string }[] }
   run(actions: AttentionActions, value?: string): void | Promise<void>
 }

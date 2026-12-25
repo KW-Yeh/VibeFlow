@@ -1,6 +1,6 @@
 # Spec：工廠（規劃區與閉環執行）
 
-- 狀態：已確認
+- 狀態：已確認。後來由 [factory-autopilot](../factory-autopilot/spec.md) 與 [factory-first](../factory-first/spec.md) 改寫，衝突時以較新的為準。
 - Ticket：尚無
 - 需求來源：使用者對話需求（2026-12-16）；設計稿 [VibeFlow 白板閉環設計稿](https://claude.ai/artifact/9GW4nDcFeGSMSyT8fh9pNb)；「等你」頁移除見 [KW-Yeh/VibeFlow#142](https://github.com/KW-Yeh/VibeFlow/pull/142)
 - 更新日期：2026-12-20

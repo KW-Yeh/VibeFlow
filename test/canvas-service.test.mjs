@@ -3,13 +3,14 @@ import assert from 'node:assert/strict'
 import os from 'node:os'
 import path from 'node:path'
 import fs from 'node:fs/promises'
+import { realpathSync } from 'node:fs'
 import { createCore } from '../packages/core/src/service.ts'
 import { EventBus } from '../packages/core/src/events.ts'
 import { createNodePlatform, setPlatform } from '../packages/core/src/platform.ts'
 import { getState, getStore } from '../packages/core/src/store.ts'
 import { makeNode } from '../packages/core/src/canvas.ts'
 import { mutateCanvas, readCanvas } from '../packages/core/src/canvas-store.ts'
-import { git, makeRepo } from './support/repo.mjs'
+import { exists, git, makeRepo } from './support/repo.mjs'
 import { removeSync } from './support/tmp.mjs'
 
 function fakeSessions() {
@@ -106,7 +107,7 @@ test('a canvas task without a branch or PR has no PR panel, and cannot be marked
   assert.equal(core.handlers['canvas:task:checkPr']('nopr0001'), false)
 })
 
-test('a finished task\'s whole change: local branch, then the PR\'s files, then a reason; only done tasks (AC-29)', async (t) => {
+test('a task\'s whole change: its worktree while it has one, then the local branch, the PR\'s files, or a reason (AC-29, factory-first AC-22)', async (t) => {
   const { projectPath, cleanup } = await makeRepo({ withRemote: false })
   t.after(cleanup)
   const ghCalls = []
@@ -150,8 +151,94 @@ test('a finished task\'s whole change: local branch, then the PR\'s files, then 
   assert.deepEqual(ghCalls[0], ['api', 'repos/me/app/pulls/7/files?per_page=100', '--paginate', '--jq', '.[]'])
   assert.equal(await core.handlers['canvas:task:rangeFile']('done0001', 'src/out.ts'), null)
 
-  assert.throws(() => core.handlers['canvas:task:rangeDiff']('live0001'), /還沒收工/)
+  // Still at work: what it committed, what it has not, and new files, all against where it started.
+  const worktree = path.join(projectPath, '..', 'live')
+  await git(projectPath, 'worktree', 'add', '-q', '-b', 'vf-live0001', worktree, baseSha)
+  await fs.writeFile(path.join(worktree, 'done.ts'), 'a\n')
+  await git(worktree, 'add', '-A')
+  await git(worktree, '-c', 'user.email=a@b.c', '-c', 'user.name=a', '-c', 'commit.gpgsign=false', 'commit', '-q', '-m', 'one')
+  await fs.writeFile(path.join(worktree, 'README.md'), 'changed\n')
+  await fs.writeFile(path.join(worktree, 'new.ts'), 'b\n')
+  getCanvasStore().set('tasks', getCanvasStore().get('tasks').map((x) => (x.id === 'live0001' ? { ...x, branch: 'vf-live0001', worktreePath: worktree } : x)))
+  const live = await core.handlers['canvas:task:rangeDiff']('live0001')
+  assert.equal(live.source, 'worktree')
+  assert.deepEqual(live.files.map((f) => [f.path, f.status]).sort(), [['README.md', 'M'], ['done.ts', 'A'], ['new.ts', '?']])
+  assert.equal((await core.handlers['canvas:task:rangeFile']('live0001', 'README.md')).newValue.trim(), 'changed')
+  assert.equal(await core.handlers['canvas:task:rangeFile']('live0001', '../secret'), null)
+
+  getCanvasStore().set('tasks', getCanvasStore().get('tasks').map((x) => (x.id === 'live0001' ? { ...x, branch: undefined, worktreePath: undefined } : x)))
+  assert.deepEqual(await core.handlers['canvas:task:rangeDiff']('live0001'), { source: 'none', reason: '還沒開始，沒有變動。' })
   assert.throws(() => core.handlers['canvas:task:rangeDiff']('zz'), /unknown canvas task/)
+})
+
+test('files attached to new work are bounded, and kept with the plan (factory-first AC-4)', async (t) => {
+  const { core, projectPath } = await setup(t)
+  const submit = core.handlers['canvas:submit']
+  const file = { name: 'shot.png', mime: 'image/png', dataBase64: Buffer.from('x').toString('base64') }
+  assert.throws(() => submit({ text: 'a', projectPath, attachments: Array(11).fill(file) }), /at most 10/)
+  assert.throws(() => submit({ text: 'a', projectPath, attachments: [{ ...file, dataBase64: 'A'.repeat(14_000_000) }] }), /超過 10 MB/)
+  assert.throws(() => submit({ text: 'a', projectPath, attachments: [{ name: 'x' }] }), /dataBase64/)
+  assert.throws(() => submit({ text: 'a', projectPath, kind: 'nope' }), /kind/)
+  const { id } = await submit({ text: '照截圖改', projectPath, kind: 'bug', attachments: [file, { ...file, name: '../../evil.sh' }] })
+  const plan = readCanvas().researches.find((r) => r.id === id)
+  assert.equal(plan.kind, 'bug')
+  assert.deepEqual(plan.attachments.map((n) => n.replace(/^[0-9a-f]+-/, '')), ['shot.png', 'evil.sh'])
+  assert.deepEqual((await fs.readdir(path.join(storeDir, 'canvas', 'research', id, 'attachments'))).sort(), [...plan.attachments].sort())
+})
+
+test('a factory session that ends by itself is heard, and the person is told (factory-first AC-10, AC-16)', async (t) => {
+  const { core, sessions, events, projectPath } = await setup(t)
+  const { id } = await core.handlers['canvas:submit']({ text: '匯出月報', projectPath })
+  const key = `canvas_r_${id}`
+  const start = sessions.starts.find((s) => s.key === key)
+  await sessions.kill(key)
+  start.onExit()
+  const waiting = () => readCanvas().researches.find((r) => r.id === id).waiting
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  assert.equal(waiting(), undefined, 'a computer shutting down ends the agent first: the host may be next')
+  for (let i = 0; i < 100 && !waiting(); i += 1) await new Promise((resolve) => setTimeout(resolve, 100))
+  assert.equal(waiting().kind, 'session_lost')
+  assert.deepEqual(events.filter((e) => e.channel === 'canvas:notify').map((e) => e.payload), [{ taskId: id, kind: 'waiting', title: '匯出月報', reason: '規劃的 agent 一啟動就結束了，可能沒有安裝、沒有登入，或設定有問題' }], 'it never showed a sign of life')
+  await assert.rejects(core.handlers['canvas:research:decide']({ researchId: id, action: 'allow' }), /不適用/)
+  await core.handlers['canvas:research:decide']({ researchId: id, action: 'go_on' })
+  assert.equal(readCanvas().researches.find((r) => r.id === id).status, 'researching')
+  assert.ok(await sessions.isAlive(key))
+})
+
+test('a conversation is found where Claude files it: under the folder a link leads to (factory-first AC-15)', async (t) => {
+  const home = await fs.mkdtemp(path.join(os.tmpdir(), 'vf-canvas-home-'))
+  t.after(() => removeSync(home))
+  const { core, sessions, projectPath } = await setup(t, { homeDir: home })
+  const { id } = await core.handlers['canvas:submit']({ text: '匯出月報', projectPath })
+  await sessions.kill(`canvas_r_${id}`)
+  const dir = path.join(storeDir, 'canvas', 'research', id)
+  const moved = path.join(home, `moved-${id}`)
+  await fs.rename(dir, moved)
+  await fs.symlink(moved, dir, 'junction')
+  t.after(() => fs.rm(dir, { force: true }))
+  const { sessionId } = readCanvas().researches.find((r) => r.id === id)
+  const folder = realpathSync(dir).replace(/[^a-zA-Z0-9]/g, '-')
+  await fs.mkdir(path.join(home, '.claude', 'projects', folder), { recursive: true })
+  await fs.writeFile(path.join(home, '.claude', 'projects', folder, `${sessionId}.jsonl`), '')
+  await core.handlers['canvas:research:continue']({ researchId: id })
+  assert.ok(sessions.starts.at(-1).command.includes(`[ -f "$HOME/.claude/projects/${folder}/${sessionId}.jsonl" ]; then claude --resume ${sessionId}`))
+})
+
+test('a step\'s screenshots are listed and read from the task\'s own folder, and nothing outside it (factory-first AC-23)', async (t) => {
+  const { core, sessions, projectPath } = await setup(t)
+  mutateCanvas((s) => ({ ...s, tasks: [...s.tasks, { id: 'shot0001', title: 'x', projectPath, projectName: 'p', after: [], status: 'confirmed', createdAt: 1, runs: [] }] }))
+  const { dir, files } = core.handlers['canvas:task:artifacts']('shot0001')
+  assert.deepEqual(files, [])
+  assert.equal(core.handlers['canvas:task:openArtifacts']('shot0001'), '還沒有產出')
+  core.handlers['canvas:task:place']({ taskId: 'shot0001', templateId: 'builtin:feature' })
+  for (let i = 0; i < 100 && !sessions.starts.some((s) => s.key === 'canvas_n_shot0001_1'); i += 1) await new Promise((resolve) => setTimeout(resolve, 50))
+  assert.ok(sessions.starts.at(-1).command.includes(`VIBEFLOW_ARTIFACTS_DIR='${dir.replace(/\\/g, '/')}'`))
+  await fs.writeFile(path.join(dir, 'AC-1.png'), 'png')
+  await fs.writeFile(path.join(dir, '..', 'spec.md'), 'secret')
+  assert.deepEqual(core.handlers['canvas:task:artifacts']('shot0001').files.map((f) => [f.name, f.kind]), [['AC-1.png', 'image']])
+  assert.match(core.handlers['canvas:task:artifact']('shot0001', 'AC-1.png').dataUrl, /^data:image\/png/)
+  assert.equal(core.handlers['canvas:task:artifact']('shot0001', '../spec.md'), null)
+  assert.throws(() => core.handlers['canvas:task:artifacts']('zz'), /unknown canvas task/)
 })
 
 test('one text starts planning, or goes to PR 照護 when it links your own PR (factory-autopilot AC-1, AC-2)', async (t) => {
@@ -251,4 +338,32 @@ test('a factory task\'s branch is named after its title, and two alike never sha
   assert.equal([a, b].filter((x) => x === 'feature/export-orders').length, 1)
   assert.equal([a, b].filter((x) => /^feature\/export-orders-name000[12]$/.test(x)).length, 1)
   assert.equal(c, 'fix/export-orders')
+})
+
+test('a PR whose branch is still out in another worktree says whose, and leaves the work in there alone', async (t) => {
+  const { core, projectPath } = await setup(t)
+  const { getCanvasStore } = await import('../packages/core/src/canvas-store.ts')
+  const find = (id) => getCanvasStore().get('tasks').find((x) => x.id === id)
+  const add = (id, extra) => getCanvasStore().set('tasks', [...getCanvasStore().get('tasks'), { id, title: `任務 ${id}`, projectPath, projectName: 'p', after: [], status: 'confirmed', createdAt: 1, runs: [], ...extra }])
+  const waits = async (id) => {
+    for (let i = 0; i < 200 && !find(id).waiting; i++) await new Promise((r) => setTimeout(r, 25))
+    return find(id).waiting.reason
+  }
+  // A finished task that kept its worktree, since it held something no branch has.
+  const kept = path.join(workstation, 'kept')
+  await git(projectPath, 'branch', 'fix-it')
+  await git(projectPath, 'worktree', 'add', '-q', kept, 'fix-it')
+  await fs.writeFile(path.join(kept, 'notes.md'), 'never committed')
+  add('held0001', { status: 'done', branch: 'fix-it', worktreePath: kept })
+  add('held0002', { adoptedBranch: 'fix-it', baseBranch: 'main' })
+  core.handlers['canvas:task:place']({ taskId: 'held0002', templateId: 'builtin:pr' })
+  assert.match(await waits('held0002'), /分支「fix-it」還在工廠任務「任務 held0001」的 worktree 裡/)
+  assert.ok(await exists(path.join(kept, 'notes.md')))
+
+  // Out in the project folder itself, where the person works.
+  await git(projectPath, 'checkout', '-q', '-b', 'mine')
+  add('held0003', { adoptedBranch: 'mine', baseBranch: 'main' })
+  core.handlers['canvas:task:place']({ taskId: 'held0003', templateId: 'builtin:pr' })
+  assert.match(await waits('held0003'), /分支「mine」正在 .*project 使用。先在那裡切到別的分支/)
+  await git(projectPath, 'worktree', 'remove', '--force', kept)
 })

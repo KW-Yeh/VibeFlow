@@ -103,8 +103,13 @@ export interface ResearchBriefInput {
   projectPath: string
   kind?: ResearchKind
   templates?: readonly LoopTemplate[]
+  /** Paths the agent can read. */
+  attachments?: string[]
   canWrite: boolean
 }
+
+const attachmentLines = (files: readonly string[] | undefined) =>
+  files?.length ? ['', '使用者附上的檔案，先讀過再開始：', ...files.map((f) => `- ${f}`)] : []
 
 /** The research session's system prompt: read-only in the project, outputs in its own folder. */
 export function researchSystemPrompt(input: ResearchBriefInput): string {
@@ -138,6 +143,7 @@ export function researchSystemPrompt(input: ResearchBriefInput): string {
 export function researchPrompt(input: ResearchBriefInput): string {
   const lines = [`想做的事：${input.title}`]
   if (input.background.trim()) lines.push('', '背景與限制：', input.background.trim())
+  lines.push(...attachmentLines(input.attachments))
   lines.push('', `專案：${input.projectPath}`, '')
   if (input.kind) {
     lines.push(`類型：${RESEARCH_KIND_LABELS[input.kind]}（使用者指定）。先用自己的話重述任務，再開始研究。`)
@@ -155,6 +161,57 @@ export function researchPrompt(input: ResearchBriefInput): string {
   }
   lines.push('', ...TASKS_FORMAT, '', ...SCOPE_FORMAT)
   return lines.join('\n')
+}
+
+/** Planning was cut off, or the person says to carry on. */
+export const PLAN_GO_ON = '接著完成剛才的規劃。先看工作目錄裡已經寫好的檔案，從中斷的地方繼續；寫完產出後照常執行 VF canvas research done。'
+
+/** Planning ended its turn without reporting: what is still missing, said once. */
+export function planReminder(problems: readonly string[]): string {
+  return [
+    '規劃還沒回報完成，產出還缺：',
+    ...problems.map((p) => `- ${p}`),
+    '',
+    '補齊後執行 VF canvas research done。如果你在等使用者回答，就把問題完整寫在最後的回覆裡停下，不要回報。',
+  ].join('\n')
+}
+
+/** A step's session came back after it was cut off. */
+export const STEP_GO_ON = '剛才的 session 中斷了，現在接回同一個對話。先用 git status 和 git log 看目前做到哪裡，再從中斷的地方接著做，不要從頭重來；完成後照常執行 VF canvas node done。'
+
+/** Locked files an agent changed, and what they held before it did. */
+export interface Restore {
+  files: string[]
+  /** The last hand-off. */
+  sha?: string
+  /** Files the person had changed since then, by what they left in them ('' = deleted). */
+  theirs?: Record<string, string>
+}
+
+function restoreLines({ files, sha, theirs = {} }: Restore): string[] {
+  const handedOver = files.filter((f) => !(f in theirs))
+  return [
+    '鎖定的檔案被改到了，這些檔案不能改：',
+    ...files.map((f) => `- ${f}`),
+    ...(handedOver.length ? [`還原成上一次換手時的內容：git checkout ${sha ?? '<上一次換手時的 commit>'} -- ${handedOver.map((f) => (/\s/.test(f) ? `"${f}"` : f)).join(' ')}`] : []),
+    ...files.filter((f) => f in theirs).map((f) => (theirs[f]
+      ? `${f} 要還原成使用者改過的版本（git show ${theirs[f].slice(0, 12)}）。Git 裡找不到這個版本時，只撤掉你自己的修改。`
+      : `${f} 是使用者刪掉的，不要放回來。`)),
+    '然後用別的方式完成這個節點。',
+  ]
+}
+
+/** The hand-off check missed something the agent can still do; it stays in the same session. */
+export function unfinishedMessage(problems: readonly string[], files: readonly string[], judge: boolean, restore?: Restore): string {
+  return [
+    '這一步還不能換手，還缺：',
+    ...problems.map((p) => `- ${p}`),
+    ...(files.length ? ['', '相關檔案：', ...files.slice(0, 30).map((f) => `- ${f}`)] : []),
+    ...(restore ? ['', ...restoreLines(restore)] : []),
+    '',
+    `在這個對話裡補好，再執行一次 VF canvas node done${judge ? ' --verdict pass|fail' : ''}。報告沒有變就不用重附 --report。不該進版本庫的檔案刪掉或加進 .gitignore，不要硬 commit。只處理你在這一步改的檔案，沒有列出來的變動不是你的，不要動，也不要刪。`,
+    '沒辦法補的話，把原因寫在最後的回覆裡停下，不要回報。',
+  ].join('\n')
 }
 
 export interface AdjustBriefInput {
@@ -265,6 +322,10 @@ export interface NodeBriefInput {
   /** Locked files and the node that locked them. */
   locks: CanvasLock[]
   lockNames: Record<string, string>
+  /** Locked files an earlier session changed: they go back first. */
+  restore?: Restore
+  /** Uncommitted in the worktree as this session starts. */
+  found?: { others: string[]; unfinished: string[] }
   pr?: { number: number; url: string }
   /** watch_pr: what the PR watcher saw. */
   prEvent?: string
@@ -276,6 +337,8 @@ export interface NodeBriefInput {
   baseMoved?: string[]
   /** What the person added on the way without changing the spec. */
   hints?: string[]
+  /** Paths of the files the person attached. */
+  attachments?: string[]
   /** retro: one line per earlier run. */
   history?: string[]
   /** Decisions the plan left open, settled the way the research suggested. */
@@ -292,6 +355,9 @@ function writeRule(node: LoopNode): string {
   }
   return '寫入權限：可改程式碼。'
 }
+
+const NAMED = 30
+const named = (files: readonly string[]) => `${files.slice(0, NAMED).join('、')}${files.length > NAMED ? `…等 ${files.length} 個` : ''}`
 
 const CLIP = 12000
 function clip(text: string): string {
@@ -358,13 +424,18 @@ export function nodeBrief(input: NodeBriefInput): string {
     lines.push('', '## 鎖定的檔案（不能修改）')
     for (const lock of input.locks) lines.push(`- 「${input.lockNames[lock.nodeId] ?? lock.nodeId}」節點：${lock.files.join('、')}`)
   }
+  const { others = [], unfinished = [] } = input.found ?? {}
+  if (others.length) lines.push('', '## 不是你的變動', `worktree 裡這些還沒 commit 的變動是使用者留下的，或使用者同意先不處理的。不要改、不要 commit、不要刪，它們不影響完成條件：${named(others)}`)
+  if (unfinished.length) lines.push('', '## 上一個 session 沒做完的變動', `這些檔案改了但還沒 commit：${named(unfinished)}。先看內容，能用就接著做，不能用就還原。`)
   if (node.skills?.length) lines.push('', `這個節點使用的 skill：${node.skills.join('、')}`)
-  if (input.feedback?.trim()) lines.push('', '## 退回的原因（最優先）', clip(input.feedback.trim()))
+  const reasons = [input.restore && restoreLines(input.restore).join('\n'), input.feedback?.trim() && clip(input.feedback.trim())].filter(Boolean)
+  if (reasons.length) lines.push('', '## 退回的原因（最優先）', reasons.join('\n\n'))
   if (input.prEvent) lines.push('', '## PR 狀況', input.prEvent)
   if (input.pr) lines.push('', `PR：#${input.pr.number} ${input.pr.url}`)
   if (input.pr && node.kind === 'open_pr') lines.push('這個 branch 已經有 PR：push 新的 commit 並更新 PR 內文，不要另開一個。')
   if (node.reads.includes('spec') && input.spec?.trim()) lines.push('', `## spec.md（規格 v${input.specVersion ?? 1}）`, clip(input.spec.trim()), '', '規格的內容互相衝突，或要做的事和規格衝突時，把衝突寫在最後的回覆停下來問使用者，不要自己選一邊，也不要回報完成。使用者在對話裡要求的內容和規格衝突時，指出衝突，請使用者改用工廠的「追加或調整」。')
   if (input.hints?.length && !node.judge) lines.push('', '## 使用者的補充（規格沒有改變）', ...input.hints.map((h) => `- ${h}`))
+  if (input.attachments?.length && node.reads.includes('spec')) lines.push('', '## 使用者附上的檔案', ...input.attachments.map((f) => `- ${f}`))
   if (input.assumptions?.length && (node.reads.includes('spec') || node.reads.includes('plan'))) {
     lines.push(
       '',
@@ -412,6 +483,9 @@ export function nodeBrief(input: NodeBriefInput): string {
       ? '回報後這個 session 會留著等 PR 的下一個狀況，到時候直接送進這個對話，處理完再執行一次。'
       : '換手時這個 session 會結束，不等還在背景執行的指令；還需要它的結果就等它跑完再回報，不需要就先停掉。'
   )
+  if (node.kind === 'verify') {
+    lines.push('', '有畫面的條件要截圖存到 "$VIBEFLOW_ARTIFACTS_DIR"，檔名以條件編號開頭（例如 AC-2-empty.png），並把檔名寫進證據。使用者會直接看這些圖；沒有畫面就不用。')
+  }
   if (input.contract) lines.push('', '## 報告格式（不符合會被拒絕）', ...criteriaReportFormat(input.contract))
   else if (node.judge) lines.push('判定 fail 時，報告要寫清楚哪一條沒過、怎麼重現，讓退回的節點照著改。')
   lines.push(...deliverableFormat(node))

@@ -297,14 +297,16 @@ shell can unset the variable, so it is not a security boundary.
 and `vibeflow canvas node done [--verdict pass|fail] [--report <file>|-]` are what a canvas session
 reports. They find their session through `VIBEFLOW_CANVAS_KEY`, which every canvas launch exports
 (with `VIBEFLOW_PROJECT_PATH`, `VIBEFLOW_STORE_DIR`, `VIBEFLOW_CLI`, `VIBEFLOW_CLI_LOADER`; no
-`VIBEFLOW_TASK_ID`, since a canvas task is not a card). They need the running host. `research done` is
+`VIBEFLOW_TASK_ID`, since a canvas task is not a card). A step's session also gets `VIBEFLOW_ARTIFACTS_DIR`
+and `VIBEFLOW_SCRATCH_DIR`, a folder of the task's own that the 產出 tab shows and that outlives the worktree. They need the running host. `research done` is
 checked at once and prints what is missing (exit 1), `scope.json` (what the change touches) included; `node done` is recorded and checked once the
 agent's turn ends. A 驗收 node whose spec numbers its criteria (`AC-1`) must answer each of the task's
 criteria on its own line, `AC-1: pass｜<evidence>` or `AC-1: fail｜<evidence>`, with `其他: fail｜<reason>`
 for anything else; a report that misses one, has no evidence or contradicts the verdict is refused at
 once with `CRITERIA_REPORT` and nothing is recorded. A judging node must pass `--verdict`; `--report -` reads the report from stdin,
 which is how a read-only node hands one in. A node with a deliverable refuses a report that lacks one of its
-sections or leaves it empty (`DELIVERABLE`; 無 is an answer); a 監看 PR node keeps one record per PR event in the same report.
+sections or leaves it empty (`DELIVERABLE`; 無 is an answer); a 監看 PR node keeps one record per PR event in the same report. A step sent back to finish something may
+report again without `--report`: the one it handed in still stands.
 
 ## What a launch sends
 

@@ -8,6 +8,7 @@ import {
   SquareArrowOutUpRight,
   UserCheck,
   UserPen,
+  Workflow,
   X,
 } from 'lucide-react'
 import { useEffect, useState, type ReactNode } from 'react'
@@ -22,6 +23,7 @@ import { ViewTabs, type BoardView } from '@/components/ui/view-tabs'
 import { openExternal } from '@/lib/api'
 import {
   absoluteTime,
+  factoryTextFromItem,
   GITHUB_STATE_CLASS,
   GITHUB_STATE_LABEL,
   githubItemKey,
@@ -40,6 +42,7 @@ import {
   type GithubFilters,
   type GithubRepoColumn,
 } from '@/lib/github-filter'
+import { useFactoryLink } from '@/lib/factory-links'
 import { cn } from '@/lib/utils'
 import type { GithubInbox, GithubItem, GithubUser } from '@/lib/types'
 import { FadeSwap } from '@/components/ui/fade-swap'
@@ -58,6 +61,9 @@ export interface GithubViewProps {
   /** Opens the create sheet for the item, in its local project when one matched. */
   onConvert: (item: GithubItem, projectPath?: string) => void
   onOpenTask: (taskId: string) => void
+  onHandToFactory: (text: string, projectPath?: string) => void
+  /** Opens the plan or task the factory already has for an item. */
+  onOpenInFactory: (id: string) => void
   onOpenSettings: () => void
   sourceKind?: 'issues' | 'prs'
   embedded?: boolean
@@ -216,17 +222,27 @@ function MetaRow({ label, children }: { label: string; children: ReactNode }) {
 function DetailDrawer({
   entry,
   taskId,
+  login,
   onClose,
   onConvert,
   onOpenTask,
+  onHandToFactory,
+  onOpenInFactory,
 }: {
   entry: GithubEntry
   taskId: string | undefined
+  login: string | undefined
   onClose: () => void
   onConvert: () => void
   onOpenTask: (taskId: string) => void
+  onHandToFactory: (text: string) => void
+  onOpenInFactory: (id: string) => void
 }) {
   const { item } = entry
+  const factoryId = useFactoryLink()(item.url)
+  const factoryText = factoryTextFromItem(item, login)
+  // The factory is where work goes; without a factory button the board keeps the primary one.
+  const forFactory = factoryId !== undefined || factoryText !== null
   const users = (list: GithubUser[]) => (list.length ? list.map((u) => u.login).join('、') : '—')
 
   return (
@@ -234,10 +250,14 @@ function DetailDrawer({
       showHeader saving={false} onClose={onClose} contentClassName="max-w-3xl"
       footer={<div className="flex w-full flex-wrap items-center gap-2">
         <Button variant="outline" size="sm" onClick={() => void openExternal(item.url)}><ExternalLink />在 GitHub 開啟</Button>
-        {taskId ? <div className="ml-auto flex items-center gap-2">
-          <Button variant="ghost" size="sm" onClick={onConvert} title="已經有對應卡片，仍可再建一張">再建一張</Button>
-          <Button size="sm" onClick={() => onOpenTask(taskId)}><SquareArrowOutUpRight />前往卡片</Button>
-        </div> : <Button size="sm" className="ml-auto" onClick={onConvert}><Plus />建立卡片</Button>}
+        <div className="ml-auto flex flex-wrap items-center justify-end gap-2">
+          {taskId ? <>
+            <Button variant="ghost" size="sm" onClick={onConvert} title="已經有對應卡片，仍可再建一張">再建一張</Button>
+            <Button variant={forFactory ? 'outline' : 'default'} size="sm" onClick={() => onOpenTask(taskId)}><SquareArrowOutUpRight />前往卡片</Button>
+          </> : <Button variant={forFactory ? 'outline' : 'default'} size="sm" onClick={onConvert}><Plus />建立看板卡片</Button>}
+          {factoryId !== undefined ? <Button size="sm" onClick={() => onOpenInFactory(factoryId)}><Workflow />在工廠查看</Button>
+            : factoryText !== null && <Button size="sm" onClick={() => onHandToFactory(factoryText)}><Workflow />交給工廠</Button>}
+        </div>
       </div>}>
       <div className="space-y-4">
         <div className="flex items-center gap-1.5 text-xs text-muted-foreground">
@@ -362,6 +382,8 @@ export function GithubView({
   boardCards,
   onConvert,
   onOpenTask,
+  onHandToFactory,
+  onOpenInFactory,
   onOpenSettings,
   sourceKind,
   embedded = false,
@@ -509,6 +531,16 @@ export function GithubView({
             key={githubItemKey(selected.item)}
             entry={selected}
             taskId={boardCards.get(githubItemKey(selected.item))}
+            login={inbox?.login}
+            onHandToFactory={(text) => {
+              setSelectedKey(null)
+              // A repo with no folder here must not be planned in whichever project was used last.
+              onHandToFactory(text, selected.projectPath ?? '')
+            }}
+            onOpenInFactory={(id) => {
+              setSelectedKey(null)
+              onOpenInFactory(id)
+            }}
             onClose={() => setSelectedKey(null)}
             onConvert={() => {
               setSelectedKey(null)

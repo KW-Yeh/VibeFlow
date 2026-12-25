@@ -528,7 +528,7 @@ export function createGithubService(options: GithubServiceOptions): GithubServic
 
   async function markPrReadyFor(source: PrSource, missing = '沒有可用的 PR'): Promise<void> {
     const result = await prPanelFor(source)
-    if (result.status !== 'ok') throw new Error(missing)
+    if (result.status !== 'ok') throw Object.assign(new Error(missing), { code: 'NO_PR' })
     await markPrReady(run, result.pr.repo, result.pr.number)
     panels.delete(source.key)
   }

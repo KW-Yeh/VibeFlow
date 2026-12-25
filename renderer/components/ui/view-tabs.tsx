@@ -1,17 +1,19 @@
-import { useLayoutEffect, useRef } from 'react'
+import { Fragment, useLayoutEffect, useRef } from 'react'
 import { animate, motion, useMotionValue, useReducedMotion, type AnimationPlaybackControls } from 'motion/react'
 import { LayoutPanelLeft, SquareKanban, Workflow, type LucideIcon } from 'lucide-react'
 
 import { MoreMenu } from '@/components/more-menu'
+import { useAttention } from '@/lib/attention-context'
 import { MOTION_SPRING } from '@/lib/motion'
+import { useFactoryWaiting } from '@/lib/use-canvas'
 import { cn } from '@/lib/utils'
 
 export type BoardView = 'board' | 'workspace' | 'canvas' | 'github' | 'terminals'
 
 const TABS: { id: BoardView; label: string; icon: LucideIcon }[] = [
+  { id: 'canvas', label: '工廠', icon: Workflow },
   { id: 'board', label: '看板', icon: SquareKanban },
   { id: 'workspace', label: '任務詳情', icon: LayoutPanelLeft },
-  { id: 'canvas', label: '工廠', icon: Workflow },
 ]
 
 /**
@@ -21,7 +23,18 @@ const TABS: { id: BoardView; label: string; icon: LucideIcon }[] = [
  */
 let lastIndicator: { left: number; width: number } | null = null
 
-/** The「看板 ｜ 任務詳情 ｜ 工廠 ｜ 更多」switch heading every page. */
+/** How many things wait for the person behind a tab; nothing at zero. */
+function WaitingBadge({ count, said }: { count: number; said: string }) {
+  if (count === 0) return null
+  return (
+    <>
+      <span aria-hidden="true" className="rounded-full bg-warning/15 px-1.5 text-xs leading-4 tabular-nums text-warning">{count}</span>
+      <span className="sr-only">，{said}</span>
+    </>
+  )
+}
+
+/** The「工廠 ｜ 看板 ｜ 任務詳情 ｜ 更多」switch heading every page; the factory stands apart from the fallbacks. */
 export function ViewTabs({
   value,
   onChange,
@@ -33,6 +46,10 @@ export function ViewTabs({
   const listRef = useRef<HTMLDivElement>(null)
   const x = useMotionValue(0)
   const width = useMotionValue(0)
+  const factoryWaiting = useFactoryWaiting()
+  const { items } = useAttention()
+  // Said on the tab because the board is no longer the page that opens.
+  const boardWaiting = new Set(items.flatMap((item) => (item.taskId ? [item.taskId] : []))).size
 
   useLayoutEffect(() => {
     const list = listRef.current
@@ -76,13 +93,14 @@ export function ViewTabs({
       moves.forEach((move) => move.stop())
       observer.disconnect()
     }
-  }, [value, reducedMotion, x, width])
+    // A badge coming or going moves the tabs without always resizing the list.
+  }, [value, reducedMotion, x, width, factoryWaiting, boardWaiting])
 
   return (
-    <div ref={listRef} role="tablist" aria-label="檢視" className="relative flex h-full items-stretch gap-4">
+    <div ref={listRef} role="tablist" aria-label="檢視" className="relative flex h-full items-stretch gap-2 sm:gap-4">
       {TABS.map((view) => {
         const active = view.id === value
-        return (
+        const tab = (
           <button
             key={view.id}
             type="button"
@@ -94,9 +112,19 @@ export function ViewTabs({
               active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
             )}
           >
-            <view.icon aria-hidden="true" className="size-4 shrink-0" />
+            {/* Narrow screens keep the words and the counts; the icons would push 更多 off. */}
+            <view.icon aria-hidden="true" className="size-4 shrink-0 max-sm:hidden" />
             {view.label}
+            {view.id === 'canvas' && <WaitingBadge count={factoryWaiting} said={`${factoryWaiting} 件等你決定`} />}
+            {view.id === 'board' && <WaitingBadge count={boardWaiting} said={`${boardWaiting} 張卡片等你`} />}
           </button>
+        )
+        if (view.id !== 'canvas') return tab
+        return (
+          <Fragment key={view.id}>
+            {tab}
+            <div aria-hidden="true" className="h-4 w-px shrink-0 self-center bg-border" />
+          </Fragment>
         )
       })}
       <MoreMenu value={value} onChange={onChange} />

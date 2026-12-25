@@ -7,6 +7,7 @@ import { MarkdownContent } from '@/components/markdown-content'
 import { Button } from '@/components/ui/button'
 import { fieldClass } from '@/components/ui/field'
 import { HoldButton } from '@/components/ui/hold-button'
+import { Select } from '@/components/ui/select'
 import { canvasApi } from '@/lib/api'
 import { quotaLine } from '@/lib/canvas-view'
 import type { AdjustmentRecord, CanvasSpecVersions, CanvasTask, ResearchKind } from '@/lib/types'
@@ -64,7 +65,7 @@ export function AdjustForm({ label, placeholder, hint, submitLabel, send }: { la
       />
       <div className="flex flex-wrap items-center gap-x-3 gap-y-2">
         <span className="min-w-0 flex-[1_1_220px] text-xs text-muted-foreground">{hint}</span>
-        <Button type="submit" size="sm" variant="outline" disabled={busy || !text.trim()}>{submitLabel}</Button>
+        <Button type="submit" size="sm" variant="outline" className="text-sm" disabled={busy || !text.trim()}>{submitLabel}</Button>
       </div>
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
     </form>
@@ -155,24 +156,23 @@ export function FlowPicker({ task, blocker }: { task: CanvasTask; blocker: strin
   if (blocker === undefined) return null
   return (
     <div className="flex flex-col gap-1 text-sm">
-      <label className="flex flex-wrap items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <span className="shrink-0 text-muted-foreground">改用其他流程</span>
-        <select
+        <Select
           aria-label="改用其他流程"
           value={kind}
           disabled={busy}
-          onChange={(event) => {
+          onChange={(next) => {
             setBusy(true)
             setError(null)
-            canvasApi()?.changeFlow({ taskId: task.id, kind: event.target.value as ResearchKind })
+            canvasApi()?.changeFlow({ taskId: task.id, kind: next })
               .catch((err: unknown) => setError(errorText(err)))
               .finally(() => setBusy(false))
           }}
-          className={cn(fieldClass, 'h-8 w-auto px-2 py-1 text-sm')}
-        >
-          {FLOWS.map((k) => <option key={k} value={k}>{RESEARCH_KIND_LABELS[k]}</option>)}
-        </select>
-      </label>
+          className="h-8 w-32 px-2 py-1 text-sm"
+          options={FLOWS.map((k) => ({ value: k, label: RESEARCH_KIND_LABELS[k] }))}
+        />
+      </div>
       <p className="text-xs text-muted-foreground">分支上還沒有任何變動，可以改。規格會補上新流程需要的段落，再照關卡確認。</p>
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
     </div>

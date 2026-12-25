@@ -1,6 +1,6 @@
 import { AnimatePresence } from 'motion/react'
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
-import { GitBranch, Loader2, Network, Play, SquareArrowOutUpRight, Trash2 } from 'lucide-react'
+import { GitBranch, Loader2, Network, Play, SquareArrowOutUpRight, Trash2, Workflow } from 'lucide-react'
 
 import { Button } from '@/components/ui/button'
 import { fieldClass as F } from '@/components/ui/field'
@@ -76,6 +76,8 @@ interface EditTaskDialogProps {
   onSubmit: (payload: EditTaskPayload) => void
   /** Start a Backlog card; `edits` are saved first when the form holds any. */
   onStart: (edits: EditTaskPayload | null) => void
+  /** Copy what the form says now into the factory's box; the card stays as it was. */
+  onHandToFactory: (input: { text: string; projectPath: string | null }) => void
   onClose: () => void
 }
 
@@ -94,6 +96,7 @@ export function EditTaskDialog({
   masters = [],
   onSubmit,
   onStart,
+  onHandToFactory,
   onClose,
 }: EditTaskDialogProps) {
   const [masterId, setMasterId] = useState('')
@@ -518,6 +521,19 @@ export function EditTaskDialog({
                 </Button>
               ) : (
                 <>
+              {!isMaster && (
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={() => onHandToFactory({ text: [title.trim(), description.trim()].filter(Boolean).join('\n\n'), projectPath })}
+                  disabled={saving || !title.trim()}
+                  title="把標題、描述與專案帶到工廠；這張卡片會保留，不會被修改或刪除"
+                  className="order-first w-full rounded-full"
+                >
+                  <Workflow />
+                  交給工廠
+                </Button>
+              )}
               <Button
                 variant="outline"
                 size="sm"

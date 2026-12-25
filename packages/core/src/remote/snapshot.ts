@@ -5,16 +5,16 @@
  * computer's folders out of it.
  */
 import { createHash } from 'node:crypto'
-import { adjustSessionKey, currentRun, nodeSessionKey, researchSessionKey, type CanvasState } from '../canvas'
+import type { CanvasState } from '../canvas'
 import { nightTasks, shiftOpen } from '../canvas-night'
 import { cardState } from '../card-state'
 import {
-  clock, confirmChoices, confirmLabel, factoryLists, outcomeLine, planAsk, statusLine, stepsOf, taskAsk, typeLabel, type FactoryItem,
+  LEFT_WORK, clock, confirmChoices, confirmLabel, doingNow, factoryLists, leftWork, outcomeLine, planAsk, planStop, sessionOf, statusLine, stepsOf, taskAsk, typeLabel, type FactoryItem, type Offer, type StepView,
 } from '../factory-view'
 import type { TaskProgress } from '../progress'
 import type { BoardState, Task } from '../store'
 import { verifyQueueItem } from '../taste-display'
-import { itemKey, MAX_DONE, type RemoteDetail, type RemoteTurn, type ItemKey, type RemoteAction, type RemoteAsk, type RemoteComposer, type RemoteItem, type RemoteState } from './protocol'
+import { itemKey, MAX_DONE, type RemoteDetail, type RemoteTurn, type ItemKey, type RemoteAction, type RemoteAsk, type RemoteComposer, type RemoteItem, type RemoteState, type StepState as RemoteStep } from './protocol'
 
 export interface SnapshotSource {
   board: BoardState
@@ -36,11 +36,7 @@ export const projectId = (path: string) => hash('project', path)
 
 /** The session whose terminal and conversation an item has. */
 export function sessionKeyOf(item: { kind: 'card'; card: Task } | FactoryItem): string | null {
-  if (item.kind === 'card') return item.card.id
-  if (item.kind === 'plan') return researchSessionKey(item.id)
-  if (item.task.adjustment) return adjustSessionKey(item.id, item.task.adjustment.n)
-  const run = currentRun(item.task)
-  return run ? nodeSessionKey(item.id, run.seq) : null
+  return item.kind === 'card' ? item.card.id : sessionOf(item)
 }
 
 // ---------------------------------------------------------------- folders
@@ -147,6 +143,9 @@ function permission(request: { tool: string; text: string; note?: string; trunca
   }
 }
 
+/** No dialog is known to be up: say what was seen instead. */
+const silent = (w: { silent?: boolean; reason: string }) => (w.silent ? { question: 'agent 沒有動靜，請看一下終端機', evidence: [w.reason] } : {})
+
 function cardAsk(task: Task, progress: TaskProgress | null, source: SnapshotSource, hide: (t: string) => string): RemoteAsk | undefined {
   const state = cardState(task, progress)
   const activity = progress?.activity
@@ -213,25 +212,39 @@ const card = (task: Task, state: RemoteItem['state'], projects: ProjectNames): R
 // ---------------------------------------------------------------- factory
 
 /** Held down before they run: they end something or skip a check. */
-const HOLD = new Set(['stop', 'force', 'treat_done'])
+const HOLD = new Set(['stop', 'force', 'treat_done', 'finish'])
+
+/** A phone app from before steps could be skipped draws only the four it knows. */
+const stepState = ({ state }: StepView): RemoteStep => (state === 'skipped' ? 'todo' : state)
+
+const offered = (o: Offer<string>): RemoteAction => ({
+  id: o.id, label: o.label.replace(/…$/, ''),
+  ...(o.primary ? { primary: true } : {}),
+  ...(HOLD.has(o.id) ? { hold: true } : {}),
+  ...(o.input ? { input: o.input } : {}),
+})
 
 function factoryAsk(item: FactoryItem, source: SnapshotSource, hide: (t: string) => string): RemoteAsk | undefined {
   if (item.kind === 'plan') {
     const { plan } = item
-    const ready = plan.status === 'awaiting_confirm' && !plan.autoPass
-    if (!ready && plan.status !== 'waiting') return undefined
+    const w = plan.waiting
+    const stopped = planStop(plan)
+    if (w && stopped) {
+      const base = { id: hash('plan', plan.id, plan.status, w.kind, w.at, w.request?.id), order: w.kind === 'permission' ? 1 : 2, since: w.at }
+      if (w.kind === 'permission') return { ...base, ...permission(w.request, hide), ...silent(w) }
+      return { ...base, question: stopped.title, evidence: stopped.evidence.map(hide), ...(w.message ? { body: { kind: 'text' as const, text: hide(w.message) } } : {}), actions: stopped.offers.map(offered) }
+    }
+    if (plan.status !== 'awaiting_confirm' || plan.autoPass) return undefined
     const asked = planAsk(plan)
     const proposals = plan.proposals ?? []
     const startable = proposals.filter((p) => p.loop).length
     const spec: RemoteAction = { id: 'spec', label: '看完整規格', local: 'spec' }
     return {
-      id: hash('plan', plan.id, plan.status, plan.reportedAt, plan.waiting?.at, proposals),
-      order: 2, since: plan.waiting?.at ?? plan.reportedAt ?? 0, question: asked.title,
-      evidence: [asked.stopped, asked.summary, ...(ready ? proposals.map((p, i) => `任務 ${i + 1}：${p.title}`) : [])].filter((x): x is string => Boolean(x)).map(hide),
+      id: hash('plan', plan.id, plan.status, plan.reportedAt, proposals),
+      order: 2, since: plan.reportedAt ?? 0, question: asked.title,
+      evidence: [asked.summary, ...proposals.map((p, i) => `任務 ${i + 1}：${p.title}`)].filter(Boolean).map(hide),
       ...(asked.questions.length ? { questions: asked.questions.map((q) => ({ question: hide(q.question), suggestion: hide(q.suggestion) })) } : {}),
-      actions: ready
-        ? [spec, ...(proposals.length ? confirmChoices(plan, startable).map((s, i, all): RemoteAction => ({ id: `confirm_${s}`, label: confirmLabel(s, startable, proposals.length), ...(i === all.length - 1 ? { primary: true } : {}) })) : [])]
-        : [{ id: 'continue', label: '繼續規劃', primary: true }],
+      actions: [spec, ...(proposals.length ? confirmChoices(plan, startable).map((s, i, all): RemoteAction => ({ id: `confirm_${s}`, label: confirmLabel(s, startable, proposals.length), ...(i === all.length - 1 ? { primary: true } : {}) })) : [])],
     }
   }
   const { task } = item
@@ -240,32 +253,26 @@ function factoryAsk(item: FactoryItem, source: SnapshotSource, hide: (t: string)
   if (!w || !asked) return undefined
   const id = hash('task', task.id, w.kind, w.at, w.request?.id, task.placement?.index, task.adjustment?.n, task.adjustment?.texts.length)
   const base = { id, order: w.kind === 'permission' ? 1 : 2, since: w.at }
-  const actions = asked.offers.map((o): RemoteAction => ({
-    id: o.id, label: o.label.replace(/…$/, ''),
-    ...(o.primary ? { primary: true } : {}),
-    ...(HOLD.has(o.id) ? { hold: true } : {}),
-    ...(o.input ? { input: o.input } : {}),
-  }))
+  const actions = asked.offers.map(offered)
   if (w.kind === 'permission') {
-    return { ...base, ...permission(w.request, hide), actions: [...permission(w.request, hide).actions, ...actions.filter((a) => a.id === 'stop')] }
+    return { ...base, ...permission(w.request, hide), ...silent(w), actions: [...permission(w.request, hide).actions, ...actions.filter((a) => a.id === 'stop')] }
   }
   const spec: RemoteAction[] = w.kind === 'adjust' ? [{ id: 'spec', label: '看規格', local: 'spec' }] : []
-  const alive = source.alive.has(sessionKeyOf(item) ?? '')
   return {
     ...base,
     question: asked.title,
     evidence: asked.evidence.map(hide),
     ...(w.message ? { body: { kind: 'text' as const, text: hide(w.message) } } : {}),
-    // A session that ended cannot take an answer.
-    actions: [...spec, ...actions.filter((a) => a.id !== 'reply' || alive)],
+    actions: [...spec, ...actions],
   }
 }
 
 function factoryComposer(item: FactoryItem): RemoteComposer | undefined {
   if (item.kind === 'plan') {
-    return item.plan.status === 'confirmed' || item.plan.status === 'concluded'
-      ? undefined
-      : { mode: 'plan', placeholder: '補充規劃', hint: '補充的內容會讓規劃更新規格。' }
+    const { status, waiting } = item.plan
+    if (status === 'confirmed' || status === 'concluded') return undefined
+    if (waiting?.kind === 'permission') return { mode: 'plan', placeholder: '補充規劃', off: '先處理上面的請求，才能傳訊息。' }
+    return waiting?.kind === 'question' ? { mode: 'plan', placeholder: '回答 agent' } : { mode: 'plan', placeholder: '補充規劃', hint: '補充的內容會讓規劃更新規格。' }
   }
   const { task } = item
   if (task.status === 'done') return undefined
@@ -281,19 +288,21 @@ function factoryItem(item: FactoryItem, source: SnapshotSource, hide: (t: string
   const idle = item.kind === 'task' && (item.task.status === 'confirmed' || item.task.status === 'queued')
   const composer = factoryComposer(item)
   const session = sessionKeyOf(item)
+  const doing = !done && !ask && !idle && session ? doingNow(source.progress(session)) : null
   const pr = item.kind === 'task' ? item.task.pr : undefined
   const at = item.kind === 'task' ? item.task.doneAt : undefined
   return {
     key: itemKey(item.kind, item.id), kind: item.kind, title: item.title, project: projects(item.projectPath, item.projectName),
     state: done ? 'done' : ask ? 'waiting' : idle ? 'idle' : 'working',
-    line: hide(done ? outcomeLine(item) : statusLine(item, source.canvas.tasks, source.now)),
+    line: hide(done ? [leftWork(item) && LEFT_WORK, outcomeLine(item)].filter(Boolean).join(' · ') : [statusLine(item, source.canvas.tasks, source.now), doing?.text].filter(Boolean).join(' · ')),
     ...(at ? { at } : {}),
+    ...(doing?.total ? { todos: { done: doing.done, total: doing.total } } : {}),
     type: typeLabel(item, source.canvas.templates),
-    steps: stepsOf(item, source.canvas.templates).map((s) => s.state),
+    steps: stepsOf(item, source.canvas.templates).map(stepState),
     ...(pr ? { pr: { number: pr.number, url: pr.url } } : {}),
     ...(ask ? { ask } : {}),
     ...(composer ? { composer } : {}),
-    ...(item.kind === 'task' && item.task.status === 'confirmed' && item.task.suggestedLoop && !item.task.adjustment ? { canStart: true } : {}),
+    ...(item.kind === 'task' && item.task.status === 'confirmed' && (item.task.parked || item.task.suggestedLoop) && !item.task.adjustment ? { canStart: true } : {}),
     ...(session && source.alive.has(session) && !done ? { hasScreen: true } : {}),
     hasSpec: true,
   }
@@ -351,7 +360,7 @@ export function buildDetail(source: SnapshotSource, target: { kind: 'card'; id: 
   return {
     item: itemKey(target.kind, target.id),
     ...(description ? { description: hide(description) } : {}),
-    steps: stepsOf(target, source.canvas.templates).map((s) => ({ label: s.label, state: s.state })),
+    steps: stepsOf(target, source.canvas.templates).map((s) => ({ label: s.state === 'skipped' ? `${s.label}（略過）` : s.label, state: stepState(s) })),
     turns: said,
     ...(reports.length ? { reports } : {}),
   }

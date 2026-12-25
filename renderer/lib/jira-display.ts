@@ -33,3 +33,9 @@ export function draftFromTicket(ticket: JiraTicket) {
     jira: { key: ticket.key, url: ticket.url, site: new URL(ticket.url).host },
   }
 }
+
+/** What goes in the factory's box for a ticket: its title, then the same reference the board card uses. */
+export function factoryTextFromTicket(ticket: JiraTicket): string {
+  const { title, description } = draftFromTicket(ticket)
+  return `${title}\n\n${description}`
+}

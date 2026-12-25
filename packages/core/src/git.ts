@@ -20,7 +20,8 @@ const pexec = promisify(execFile)
  * launched from Finder with a minimal PATH.
  */
 async function git(cwd: string, args: string[]): Promise<string> {
-  const { stdout } = await pexec('git', args, {
+  // Names outside ASCII as they are: git quotes and escapes them, and then they match no file.
+  const { stdout } = await pexec('git', ['-c', 'core.quotepath=off', ...args], {
     cwd,
     maxBuffer: 32 * 1024 * 1024,
     env: execEnv(),
@@ -621,6 +622,32 @@ function copyIgnoredDependenciesInBackground(
   })()
 }
 
+/** Whether a folder holds anything; an empty one is as good as none. */
+const occupied = (dir: string) => fs.readdir(dir).then((names) => names.length > 0, () => fs.access(dir).then(() => true, () => false))
+
+/**
+ * `git worktree add`, taking back what it made when it fails: that can happen
+ * after the folder and the branch exist (a failing post-checkout hook). Only
+ * what this call made is taken back. A folder that was there before is
+ * somebody's worktree, with work in it that may never have been committed, and
+ * so is a branch.
+ */
+async function addWorktree(projectPath: string, worktreePath: string, args: string[], newBranch?: string): Promise<void> {
+  if (await occupied(worktreePath)) {
+    throw Object.assign(new Error(`工作區資料夾已存在：${worktreePath}`), { code: 'WORKTREE_DIR_EXISTS' })
+  }
+  // One whose folder was deleted by hand still counts as there until it is pruned.
+  await git(projectPath, ['worktree', 'prune']).catch(() => {})
+  const mine = newBranch !== undefined && !(await localBranchExists(projectPath, newBranch))
+  try {
+    await git(projectPath, ['worktree', 'add', ...args])
+  } catch (err) {
+    await removeWorktree(projectPath, worktreePath)
+    if (mine) await deleteBranch(projectPath, newBranch)
+    throw err
+  }
+}
+
 /**
  * Check an existing origin branch out into the task's worktree as a local
  * tracking branch. Used when the card names a branch that is already published
@@ -639,21 +666,7 @@ async function adoptRemoteBranch(
     // offline — fall back to whatever origin/<branch> this clone already cached
   }
 
-  try {
-    await git(projectPath, [
-      'worktree',
-      'add',
-      '--track',
-      '-b',
-      branch,
-      worktreePath,
-      `origin/${branch}`,
-    ])
-  } catch (err) {
-    await removeWorktree(projectPath, worktreePath)
-    await deleteBranch(projectPath, branch)
-    throw err
-  }
+  await addWorktree(projectPath, worktreePath, ['--track', '-b', branch, worktreePath, `origin/${branch}`], branch)
 
   const ignoredEntries = await copySmallIgnoredFiles(projectPath, worktreePath)
   copyIgnoredDependenciesInBackground(projectPath, worktreePath, ignoredEntries)
@@ -708,20 +721,10 @@ export async function provisionDetachedWorktree(
 ): Promise<Omit<ProvisionResult, 'branch'>> {
   await ensureLocalExclude(projectPath)
   const worktreePath = path.join(workspacePath, fallbackBranchName(taskId))
-  if (await fs.access(worktreePath).then(() => true, () => false)) {
-    throw Object.assign(new Error(`工作區資料夾已存在：${fallbackBranchName(taskId)}`), {
-      code: 'WORKTREE_DIR_EXISTS',
-    })
-  }
   const info = await getGitInfo(projectPath)
   const base = baseBranch || info.defaultBase || info.currentBranch || 'HEAD'
   const startPoint = await freshStartPoint(projectPath, base, info.hasRemote)
-  try {
-    await git(projectPath, ['worktree', 'add', '--detach', worktreePath, startPoint])
-  } catch (err) {
-    await removeWorktree(projectPath, worktreePath)
-    throw err
-  }
+  await addWorktree(projectPath, worktreePath, ['--detach', worktreePath, startPoint])
   const ignoredEntries = await copySmallIgnoredFiles(projectPath, worktreePath)
   copyIgnoredDependenciesInBackground(projectPath, worktreePath, ignoredEntries)
   return { worktreePath, pushed: false, baseBranch: base }
@@ -762,24 +765,7 @@ export async function provisionWorktree(
 
   const startPoint = await freshStartPoint(projectPath, base, info.hasRemote)
 
-  try {
-    await git(projectPath, [
-      'worktree',
-      'add',
-      '--no-track',
-      '-b',
-      branch,
-      worktreePath,
-      startPoint,
-    ])
-  } catch (err) {
-    // `worktree add` can fail AFTER creating the dir + branch (e.g. a failing
-    // post-checkout hook), leaving orphans that clutter the repo. Roll back the
-    // partial state before surfacing the error.
-    await removeWorktree(projectPath, worktreePath)
-    await deleteBranch(projectPath, branch)
-    throw err
-  }
+  await addWorktree(projectPath, worktreePath, ['--no-track', '-b', branch, worktreePath, startPoint], branch)
 
   const ignoredEntries = await copySmallIgnoredFiles(projectPath, worktreePath)
   copyIgnoredDependenciesInBackground(projectPath, worktreePath, ignoredEntries)
@@ -788,9 +774,9 @@ export async function provisionWorktree(
 }
 
 /**
- * A worktree on a branch that already exists (a PR taken over from the
- * canvas). A local branch is checked out as it is; otherwise the remote one
- * is tracked. A failure never deletes a branch that was there before.
+ * A worktree on a branch that already exists: a PR taken over by the factory,
+ * or a task whose worktree somebody deleted. A local branch is checked out as
+ * it is; otherwise the remote one is tracked.
  */
 export async function provisionExistingBranch(
   projectPath: string,
@@ -802,12 +788,7 @@ export async function provisionExistingBranch(
   const worktreePath = path.join(workspacePath, worktreeDirName(branch))
   const local = await git(projectPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).then(() => true, () => false)
   if (!local) return adoptRemoteBranch(projectPath, worktreePath, branch, base)
-  try {
-    await git(projectPath, ['worktree', 'add', worktreePath, branch])
-  } catch (err) {
-    await removeWorktree(projectPath, worktreePath)
-    throw err
-  }
+  await addWorktree(projectPath, worktreePath, [worktreePath, branch])
   const ignoredEntries = await copySmallIgnoredFiles(projectPath, worktreePath)
   copyIgnoredDependenciesInBackground(projectPath, worktreePath, ignoredEntries)
   return { branch, worktreePath, pushed: false, baseBranch: base }
@@ -1161,6 +1142,38 @@ export function collectWorkingEntries(worktreePath: string): Promise<DiffEntry[]
   return buildDiffEntries(worktreePath, {
     nameStatus: [['diff', '--name-status', 'HEAD']],
     numstat: ['diff', '--numstat', 'HEAD'],
+    untracked: true,
+  })
+}
+
+const HASHED_AT_ONCE = 100
+
+/**
+ * What each file in a worktree holds now, as the id git would store it under,
+ * so line endings do not count; '' = not there. Anything that is not a file
+ * gets one name for all of its kind.
+ */
+export async function contentIds(worktreePath: string, files: readonly string[]): Promise<Record<string, string>> {
+  const out: Record<string, string> = {}
+  const readable: string[] = []
+  await Promise.all(files.map(async (file) => {
+    const stat = await fs.stat(path.join(worktreePath, file)).catch(() => null)
+    if (stat?.isFile()) readable.push(file)
+    else out[file] = stat ? 'folder' : ''
+  }))
+  const parts = Array.from({ length: Math.ceil(readable.length / HASHED_AT_ONCE) }, (_, i) => readable.slice(i * HASHED_AT_ONCE, (i + 1) * HASHED_AT_ONCE))
+  await Promise.all(parts.map(async (part) => {
+    const ids = (await git(worktreePath, ['hash-object', '--', ...part])).split('\n')
+    part.forEach((file, i) => { out[file] = ids[i].trim() })
+  }))
+  return out
+}
+
+/** What a worktree holds against the commit it started from: its own commits, changes not committed yet and new files. */
+export function collectWorktreeEntries(worktreePath: string, from: string): Promise<DiffEntry[]> {
+  return buildDiffEntries(worktreePath, {
+    nameStatus: [['diff', '--name-status', from]],
+    numstat: ['diff', '--numstat', from],
     untracked: true,
   })
 }

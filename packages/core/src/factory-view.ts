@@ -4,13 +4,19 @@
  * phone show the same words, so they are made here. Renderer-safe.
  */
 import { adjustActions, type AdjustAction } from './canvas-adjust'
-import { LOOP_FOR_KIND, RESEARCH_KIND_LABELS, SCOPE_LABELS, currentNode, currentRun, pendingDeps, scopeSize } from './canvas'
-import type { CanvasState, CanvasTask, CanvasWaiting, LoopNode, LoopTemplate, PlanSchedule, Research, WaitKind } from './canvas'
+import {
+  FILES_KEPT, LOOP_FOR_KIND, NO_REMOTE, RESEARCH_KIND_LABELS, SCOPE_LABELS, SESSIONLESS, adjustSessionKey, canGoOn, currentNode, currentRun, nodeSessionKey, pendingDeps, researchSessionKey, scopeSize,
+} from './canvas'
+import type { CanvasState, CanvasTask, CanvasWaiting, LoopNode, LoopTemplate, PlanSchedule, PlanWaitKind, Research, WaitKind } from './canvas'
+import type { TaskProgress, TokenUsage } from './progress'
 
 export type DecideAction =
   | 'allow' | 'deny' | 'retry' | 'force' | 'stop' | 'more' | 'back'
-  | 'remind' | 'treat_done' | 'pass' | 'start' | 'reply'
+  | 'remind' | 'treat_done' | 'pass' | 'start' | 'reply' | 'go_on' | 'fix' | 'finish'
   | AdjustAction
+
+/** What the person can answer a plan that stopped. */
+export type PlanAction = 'allow' | 'deny' | 'reply' | 'go_on' | 'recheck'
 
 export type TokenTone = 'run' | 'wait' | 'idle' | 'retry' | 'fresh' | 'done'
 
@@ -20,6 +26,12 @@ export interface TokenView {
 }
 
 const minutes = (since: number, now: number) => Math.max(0, Math.round((now - since) / 60000))
+
+/** 42 分 or 3 小時 5 分. */
+export function duration(ms: number): string {
+  const m = Math.max(0, Math.round(ms / 60_000))
+  return m < 1 ? '不到 1 分' : m < 60 ? `${m} 分` : `${Math.floor(m / 60)} 小時${m % 60 ? ` ${m % 60} 分` : ''}`
+}
 
 const WAIT_SHORT: Record<WaitKind, string> = {
   permission: '等權限確認',
@@ -36,7 +48,10 @@ const WAIT_SHORT: Record<WaitKind, string> = {
   scope_exceeded: '超出規格範圍',
   adjust: '調整等你決定',
   preflight: '入夜檢查沒過',
+  pr_blocked: '開不了 PR',
 }
+
+const SILENT_SHORT = '沒有動靜'
 
 export const clock = (at: number) => new Date(at).toLocaleTimeString('zh-TW', { hour: '2-digit', minute: '2-digit', hour12: false })
 
@@ -44,26 +59,30 @@ export const quotaLine = (wait: { resetsAt?: number }) => (wait.resetsAt ? `等�
 
 const WAIT_ASK: Record<WaitKind, string> = {
   permission: 'agent 要執行一個動作，要允許嗎？',
-  check_failed: '這一步的檢查沒過，要重試還是略過？',
+  check_failed: '這一步還沒收尾，要請 agent 補好還是略過？',
   rounds_exhausted: '退回次數用完了，要再給一次還是退回更前面？',
   no_report: 'agent 停下來但沒有回報，要怎麼處理？',
   question: 'agent 在等你回答',
   confirm: '看過結果後，要通過嗎？',
   deps_stopped: '它在等的任務被停止了，這張還要做嗎？',
   launch_failed: '啟動失敗，要重試嗎？',
-  session_lost: 'session 中斷了，要重跑這一步嗎？',
+  session_lost: 'session 中斷了，要接著做嗎？',
   pr_watch_failed: '沒辦法監看 PR，要重試嗎？',
   repeated_failure: '同一條驗收條件連續沒過，建議先確認規格或做法，再退回重做',
   scope_exceeded: '實際改動超出規格預計的範圍，要接受嗎？',
   adjust: '調整後要照這樣做嗎？',
   preflight: '入夜檢查沒過，處理好之前夜班不會執行它',
+  pr_blocked: '現在開不了 PR，要處理好再開，還是直接收工？',
 }
 
 /** The line under a task's title. */
 export function tokenView(task: CanvasTask, tasks: readonly CanvasTask[], now: number): TokenView {
   if (task.status === 'done') return { label: '完成', tone: 'done' }
-  if (task.status === 'confirmed') return { label: task.adjustment ? '正在評估調整' : task.suggestedLoop ? '待開始' : '待開始，還沒選流程', tone: 'idle' }
-  if (task.status === 'waiting' && task.waiting) return { label: WAIT_SHORT[task.waiting.kind], tone: 'wait' }
+  if (task.status === 'confirmed') {
+    const stood = task.parked?.nodes[task.parked.index]?.name
+    return { label: task.adjustment ? '正在評估調整' : stood ? `已停止，停在「${stood}」` : task.suggestedLoop ? '待開始' : '待開始，還沒選流程', tone: 'idle' }
+  }
+  if (task.status === 'waiting' && task.waiting) return { label: task.waiting.silent ? SILENT_SHORT : WAIT_SHORT[task.waiting.kind], tone: 'wait' }
   if (task.adjustment) return { label: task.adjustment.quotaWait ? quotaLine(task.adjustment.quotaWait) : '正在評估調整', tone: 'run' }
   if (task.status === 'queued') {
     if (task.night) return { label: '夜班', tone: 'idle' }
@@ -79,14 +98,14 @@ export function tokenView(task: CanvasTask, tasks: readonly CanvasTask[], now: n
   if (task.provisionedAt && currentNode(task)?.kind === 'watch_pr' && (!run || run.idleAt)) return { label: '監看中 · 等 PR 的新狀況', tone: 'idle' }
   if (!task.provisionedAt || !run) return { label: '正在建立 worktree', tone: 'fresh' }
   const attempt = task.runs.filter((r) => r.nodeId === run.nodeId).length
-  if (run.feedback && attempt > 1) return { label: `第 ${attempt} 次 · ${minutes(run.startedAt, now)} 分`, tone: 'retry' }
-  return { label: `執行中 · ${minutes(run.prEventAt ?? run.startedAt, now)} 分`, tone: 'run' }
+  if (run.feedback && attempt > 1) return { label: `第 ${attempt} 次 · ${duration(now - run.startedAt)}`, tone: 'retry' }
+  return { label: `執行中 · ${duration(now - (run.prEventAt ?? run.startedAt))}`, tone: 'run' }
 }
 
-/** Earlier nodes a task can be sent back to from where it stands. */
-export function backTargets(task: CanvasTask): LoopNode[] {
+/** Earlier nodes a task can be sent back to from where it stands: one without a session has nothing to do again. */
+export function backTargets(task: Pick<CanvasTask, 'placement'>): LoopNode[] {
   const p = task.placement
-  return p ? p.nodes.slice(0, p.index).filter((n) => n.kind !== 'finish') : []
+  return p ? p.nodes.slice(0, p.index).filter((n) => !SESSIONLESS.includes(n.kind)) : []
 }
 
 const ACTION_LABELS: Record<DecideAction, string> = {
@@ -102,6 +121,9 @@ const ACTION_LABELS: Record<DecideAction, string> = {
   pass: '通過',
   start: '照樣開始',
   reply: '回覆…',
+  go_on: '接著做',
+  fix: '請 agent 修正',
+  finish: '不開 PR，直接收工',
   adjust_apply: '確認新版',
   adjust_apply_all: '確認，並更新其他任務',
   adjust_separate: '另開一張任務',
@@ -113,80 +135,174 @@ const ACTION_LABELS: Record<DecideAction, string> = {
 /** What each wait accepts; the engine refuses anything else. */
 export const WAIT_ACTIONS: Record<WaitKind, readonly DecideAction[]> = {
   permission: ['allow', 'deny', 'stop'],
-  check_failed: ['retry', 'force', 'back', 'stop'],
+  check_failed: ['fix', 'retry', 'finish', 'force', 'back', 'stop'],
   rounds_exhausted: ['more', 'back', 'stop'],
   no_report: ['reply', 'remind', 'treat_done', 'stop'],
   question: ['reply', 'remind', 'treat_done', 'stop'],
   confirm: ['pass', 'back', 'stop'],
   deps_stopped: ['start', 'stop'],
   launch_failed: ['retry', 'stop'],
-  session_lost: ['retry', 'stop'],
-  pr_watch_failed: ['retry', 'stop'],
+  session_lost: ['go_on', 'retry', 'stop'],
+  pr_watch_failed: ['retry', 'finish', 'stop'],
   repeated_failure: ['more', 'back', 'stop'],
   scope_exceeded: ['pass', 'back', 'stop'],
   adjust: ['adjust_apply', 'adjust_apply_all', 'adjust_separate', 'adjust_merge', 'adjust_drop', 'adjust_retry'],
   preflight: ['retry', 'start', 'stop'],
+  pr_blocked: ['retry', 'finish', 'back', 'stop'],
 }
 
 const PRIMARY: Partial<Record<WaitKind, DecideAction>> = {
   permission: 'allow',
-  check_failed: 'retry',
+  check_failed: 'fix',
   rounds_exhausted: 'more',
   no_report: 'remind',
   question: 'reply',
   confirm: 'pass',
   deps_stopped: 'start',
   launch_failed: 'retry',
-  session_lost: 'retry',
+  session_lost: 'go_on',
   pr_watch_failed: 'retry',
   repeated_failure: 'back',
   scope_exceeded: 'pass',
   preflight: 'retry',
+  pr_blocked: 'retry',
 }
 
-const PREFLIGHT_LABELS: Partial<Record<DecideAction, string>> = { retry: '重新檢查', start: '現在開始', stop: '移出夜班' }
+/** The same action, named for what it does to this wait. */
+const LABELS_FOR: Partial<Record<WaitKind, Partial<Record<DecideAction, string>>>> = {
+  check_failed: { retry: '重新檢查' },
+  session_lost: { retry: '重跑這一步' },
+  scope_exceeded: { pass: '接受這些改動' },
+  pr_watch_failed: { finish: '不再監看，直接收工' },
+  preflight: { retry: '重新檢查', start: '現在開始', stop: '移出夜班' },
+  pr_blocked: { retry: '重新檢查' },
+}
 
 /** One way to settle a wait, as every screen offers it. */
-export interface DecideOffer {
-  id: DecideAction
+export interface Offer<Id extends string> {
+  id: Id
   label: string
   primary: boolean
   /** Asks for a sentence, or for one of a few steps, before it runs. */
   input?:
-    | { kind: 'text'; placeholder: string; submitLabel: string }
+    | { kind: 'text'; placeholder: string; submitLabel: string; optional?: boolean }
     | { kind: 'choice'; options: { value: string; label: string }[] }
 }
 
-export interface TaskAsk {
+export type DecideOffer = Offer<DecideAction>
+
+/** What something that waits asks the person, and what they can answer. */
+export interface Ask<Id extends string> {
   title: string
   evidence: string[]
-  offers: DecideOffer[]
+  offers: Offer<Id>[]
+}
+
+export type TaskAsk = Ask<DecideAction>
+
+const TEXT_INPUTS = {
+  deny: { kind: 'text' as const, placeholder: '告訴 agent 為什麼不行、要改成怎麼做（可以不寫）', submitLabel: '拒絕', optional: true },
+  reply: { kind: 'text' as const, placeholder: '回答 agent', submitLabel: '送出' },
 }
 
 /** 允許 answers the dialog with Enter, so it needs the whole request on screen. */
-const canAllow = (w: CanvasWaiting) => Boolean(w.request && !w.request.truncated)
+const canAllow = (w: Pick<CanvasWaiting, 'request'>) => Boolean(w.request && !w.request.truncated)
+
+const requestLine = ({ request }: Pick<CanvasWaiting, 'request'>) => (request ? [`工具：${request.tool}${request.note ? `（${request.note}）` : ''}`] : [])
+
+const FILES_SHOWN = 12
+
+function filesLine(files: readonly string[] = []): string[] {
+  if (!files.length) return []
+  const more = files.length > FILES_SHOWN ? `…等 ${files.length} 個${files.length >= FILES_KEPT ? '以上' : ''}` : ''
+  return [`檔案：${files.slice(0, FILES_SHOWN).join('、')}${more}`]
+}
+
+/** The question of a dialog that cannot be read; none may be up when the agent only went silent. */
+const inTerminal = (w: { silent?: boolean }) => (w.silent ? 'agent 沒有動靜，請到終端機看一下' : 'agent 跳出對話框，請在終端機裡回答')
 
 /** What a waiting task asks the person, and what they can answer. */
 export function taskAsk(task: CanvasTask): TaskAsk | null {
   const w = task.waiting
   if (task.status !== 'waiting' || !w) return null
   const evidence = w.kind === 'adjust' ? w.reason.split('。').filter(Boolean) : [w.reason]
-  if (w.request) evidence.push(`工具：${w.request.tool}${w.request.note ? `（${w.request.note}）` : ''}`)
+  if (w.request) evidence.push(...requestLine(w))
   else if (w.command) evidence.push(`指令：${w.command}`)
-  if (w.files?.length) evidence.push(`檔案：${w.files.join('、')}`)
+  evidence.push(...filesLine(w.files))
   const targets = backTargets(task)
   const offered: readonly DecideAction[] = w.kind === 'adjust' ? (task.adjustment ? adjustActions(task.adjustment) : []) : WAIT_ACTIONS[w.kind]
-  const offers = offered
-    .filter((id) => (id !== 'back' || targets.length > 0) && (id !== 'allow' || canAllow(w)))
-    .map((id): DecideOffer => ({
+  const fits = (id: DecideAction): boolean => {
+    switch (id) {
+      case 'back': return targets.length > 0
+      case 'allow': return canAllow(w)
+      // Esc on a trust or login screen quits the agent.
+      case 'deny': return !w.silent
+      case 'go_on': return canGoOn(task)
+      case 'finish': return w.kind !== 'check_failed' || currentNode(task)?.kind === 'open_pr'
+      default: return true
+    }
+  }
+  const shown = offered.filter(fits)
+  // Codex has no conversation to go on with, so running the step again is what is left.
+  const main = w.kind === 'adjust' ? shown[0]
+    : w.kind === 'session_lost' && !shown.includes('go_on') ? 'retry'
+    // Looking again changes nothing in a project that has nowhere to push.
+    : w.reason.endsWith(NO_REMOTE) && w.kind === 'pr_blocked' ? 'finish'
+    : w.reason.endsWith(NO_REMOTE) && w.kind === 'preflight' ? 'start'
+    : PRIMARY[w.kind]
+  const offers = shown.map((id): DecideOffer => ({
+    id,
+    label: LABELS_FOR[w.kind]?.[id] ?? ACTION_LABELS[id],
+    primary: id === main,
+    ...(id === 'deny' || id === 'reply' ? { input: TEXT_INPUTS[id] } : {}),
+    ...(id === 'back' ? { input: { kind: 'choice' as const, options: targets.map((n) => ({ value: n.id, label: n.name })) } } : {}),
+  }))
+  return { title: w.kind === 'permission' && !canAllow(w) ? inTerminal(w) : WAIT_ASK[w.kind], evidence, offers }
+}
+
+interface PlanWait {
+  short: string
+  ask: string
+  /** The first one is the way on. */
+  actions: readonly PlanAction[]
+}
+
+const PLAN_WAITS: Record<PlanWaitKind, PlanWait> = {
+  question: { short: '等你回覆', ask: 'agent 在等你回答', actions: ['reply', 'recheck'] },
+  no_report: { short: '規劃停下', ask: '規劃停下來了，還沒寫完，要怎麼處理？', actions: ['go_on', 'reply', 'recheck'] },
+  permission: { short: '等權限確認', ask: 'agent 要執行一個動作，要允許嗎？', actions: ['allow', 'deny'] },
+  session_lost: { short: 'session 中斷', ask: '規劃的 session 中斷了，要接著做嗎？', actions: ['go_on'] },
+  launch_failed: { short: '啟動失敗', ask: '規劃沒能啟動，要重試嗎？', actions: ['go_on'] },
+  files_changed: { short: '專案有變動', ask: '規劃期間專案資料夾有變動，要以現在的內容繼續嗎？', actions: ['go_on'] },
+}
+
+/** One stopped before the reason was kept. */
+const PLAN_STOPPED: PlanWait = { short: '停下等你', ask: '規劃停下來了，要繼續嗎？', actions: ['go_on'] }
+
+const planWaitOf = (plan: Research): PlanWait => (plan.waiting?.kind ? PLAN_WAITS[plan.waiting.kind] : PLAN_STOPPED)
+
+/** The actions a stopped plan takes; the engine refuses anything else. */
+export const planActions = (plan: Research): readonly PlanAction[] => (plan.status === 'waiting' ? planWaitOf(plan).actions : [])
+
+const PLAN_LABELS: Record<PlanAction, string> = { allow: '允許一次', deny: '拒絕並說明…', reply: '回覆…', go_on: '繼續規劃', recheck: '重新檢查' }
+
+/** What a plan that stopped asks the person, in the same shape as a task's. */
+export function planStop(plan: Research): Ask<PlanAction> | null {
+  const w = plan.waiting
+  if (plan.status !== 'waiting' || !w) return null
+  const { ask, actions } = planWaitOf(plan)
+  const shown = actions.filter((id) => (id !== 'allow' || canAllow(w)) && (id !== 'deny' || !w.silent))
+  return {
+    title: w.kind === 'permission' && !canAllow(w) ? inTerminal(w) : ask,
+    // Its question says more than 「停下來等你回覆」 would.
+    evidence: [...(w.kind === 'question' && w.message ? [] : [w.reason]), ...requestLine(w), ...filesLine(w.files)],
+    offers: shown.map((id) => ({
       id,
-      label: w.kind === 'scope_exceeded' && id === 'pass' ? '接受這些改動' : (w.kind === 'preflight' && PREFLIGHT_LABELS[id]) || ACTION_LABELS[id],
-      primary: w.kind === 'adjust' ? offered[0] === id : PRIMARY[w.kind] === id,
-      ...(id === 'deny' ? { input: { kind: 'text' as const, placeholder: '告訴 agent 為什麼不行、要改成怎麼做', submitLabel: '送出' } } : {}),
-      ...(id === 'reply' ? { input: { kind: 'text' as const, placeholder: '回答 agent，文字會送進這一步的 session', submitLabel: '送出' } } : {}),
-      ...(id === 'back' ? { input: { kind: 'choice' as const, options: targets.map((n) => ({ value: n.id, label: n.name })) } } : {}),
-    }))
-  return { title: w.kind === 'permission' && !canAllow(w) ? 'agent 跳出對話框，請在終端機裡回答' : WAIT_ASK[w.kind], evidence, offers }
+      label: w.kind === 'launch_failed' && id === 'go_on' ? '重試' : PLAN_LABELS[id],
+      primary: id === actions[0],
+      ...(id === 'deny' || id === 'reply' ? { input: TEXT_INPUTS[id] } : {}),
+    })),
+  }
 }
 
 /** The two ways to say yes to a plan, the one asked for at the start last and primary. */
@@ -200,30 +316,40 @@ export const confirmLabel = (schedule: PlanSchedule, startable: number, total: n
 
 export interface PlanAsk {
   title: string
-  /** Why planning stopped; absent on a finished plan. */
-  stopped?: string
   questions: { question: string; suggestion: string }[]
   summary: string
 }
 
-/** What a plan that waits asks the person. */
+/** What a finished plan asks the person. */
 export function planAsk(plan: Research): PlanAsk {
-  const ready = plan.status === 'awaiting_confirm'
   const questions = plan.scope?.questions ?? []
   const reason = plan.kindHistory?.at(-1)?.reason
   return {
-    title: !ready ? '規劃停下來了，要繼續嗎？' : questions.length ? `規格好了，有 ${questions.length} 個假設要你確認` : '規格好了，請你確認',
-    ...(ready ? {} : { stopped: `${plan.waiting?.reason ?? ''}${plan.waiting?.files?.length ? `：${plan.waiting.files.join('、')}` : ''}` }),
-    questions: ready ? questions : [],
-    summary: ready
-      ? [plan.scope ? `範圍${SCOPE_LABELS[scopeSize(plan.scope, plan.proposals?.length ?? 0)]}，預計改 ${plan.scope.files?.length ?? '？'} 個檔案` : null, reason ? `選這個流程的理由：${reason}` : null].filter(Boolean).join(' · ')
-      : '',
+    title: questions.length ? `規格好了，有 ${questions.length} 個假設要你確認` : '規格好了，請你確認',
+    questions,
+    summary: [plan.scope ? `範圍${SCOPE_LABELS[scopeSize(plan.scope, plan.proposals?.length ?? 0)]}，預計改 ${plan.scope.files?.length ?? '？'} 個檔案` : null, reason ? `選這個流程的理由：${reason}` : null].filter(Boolean).join(' · '),
   }
 }
 
-export const CANVAS_KIND_LABELS: Record<string, string> = Object.fromEntries(
-  (Object.keys(WAIT_SHORT) as WaitKind[]).map((kind) => [`canvas_${kind}`, WAIT_SHORT[kind]])
-)
+/** The person's own answers, sent back so that the spec says the same. */
+export function answersText(questions: readonly { question: string; suggestion: string }[], answers: readonly string[]): string {
+  return [
+    '我對待確認事項的回答：',
+    ...questions.map((q, i) => {
+      const answer = answers[i]?.trim() || q.suggestion
+      return `${i + 1}. ${q.question} → ${answer}${answer === q.suggestion ? '（照你的建議）' : ''}`
+    }),
+    '',
+    '請照這些回答更新 spec.md、plan.md 與 tasks.json，並把 scope.json 裡這幾題的 suggestion 改成我的回答，再回報一次。',
+  ].join('\n')
+}
+
+export const CANVAS_KIND_LABELS: Record<string, string> = Object.fromEntries([
+  ...(Object.keys(WAIT_SHORT) as WaitKind[]).map((kind) => [`canvas_${kind}`, WAIT_SHORT[kind]]),
+  ...(Object.keys(PLAN_WAITS) as PlanWaitKind[]).map((kind) => [`plan_${kind}`, PLAN_WAITS[kind].short]),
+  ['plan_stopped', PLAN_STOPPED.short],
+  ['canvas_silent', SILENT_SHORT],
+])
 
 /** A plan being written, or a task: what the page lists. */
 export type FactoryItem =
@@ -231,7 +357,7 @@ export type FactoryItem =
   | { kind: 'task'; id: string; title: string; projectName: string; projectPath: string; task: CanvasTask }
 
 const planItem = (plan: Research): FactoryItem => ({ kind: 'plan', id: plan.id, title: plan.title, projectName: plan.projectName, projectPath: plan.projectPath, plan })
-const taskItem = (task: CanvasTask): FactoryItem => ({ kind: 'task', id: task.id, title: task.title, projectName: task.projectName, projectPath: task.projectPath, task })
+export const taskItem = (task: CanvasTask): FactoryItem => ({ kind: 'task', id: task.id, title: task.title, projectName: task.projectName, projectPath: task.projectPath, task })
 
 export function findItem(state: Pick<CanvasState, 'tasks' | 'researches'>, id: string | null): FactoryItem | null {
   const task = state.tasks.find((t) => t.id === id)
@@ -244,6 +370,59 @@ const planWaits = (r: Research) => r.status === 'waiting' || (r.status === 'awai
 
 const waitingSince = (item: FactoryItem): number =>
   item.kind === 'task' ? item.task.waiting?.at ?? 0 : item.plan.waiting?.at ?? item.plan.reportedAt ?? 0
+
+/** How long it has waited for the person, the way one would say it; '' when that is not known. */
+export function waitedFor(item: FactoryItem, now: number): string {
+  const since = waitingSince(item)
+  if (!since) return ''
+  const m = minutes(since, now)
+  return m < 1 ? '剛剛' : m < 60 ? `等了 ${m} 分` : m < 1440 ? `等了 ${Math.floor(m / 60)} 小時` : `等了 ${Math.floor(m / 1440)} 天`
+}
+
+/** The session that is at work on an item, or was last; null when it has none. */
+export function sessionOf(item: FactoryItem): string | null {
+  if (item.kind === 'plan') return researchSessionKey(item.id)
+  if (item.task.adjustment) return adjustSessionKey(item.id, item.task.adjustment.n)
+  const run = currentRun(item.task)
+  return run ? nodeSessionKey(item.id, run.seq) : null
+}
+
+const TOOL_DOING: Record<string, string> = {
+  Read: '讀檔案', NotebookRead: '讀檔案', Edit: '改檔案', MultiEdit: '改檔案', NotebookEdit: '改檔案', apply_patch: '改檔案', Write: '寫檔案',
+  Bash: '執行指令', PowerShell: '執行指令', BashOutput: '看指令的結果', shell: '執行指令', exec_command: '執行指令',
+  Grep: '搜尋程式碼', Glob: '找檔案', LS: '找檔案', Task: '派 sub-agent', Agent: '派 sub-agent',
+  WebFetch: '看網頁', WebSearch: '搜尋網頁', Skill: '載入 skill', TodoWrite: '整理待辦', TaskCreate: '整理待辦', TaskUpdate: '整理待辦', update_plan: '整理待辦',
+}
+
+/** What the agent is doing now and how many of its own to-dos are done, from its transcript; null when it says nothing. */
+export function doingNow(progress: Pick<TaskProgress, 'todos' | 'activity'> | null | undefined): { text: string; done: number; total: number } | null {
+  if (!progress) return null
+  const todos = progress.todos ?? []
+  const done = todos.filter((t) => t.status === 'completed').length
+  const now = todos.find((t) => t.status === 'in_progress')
+  const { state, tool } = progress.activity
+  const text = now ? now.activeForm || now.content : state === 'working' ? (tool ? TOOL_DOING[tool] ?? `使用 ${tool.replace(/^mcp__/, '')}` : '思考中') : ''
+  return text || todos.length ? { text, done, total: todos.length } : null
+}
+
+/** Everything an item cost: planning, its finished steps and the session at work now; null when nothing is known. */
+export function spent(parts: readonly (TokenUsage | null | undefined)[]): TokenUsage | null {
+  const known = parts.filter((u): u is TokenUsage => Boolean(u))
+  if (!known.length) return null
+  return known.reduce((a, b) => ({
+    input: a.input + b.input, output: a.output + b.output, cacheRead: a.cacheRead + b.cacheRead, cacheWrite: a.cacheWrite + b.cacheWrite,
+    reasoning: a.reasoning + b.reasoning, turns: (a.turns ?? 0) + (b.turns ?? 0),
+  }))
+}
+
+/** How long its steps have been at work, a step still running up to `now`; waiting for a PR's news is not work. */
+export function workedFor(task: Pick<CanvasTask, 'runs' | 'placement' | 'parked'>, now: number, nodeId?: string): number {
+  const nodes = task.placement?.nodes ?? task.parked?.nodes ?? []
+  const works = (id: string) => !['watch_pr', 'confirm', 'finish'].includes(nodes.find((n) => n.id === id)?.kind ?? '')
+  return task.runs
+    .filter((r) => (nodeId ? r.nodeId === nodeId : works(r.nodeId)))
+    .reduce((ms, r) => ms + Math.max(0, (r.endedAt ?? now) - r.startedAt), 0)
+}
 
 export const finishedAt = (item: FactoryItem): number =>
   item.kind === 'task' ? item.task.doneAt ?? 0 : item.plan.confirmedAt ?? item.plan.reportedAt ?? 0
@@ -288,14 +467,14 @@ export function statusLine(item: FactoryItem, tasks: readonly CanvasTask[], now:
   const { plan } = item
   if (plan.quotaWait) return quotaLine(plan.quotaWait)
   if (plan.autoPass) return '規格自動通過，準備開始'
-  if (plan.status === 'waiting') return '停下等你'
+  if (plan.status === 'waiting') return plan.waiting?.silent ? SILENT_SHORT : planWaitOf(plan).short
   if (plan.status === 'awaiting_confirm') return '規格等你確認'
   if (plan.status === 'concluded') return '有結論，沒有轉成任務'
   if (plan.status === 'confirmed') return '規格已確認，產出的任務已刪除'
-  return plan.reopenedAt ? '正在更新規格' : plan.kind === 'investigation' ? '調查中' : plan.kind ? '規劃中' : '剛開始'
+  return `${plan.reopenedAt ? '正在更新規格' : plan.kind === 'investigation' ? '調查中' : '規劃中'} · ${duration(now - (plan.reopenedAt ?? plan.createdAt))}`
 }
 
-export type StepState = 'done' | 'now' | 'wait' | 'todo'
+export type StepState = 'done' | 'now' | 'wait' | 'todo' | 'skipped'
 export interface StepView {
   id: string
   label: string
@@ -304,7 +483,7 @@ export interface StepView {
   node?: LoopNode
 }
 
-export const STEP_STATE_LABELS: Record<StepState, string> = { done: '完成', now: '進行中', wait: '等你', todo: '' }
+export const STEP_STATE_LABELS: Record<StepState, string> = { done: '完成', now: '進行中', wait: '等你', todo: '', skipped: '略過' }
 
 /** Every step of a flow with where the item stands; 收工 is VibeFlow's own and not shown. */
 export function stepsOf(item: FactoryItem, templates: readonly LoopTemplate[]): StepView[] {
@@ -319,18 +498,25 @@ export function stepsOf(item: FactoryItem, templates: readonly LoopTemplate[]): 
     ]
   }
   const { task } = item
-  const p = task.placement
+  // One the person stopped keeps its place, so what it finished still shows.
+  const p = task.placement ?? task.parked
   const at = p?.index ?? 0
+  const skipped = (id: string) => task.runs.filter((r) => r.nodeId === id).at(-1)?.result === 'skipped'
   return [
     ...(task.researchId ? [{ id: 'plan', label: '規劃', state: 'done' as const }] : []),
     ...shown(p?.nodes ?? templates.find((t) => t.id === task.suggestedLoop)?.nodes ?? []).map((node, i): StepView => ({
       id: node.id,
       label: node.name,
       node,
-      state: task.status === 'done' || i < at ? 'done' : i > at || !p || task.status === 'queued' ? 'todo' : task.status === 'waiting' ? 'wait' : 'now',
+      state: task.status === 'done' || i < at ? (skipped(node.id) ? 'skipped' : 'done') : i > at || !task.placement || task.status === 'queued' ? 'todo' : task.status === 'waiting' ? 'wait' : 'now',
     })),
   ]
 }
+
+/** Said of a finished task whose worktree was kept, since it held work no branch has. */
+export const LEFT_WORK = '有內容沒進分支'
+
+export const leftWork = (item: FactoryItem): boolean => item.kind === 'task' && item.task.status === 'done' && Boolean(item.task.worktreePath)
 
 /** How it went, for a finished item's row. */
 export function outcomeLine(item: FactoryItem): string {

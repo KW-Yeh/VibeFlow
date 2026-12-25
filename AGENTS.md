@@ -259,8 +259,12 @@ docs/                      everything that is not code (index: docs/README.md)
   CLI's `task update` is the exception). Editing a Backlog card's project, base or
   branch only rewrites the store; one that already has a clean worktree gives it
   (and its local branch) up, one with changes is refused.
-- **The factory (工廠, `canvas` in code) is not the board** (specs: `docs/features/agent-canvas/`,
-  `docs/features/factory-autopilot/`; the latter wins). Its state is
+- **The factory (工廠, `canvas` in code) is the page VibeFlow opens on; the board and the
+  workspace are kept as fallbacks** until the conditions in `docs/features/factory-first/spec.md`
+  are met, so new work goes into the factory and the board only gets fixes.
+- **The factory is not the board** (specs: `docs/features/agent-canvas/`,
+  `docs/features/factory-autopilot/`, `docs/features/factory-first/`; the last one wins).
+  How its sessions end, come back and are told things: [architecture notes](docs/architecture-notes.md). Its state is
   `<userData>/canvas-state.json` + `<userData>/canvas/` (`canvas-store.ts`), driven by
   `canvas-engine.ts`; the board's store never reads it, and canvas tasks never appear on the
   board, in the workspace or in the board's attention list (the renderer builds the canvas's

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 
 import { RESEARCH_KINDS, RESEARCH_KIND_LABELS, SCOPE_LABELS, criteriaIds, scopeSize, unassignedCriteria } from '../../../packages/core/src/canvas'
 import { AdjustForm } from '@/components/canvas/adjust-panel'
+import { PlanQuestions } from '@/components/canvas/plan-questions'
 import type { OpenItem } from '@/components/canvas/task-row'
 import { StepList } from '@/components/canvas/task-steps'
 import { Button } from '@/components/ui/button'
@@ -12,6 +13,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { Select } from '@/components/ui/select'
 import { canvasApi } from '@/lib/api'
 import { confirmChoices, confirmLabel, quotaLine, stepsOf } from '@/lib/canvas-view'
+import { usePlanDraft } from '@/lib/plan-draft'
 import type { CanvasResearchFiles, CanvasState, PlanScope, Research, ResearchKind, TaskProposal } from '@/lib/types'
 import { errorText } from '@/lib/use-canvas'
 import { cn } from '@/lib/utils'
@@ -111,7 +113,7 @@ function ProposalEditor({
 
 const answer = (value: boolean | undefined) => (value === undefined ? '沒有回答' : value ? '會' : '不會')
 
-/** What the size was worked out from, so a person can disagree with it. */
+/** What the size was worked out from, so a person can disagree with it; what it left open is asked below it. */
 function ScopeSummary({ scope, tasks }: { scope: PlanScope; tasks: number }) {
   return (
     <div data-canvas-scope className="flex flex-col gap-1 text-xs text-muted-foreground">
@@ -122,31 +124,21 @@ function ScopeSummary({ scope, tasks }: { scope: PlanScope; tasks: number }) {
       {scope.checks && (
         <p>執行前檢查：{scope.checks.length === 0 && '沒有'}{scope.checks.map((c, i) => <span key={c}>{i > 0 && '、'}<code>{c}</code></span>)}</p>
       )}
-      {scope.questions.length > 0 && (
-        <div>
-          <p className="text-warning">待確認事項（確認後就照建議執行；要改的話寫在「追加或調整」）</p>
-          <ul className="list-disc pl-5">
-            {scope.questions.map((q) => <li key={q.question}>{q.question} → {q.suggestion}</li>)}
-          </ul>
-        </div>
-      )}
     </div>
   )
 }
 
 /** 概覽 of a plan: its type, what it wrote, the tasks it proposes, and confirming them. */
-export function PlanPane({ plan, state, open, onOpen, onClose }: { plan: Research; state: CanvasState; open: boolean; onOpen: OpenItem; onClose: () => void }) {
+export function PlanPane({ plan, state, now, open, onOpen, onClose }: { plan: Research; state: CanvasState; now: number; open: boolean; onOpen: OpenItem; onClose: () => void }) {
   const [files, setFiles] = useState<CanvasResearchFiles | null>(null)
-  const [proposals, setProposals] = useState<TaskProposal[]>(plan.proposals ?? [])
   const [convertTo, setConvertTo] = useState<ResearchKind>('feature')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  const draft = usePlanDraft(plan)
+  const { proposals } = draft
 
   const { id, status } = plan
   const reportedAt = plan.reportedAt ?? 0
-  useEffect(() => {
-    setProposals(plan.proposals ?? [])
-  }, [id, reportedAt])
   useEffect(() => {
     const api = canvasApi()
     if (!api || !open) return
@@ -206,26 +198,33 @@ export function PlanPane({ plan, state, open, onOpen, onClose }: { plan: Researc
           <Button size="sm" variant="outline" disabled={busy} onClick={() => act(() => canvasApi()?.recheckResearch(id))}>重新檢查</Button>
         </section>
       )}
-      {status === 'waiting' && (
-        <section aria-label="規劃狀態" className="flex flex-wrap items-center gap-3 text-sm">
-          <span className="min-w-0 flex-1 break-words text-warning">{plan.waiting?.reason}{plan.waiting?.files?.length ? `：${plan.waiting.files.join('、')}` : ''}</span>
-          <Button size="sm" disabled={busy} onClick={() => act(() => canvasApi()?.continueResearch({ researchId: id }))}>繼續規劃</Button>
-        </section>
-      )}
       {status === 'awaiting_confirm' && (
         <section aria-label="確認規格" className="flex flex-col gap-3 rounded-lg border border-warning/50 px-4 py-3">
           <h3 className="text-sm font-semibold">規格等你確認</h3>
           {plan.scope && <ScopeSummary scope={plan.scope} tasks={proposals.length} />}
+          {draft.questions.length > 0 && (
+            <div className="flex flex-col gap-2">
+              <p className="text-xs text-warning">待確認事項：沒有改就照建議執行，改了會先更新規格。</p>
+              <PlanQuestions draft={draft} />
+            </div>
+          )}
           {proposals.length > 0
-            ? <ProposalEditor proposals={proposals} criteria={criteria} state={state} onChange={setProposals} />
+            ? <ProposalEditor proposals={proposals} criteria={criteria} state={state} onChange={draft.setProposals} />
             : <p className="text-sm text-warning">沒有列出要拆的任務。在「追加或調整」請它補上。</p>}
+          {draft.blocker && <p role="status" className="text-xs text-warning">{draft.blocker}</p>}
           <div className="flex flex-wrap gap-2">
-            {confirmChoices(plan, startable).map((schedule, i, all) => (
+            {draft.changed ? (
+              <>
+                <Button size="sm" className="text-sm" disabled={busy} onClick={() => act(() => canvasApi()?.continueResearch({ researchId: id, text: draft.text }))}>送出答案，更新規格</Button>
+                <Button size="sm" variant="outline" className="text-sm" disabled={busy} onClick={draft.resetAnswers}>還原成建議</Button>
+              </>
+            ) : [...confirmChoices(plan, startable)].reverse().map((schedule, i) => (
               <Button
                 key={schedule}
                 size="sm"
-                variant={i === all.length - 1 ? 'default' : 'outline'}
-                disabled={busy || proposals.length === 0 || proposals.some((p) => !p.title.trim())}
+                variant={i === 0 ? 'default' : 'outline'}
+                className="text-sm"
+                disabled={busy || !proposals.length || Boolean(draft.blocker)}
                 onClick={() => act(() => canvasApi()?.confirmResearch({ researchId: id, proposals, start: true, schedule }))}
               >
                 {confirmLabel(schedule, startable, proposals.length)}
@@ -267,7 +266,7 @@ export function PlanPane({ plan, state, open, onOpen, onClose }: { plan: Researc
           send={(text) => canvasApi()?.continueResearch({ researchId: id, text })}
         />
       )}
-      <StepList steps={stepsOf({ kind: 'plan', id, title: plan.title, projectName: plan.projectName, projectPath: plan.projectPath, plan }, state.templates)} planDocs={docs} />
+      <StepList now={now} steps={stepsOf({ kind: 'plan', id, title: plan.title, projectName: plan.projectName, projectPath: plan.projectPath, plan }, state.templates)} planDocs={docs} />
       <div className="flex flex-wrap items-center gap-3 border-t border-border pt-3">
         <span className="min-w-0 flex-1 text-xs text-muted-foreground">{[plan.agent === 'codex' ? 'Codex' : 'Claude', plan.model, plan.effort].filter(Boolean).join(' · ')}</span>
         <HoldButton

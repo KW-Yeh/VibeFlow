@@ -19,6 +19,8 @@ import { AppHeaderContext } from '@/components/app-header-actions'
 import { RetroCardDialog } from '@/components/retro-card-dialog'
 import { InboxView, type InboxTab } from '@/components/inbox-view'
 import { CanvasPage } from '@/components/canvas/canvas-page'
+import { handToFactory, requestFactoryFocus, type FactoryFocus } from '@/lib/factory-draft'
+import { useFactoryWaiting } from '@/lib/use-canvas'
 import { MoreMenuContext, type MoreEntry } from '@/components/more-menu'
 import type { BoardView } from '@/components/ui/view-tabs'
 import { AttentionProvider } from '@/lib/attention-context'
@@ -151,6 +153,16 @@ function withStoredTerminals(current: PaneTerminal[], stored: GridTerminal[]): P
   return [...stored, ...current.filter((t) => t.pending && !keys.has(t.sessionKey))]
 }
 
+/** Its own component, so a change in the factory does not render the whole page again. */
+function PageTitle() {
+  const waiting = useFactoryWaiting()
+  return (
+    <Head>
+      <title>{waiting > 0 ? `(${waiting}) VibeFlow` : 'VibeFlow'}</title>
+    </Head>
+  )
+}
+
 export default function HomePage() {
   const [board, setBoard] = useState<BoardState>(FALLBACK_BOARD)
   const [release, setReleaseState] = useState<ReleaseState | undefined>(undefined)
@@ -215,9 +227,11 @@ export default function HomePage() {
   const [newTaskInitial, setNewTaskInitial] = useState<NewTaskInitial | null>(null)
 
   // Which page is shown, and what the Issues & PRs view is narrowed to.
-  const [view, setView] = useState<BoardView>('board')
+  const [view, setView] = useState<BoardView>('canvas')
   /** The research or canvas task whose drawer is open; apart from the board's selected card (D4). */
   const [canvasSelected, setCanvasSelected] = useState<string | null>(null)
+  const canvasSelectedRef = useRef(canvasSelected)
+  canvasSelectedRef.current = canvasSelected
   const [githubFilters, setGithubFilters] = useState<Record<'issues' | 'prs', GithubFilters>>({
     issues: EMPTY_GITHUB_FILTERS, prs: EMPTY_GITHUB_FILTERS,
   })
@@ -325,6 +339,8 @@ export default function HomePage() {
 
   useEffect(() => {
     return onProgressUpdate(({ taskId, progress: value }) => {
+      // The factory's rows follow their own sessions (use-session-progress).
+      if (taskId.startsWith('canvas_')) return
       setProgress((prev) => ({ ...prev, [taskId]: value }))
     })
   }, [])
@@ -517,8 +533,6 @@ export default function HomePage() {
     setCanvasSelected(taskId)
     setView('canvas')
   }, [])
-  const canvasSelectedRef = useRef(canvasSelected)
-  canvasSelectedRef.current = canvasSelected
   useEffect(() => {
     const api = canvasApi()
     if (!api) return
@@ -526,10 +540,11 @@ export default function HomePage() {
     return api.onNotify(({ taskId, kind, title, reason }) => {
       const prefs = notificationsRef.current
       if (!prefs.enabled) return
-      const watching = document.visibilityState === 'visible' && document.hasFocus() &&
-        viewRef.current === 'canvas' && canvasSelectedRef.current === taskId
-      if (watching) return
-      const body = kind === 'done' ? '收工' : `在等你：${reason ?? ''}`
+      // The factory shows it the moment it happens, unless a full-screen terminal or the flow settings are in front of its list.
+      const list = document.querySelector<HTMLElement>('[data-canvas-page]')
+      const inView = Boolean(list?.offsetParent) && !document.querySelector('[data-canvas-full]')
+      if (document.visibilityState === 'visible' && document.hasFocus() && viewRef.current === 'canvas' && (inView || canvasSelectedRef.current === taskId)) return
+      const body = kind === 'done' ? '收工' : kind === 'ready' ? reason ?? '規格寫好了' : `在等你：${reason ?? ''}`
       const toast: Toast = { id: `canvas-${Date.now()}-${seq++}`, taskId, title, body, canvas: true }
       setToasts((prev) => [...prev, toast].slice(-5))
       const canDesktop = prefs.desktop && typeof Notification !== 'undefined' && Notification.permission === 'granted'
@@ -549,7 +564,23 @@ export default function HomePage() {
     setNewTaskInitial(initial)
     setNewTaskOpen(true)
   }
-  const handleOpenNewTask = () => openNewTaskSheet(null)
+  const onBoardSide = view === 'board' || view === 'workspace'
+  // flushSync: the field has the focus before the next key arrives.
+  const goToFactory = useCallback((target: FactoryFocus) => {
+    flushSync(() => {
+      setView('canvas')
+      requestFactoryFocus(target)
+    })
+  }, [])
+  const handOverToFactory = useCallback((text: string, projectPath?: string | null) => {
+    setView('canvas')
+    handToFactory({ text, projectPath })
+  }, [])
+  // 新增任務 means the kind of work the page on screen is about.
+  const handleOpenNewTask = () => {
+    if (onBoardSide) openNewTaskSheet(null)
+    else goToFactory('composer')
+  }
 
   const handleConvertGithubItem = (item: GithubItem, projectPath?: string) => {
     openNewTaskSheet({ ...draftFromItem(item), ...(projectPath ? { projectPath } : {}) })
@@ -625,6 +656,10 @@ export default function HomePage() {
   useShortcuts({
     search: () => {
       if (!loaded) return
+      if (!onBoardSide) {
+        goToFactory('search')
+        return
+      }
       // Shown before focusing, so the first character typed after `/` is not lost.
       flushSync(() => setView('board'))
       const input = document.querySelector<HTMLInputElement>('[data-board-search]')
@@ -774,15 +809,16 @@ export default function HomePage() {
         void listRecentProjects().then(setRecentProjects)
         setRetroOpen(true)
       },
+      otherNew: onBoardSide
+        ? { label: '交辦給工廠…', onSelect: () => goToFactory('composer') }
+        : { label: '新增看板卡片…', onSelect: () => openNewTaskSheet(null) },
     }),
-    [board, release, concurrency, releaseError]
+    [board, release, concurrency, releaseError, onBoardSide, goToFactory]
   )
 
   return (
     <TagsProvider value={tagsValue}>
-      <Head>
-        <title>VibeFlow</title>
-      </Head>
+      <PageTitle />
       <div className="text-foreground">
         <AppBackdrop appearance={appearance} />
         {loaded ? (
@@ -874,6 +910,8 @@ export default function HomePage() {
                       onCreateJira={createJiraTask}
                       onConvertGithub={handleConvertGithubItem}
                       onOpenTask={openTask}
+                      onHandToFactory={handOverToFactory}
+                      onOpenInFactory={openCanvasTask}
                       onOpenSettings={() => openSettings()}
                       onNewTask={handleOpenNewTask}
                     />
@@ -885,6 +923,7 @@ export default function HomePage() {
                     view={view}
                     onViewChange={selectView}
                     onNewTask={handleOpenNewTask}
+                    onOpenShell={openGridTerminal}
                     active={view === 'canvas'}
                     selected={canvasSelected}
                     onSelect={setCanvasSelected}
@@ -965,6 +1004,10 @@ export default function HomePage() {
                 .map((t) => ({ id: t.id, title: t.title }))}
               onSubmit={handleSaveEdit}
               onStart={(edits) => void handleStartFromSheet(edits)}
+              onHandToFactory={({ text, projectPath }) => {
+                setEditTask(null)
+                handOverToFactory(text, projectPath)
+              }}
               onClose={() => setEditTask(null)}
             />
             <DoneTaskSheet

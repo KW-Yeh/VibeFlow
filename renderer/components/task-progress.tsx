@@ -226,9 +226,12 @@ function UsageTable({ usage, contextTokens }: { usage: TokenUsage; contextTokens
 export function TaskProgressDetail({
   progress,
   usage,
+  hideUsage = false,
 }: {
   progress?: TaskProgress | null
   usage?: TokenUsage
+  /** The place already says what it cost. */
+  hideUsage?: boolean
 }) {
   const total = progress?.totalUsage ?? usage
   if (!progress && !total) return null
@@ -299,7 +302,7 @@ export function TaskProgressDetail({
           )}
         </div>
       )}
-      {total && usageTotal(total) > 0 && (
+      {total && usageTotal(total) > 0 && !hideUsage && (
         <div className="space-y-2">
           <span className={SECTION_LABEL}>Token 使用量{priorRuns ? '（含先前執行）' : ''}</span>
           <UsageTable usage={total} contextTokens={progress?.contextTokens} />

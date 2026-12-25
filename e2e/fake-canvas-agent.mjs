@@ -13,6 +13,10 @@
 // title has 問問題 ends its first turn on a question without reporting, and does
 // the work once it is answered. An assessment of a change (canvas_a_) adds one
 // criterion to the spec and reports it.
+// Titles that try what goes wrong: 規劃先問 plans only once its question is
+// answered and leaves one assumption, whose changed answer goes into scope.json;
+// 規劃中斷 exits in the middle of planning and 做到一半 never ends its first
+// step's turn, both until their conversation is resumed.
 import { execFileSync, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import path from 'node:path'
@@ -24,6 +28,7 @@ const flag = (name) => {
   const i = args.indexOf(name)
   return i === -1 ? undefined : args[i + 1]
 }
+const resumed = args.includes('--resume')
 const sessionId = flag('--session-id') ?? flag('--resume') ?? 'fake'
 const cwd = process.cwd()
 const transcript = path.join(process.env.HOME, '.claude', 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`)
@@ -32,6 +37,8 @@ fs.mkdirSync(path.dirname(transcript), { recursive: true })
 let turn = 0
 let reply = 'done'
 let asking = false
+let hanging = false
+const store = () => JSON.parse(fs.readFileSync(path.join(process.env.VIBEFLOW_STORE_DIR, 'canvas-state.json'), 'utf8'))
 function line(entry) {
   fs.appendFileSync(transcript, JSON.stringify({ sessionId, cwd, timestamp: new Date().toISOString(), ...entry }) + '\n')
 }
@@ -53,6 +60,15 @@ function vf(cliArgs, input) {
 }
 
 function research() {
+  const title = store().researches.find((r) => `canvas_r_${r.id}` === key)?.title ?? ''
+  if (title.includes('規劃中斷') && !resumed) process.exit(1)
+  if (title.includes('規劃先問') && turn === 1) {
+    asking = true
+    reply = '匯出要用哪一種編碼？\n1. UTF-8 with BOM\n2. UTF-8'
+    return
+  }
+  reply = 'done'
+  const odd = /規劃先問|做到一半/.test(title)
   fs.writeFileSync('spec.md', [
     '# 匯出月報',
     '',
@@ -76,16 +92,16 @@ function research() {
     '',
   ].join('\n'))
   fs.writeFileSync('plan.md', '# Plan\n\n- 加一個匯出按鈕\n')
-  fs.writeFileSync('tasks.json', JSON.stringify({ tasks: [{ key: 'export', title: '匯出按鈕', loop: 'feature' }] }))
-  fs.writeFileSync('scope.json', JSON.stringify({ files: ['src/export.ts'], contract: false, data: false, deps: false, reversible: true, checks: [], questions: [] }))
+  fs.writeFileSync('tasks.json', JSON.stringify({ tasks: [{ key: 'export', title: odd ? title : '匯出按鈕', loop: 'feature' }] }))
+  const questions = title.includes('規劃先問') ? [{ question: '檔名要含月份嗎？', suggestion: '要' }] : []
+  fs.writeFileSync('scope.json', JSON.stringify({ files: ['src/export.ts'], contract: false, data: false, deps: false, reversible: true, checks: [], questions }))
   vf(['canvas', 'research', 'kind', 'feature', '--reason', '要新增匯出按鈕'])
   vf(['canvas', 'research', 'done'])
 }
 
 function node() {
   const [, taskId, seq] = /^canvas_n_(.+)_(\d+)$/.exec(key)
-  const state = JSON.parse(fs.readFileSync(path.join(process.env.VIBEFLOW_STORE_DIR, 'canvas-state.json'), 'utf8'))
-  const task = state.tasks.find((t) => t.id === taskId)
+  const task = store().tasks.find((t) => t.id === taskId)
   const run = task.runs.find((r) => r.seq === Number(seq))
   const current = task.placement.nodes.find((n) => n.id === run.nodeId)
   if (task.title.includes('問問題') && !task.runs.some((r) => r.seq < run.seq && r.nodeId === run.nodeId) && turn === 1) {
@@ -93,7 +109,12 @@ function node() {
     reply = '擬好的 PR 回覆：已改成 useMemo。\n要送出這則回覆嗎？'
     return
   }
+  if (task.title.includes('做到一半') && run.seq === 1 && !resumed) {
+    hanging = true
+    return
+  }
   reply = 'done'
+  if (current.kind === 'verify') fs.writeFileSync(path.join(process.env.VIBEFLOW_ARTIFACTS_DIR, 'AC-1.png'), Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==', 'base64'))
   const filled = (current.deliverable?.sections ?? []).map((s) => `## ${s}\n\n無\n`).join('\n')
   if (current.judge) {
     const earlier = task.runs.filter((r) => r.nodeId === run.nodeId && r.seq < run.seq).length
@@ -101,9 +122,11 @@ function node() {
     vf(['canvas', 'node', 'done', '--verdict', verdict, '--report', '-'], `# 驗收\n\nAC-1: ${verdict}｜按匯出後檢查下載的檔案\n\n${filled}`)
     return
   }
-  fs.writeFileSync(`canvas-work-${seq}.txt`, `round ${seq}\n`)
-  execFileSync('git', ['add', '-A'], { stdio: 'ignore' })
-  execFileSync('git', ['-c', 'user.name=fake', '-c', 'user.email=fake@example.com', 'commit', '-m', `canvas round ${seq}`], { stdio: 'ignore' })
+  if (current.write !== 'none') {
+    fs.writeFileSync(`canvas-work-${seq}.txt`, `round ${seq}\n`)
+    execFileSync('git', ['add', '-A'], { stdio: 'ignore' })
+    execFileSync('git', ['-c', 'user.name=fake', '-c', 'user.email=fake@example.com', 'commit', '-m', `canvas round ${seq}`], { stdio: 'ignore' })
+  }
   if (filled) vf(['canvas', 'node', 'done', '--report', '-'], filled)
   else vf(['canvas', 'node', 'done'])
 }
@@ -126,7 +149,7 @@ try {
 } catch (err) {
   console.log(`fake-canvas-agent failed: ${err.message}`)
 }
-setTimeout(endTurn, 300)
+if (!hanging) setTimeout(endTurn, 300)
 
 const rl = readline.createInterface({ input: process.stdin })
 rl.on('line', (text) => {
@@ -137,9 +160,16 @@ rl.on('line', (text) => {
   if (text.includes('drop-plan')) fs.rmSync('plan.md')
   if (/retitle-task|drop-plan/.test(text)) return
   if (key.startsWith('canvas_a_')) adjust(text)
+  // A message comes whole or line by line, as the terminal has it.
+  const answer = /1\. .+? → (.+?)\s*(?:請照|$)/s.exec(text)
+  if (answer) {
+    const scope = JSON.parse(fs.readFileSync('scope.json', 'utf8'))
+    fs.writeFileSync('scope.json', JSON.stringify({ ...scope, questions: scope.questions.map((q) => ({ ...q, suggestion: answer[1] })) }))
+  }
+  if (text.includes('請照這些回答更新')) vf(['canvas', 'research', 'done'])
   if (asking) {
     asking = false
-    try { node() } catch (err) { console.log(`fake-canvas-agent failed: ${err.message}`) }
+    try { key.startsWith('canvas_r_') ? research() : node() } catch (err) { console.log(`fake-canvas-agent failed: ${err.message}`) }
   }
   setTimeout(endTurn, 300)
 })

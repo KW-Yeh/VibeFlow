@@ -29,6 +29,7 @@ import {
   adjustSessionKey,
   currentNode,
   currentRun,
+  endsOnQuestion,
   gatePass,
   nodeSessionKey,
   parseScope,
@@ -44,25 +45,36 @@ import {
 } from './canvas'
 import { frameMessage } from './mailbox'
 import type { Activity } from './progress'
+import type { ProgressTarget } from './progress-tracker'
 
 export interface AdjustContext {
   deps: CanvasDeps
   fail(code: string, message: string): never
   guarded<T>(id: string, fn: () => Promise<T>): Promise<T>
+  /** The same, for work nobody waits for. */
+  soon(id: string, fn: () => Promise<unknown>): void
   findTask(id: string): CanvasTask | undefined
   requireTask(id: string): CanvasTask
   patchTask(id: string, fn: (t: CanvasTask) => CanvasTask): CanvasTask | undefined
-  patchRun(taskId: string, seq: number, fn: (r: NodeRun) => NodeRun): void
   wait(taskId: string, w: Omit<CanvasWaiting, 'at'>): void
   pump(): void
-  enterNode(taskId: string, index: number, feedback?: string): Promise<void>
   startTask(taskId: string): Promise<void>
   startWatch(taskId: string): void
   handPrEvent(taskId: string, node: LoopNode, event: string): Promise<void>
-  reopenRun(task: CanvasTask, node: LoopNode, run: NodeRun, message: string): Promise<void>
+  /** False when the step has no conversation to go on with. */
+  tellRun(taskId: string, message: string, note?: Partial<NodeRun>): Promise<boolean>
+  rerun(taskId: string, feedback?: string): Promise<void>
+  /** Follow a session an earlier host started. */
+  follow(target: ProgressTarget): void
+  /** From here on what changes in the worktree is the person's. */
+  rest(taskId: string): Promise<void>
+  deliver(id: string, key: string, text: string): Promise<void>
   endRun(taskId: string, result: 'sent_back' | 'stopped'): Promise<void>
   stopLoop(taskId: string): Promise<void>
   workBlocker(task: CanvasTask): Promise<string | null>
+  startSession(key: string, cwd: string, command: string): Promise<void>
+  /** What the agent said as its turn ended. */
+  replyAt(key: string): Promise<string | undefined>
   siblingsOf(task: CanvasTask): CanvasTask[]
   gateOf(templateId: string | undefined): PlanGate | undefined
   newTask(from: CanvasTask, text: string): Promise<Research>
@@ -72,6 +84,9 @@ type Adjustment = NonNullable<CanvasTask['adjustment']>
 
 const FILES = ['spec.md', 'plan.md', 'scope.json'] as const
 const GO_ON = '使用者取消了調整。規格沒有改變，從剛才中斷的地方繼續；完成後照常回報，之前回報過也要再回報一次。'
+const RETRY = '接著完成這次評估，做完照格式回報。'
+/** Times an assessment is brought back by itself before the person is asked. */
+const MAX_REOPENS = 3
 const TEXT_MAX = 20_000
 
 export function createAdjusting(c: AdjustContext) {
@@ -132,7 +147,8 @@ export function createAdjusting(c: AdjustContext) {
         const by = origin ?? currentNode(task)
         copy(deps.taskDir(taskId), dirOf(taskId, n))
         const draftOfScope = path.join(dirOf(taskId, n), 'scope.json')
-        if (task.scope && !fs.existsSync(draftOfScope)) fs.writeFileSync(draftOfScope, JSON.stringify(task.scope, null, 2))
+        // As its agent has to hand it in: a list with nothing in it is left out of the task's own.
+        if (task.scope && !fs.existsSync(draftOfScope)) fs.writeFileSync(draftOfScope, JSON.stringify({ checks: [], ...task.scope }, null, 2))
         c.patchTask(taskId, (t) => ({
           ...t,
           adjusted: n,
@@ -164,7 +180,11 @@ export function createAdjusting(c: AdjustContext) {
     if (!run || run.idleAt || !node || SESSIONLESS.includes(node.kind)) return
     const key = nodeSessionKey(task.id, run.seq)
     const doing = deps.activity(key)
-    if (doing?.state === 'working' || doing?.waitingFor === 'permission') deps.keys(key, '\x1b')
+    // One that was told something a moment ago is about to begin on it.
+    const told = task.status === 'running' && doing?.state === 'waiting' && (doing.at ?? 0) <= (run.resumedAt ?? 0)
+    if (doing?.state === 'working' || doing?.waitingFor === 'permission' || told) deps.keys(key, '\x1b')
+    // Once this is under way, so that the agent has had time to stop.
+    c.soon(task.id, () => c.rest(task.id))
   }
 
   /** Start the assessment, or go on in its conversation. */
@@ -182,11 +202,11 @@ export function createAdjusting(c: AdjustContext) {
     try {
       // A turn under way could still report on the text it had, so it is started again instead.
       if (more && deps.activity(key)?.state !== 'working' && (await deps.sessionAlive(key))) {
-        await deps.deliver(key, frameMessage('person', more))
+        await c.deliver(taskId, key, frameMessage('person', more))
         return
       }
-      const resume = Boolean(more) && a.agent === 'claude'
       const cwd = dirOf(taskId, a.n)
+      const resume = Boolean(more) && a.agent === 'claude' && deps.conversationExists(cwd, a.sessionId)
       const current = c.requireTask(taskId)
       const brief = {
         title: task.title,
@@ -211,7 +231,7 @@ export function createAdjusting(c: AdjustContext) {
         model: a.model,
         effort: a.effort,
         systemPrompt: adjustSystemPrompt(brief),
-        prompt: adjustPrompt(brief),
+        prompt: [adjustPrompt(brief), !resume && more].filter(Boolean).join('\n\n'),
         ...(resume && more ? { resumePrompt: frameMessage('person', more) } : {}),
         cwd,
         sessionId: a.sessionId,
@@ -220,8 +240,8 @@ export function createAdjusting(c: AdjustContext) {
         denyWrite: folders,
         codexSandbox: 'workspace-write',
       })
-      await deps.startSession(key, cwd, command)
-      deps.track({ taskId: key, agent: a.agent, worktreePath: cwd, sessionId: a.agent === 'claude' ? a.sessionId : undefined, since: a.startedAt })
+      await c.startSession(key, cwd, command)
+      deps.track(target(current))
     } catch (err) {
       failed(taskId, `評估沒能啟動：${(err as Error).message.slice(0, 300)}`)
     }
@@ -262,7 +282,7 @@ export function createAdjusting(c: AdjustContext) {
     const at = activity.at ?? 0
     if (a.status !== 'assessing') {
       if (activity.state === 'working' && at > (a.settledAt ?? 0)) {
-        void c.guarded(taskId, async () => {
+        c.soon(taskId, async () => {
           if (c.findTask(taskId)?.adjustment?.n !== n) return
           c.patchTask(taskId, (t) => ({ ...t, status: back(t), waiting: undefined, adjustment: { ...t.adjustment!, status: 'assessing', reportedAt: undefined, askedAt: at } }))
           deps.changed()
@@ -271,13 +291,23 @@ export function createAdjusting(c: AdjustContext) {
       return
     }
     if (activity.state !== 'waiting' || at <= (a.askedAt ?? a.startedAt)) return
-    if (activity.waitingFor === 'permission') return void c.guarded(taskId, async () => failed(taskId, '評估調整的 agent 等你確認權限，在 Terminal 處理'))
-    if (activity.waitingFor !== 'input' || (activity.background && !a.reportedAt)) return
-    void c.guarded(taskId, async () => {
-      const now = c.findTask(taskId)?.adjustment
-      if (!now || now.n !== n || now.status !== 'assessing' || now.askedAt !== a.askedAt) return
+    if (activity.waitingFor === 'permission') return c.soon(taskId, async () => failed(taskId, '評估調整的 agent 等你確認權限，在 Terminal 處理'))
+    if (activity.waitingFor !== 'input') return
+    c.soon(taskId, async () => {
+      const mine = () => {
+        const now = c.findTask(taskId)?.adjustment
+        return now && now.n === n && now.status === 'assessing' && now.askedAt === a.askedAt ? now : null
+      }
+      const now = mine()
+      if (!now) return
       if (now.reportedAt) return settle(taskId)
-      failed(taskId, '評估停下來了，還沒有結果', deps.lastReply(keyOf(taskId, now))?.trim())
+      const reply = await c.replyAt(keyOf(taskId, now))
+      const after = mine()
+      if (!after) return
+      if (after.reportedAt) return settle(taskId)
+      // One that left something running carries on by itself when that ends, unless it asked first.
+      if (activity.background && !(reply && endsOnQuestion(reply))) return
+      failed(taskId, '評估停下來了，還沒有結果', reply)
     })
   }
 
@@ -306,10 +336,20 @@ export function createAdjusting(c: AdjustContext) {
       const pass = gatePass([gate], scopeSize(scope, 1), scope)
       if (pass) return apply(taskId, pass.reason)
     }
-    const next = c.requireTask(taskId)
-    const p = next.placement
-    const restart = p && next.adjustment!.paused.status !== 'queued' ? p.nodes[restartAt(p, a.plan?.tests ?? false).index]?.name ?? null : null
-    c.wait(taskId, { kind: 'adjust', reason: adjustReason(next.adjustment!, restart) })
+    propose(taskId)
+  }
+
+  /** The person decides about the new version. */
+  function propose(taskId: string): void {
+    const { adjustment: a, placement: p, worktreePath } = c.requireTask(taskId)
+    const restart = p && worktreePath ? p.nodes[restartAt(p, a!.plan?.tests ?? false).index]?.name ?? null : null
+    c.wait(taskId, { kind: 'adjust', reason: adjustReason(a!, restart) })
+  }
+
+  /** It is over, and the person was never asked: that could not be written down. */
+  async function askAgain(taskId: string): Promise<void> {
+    if (c.requireTask(taskId).adjustment!.status === 'proposed') propose(taskId)
+    else c.wait(taskId, { kind: 'adjust', reason: '評估停下來了，還沒有結果' })
   }
 
   function draftScope(taskId: string, n: number) {
@@ -328,58 +368,48 @@ export function createAdjusting(c: AdjustContext) {
 
   /** Nothing about the spec changed: back to where it was, with the text when there is one. */
   async function close(taskId: string, text?: string): Promise<void> {
+    // Its session first: a host that ends in between must not leave one that nobody knows of.
+    await endSession(taskId, c.requireTask(taskId).adjustment!)
     const a = c.requireTask(taskId).adjustment!
-    c.patchTask(taskId, (t) => ({ ...t, adjustment: undefined, waiting: undefined, status: a.paused.status }))
+    c.patchTask(taskId, (t) => ({ ...t, adjustment: undefined, status: a.paused.status, waiting: a.paused.waiting }))
     deps.changed()
-    await endSession(taskId, a)
     discard(dirOf(taskId, a.n))
     await goOn(taskId, a.paused, text)
   }
 
+  /** From where the task stands: what it waits for has not changed. */
   async function goOn(taskId: string, paused: Adjustment['paused'], text?: string): Promise<void> {
     const task = c.requireTask(taskId)
     const node = currentNode(task)
     const run = currentRun(task)
     const keep = () => {
       if (text) c.patchTask(taskId, (t) => ({ ...t, hints: [...(t.hints ?? []), text] }))
-    }
-    const restore = () => {
-      if (paused.waiting) c.patchTask(taskId, (t) => ({ ...t, status: 'waiting', waiting: paused.waiting }))
       deps.changed()
-      c.pump()
     }
-    if (!task.placement || !node || paused.status === 'queued' || paused.status === 'confirmed') {
+    // It stood outside its flow, or waits its turn; the person may have started it since.
+    if (!node || task.placement!.queued || paused.status === 'confirmed') {
       keep()
-      return restore()
+      return c.pump()
     }
     const inSession = run && !SESSIONLESS.includes(node.kind) && !run.idleAt
     if (node.kind === 'watch_pr' && !inSession) {
       if (text) return c.handPrEvent(taskId, node, `使用者要你處理：\n${text}`)
-      if (paused.waiting) return restore()
-      return c.startWatch(taskId)
+      if (!paused.waiting) c.startWatch(taskId)
+      return
     }
     if (inSession && (text || !paused.waiting || paused.waiting.kind === 'permission')) {
       const message = text ? `使用者補充（規格沒有改變）：\n\n${text}\n\n接著做剛才的工作；完成後照常回報，之前回報過也要再回報一次。` : GO_ON
-      c.patchTask(taskId, (t) => ({ ...t, status: 'running', waiting: undefined }))
-      c.patchRun(taskId, run.seq, (r) => ({ ...r, resumedAt: deps.now(), reportedAt: undefined, hasReport: undefined, verdict: undefined }))
-      deps.changed()
-      const key = nodeSessionKey(taskId, run.seq)
       try {
-        if (await deps.sessionAlive(key)) await deps.deliver(key, message)
-        else if (run.sessionId) await c.reopenRun(task, node, run, message)
-        else {
-          await c.endRun(taskId, 'stopped')
-          await c.enterNode(taskId, task.placement.index, message)
-        }
+        if (!(await c.tellRun(taskId, message, { hasReport: undefined }))) await c.rerun(taskId, message)
       } catch (err) {
-        c.wait(taskId, { kind: 'session_lost', reason: `「${node.name}」沒能接著做：${(err as Error).message.slice(0, 300)}` })
+        // Told with whatever it hears next.
+        c.patchTask(taskId, (t) => ({ ...t, runs: t.runs.map((r) => (r.seq === run.seq ? { ...r, telling: message } : r)) }))
+        if (c.requireTask(taskId).status !== 'waiting') c.wait(taskId, { kind: 'session_lost', reason: `「${node.name}」沒能接著做：${(err as Error).message.slice(0, 300)}` })
       }
       return
     }
     keep()
-    if (paused.waiting) return restore()
-    if (!task.worktreePath) return c.startTask(taskId)
-    return c.enterNode(taskId, task.placement.index)
+    if (!paused.waiting) await c.startTask(taskId)
   }
 
   /** The new version takes over: the old one is kept, its reviews no longer count, and coding starts again. */
@@ -397,11 +427,20 @@ export function createAdjusting(c: AdjustContext) {
     const flow = a.effect === 'flow' && !a.hasWork ? LOOP_FOR_KIND[a.kind!] : null
     const template = flow ? deps.read().templates.find((t) => t.id === flow) : undefined
     const restart = task.placement ? restartAt(task.placement, a.plan?.tests ?? false) : null
+    // It has not begun, or not begun again: a dependency, a free slot or the night comes first.
+    const queued = Boolean(task.placement?.queued)
     await endSession(taskId, a)
-    if (task.placement && a.paused.status !== 'queued') await c.endRun(taskId, 'sent_back')
+    if (task.placement && !queued) await c.endRun(taskId, 'sent_back')
+    const news = [
+      `規格更新成 v${version}，以這一版為準；舊版的驗收與審查結果不算數。`,
+      ...(a.plan?.changes ?? []).map((x) => `- ${x}`),
+      ...(a.plan?.keeps.length ? ['', '已完成而且要保留的部分：', ...a.plan.keeps.map((x) => `- ${x}`)] : []),
+      '',
+      '已有的 commit 和還沒 commit 的變動都還在。不再需要的程式碼用新的 commit 移除，不要改寫歷史。',
+    ].join('\n')
     c.patchTask(taskId, (t) => ({
       ...t,
-      status: a.paused.status === 'waiting' ? 'running' : a.paused.status,
+      status: !t.placement ? 'confirmed' : queued ? 'queued' : 'running',
       waiting: undefined,
       adjustment: undefined,
       scope,
@@ -422,25 +461,20 @@ export function createAdjusting(c: AdjustContext) {
         placement: {
           ...t.placement,
           ...(template
-            ? { templateId: template.id, templateName: template.name, version: template.version, nodes: structuredClone(template.nodes), index: 0, locks: [], handoffSha: undefined }
-            : a.paused.status === 'queued' ? {} : { index: restart.index, locks: restart.locks }),
+            ? { templateId: template.id, templateName: template.name, version: template.version, nodes: structuredClone(template.nodes), index: 0, locks: [], handoffSha: undefined, theirs: undefined, left: undefined }
+            : { index: restart.index, locks: restart.locks }),
           rounds: {},
+          feedback: t.worktreePath ? news : undefined,
+          prEvent: undefined,
         },
       } : {}),
+      // Stopped by the person: when it goes on, it starts from the coding step with the news.
+      ...(t.parked ? { parked: template ? undefined : { ...t.parked, ...restartAt(t.parked, a.plan?.tests ?? false), rounds: {}, feedback: news } } : {}),
     }))
     discard(dirOf(taskId, a.n))
     deps.changed()
-    const next = c.requireTask(taskId)
-    if (!next.placement || a.paused.status === 'queued') return c.pump()
-    if (!next.worktreePath) return c.startTask(taskId)
-    const lines = [
-      `規格更新成 v${version}，以這一版為準；舊版的驗收與審查結果不算數。`,
-      ...(a.plan?.changes ?? []).map((x) => `- ${x}`),
-      ...(a.plan?.keeps.length ? ['', '已完成而且要保留的部分：', ...a.plan.keeps.map((x) => `- ${x}`)] : []),
-      '',
-      '已有的 commit 和還沒 commit 的變動都還在。不再需要的程式碼用新的 commit 移除，不要改寫歷史。',
-    ]
-    await c.enterNode(taskId, next.placement.index, lines.join('\n'))
+    if (!task.placement || queued) return c.pump()
+    await c.startTask(taskId)
   }
 
   async function separate(taskId: string, auto?: string): Promise<void> {
@@ -448,9 +482,10 @@ export function createAdjusting(c: AdjustContext) {
     const a = task.adjustment!
     const made = await c.newTask(task, a.plan?.separate ?? mergeTexts(a.texts))
     note(taskId, { at: deps.now(), texts: a.texts.map((t) => t.text), effect: 'separate', by: auto ? 'auto' : 'user', madeId: made.id })
-    if (a.effect === 'flow') {
-      c.patchTask(taskId, (t) => ({ ...t, adjustment: undefined }))
+    // One the person had stopped already stands outside its flow.
+    if (a.effect === 'flow' && task.placement) {
       await endSession(taskId, a)
+      c.patchTask(taskId, (t) => ({ ...t, adjustment: undefined }))
       return c.stopLoop(taskId)
     }
     await close(taskId)
@@ -465,7 +500,8 @@ export function createAdjusting(c: AdjustContext) {
     if (a.status === 'assessing' || !adjustActions(a).includes(action)) fail('INVALID_ACTION', `「${action}」不適用於這次調整`)
     switch (action) {
       case 'adjust_retry':
-        return assess(taskId, '接著完成這次評估，做完照格式回報。')
+        patch(taskId, (x) => ({ ...x, reopened: undefined }))
+        return assess(taskId, RETRY)
       case 'adjust_merge':
         return assess(taskId, '使用者決定併入這張任務，不另開。請把這段內容寫進 spec.md、plan.md 與 scope.json，用 --effect spec 回報。')
       case 'adjust_separate':
@@ -512,18 +548,39 @@ export function createAdjusting(c: AdjustContext) {
     return { versions: list, draft: files ? { spec: files.spec, plan: files.plan } : null, flowBlocker: await flowBlocker(task) }
   }
 
+  /** The assessment's own session. */
+  function target(task: CanvasTask): ProgressTarget {
+    const a = task.adjustment!
+    return { taskId: keyOf(task.id, a), agent: a.agent, worktreePath: dirOf(task.id, a.n), sessionId: a.agent === 'claude' ? a.sessionId : undefined, since: a.startedAt }
+  }
+
   /** After a host restart. */
   async function resume(task: CanvasTask): Promise<void> {
     const a = task.adjustment!
-    const key = keyOf(task.id, a)
-    if (await deps.sessionAlive(key)) {
-      deps.track({ taskId: key, agent: a.agent, worktreePath: dirOf(task.id, a.n), sessionId: a.agent === 'claude' ? a.sessionId : undefined, since: a.startedAt })
-      return
-    }
-    if (a.status !== 'assessing') return
-    if (a.reportedAt) return c.guarded(task.id, () => settle(task.id))
-    failed(task.id, '評估調整的 session 已經結束（VibeFlow 重新啟動過）')
+    if (await deps.sessionAlive(keyOf(task.id, a))) return c.follow(target(task))
+    if (a.status !== 'assessing' || a.quotaWait) return
+    await c.guarded(task.id, async () => {
+      const now = c.findTask(task.id)?.adjustment
+      if (now?.n !== a.n || now.status !== 'assessing') return
+      if (now.reportedAt) return settle(task.id)
+      const times = now.reopened ?? 0
+      if (times >= MAX_REOPENS) return failed(task.id, '評估調整的 session 已經結束（VibeFlow 重新啟動過）')
+      patch(task.id, (x) => ({ ...x, reopened: times + 1 }))
+      // What was added last may never have reached it.
+      await assess(task.id, now.texts.length > 1 ? `${RETRY}\n\n使用者到目前為止的要求：\n${mergeTexts(now.texts)}` : RETRY)
+    })
   }
 
-  return { adjust, report, onActivity, decide, changeFlow, versions, resume, dirOf, endSession }
+  /** Carry on with an assessment something else had stopped. */
+  const goOnAssessing = (taskId: string) => assess(taskId, RETRY)
+
+  /** Its session ended while the host is up; the engine calls it inside the task's turn. */
+  async function sessionEnded(taskId: string, n: number): Promise<void> {
+    const a = c.findTask(taskId)?.adjustment
+    if (!a || a.n !== n || a.status !== 'assessing' || a.quotaWait) return
+    if (a.reportedAt) return settle(taskId)
+    failed(taskId, '評估的 session 結束了，還沒有結果', deps.lastReply(keyOf(taskId, a))?.trim())
+  }
+
+  return { target, sessionEnded, failed, askAgain, goOn: goOnAssessing, adjust, report, onActivity, decide, changeFlow, versions, resume, dirOf, endSession }
 }

@@ -36,6 +36,7 @@ import type {
 /** The id core takes for the uncommitted changes. */
 const WORKING = 'working'
 const POLL_INTERVAL_MS = 3000
+const LIVE_RANGE_INTERVAL_MS = 5000
 
 const ROW_CLASS =
   'flex w-full rounded-md border border-border/70 bg-muted/30 p-2 text-left outline-none transition-colors motion-reduce:transition-none hover:bg-accent'
@@ -509,45 +510,80 @@ export function DoneCommitDiffContent({
   )
 }
 
-// --- Finished 工廠 task ---------------------------------------------------------
+// --- 工廠 task ----------------------------------------------------------------
 
-/** A finished 工廠 task's whole change: from its local branch, else its PR's files. */
-export function RangeDiffContent({ taskId, prNumber }: { taskId: string; prNumber?: number }) {
-  const [diff, setDiff] = useState<RangeDiff | undefined>(undefined)
+/** A 工廠 task's whole change; re-read while `live`, keeping the list on screen. */
+function useRangeDiff(taskId: string, live: boolean) {
+  const [state, setState] = useState<{ taskId: string; diff: RangeDiff }>()
+
   useEffect(() => {
-    let active = true
-    setDiff(undefined)
     const api = canvasApi()
     if (!api) return
-    api.rangeDiff(taskId).then(
-      (next) => active && setDiff(next),
-      (err: unknown) => active && setDiff({ source: 'none', reason: err instanceof Error ? err.message : String(err) })
-    )
+    let active = true
+    let timer: ReturnType<typeof setTimeout> | undefined
+    let loaded = false
+    const adopt = (diff: RangeDiff) =>
+      setState((current) =>
+        JSON.stringify(current) === JSON.stringify({ taskId, diff }) ? current : { taskId, diff }
+      )
+    const tick = async () => {
+      if (!loaded || !(isModalOpen() || document.hidden)) {
+        loaded = true
+        try {
+          const next = await api.rangeDiff(taskId)
+          if (active) adopt(next)
+        } catch (err) {
+          // A failed re-read leaves the list that is already there.
+          const reason = err instanceof Error ? err.message : String(err)
+          if (active) setState((current) => (current?.taskId === taskId ? current : { taskId, diff: { source: 'none', reason } }))
+        }
+      }
+      if (active && live) timer = setTimeout(() => void tick(), LIVE_RANGE_INTERVAL_MS)
+    }
+    void tick()
     return () => {
       active = false
+      if (timer) clearTimeout(timer)
     }
-  }, [taskId])
+  }, [taskId, live])
+
+  return state?.taskId === taskId ? state.diff : undefined
+}
+
+/** A 工廠 task's whole change: from its worktree or local branch, else its PR's files. */
+export function RangeDiffContent({ taskId, prNumber, live = false }: { taskId: string; prNumber?: number; live?: boolean }) {
+  const diff = useRangeDiff(taskId, live)
   const { open, modal } = useFileModal(async (entry) => (await canvasApi()?.rangeFile(taskId, entry.path)) ?? null)
 
   if (diff === undefined) return <Spinner label="讀取 diff 中…" />
   if (diff.source === 'none') {
     return (
-      <div className="space-y-1 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">
-        <p>讀不到這個任務的變更。</p>
-        <p className="text-xs text-muted-foreground">{diff.reason}</p>
-      </div>
+      <>
+        <div className="space-y-1 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">
+          <p>讀不到這個任務的變更。</p>
+          <p className="text-xs text-muted-foreground">{diff.reason}</p>
+        </div>
+        {modal}
+      </>
     )
   }
+  const sourceLabel =
+    diff.source === 'github'
+      ? `來源：GitHub${prNumber ? ` #${prNumber}` : ''}`
+      : diff.source === 'git'
+        ? '來源：本地 git'
+        : '來源：目前的 worktree，包含還沒 commit 的變更'
+  const emptyText = diff.source === 'worktree' ? '分支上還沒有變動。' : '這個任務沒有檔案變更。'
   return (
     <div className="space-y-2">
-      <div className="flex items-center gap-2">
+      <div className="flex flex-wrap items-center gap-2">
         <span className="text-xs text-muted-foreground">整個任務的改動 · {diff.files.length} 個檔案</span>
-        <span className={SOURCE_BADGE_CLASS}>{diff.source === 'git' ? '來源：本地 git' : `來源：GitHub${prNumber ? ` #${prNumber}` : ''}`}</span>
+        <span className={SOURCE_BADGE_CLASS}>{sourceLabel}</span>
       </div>
-      {diff.source === 'git' ? (
-        <FileList entries={diff.files} truncated={diff.truncated} onOpen={open} emptyText="這個任務沒有檔案變更。" />
+      {diff.source !== 'github' ? (
+        <FileList entries={diff.files} truncated={diff.truncated} onOpen={open} emptyText={emptyText} />
       ) : diff.files.length === 0 ? (
-        <p className="py-6 text-center text-sm text-muted-foreground">這個任務沒有檔案變更。</p>
+        <p className="py-6 text-center text-sm text-muted-foreground">{emptyText}</p>
       ) : (
         <div className="space-y-1.5">
           {diff.files.map((file) => (
