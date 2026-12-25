@@ -88,10 +88,11 @@ ${run('fake-phone-agent.mjs')} "$@"
 
   const relay = await startRelay(t, { app: appDir })
   const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') ?? 'PATH'
-  const host = spawn(process.execPath, [
+  const cli = [
     '--experimental-strip-types', '--no-warnings', '--import', pathToFileURL(path.join(root, 'test', 'support', 'register.mjs')).href,
-    path.join(root, 'packages', 'cli', 'src', 'bin.ts'), '--store-path', store, '--backend', 'pty', '--no-open',
-  ], {
+    path.join(root, 'packages', 'cli', 'src', 'bin.ts'),
+  ]
+  const host = spawn(process.execPath, [...cli, '--store-path', store, '--backend', 'pty', '--no-open'], {
     env: { ...process.env, [pathKey]: `${bin}${path.delimiter}${process.env[pathKey]}`, HOME: home, USERPROFILE: home, VIBEFLOW_WEB_DIR: webDir, FAKE_AGENT_LOG: agentLog, TYPESAFE_API_KEY: '' },
     stdio: ['ignore', 'pipe', 'pipe'],
   })
@@ -102,7 +103,12 @@ ${run('fake-phone-agent.mjs')} "$@"
   t.after(async () => {
     if (!finished && phone) t.diagnostic(`the phone showed: ${await phone.locator('#app').innerText().catch(String)}`)
     await browser.close()
-    host.kill()
+    // Asked to stop, not killed: an agent that is just starting leaves its launch file behind when the host dies under it.
+    const ended = new Promise((resolve) => (host.exitCode === null && host.signalCode === null ? host.once('exit', resolve) : resolve()))
+    spawn(process.execPath, [...cli, 'shutdown', '--store-path', store], { stdio: 'ignore' })
+    const late = setTimeout(() => host.kill(), 15_000)
+    await ended
+    clearTimeout(late)
     await cleanup()
     await removeTmp()
   })
