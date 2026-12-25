@@ -1,7 +1,7 @@
 # Plan：工廠優先
 
 - 對應 Spec：[spec.md](./spec.md)
-- 狀態：已實作，尚未合併
+- 狀態：已合併到 `main`，隨 5.10.0 發布
 - 更新日期：2026-12-25
 - 分支：`feat/factory-first`，從 `origin/main`（v5.9.0）開出
 

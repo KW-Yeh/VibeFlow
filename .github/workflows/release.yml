@@ -60,10 +60,10 @@ jobs:
           npx tsc --noEmit -p tsconfig.json
           npx tsc --noEmit -p renderer/tsconfig.json
 
-      # Normally under 2 minutes; without a limit a hung test file holds the job
-      # for the runner's 6 hours.
+      # Around 7 minutes on Windows, where the factory's suites start git the most;
+      # without a limit a hung test file holds the job for the runner's 6 hours.
       - name: Unit, integration and security tests
-        timeout-minutes: 10
+        timeout-minutes: 15
         shell: bash
         run: npm test 2>&1 | tee test-output.log
 
