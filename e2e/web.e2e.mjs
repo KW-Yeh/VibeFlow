@@ -2627,7 +2627,9 @@ test('Web UI: factory — planning asks on the page, work survives the host endi
   await card().getByRole('button', { name: '確認並開始 1 張任務' }).click()
 
   // AC-15: the host ends in the middle of the step; the next one goes on in the same conversation and run.
-  await eventually(() => task()?.runs[0]?.sessionId && fs.existsSync(path.join(home, '.claude', 'projects', task().worktreePath.replace(/[^a-zA-Z0-9]/g, '-'), `${task().runs[0].sessionId}.jsonl`)), `the step is at work\n${hostLog.slice(-2000)}`, 60_000)
+  // Its conversation is filed under the folder links lead to: on macOS the temp folder is one.
+  const begun = ({ worktreePath, runs: [{ sessionId }] }) => [worktreePath, fs.realpathSync(worktreePath)].some((dir) => fs.existsSync(path.join(claudeProjectDir(home, dir), `${sessionId}.jsonl`)))
+  await eventually(() => task()?.runs[0]?.sessionId && begun(task()), `the step is at work\n${hostLog.slice(-2000)}`, 60_000)
   const ended = new Promise((resolve) => host.once('exit', resolve))
   host.kill('SIGKILL')
   await ended
