@@ -1033,6 +1033,15 @@ export async function resolveBaseRef(
   }
 }
 
+/**
+ * Where a card's own changes start: the merge base of its base branch and HEAD,
+ * so work that landed on the base since is not read as removed by the card.
+ * Unrelated or shallow history has no merge base; the base's tip stands in.
+ */
+async function resolveDiffBase(worktreePath: string, baseRef: string): Promise<string> {
+  return git(worktreePath, ['merge-base', baseRef, 'HEAD']).catch(() => baseRef)
+}
+
 /** `git fetch origin <base>` so the diff is against the latest remote. */
 export async function fetchBase(worktreePath: string, baseBranch: string): Promise<void> {
   try {
@@ -1130,18 +1139,19 @@ async function buildDiffEntries(cwd: string, query: EntryQuery): Promise<DiffEnt
 }
 
 /**
- * Changed files in a worktree vs `baseRef`, without reading any blob content.
+ * Changed files in a worktree vs `diffBase`, without reading any blob content.
  * Committed changes first, then working-tree changes (which override, so the
- * newest state wins), then untracked files. Line counts are base → working
- * tree (two-dot), exactly the range the diff viewer renders.
+ * newest state wins), then untracked files. `diffBase` comes from
+ * `resolveDiffBase`, never the base's tip: the file list, the line counts and
+ * the old side the diff viewer renders must all start from the same commit.
  */
-export function collectDiffEntries(worktreePath: string, baseRef: string): Promise<DiffEntry[]> {
+function collectDiffEntries(worktreePath: string, diffBase: string): Promise<DiffEntry[]> {
   return buildDiffEntries(worktreePath, {
     nameStatus: [
-      ['diff', '--name-status', `${baseRef}...HEAD`],
+      ['diff', '--name-status', `${diffBase}...HEAD`],
       ['diff', '--name-status', 'HEAD'],
     ],
-    numstat: ['diff', '--numstat', baseRef],
+    numstat: ['diff', '--numstat', diffBase],
     untracked: true,
   })
 }
@@ -1263,8 +1273,8 @@ export async function readEntryFile(
   }
 }
 
-function readDiffFile(worktreePath: string, baseRef: string, entry: DiffEntry): Promise<DiffFile> {
-  return readEntryFile(worktreePath, baseRef, null, entry)
+function readDiffFile(worktreePath: string, diffBase: string, entry: DiffEntry): Promise<DiffFile> {
+  return readEntryFile(worktreePath, diffBase, null, entry)
 }
 
 /**
@@ -1278,8 +1288,8 @@ export async function getWorktreeDiffEntries(
   opts?: { fetch?: boolean }
 ): Promise<DiffEntry[]> {
   if (opts?.fetch !== false) await fetchBase(worktreePath, baseBranch)
-  const baseRef = await resolveBaseRef(worktreePath, baseBranch)
-  return (await collectDiffEntries(worktreePath, baseRef)).slice(0, MAX_DIFF_FILES)
+  const diffBase = await resolveDiffBase(worktreePath, await resolveBaseRef(worktreePath, baseBranch))
+  return (await collectDiffEntries(worktreePath, diffBase)).slice(0, MAX_DIFF_FILES)
 }
 
 /**
@@ -1292,11 +1302,11 @@ export async function getWorktreeDiffFile(
   baseBranch: string,
   filePath: string
 ): Promise<DiffFile | null> {
-  const baseRef = await resolveBaseRef(worktreePath, baseBranch)
-  const entry = (await collectDiffEntries(worktreePath, baseRef)).find(
+  const diffBase = await resolveDiffBase(worktreePath, await resolveBaseRef(worktreePath, baseBranch))
+  const entry = (await collectDiffEntries(worktreePath, diffBase)).find(
     (e) => e.path === filePath
   )
-  return entry ? readDiffFile(worktreePath, baseRef, entry) : null
+  return entry ? readDiffFile(worktreePath, diffBase, entry) : null
 }
 
 /**
@@ -1311,14 +1321,14 @@ export async function getWorktreeDiff(
   baseBranch: string
 ): Promise<DiffFile[]> {
   await fetchBase(worktreePath, baseBranch)
-  const baseRef = await resolveBaseRef(worktreePath, baseBranch)
-  const limited = (await collectDiffEntries(worktreePath, baseRef)).slice(
+  const diffBase = await resolveDiffBase(worktreePath, await resolveBaseRef(worktreePath, baseBranch))
+  const limited = (await collectDiffEntries(worktreePath, diffBase)).slice(
     0,
     MAX_DIFF_FILES
   )
   const files: DiffFile[] = []
   for (const entry of limited) {
-    files.push(await readDiffFile(worktreePath, baseRef, entry))
+    files.push(await readDiffFile(worktreePath, diffBase, entry))
   }
   return files
 }
@@ -1439,7 +1449,7 @@ export async function captureTaskOutcome(
 
   let entries: DiffEntry[] = []
   try {
-    entries = await collectDiffEntries(worktreePath, baseRef)
+    entries = await collectDiffEntries(worktreePath, await resolveDiffBase(worktreePath, baseRef))
   } catch {
     // no diff readable — fall through and decide on commits alone
   }
