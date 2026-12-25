@@ -225,7 +225,9 @@ export class TmuxBackend implements SessionBackend {
       if (created.code !== 0) throw new Error(`tmux new-session failed for ${name}`)
       await this.tmux('pipe-pane', '-o', '-t', `=${name}`, `cat >> ${q(this.logPath(key))}`)
     }
-    // A server-wide option, set on every start because the server may predate this host.
+    // Server-wide options, set on every start because the server may predate this host.
+    // Hyperlinks a program sets (OSC 8) are dropped unless the client's terminal is said to take them; tmux before 3.4 ignores this.
+    await this.tmux('set-option', '-s', 'terminal-features[99]', 'xterm-256color:hyperlinks')
     if (this.copyCommand) await this.tmux('set-option', '-s', 'copy-command', this.copyCommand)
 
     const proc = this.options.attach

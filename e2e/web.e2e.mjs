@@ -69,7 +69,7 @@ if [ -n "$FAKE_AGENT_ARGV_LOG" ]; then { echo '=== launch'; printf '%s\\n' "$@";
 echo "fake-claude ready"
 echo 'cjk-row:你「你」你「你」你「你」你「你」你「你」你「你」'
 echo 'cjk-row:xxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxxx'
-echo "https://example.com/plain-link"
+echo "https://example.com/plain-link，後面接全型字。"
 printf '\\033]8;;https://example.com/osc-link\\033\\\\OSC link\\033]8;;\\033\\\\\\n'
 echo "written by the fake agent" > fake-agent-output.txt
 echo 'relative ./preview-relative.svg'
@@ -82,6 +82,10 @@ while read -r line; do
   if [ "$line" = "spanning-paths" ]; then
     echo '~/preview shots/agent shot.png is ready'
     printf '~/preview-hard-wrap/agent-wra\\n  pped.png done\\n'
+  fi
+  if [ "$line" = "broken-url" ]; then
+    cols=$(stty size | cut -d' ' -f2)
+    printf "%*shttps://example.com/\\n  pull/broken-link，後面接全型字。\\n" "$((cols - 20))" ""
   fi
   echo "got:$line"
 done
@@ -548,6 +552,19 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
     await clickTerminalFile(page, label, target)
     await fileDialog.locator('img').waitFor()
     await page.keyboard.press('Escape')
+  }
+
+  // A URL broken at the last column, the way an agent's renderer does it, is one link from either row.
+  if (process.platform !== 'win32') {
+    await page.keyboard.type('broken-url')
+    await page.keyboard.press('Enter')
+    await waitForTerminal(page, 'got:broken-url')
+    const box = await terminalRow(page, 'pull/broken-link').boundingBox()
+    const row = box.height
+    for (const [x, y] of [[box.x + 40, box.y + row / 2], [box.x + box.width - 30, box.y - row / 2]]) {
+      await page.mouse.move(x, y)
+      await page.waitForFunction(() => document.querySelector('.xterm')?.title === 'https://example.com/pull/broken-link')
+    }
   }
 
   // The preview fits every width. Narrowing the window re-wraps what the terminal

@@ -4,7 +4,7 @@ import type { Terminal as XTerm } from '@xterm/xterm'
 import { standaloneTermStart, termInput, termKill, termResize } from '@/lib/api'
 import { fitColumnsWithinViewport, waitForLayoutBox } from '@/lib/terminal-fit'
 import { acceptsTextDrop, droppedText, enableSelectionDrag } from '@/lib/terminal-text-drag'
-import { hideTerminalLink, openTerminalLink, registerTerminalFiles, showTerminalLink } from '@/lib/terminal-links'
+import { hideTerminalLink, openTerminalLink, registerTerminalFiles, registerTerminalUrls, showTerminalLink } from '@/lib/terminal-links'
 
 const TerminalFilePreview = dynamic(() => import('@/components/terminal-file-preview').then((m) => m.TerminalFilePreview), { ssr: false })
 
@@ -47,10 +47,9 @@ export function StandaloneTerminal({
     const waitingForLayout = new AbortController()
 
     void (async () => {
-      const [{ Terminal }, { FitAddon }, { WebLinksAddon }] = await Promise.all([
+      const [{ Terminal }, { FitAddon }] = await Promise.all([
         import('@xterm/xterm'),
         import('@xterm/addon-fit'),
-        import('@xterm/addon-web-links'),
       ])
       if (disposed || !hostRef.current) return
       const instance = new Terminal({
@@ -68,11 +67,8 @@ export function StandaloneTerminal({
       termRef.current = instance
       const fit = new FitAddon()
       instance.loadAddon(fit)
+      registerTerminalUrls(instance, setPreviewPath)
       registerTerminalFiles(instance, sessionKey, setPreviewPath)
-      instance.loadAddon(new WebLinksAddon((_event, uri) => openTerminalLink(uri, setPreviewPath), {
-        hover: (_event, uri) => showTerminalLink(instance, uri),
-        leave: () => hideTerminalLink(instance),
-      }))
       instance.open(hostRef.current)
       offTextDrag = enableSelectionDrag(instance, hostRef.current, sessionKey)
 

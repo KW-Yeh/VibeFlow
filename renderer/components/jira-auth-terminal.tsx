@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react'
 import type { Terminal as XTerm } from '@xterm/xterm'
 import { inputJiraAuthLogin } from '@/lib/api'
-import { hideTerminalLink, openTerminalLink, showTerminalLink } from '@/lib/terminal-links'
+import { hideTerminalLink, openTerminalLink, registerTerminalUrls, showTerminalLink } from '@/lib/terminal-links'
 
 export function JiraAuthTerminal({ output, active }: { output: string; active: boolean }) {
   const container = useRef<HTMLDivElement>(null)
@@ -16,7 +16,7 @@ export function JiraAuthTerminal({ output, active }: { output: string; active: b
     let disposed = false
     let resize: ResizeObserver | null = null
     let current: XTerm | null = null
-    void Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit'), import('@xterm/addon-web-links')]).then(([{ Terminal }, { FitAddon }, { WebLinksAddon }]) => {
+    void Promise.all([import('@xterm/xterm'), import('@xterm/addon-fit')]).then(([{ Terminal }, { FitAddon }]) => {
       if (disposed || !container.current) return
       const term = new Terminal({
         convertEol: true,
@@ -33,10 +33,7 @@ export function JiraAuthTerminal({ output, active }: { output: string; active: b
       })
       const fit = new FitAddon()
       term.loadAddon(fit)
-      term.loadAddon(new WebLinksAddon((_event, uri) => openTerminalLink(uri), {
-        hover: (_event, uri) => showTerminalLink(term, uri),
-        leave: () => hideTerminalLink(term),
-      }))
+      registerTerminalUrls(term)
       term.open(container.current)
       fit.fit()
       resize = new ResizeObserver(() => fit.fit())
