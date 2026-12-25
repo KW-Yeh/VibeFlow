@@ -87,6 +87,20 @@ while read -r line; do
 done
 `
 
+/**
+ * Puts the fake `claude`, and a `codex` that is not there, in `dir`. Terminals run them
+ * through sh; on Windows core also starts them through cmd.exe (the model catalog, a
+ * commit message), which passes over a file without an extension and would run the
+ * person's real CLI, so each gets a .cmd for those `-p` calls too.
+ */
+function installFakeAgents(dir) {
+  fs.writeFileSync(path.join(dir, 'claude'), FAKE_AGENT, { mode: 0o755 })
+  fs.writeFileSync(path.join(dir, 'codex'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  if (process.platform !== 'win32') return
+  fs.writeFileSync(path.join(dir, 'claude.cmd'), `@set NODE_OPTIONS=\r\n@"${process.execPath}" "${path.join(root, 'e2e', 'fake-claude-models.mjs')}"\r\n`)
+  fs.writeFileSync(path.join(dir, 'codex.cmd'), '@exit /b 1\r\n')
+}
+
 /** A page with the Done column open: it starts as a narrow strip, which hides the cards most flows look at. */
 async function openPage(browser, options) {
   const page = await browser.newPage(options)
@@ -254,10 +268,8 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
   const argvLog = path.join(tmp, 'agent-argv.log')
   fs.writeFileSync(argvLog, '')
   for (const d of [storeDir, workstation, fakeBin, home]) fs.mkdirSync(d, { recursive: true })
-  fs.writeFileSync(path.join(fakeBin, 'claude'), FAKE_AGENT, { mode: 0o755 })
+  installFakeAgents(fakeBin)
   if (canFakeGh) {
-    // No codex in this run, whatever the machine has installed.
-    fs.writeFileSync(path.join(fakeBin, 'codex'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
     fs.writeFileSync(
       path.join(fakeBin, 'gh'),
       `#!/bin/sh\nexec "${process.execPath}" "${path.join(root, 'e2e', 'fake-gh.mjs')}" "$@"\n`,
@@ -1951,8 +1963,7 @@ test('Web UI: canvas — plan, confirm, a custom flow with a send-back and a con
   const fakeBin = path.join(tmp, 'bin')
   const home = path.join(tmp, 'home')
   for (const d of [storeDir, fakeBin, home]) fs.mkdirSync(d, { recursive: true })
-  fs.writeFileSync(path.join(fakeBin, 'claude'), FAKE_AGENT, { mode: 0o755 })
-  fs.writeFileSync(path.join(fakeBin, 'codex'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  installFakeAgents(fakeBin)
   const { projectPath, cleanup } = await makeRepo({ withRemote: false })
   fs.writeFileSync(
     path.join(storeDir, 'vibeflow-state.json'),
@@ -2304,8 +2315,7 @@ test('Web UI: canvas — a node that stops on a question shows it and takes the 
   const fakeBin = path.join(tmp, 'bin')
   const home = path.join(tmp, 'home')
   for (const d of [storeDir, fakeBin, home]) fs.mkdirSync(d, { recursive: true })
-  fs.writeFileSync(path.join(fakeBin, 'claude'), FAKE_AGENT, { mode: 0o755 })
-  fs.writeFileSync(path.join(fakeBin, 'codex'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
+  installFakeAgents(fakeBin)
   if (canFakeGh) {
     fs.writeFileSync(path.join(fakeBin, 'gh'), `#!/bin/sh\nexec "${process.execPath}" "${path.join(root, 'e2e', 'fake-gh.mjs')}" "$@"\n`, { mode: 0o755 })
   }
