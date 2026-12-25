@@ -509,6 +509,100 @@ test('getWorktreeDiffFile — null for a path that is not part of the diff', asy
   }
 })
 
+// --- the base moving on while a card runs ---
+
+const LINES = ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine']
+const linesWith = (changes) => LINES.map((line, i) => changes[i] ?? line).join('\n') + '\n'
+
+/**
+ * A card that changed line 1 of shared.txt, after which another card's change to
+ * line 9 of the same file (and a new file) landed on main.
+ */
+async function cardBehindBase(t, { withRemote = true } = {}) {
+  const { projectPath, cleanup } = await makeRepo({ withRemote })
+  t.after(cleanup)
+  await writeFile(projectPath, 'shared.txt', linesWith({}))
+  await git(projectPath, 'add', '-A')
+  await git(projectPath, 'commit', '-m', 'add shared')
+  if (withRemote) await git(projectPath, 'push', 'origin', 'main')
+
+  const { worktreePath: wt } = await provision(projectPath, 'mb000001', 'main', 'feature/behind')
+  await writeFile(wt, 'shared.txt', linesWith({ 0: 'ONE by this card' }))
+  await git(wt, 'commit', '-am', 'change line one')
+
+  await writeFile(projectPath, 'shared.txt', linesWith({ 8: 'NINE by another card' }))
+  await writeFile(projectPath, 'other.txt', 'another card\n')
+  await git(projectPath, 'add', '-A')
+  await git(projectPath, 'commit', '-m', 'another card lands')
+  if (withRemote) await git(projectPath, 'push', 'origin', 'main')
+  return { projectPath, wt }
+}
+
+for (const withRemote of [true, false]) {
+  test(`worktree diff — only the card's own changes once the base moved on (${withRemote ? 'origin' : 'local'} base)`, async (t) => {
+    const { wt } = await cardBehindBase(t, { withRemote })
+
+    const entries = await getWorktreeDiffEntries(wt, 'main')
+    assert.deepEqual(
+      entries.map(({ path, status, additions, deletions }) => ({ path, status, additions, deletions })),
+      [{ path: 'shared.txt', status: 'M', additions: 1, deletions: 1 }]
+    )
+
+    const file = await getWorktreeDiffFile(wt, 'main', 'shared.txt')
+    // git() trims stdout, so the old side has no trailing newline.
+    assert.equal(file.oldValue, linesWith({}).trim())
+    assert.equal(file.newValue, linesWith({ 0: 'ONE by this card' }))
+    assert.deepEqual(await getWorktreeDiff(wt, 'main'), [file])
+  })
+}
+
+test('worktree diff — uncommitted and untracked changes still appear once the base moved on', async (t) => {
+  const { wt } = await cardBehindBase(t)
+  await writeFile(wt, 'shared.txt', linesWith({ 0: 'ONE by this card', 1: 'TWO not committed' }))
+  await writeFile(wt, 'README.md', '# sandbox\nnot committed\n')
+  await writeFile(wt, 'fresh.txt', 'untracked\n')
+
+  const entries = await getWorktreeDiffEntries(wt, 'main')
+  const counts = Object.fromEntries(entries.map((e) => [e.path, [e.status, e.additions, e.deletions]]))
+  assert.deepEqual(counts, {
+    'shared.txt': ['M', 2, 2],
+    'README.md': ['M', 1, 0],
+    'fresh.txt': ['?', 0, 0],
+  })
+})
+
+test('worktree diff — merging the base into the card leaves only the card\'s changes', async (t) => {
+  const { wt } = await cardBehindBase(t)
+  await git(wt, 'fetch', 'origin')
+  await git(wt, 'merge', '--no-edit', 'origin/main')
+
+  const file = await getWorktreeDiffFile(wt, 'main', 'shared.txt')
+  assert.deepEqual([file.additions, file.deletions], [1, 1])
+  assert.equal(file.oldValue, linesWith({ 8: 'NINE by another card' }).trim())
+  assert.deepEqual((await getWorktreeDiffEntries(wt, 'main')).map((e) => e.path), ['shared.txt'])
+})
+
+test('worktree diff — without a merge base, compares against the base tip', async (t) => {
+  const { wt } = await cardBehindBase(t)
+  await git(wt, 'checkout', '--orphan', 'unrelated')
+  await git(wt, 'commit', '-m', 'unrelated history')
+  await writeFile(wt, 'shared.txt', linesWith({ 0: 'edited' }))
+
+  const file = await getWorktreeDiffFile(wt, 'main', 'shared.txt')
+  assert.deepEqual([file.additions, file.deletions], [2, 2])
+  assert.equal(file.oldValue, linesWith({ 8: 'NINE by another card' }).trim())
+})
+
+test('captureTaskOutcome — counts only the card\'s own changes once the base moved on', async (t) => {
+  const { wt } = await cardBehindBase(t)
+  await git(wt, 'fetch', 'origin')
+
+  const outcome = await captureTaskOutcome(wt, 'main')
+  assert.deepEqual(outcome.commits.map((c) => c.subject), ['change line one'])
+  assert.deepEqual(outcome.files, [{ path: 'shared.txt', status: 'M', additions: 1, deletions: 1 }])
+  assert.deepEqual([outcome.additions, outcome.deletions], [1, 1])
+})
+
 // --- commitAndPush ---
 
 test('commitAndPush — stages, commits, and publishes the never-pushed branch', async () => {
