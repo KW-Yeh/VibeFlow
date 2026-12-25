@@ -1,8 +1,8 @@
-import { Bell, Bot, FlaskConical, Library, Link2, Moon, Palette, SlidersHorizontal, type LucideIcon } from 'lucide-react'
+import { Bell, Bot, FlaskConical, Library, Link2, Moon, Palette, SlidersHorizontal, Smartphone, type LucideIcon } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 
-export type SettingsCategory = 'general' | 'appearance' | 'notifications' | 'autonomous' | 'models' | 'accounts' | 'library' | 'experimental'
+export type SettingsCategory = 'general' | 'appearance' | 'notifications' | 'remote' | 'autonomous' | 'models' | 'accounts' | 'library' | 'experimental'
 
 export interface SettingsCategoryDef {
   id: SettingsCategory
@@ -15,6 +15,7 @@ export const SETTINGS_CATEGORIES: SettingsCategoryDef[] = [
   { id: 'general', label: '一般', description: '版本、Auto Mode 預設、工作站資料夾與 System Prompt。', icon: SlidersHorizontal },
   { id: 'appearance', label: '外觀', description: '背景圖與玻璃效果，改動立即生效。', icon: Palette },
   { id: 'notifications', label: '通知', description: '卡片到哪些階段時提醒你。', icon: Bell },
+  { id: 'remote', label: '手機遠端', description: '用手機查看與操作這台電腦，開關立即生效。', icon: Smartphone },
   { id: 'autonomous', label: '下班派工', description: '同時執行數、額度等待與晨報。', icon: Moon },
   { id: 'models', label: '模型與 Agent', description: 'Claude Code 全螢幕、Jev 自動選擇與各 Agent CLI 的 model 清單。', icon: Bot },
   { id: 'accounts', label: '帳號連線', description: 'GitHub CLI 與 Atlassian（Jira）登入。', icon: Link2 },

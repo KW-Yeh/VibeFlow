@@ -785,17 +785,6 @@ export async function listSessions(): Promise<{ backend: 'pty' | 'tmux'; session
 }
 
 /**
- * Subscribe to PTY data. The payload carries `sessionKey` to identify which
- * terminal pane the data belongs to.
- */
-export function onTermData(
-  callback: (payload: { sessionKey: string; data: string }) => void
-): () => void {
-  const b = bridge()
-  return b ? b.term.onData(callback) : () => {}
-}
-
-/**
  * Subscribe to PTY exit events. Carries `sessionKey`.
  */
 export function onTermExit(
@@ -881,6 +870,13 @@ export async function tasteMetrics(): Promise<Awaited<ReturnType<TasteApi['metri
 export function onTasteChanged(callback: () => void): () => void {
   const b = bridge()
   return b ? b.taste.onChanged(callback) : () => {}
+}
+
+type RemoteApi = NonNullable<ReturnType<typeof bridge>>['remote']
+
+/** 手機遠端, this computer's side; null without a bridge. Components go through `lib/use-remote`. */
+export function remoteApi(): RemoteApi | null {
+  return bridge()?.remote ?? null
 }
 
 type CanvasApi = NonNullable<ReturnType<typeof bridge>>['canvas']

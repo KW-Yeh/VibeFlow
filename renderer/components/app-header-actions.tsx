@@ -2,12 +2,13 @@ import { createContext, useContext, useEffect, useRef, useState, type ReactNode 
 import { ChevronDown, Settings } from 'lucide-react'
 
 import { NewTaskButton } from '@/components/new-task-button'
+import { RemoteIndicator } from '@/components/remote-indicator'
 import { UsageGlance } from '@/components/usage-glance'
 import { IconButton } from '@/components/ui/icon-button'
 import { cn } from '@/lib/utils'
 
 /** What the page header's app-wide buttons do; provided once by the home page. */
-export const AppHeaderContext = createContext<{ onOpenSettings?: () => void; onOpenRetro?: () => void; nightShift?: ReactNode }>({})
+export const AppHeaderContext = createContext<{ onOpenSettings?: () => void; onOpenRemoteSettings?: () => void; onOpenRetro?: () => void; nightShift?: ReactNode }>({})
 
 /** The new-task button's menu: the other kinds of card it can open. */
 function NewTaskMenu({ onOpenRetro }: { onOpenRetro: () => void }) {
@@ -63,12 +64,13 @@ function NewTaskMenu({ onOpenRetro }: { onOpenRetro: () => void }) {
   )
 }
 
-/** The right end of every view's tab row: plan usage, settings, then the new-task button and its menu. */
+/** The right end of every view's tab row: connected phones, plan usage, settings, then the new-task button and its menu. */
 export function AppHeaderActions({ onNewTask, className }: { onNewTask: () => void; className?: string }) {
-  const { onOpenSettings, onOpenRetro, nightShift } = useContext(AppHeaderContext)
+  const { onOpenSettings, onOpenRemoteSettings, onOpenRetro, nightShift } = useContext(AppHeaderContext)
   return (
     <div className={cn('ml-auto flex shrink-0 items-center gap-1.5', className)}>
       {nightShift}
+      <RemoteIndicator onOpenSettings={onOpenRemoteSettings} />
       <UsageGlance />
       {onOpenSettings && (
         <IconButton aria-label="設定" title="設定（System Prompt）" className="size-8" onClick={onOpenSettings}>

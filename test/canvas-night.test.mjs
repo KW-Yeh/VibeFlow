@@ -130,3 +130,67 @@ test('caffeinate runs only during the night, on macOS (factory-autopilot AC-34)'
   createKeepAwake({ platform: 'linux', start }).set(true)
   assert.equal(log.length, 2)
 })
+
+/** Helpers that never run; `end()` is one ending by itself. */
+function fakeHelpers() {
+  const made = []
+  const start = (command, args) => {
+    const helper = { command, args, killed: false, on: (event, cb) => { if (event === 'exit') helper.end = cb }, kill: () => { helper.killed = true } }
+    made.push(helper)
+    return helper
+  }
+  return { made, start }
+}
+
+test('Windows is kept awake by a hidden PowerShell that waits for the host (mobile-remote AC-25)', () => {
+  const { made, start } = fakeHelpers()
+  const awake = createKeepAwake({ platform: 'win32', pid: 42, start })
+  awake.set(true)
+  assert.equal(made.length, 1)
+  assert.equal(made[0].command, 'powershell.exe')
+  const script = made[0].args.at(-1)
+  assert.match(script, /GetProcessById\(42\)/)
+  assert.match(script, /SetThreadExecutionState\(\[uint32\]2147483649\)/)
+  awake.set(false)
+  assert.equal(made[0].killed, true)
+})
+
+test('two reasons to stay awake do not end each other', () => {
+  const { made, start } = fakeHelpers()
+  const awake = createKeepAwake({ platform: 'win32', start })
+  awake.set(true)
+  awake.hold('remote', true)
+  assert.equal(made.length, 1, 'one helper serves both')
+  awake.set(false)
+  assert.equal(made[0].killed, false)
+  awake.hold('remote', false)
+  assert.equal(made[0].killed, true)
+  awake.hold('remote', true)
+  assert.equal(made.length, 2)
+})
+
+test('a helper that ends by itself can be started again, but not on every call', () => {
+  const { made, start } = fakeHelpers()
+  let now = 0
+  const awake = createKeepAwake({ platform: 'win32', start, now: () => now })
+  awake.set(true)
+  made[0].end()
+  awake.set(true)
+  assert.equal(made.length, 1)
+  now = 60_000
+  awake.set(true)
+  assert.equal(made.length, 2)
+  made[1].end()
+  awake.set(false)
+  awake.set(true)
+  assert.equal(made.length, 3, 'turning it off and on again starts at once')
+  made[1].end()
+  awake.set(true)
+  assert.equal(made.length, 3, 'an old helper ending late is not the current one')
+})
+
+test('a program the system refuses to start is not an error', () => {
+  const awake = createKeepAwake({ platform: 'win32', start: () => { throw new Error('blocked by policy') } })
+  awake.set(true)
+  awake.set(false)
+})

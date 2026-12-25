@@ -147,5 +147,12 @@ export type {
   WaitKind,
   WriteAccess,
 } from '../../packages/core/src/canvas'
+export type {
+  RemoteAuditEntry,
+  RemoteDeviceInfo,
+  RemotePairing,
+  RemoteSettingsPatch,
+  RemoteStatus,
+} from '../../packages/core/src/remote/status'
 export type { DecideAction } from '../../packages/core/src/canvas-engine'
 export type { CanvasNotifyPayload, CanvasResearchFiles, CanvasSpecVersions, CanvasTaskFiles } from '../../packages/core/src/client'

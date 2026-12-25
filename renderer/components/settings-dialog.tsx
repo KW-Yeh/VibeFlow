@@ -24,6 +24,7 @@ import { NotificationSettingsSection, desktopPermission } from '@/components/not
 import { fieldClass } from '@/components/ui/field'
 import { SettingsNav, SETTINGS_CATEGORIES, type SettingsCategory } from '@/components/settings-nav'
 import { AppearanceSettingsSection } from '@/components/appearance-settings'
+import { RemoteSettingsSection } from '@/components/remote-settings'
 import {
   cancelGithubAuthLogin,
   cancelJiraAuthLogin,
@@ -44,6 +45,7 @@ import {
   startJiraAuthLogin,
   saveJevApiKey,
 } from '@/lib/api'
+import { useRelayDraft } from '@/lib/use-remote'
 import { cn } from '@/lib/utils'
 import { CopyFeedbackIcon } from '@/components/ui/copy-feedback-icon'
 import type {
@@ -74,6 +76,8 @@ type GithubAuthPhase = 'idle' | 'starting' | 'waiting' | 'success' | 'error'
 
 interface SettingsDialogProps {
   open: boolean
+  /** The category shown when it opens. */
+  initialCategory?: SettingsCategory
   /** Current custom system prompt ('' = no user prompt). */
   systemPrompt: string
   /** Current global workstation path ('' = the ~/Desktop default is in effect). */
@@ -110,6 +114,7 @@ interface SettingsDialogProps {
 
 export function SettingsDialog({
   open,
+  initialCategory = 'general',
   systemPrompt,
   workstationPath,
   autoMode,
@@ -160,6 +165,7 @@ export function SettingsDialog({
   const [copiedCode, setCopiedCode] = useState(false)
   const [category, setCategory] = useState<SettingsCategory>('general')
   const [appearanceError, setAppearanceError] = useState<string | null>(null)
+  const relay = useRelayDraft()
 
   useEffect(() => {
     if (open) {
@@ -171,7 +177,8 @@ export function SettingsDialog({
       setPointFieldsText(jiraStoryPointsFields.join(', '))
       setDesktopBlocked(desktopPermission() === 'denied' || desktopPermission() === 'unsupported')
       setGithubPage(false)
-      setCategory('general')
+      setCategory(initialCategory)
+      relay.reset()
       setAppearanceError(null)
       setJevKeyInput('')
       setJevError(null)
@@ -331,17 +338,22 @@ export function SettingsDialog({
   const isUnset = trimmed === ''
   const pointFields = pointFieldsText.split(',').map((value) => value.trim()).filter(Boolean)
   const validPointFields = pointFields.every((field) => /^customfield_\d+$/.test(field))
-  const canSubmit = !saving && validPointFields
+  const canSubmit = !saving && !relay.busy && validPointFields
   const dirty: Partial<Record<SettingsCategory, boolean>> = {
     general: trimmed !== systemPrompt.trim() || workstation.trim() !== workstationPath || auto !== autoMode,
     notifications: JSON.stringify(notif) !== JSON.stringify(notifications),
     accounts: pointFields.join(',') !== jiraStoryPointsFields.join(','),
     models: fullscreen !== claudeFullscreen,
+    remote: relay.dirty,
     autonomous: JSON.stringify(autonomous) !== JSON.stringify(savedAutonomous),
   }
 
-  const handleSubmit = () => {
+  const handleSubmit = async () => {
     if (!canSubmit) return
+    if (relay.dirty && !(await relay.save())) {
+      setCategory('remote')
+      return
+    }
     onSave(trimmed, workstation.trim(), auto, notif, pointFields, fullscreen, dirty.autonomous && autonomous ? autonomous : undefined)
   }
 
@@ -755,6 +767,7 @@ export function SettingsDialog({
             />
           </section>
     ),
+    remote: <RemoteSettingsSection relay={relay} />,
     autonomous: autonomous && <AutonomousSettingsSection value={autonomous} onChange={setAutonomous} />,
     models: (
         <div className="space-y-6">
@@ -905,7 +918,7 @@ export function SettingsDialog({
                 </Button>
                 <Button
                   size="sm"
-                  onClick={handleSubmit}
+                  onClick={() => void handleSubmit()}
                   disabled={!canSubmit}
                   className={cn(saving && 'opacity-80')}
                 >

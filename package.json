@@ -17,13 +17,15 @@
     "start": "node scripts/start.mjs",
     "build:web": "node scripts/build-web.mjs",
     "build:npm": "node scripts/build-npm.mjs",
-    "test:e2e": "node scripts/run-tests.mjs ./e2e/web.e2e.mjs",
+    "build:mobile": "node scripts/build-mobile.mjs",
+    "relay:setup": "node --experimental-strip-types --import ./test/support/register.mjs --no-warnings scripts/relay.mjs setup",
+    "relay:deploy": "node --experimental-strip-types --import ./test/support/register.mjs --no-warnings scripts/relay.mjs deploy",
+    "test:e2e": "npm run build:mobile && node scripts/run-tests.mjs ./e2e/web.e2e.mjs ./e2e/mobile.e2e.mjs",
     "doctor": "node --experimental-strip-types --import ./test/support/register.mjs scripts/vibeflow.mjs doctor"
   },
   "dependencies": {
     "motion": "^12.42.2",
     "node-pty": "^1.1.0",
-    "peerjs": "^1.5.5",
     "qrcode": "^1.5.4"
   },
   "devDependencies": {

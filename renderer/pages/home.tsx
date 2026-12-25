@@ -12,6 +12,7 @@ import { EditTaskDialog, type EditTaskPayload } from '@/components/edit-task-dia
 import { useShortcuts } from '@/lib/shortcuts'
 import { NewTaskDialog, type NewTaskDraft, type NewTaskInitial } from '@/components/new-task-dialog'
 import { SettingsDialog } from '@/components/settings-dialog'
+import type { SettingsCategory } from '@/components/settings-nav'
 import { TmuxNotice } from '@/components/tmux-notice'
 import { NightShiftStatus, ReportsDialog, tonightCount } from '@/components/autonomous'
 import { AppHeaderContext } from '@/components/app-header-actions'
@@ -22,14 +23,12 @@ import { MoreMenuContext, type MoreEntry } from '@/components/more-menu'
 import type { BoardView } from '@/components/ui/view-tabs'
 import { AttentionProvider } from '@/lib/attention-context'
 import { CardBusyProvider, useCardBusyState } from '@/lib/card-busy'
-import { RemoteShareDialog } from '@/components/remote-share-dialog'
 import { NotificationToaster, type Toast } from '@/components/notification-toaster'
 import { withNotificationDefaults } from '@/components/notification-settings'
 import { DialogShell } from '@/components/ui/dialog-shell'
 import { TagsProvider } from '@/components/task-tags'
 import { moveTaskInColumn } from '@/lib/board-order'
 import { FileText, Inbox, Loader2, Moon, Terminal, X } from 'lucide-react'
-import { useRemoteHost } from '@/hooks/use-remote-host'
 import {
   canvasApi,
   cleanupTask,
@@ -182,6 +181,7 @@ export default function HomePage() {
 
   // Settings dialog state
   const [settingsOpen, setSettingsOpen] = useState(false)
+  const [settingsCategory, setSettingsCategory] = useState<SettingsCategory>('general')
   const [savingSettings, setSavingSettings] = useState(false)
   const [settingsError, setSettingsError] = useState<string | null>(null)
 
@@ -196,9 +196,6 @@ export default function HomePage() {
   const [editError, setEditError] = useState<string | null>(null)
   // A card to start once the board that holds its latest state has rendered.
   const [startRequest, setStartRequest] = useState<string | null>(null)
-
-  // Remote share state
-  const [remoteShareOpen, setRemoteShareOpen] = useState(false)
 
   const [selectedTaskId, setSelectedTaskId] = useState<string | null>(null)
   // The 終端機 page's shells live in core's store. A pane opened here shows at
@@ -718,9 +715,6 @@ export default function HomePage() {
     }
   }
 
-  // Remote control has no entry point for now: nothing calls startSharing, so
-  // the host never registers with the public PeerJS broker. The dialog and the
-  // host stay wired up so the feature can be handed back with one prop.
   const github = useGithubInbox(board, loaded)
   const jira = useJiraInbox(loaded, jiraScope)
   const taskLinks = useGithubTaskLinks(board, loaded)
@@ -759,6 +753,12 @@ export default function HomePage() {
     [tonight, release?.enabled, concurrency]
   )
 
+  const openSettings = (category: SettingsCategory = 'general') => {
+    setSettingsError(null)
+    setSettingsCategory(category)
+    setSettingsOpen(true)
+  }
+
   const headerActions = React.useMemo(
     () => ({
       nightShift: (
@@ -767,10 +767,8 @@ export default function HomePage() {
           {releaseError && <span role="alert" className="text-xs text-destructive">{releaseError}</span>}
         </>
       ),
-      onOpenSettings: () => {
-        setSettingsError(null)
-        setSettingsOpen(true)
-      },
+      onOpenSettings: () => openSettings(),
+      onOpenRemoteSettings: () => openSettings('remote'),
       onOpenRetro: () => {
         void listRecentProjects().then(setRecentProjects)
         setRetroOpen(true)
@@ -778,14 +776,6 @@ export default function HomePage() {
     }),
     [board, release, concurrency, releaseError]
   )
-  const remoteHost = useRemoteHost({
-    board,
-    autoMode,
-    onStateChange: (next) => {
-      setBoard(next)
-      void persistBoard(next)
-    },
-  })
 
   return (
     <TagsProvider value={tagsValue}>
@@ -883,10 +873,7 @@ export default function HomePage() {
                       onCreateJira={createJiraTask}
                       onConvertGithub={handleConvertGithubItem}
                       onOpenTask={openTask}
-                      onOpenSettings={() => {
-                        setSettingsError(null)
-                        setSettingsOpen(true)
-                      }}
+                      onOpenSettings={() => openSettings()}
                       onNewTask={handleOpenNewTask}
                     />
                   }
@@ -994,6 +981,7 @@ export default function HomePage() {
             <ReportsDialog open={reportsOpen} onClose={() => setReportsOpen(false)} />
             <SettingsDialog
               open={settingsOpen}
+              initialCategory={settingsCategory}
               systemPrompt={systemPrompt}
               workstationPath={workstationPath}
               autoMode={autoMode}
@@ -1034,20 +1022,6 @@ export default function HomePage() {
                   </div>
                 </div>
                 </DialogShell>
-              )}
-            </AnimatePresence>
-            <AnimatePresence>
-              {remoteShareOpen && remoteHost.roomCode && (
-                <RemoteShareDialog
-                  key="remote-share-dialog"
-                  roomCode={remoteHost.roomCode}
-                  peerCount={remoteHost.peerCount}
-                  onClose={() => setRemoteShareOpen(false)}
-                  onStop={() => {
-                    remoteHost.stopSharing()
-                    setRemoteShareOpen(false)
-                  }}
-                />
               )}
             </AnimatePresence>
             <NotificationToaster

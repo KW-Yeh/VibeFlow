@@ -163,7 +163,7 @@ test('I5 — the section-eyebrow class string lives only in ui/section-label.tsx
 })
 
 test('I6 — drawers/dialogs use DialogShell headers, not hand-written <h2>', () => {
-  const targets = ['components/sub-agent-drawer.tsx', 'components/remote-share-dialog.tsx']
+  const targets = ['components/remote-pairing-dialog.tsx']
   const violations = []
   for (const file of FILES) {
     if (!targets.includes(rel(file))) continue

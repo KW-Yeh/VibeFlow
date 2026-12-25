@@ -2,7 +2,9 @@
 
 > **版本**：v1.0  
 > **日期**：2026-06-20  
-> **狀態**：host 端已實作（`17108bc`，2026-06-20）
+> **狀態**：已被 [mobile-remote](../features/mobile-remote/spec.md) 取代，本文只保留作為紀錄
+>
+> 2026-12-25 註記：PeerJS／WebRTC 的 host 端程式與 `peerjs` 套件已移除，下面提到的檔案都不存在了。
 >
 > 2026-10-03 註記：原狀態欄寫「待實作」，但 host 端已依本文的訊息協議（`vf:*` / `client:*`）實作在
 > `renderer/hooks/use-remote-host.ts` 與 `renderer/components/remote-share-dialog.tsx`，由 `renderer/pages/home.tsx` 掛載，
