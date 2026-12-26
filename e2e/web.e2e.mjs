@@ -2851,8 +2851,8 @@ esac
   await message.fill('https://github.com/acme/shop/pull/7')
   await drawer.getByRole('button', { name: '送出', exact: true }).click()
   await eventually(() => task().branch === 'claude/export', () => `the PR is taken over\n${JSON.stringify(task().waiting)}\n${hostLog.slice(-2000)}`)
-  assert.ok(fs.existsSync(path.join(task().worktreePath, 'src', 'export.ts')))
   await eventually(() => task().placement?.nodes[task().placement.index].kind === 'watch_pr', 'its PR is looked after here')
+  assert.ok(fs.existsSync(path.join(task().worktreePath, 'src', 'export.ts')))
   await drawer.getByRole('tab', { name: 'Git diff' }).click()
   await drawer.getByText('export.ts').first().waitFor()
 
