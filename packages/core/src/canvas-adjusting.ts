@@ -31,6 +31,7 @@ import {
   currentRun,
   endsOnQuestion,
   gatePass,
+  inCloud,
   nodeSessionKey,
   parseScope,
   scopeSize,
@@ -78,6 +79,7 @@ export interface AdjustContext {
   siblingsOf(task: CanvasTask): CanvasTask[]
   gateOf(templateId: string | undefined): PlanGate | undefined
   newTask(from: CanvasTask, text: string): Promise<Research>
+  tellCloud(taskId: string, text: string): Promise<void>
 }
 
 type Adjustment = NonNullable<CanvasTask['adjustment']>
@@ -132,6 +134,8 @@ export function createAdjusting(c: AdjustContext) {
     return c.guarded(taskId, async () => {
       const task = c.requireTask(taskId)
       if (task.status === 'done') fail('TASK_DONE', '已完成的任務不能調整，改用「以這張為基礎開新任務」')
+      // Its session cannot be paused from here, so nothing may change under it.
+      if (inCloud(task) && currentRun(task)) fail('IN_CLOUD', '這張任務在雲端執行，直接傳訊息給雲端 session；要改規格就先停止')
       const said = { text, at: deps.now() }
       if (task.adjustment) {
         patch(taskId, (a) => ({ ...a, texts: [...a.texts, said], ...(kind ? { kind } : {}) }))
@@ -512,7 +516,10 @@ export function createAdjusting(c: AdjustContext) {
         const text = mergeTexts(a.texts)
         const others = c.siblingsOf(task).filter((t) => a.plan!.affects.includes(t.title) && t.status !== 'done')
         await apply(taskId)
-        for (const other of others) void adjust(other.id, `「${task.title}」調整了規格，這張也要跟著更新：\n\n${text}`).catch(() => {})
+        for (const other of others) {
+          const say = `「${task.title}」調整了規格，這張也要跟著更新：\n\n${text}`
+          void (inCloud(other) && currentRun(other) ? c.tellCloud(other.id, say) : adjust(other.id, say)).catch(() => {})
+        }
       }
     }
   }

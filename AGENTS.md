@@ -121,6 +121,7 @@ packages/                  npm workspaces (see packages/core/IPC_API_MAP.md)
 │   ├── release.ts / report.ts  release slots and order; batch reports (table, narrative, retention)
 │   ├── progress-tracker.ts finds and tails each running card's transcripts + hook events
 │   ├── canvas.ts / canvas-engine.ts / canvas-store.ts  the factory (工廠): types and rules, the step engine, its own state file
+│   ├── cloud-session.ts   opens and tells Claude / Codex cloud sessions, picks an environment, finds the PR
 │   ├── remote/            手機遠端, the computer's side: gateway.ts (the only commands a phone has), snapshot.ts (the only fields it sees), session / relay-client / store; phone.ts and protocol.ts are the phone's side and renderer-safe
 │   └── artifacts.ts, decisions.ts, recent-projects.ts, library.ts, subagents.ts, …
 ├── core/builtin-skills/   skills VibeFlow ships (copied to dist/builtin-skills by build:npm)

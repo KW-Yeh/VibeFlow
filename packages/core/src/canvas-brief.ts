@@ -518,3 +518,51 @@ export function runLine(run: NodeRun, rounds?: number): string {
   if (rounds) bits.push(`退回 ${rounds} 次`)
   return bits.join(' · ')
 }
+
+export interface CloudBriefInput extends Pick<NodeBriefInput, 'taskTitle' | 'note' | 'siblings' | 'ownCriteria' | 'spec' | 'plan' | 'branch' | 'feedback' | 'hints' | 'assumptions' | 'baseMoved'> {
+  /** The branch the PR goes to; absent = the repository's default. */
+  base?: string
+  /** What the PR's description must contain for VibeFlow to know it. */
+  mark: string
+  /** Names of the files the person attached, which stay on their computer. */
+  attachments?: string[]
+}
+
+/**
+ * The whole task for one cloud session. It sees the repository and nothing else
+ * of this computer, so everything it needs is written out, and nothing of
+ * VibeFlow's own commands is mentioned.
+ */
+export function cloudBrief(input: CloudBriefInput): string {
+  const siblings = input.siblings ?? []
+  const own = input.ownCriteria ?? []
+  return [
+    `任務：${input.taskTitle}`,
+    '',
+    '你要在雲端獨立完成這張任務，從寫程式到開好 Draft PR。規劃已經做完並經過確認，沒有人在線上回答問題。',
+    '',
+    '## 怎麼做',
+    `1. 從分支 ${input.branch ?? '目前的分支'} 開始。環境指定你用別的分支時，就用它指定的分支，但要包含 ${input.branch ?? '這個分支'} 的內容。`,
+    '2. 照 spec 與 plan 實作。spec 是約束，plan 是建議；範圍外的發現只記錄，不處理。',
+    '3. 補上對應的測試，跑專案自己的檢查，並逐條驗證驗收條件。沒過就修到通過。',
+    `4. commit、push，然後開一個 Draft PR${input.base ? `，base 是 ${input.base}` : ''}。專案有 PR 範本就照範本寫，並寫出每條驗收條件怎麼驗證、哪些沒有驗證。`,
+    `5. PR 說明的最後一行原封不動寫上：${input.mark}`,
+    '',
+    '開 PR 是最後一步：全部做完才開，開了之後不要再 push，後續會由別人接手。不要 merge、force push 或推到共用分支。',
+    '有兩種可行的做法時選比較保守的，寫進 PR 的「假設」。規格有矛盾、沒辦法做下去時，把原因寫在最後的回覆停下，不要開 PR。',
+    ...(input.note || own.length || siblings.length ? [
+      '',
+      '## 這張任務的範圍',
+      ...(input.note ? [input.note] : []),
+      ...(own.length ? [`負責的驗收條件：${own.join('、')}`] : []),
+      ...(siblings.length ? ['spec 和 plan 涵蓋整個規劃。其他任務負責的部分不要在這張做：', ...siblings.map((t) => `- 「${t.title}」${t.note?.trim() ? `：${t.note.trim()}` : ''}${t.criteria?.length ? `（${t.criteria.join('、')}）` : ''}`)] : []),
+    ] : []),
+    ...(input.feedback ? ['', '## 這次要處理的內容', input.feedback] : []),
+    ...(input.hints?.length ? ['', '## 使用者補充', ...input.hints.map((h) => `- ${h}`)] : []),
+    ...(input.assumptions?.length ? ['', '## 已經決定的事', ...input.assumptions.map((q) => `- ${q.question} → ${q.suggestion}`)] : []),
+    ...(input.baseMoved?.length ? ['', `規劃之後 base 又改過這些檔案，先確認 plan 還適用：${named(input.baseMoved)}`] : []),
+    ...(input.attachments?.length ? ['', `使用者附了檔案（${input.attachments.join('、')}），留在使用者的電腦上，你看不到；需要的內容以 spec 為準。`] : []),
+    ...(input.spec ? ['', '## spec', input.spec] : []),
+    ...(input.plan ? ['', '## plan', input.plan] : []),
+  ].join('\n')
+}

@@ -132,6 +132,8 @@ export function CanvasPage({
   const now = useMinuteClock()
   const [asked, setAsked] = useState<{ id: string; tab: DrawerTab } | null>(null)
   const [settings, setSettings] = useState<'never' | 'open' | 'closed'>('never')
+  /** Counts the times the list of cloud environments was asked for. */
+  const [toCloud, setToCloud] = useState(0)
   const [query, setQuery] = useState('')
   const [project, setProject] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -176,6 +178,10 @@ export function CanvasPage({
   }, [onSelect, selected])
 
   const inSettings = settings === 'open'
+  const manageCloud = () => {
+    setSettings('open')
+    setToCloud((n) => n + 1)
+  }
   const lists = useMemo(() => (state ? factoryLists(state) : null), [state])
   // Tonight's list is a section of its own, partly made of tasks the others show too.
   const everything = useMemo(() => (lists && state
@@ -239,7 +245,7 @@ export function CanvasPage({
                 <div className="flex flex-col gap-8 px-4 py-6 sm:px-6">
                   {!connected && <p role="status" className="rounded-md border border-warning/50 px-3 py-2 text-sm text-warning">已和 VibeFlow 斷線。畫面停在最後收到的狀態，恢復連線前不能操作。</p>}
                   <fieldset disabled={!connected} className="min-w-0">
-                    <TaskComposer state={state} onOpen={open} />
+                    <TaskComposer state={state} onOpen={open} onManageCloud={manageCloud} />
                   </fieldset>
                   {error && (
                     <div role="alert" className="flex items-center gap-3 rounded-md border border-destructive/50 px-3 py-2 text-sm text-destructive">
@@ -313,7 +319,7 @@ export function CanvasPage({
             </main>
             {settings !== 'never' && (
               <div className={cn('h-full', !inSettings && 'hidden')}>
-                <FlowSettings state={state} connected={connected} onBack={() => setSettings('closed')} />
+                <FlowSettings state={state} connected={connected} toCloud={toCloud} onBack={() => setSettings('closed')} />
               </div>
             )}
             <TaskDrawer

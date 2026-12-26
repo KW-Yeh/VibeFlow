@@ -10,8 +10,8 @@ import { git, makeRepo, writeFile } from './repo.mjs'
 
 const tick = () => new Promise((r) => setTimeout(r, 0))
 
-export async function harness(t, { templates } = {}) {
-  const { root, projectPath, cleanup } = await makeRepo({ withRemote: false })
+export async function harness(t, { templates, withRemote = false } = {}) {
+  const { root, projectPath, remotePath, cleanup } = await makeRepo({ withRemote })
   // First of all: a step that is still starting would make the folders below again. Some tests hold one back for good.
   t.after(() => Promise.race([engine.idle(), new Promise((resolve) => setTimeout(resolve, 1500))]))
   t.after(cleanup)
@@ -20,7 +20,7 @@ export async function harness(t, { templates } = {}) {
   let now = 1000
   let state = defaultCanvasState(0)
   if (templates) state.templates.push(...templates)
-  const log = { starts: [], killed: [], delivered: [], keys: [], notes: [], tracked: [], scored: [], watching: [], scoreResult: true, pushProblem: null, preflights: [], preflightResult: { ok: true }, boardShift: false, awake: [] }
+  const log = { starts: [], killed: [], delivered: [], keys: [], notes: [], tracked: [], scored: [], watching: [], scoreResult: true, pushProblem: null, preflights: [], preflightResult: { ok: true }, boardShift: false, awake: [], opened: [], told: [], cloudPrs: [], cloudAsked: 0 }
   const alive = new Set()
   const activity = new Map()
   const replies = new Map()
@@ -66,6 +66,16 @@ export async function harness(t, { templates } = {}) {
     git: runGit,
     prStatus: async () => ({ number: 7, url: 'https://github.com/o/r/pull/7', state: 'OPEN' }),
     lookUpPr: async (_p, number) => ({ number, url: `https://github.com/o/r/pull/${number}`, title: 'Fix it', branch: 'fix-it', base: 'main', repo: 'o/r', mine: true }),
+    async openCloud(target, cwd, prompt, ended) {
+      log.opened.push({ target, cwd, prompt, ended })
+      const id = `session_${log.opened.length}`
+      return { id, url: `https://claude.ai/code/${id}` }
+    },
+    async tellCloud(session, cwd, text) { log.told.push({ id: session.id, text }) },
+    async cloudPr(_task, find) {
+      log.cloudAsked += 1
+      return log.cloudPrs.find((pr) => ('number' in find ? pr.number === find.number : pr.mark === find.mark)) ?? null
+    },
     quotaChanged() {},
     pushProblem: async () => log.pushProblem,
     preflight: async (task, commands) => {
@@ -126,7 +136,7 @@ export async function harness(t, { templates } = {}) {
     return node?.deliverable?.sections.map((s) => `## ${s}\n無\n`).join('') || undefined
   }
   const reporting = { ...engine, report: (key, input) => engine.report(key, { report: filled(key), ...input }) }
-  return { engine: reporting, bare: engine, deps, log, state: () => state, task, turnEnds, settle, currentKey, addTask, projectPath, root, alive, activity, replies, unwritten, usage, setNow: (at) => (now = at), setState: (s) => (state = s) }
+  return { engine: reporting, bare: engine, deps, log, state: () => state, task, turnEnds, settle, currentKey, addTask, projectPath, remotePath, root, alive, activity, replies, unwritten, usage, setNow: (at) => (now = at), setState: (s) => (state = s) }
 }
 
 export const SMALL = { files: ['src/a.ts', 'test/a.test.ts'], contract: false, data: false, deps: false, reversible: true, checks: [], questions: [] }

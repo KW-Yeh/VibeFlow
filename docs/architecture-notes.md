@@ -131,6 +131,13 @@ conventions"). Each note pins the decisions behind one feature; its spec under
   - What a wait asks, its buttons and the first one come from `factory-view.ts` (`taskAsk`, `planStop`),
     shared by the page and the phone. A new `WaitKind`, `PlanWaitKind` or action goes there and into the
     engine's `decide` / `decideResearch`; the phone needs nothing else.
+- **Factory tasks in the cloud** (`cloud-session.ts`, "cloud" in `canvas-engine.ts`; spec: `docs/features/cloud-tasks/`):
+  - `cloudNodes` replaces every step up to 開 PR with one `cloud` step when the task is placed. Nothing
+    runs on this computer, so it holds no slot; the CLI ends as soon as the session is known.
+  - No CLI reports a cloud session's progress. The prompt asks for a mark (`vibeflow-task: <task>-<run>`)
+    in the PR body, and `watchCloud` looks for it through `gh` once a minute.
+  - Environments are never listed through an account's credentials: `/remote-env` runs in a pty, and
+    the default it writes is read and put back. A change to that must keep the rest of the file.
 - **What the page holds for the factory** (`renderer/lib/`): `use-canvas.ts` keeps the one subscription to
   `canvas:changed`, `use-session-progress.ts` what each session is doing, `factory-draft.ts` the box's draft
   and what was shelved for it, `plan-draft.ts` the person's changes to a finished plan. They are module

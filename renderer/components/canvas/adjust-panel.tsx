@@ -1,7 +1,7 @@
 import { useEffect, useState } from 'react'
 
 import { currentVersion } from '../../../packages/core/src/canvas-adjust'
-import { LOOP_FOR_KIND, RESEARCH_KIND_LABELS } from '../../../packages/core/src/canvas'
+import { LOOP_FOR_KIND, RESEARCH_KIND_LABELS, currentRun, inCloud } from '../../../packages/core/src/canvas'
 import { DiffFileViewer } from '@/components/diff-file'
 import { MarkdownContent } from '@/components/markdown-content'
 import { Button } from '@/components/ui/button'
@@ -88,6 +88,18 @@ export function AdjustBox({ task, onOpenResearch }: { task: CanvasTask; onOpenRe
           const research = await canvasApi()?.basedOn({ taskId: task.id, text })
           if (research) onOpenResearch(research.id)
         }}
+      />
+    )
+  }
+  if (inCloud(task) && currentRun(task)) {
+    return (
+      <AdjustForm
+        key="cloud"
+        label="傳訊息給雲端 session"
+        placeholder="寫要它補充或改正的事，或貼上它開的 PR 連結"
+        hint="直接送到雲端的對話，不更新規格。要改規格，先停止再調整。"
+        submitLabel="送出"
+        send={(text) => canvasApi()?.adjust({ taskId: task.id, text })}
       />
     )
   }

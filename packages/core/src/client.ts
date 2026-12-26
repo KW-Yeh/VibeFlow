@@ -43,8 +43,9 @@ export interface TerminalForkedPayload {
 import type { RemoteStatus, RemoteAuditEntry, RemoteSettingsPatch } from './remote/status'
 import type { SubAgentRun } from './subagents'
 import type { AdjustEffect } from './canvas-adjust'
-import type { AdjustmentRecord, CanvasSettings, CanvasState, CanvasTask, LoopNode, LoopTemplate, NightSettings, PlanGate, PlanningAgent, PlanSchedule, Research, ResearchKind, TaskProposal, TemplateProblems } from './canvas'
+import type { AdjustmentRecord, CanvasSettings, CanvasState, CanvasTask, CloudEnvironment, LoopNode, LoopTemplate, NightSettings, PlanGate, PlanningAgent, PlanSchedule, Research, ResearchKind, TaskProposal, TemplateProblems } from './canvas'
 import type { DecideAction, PlanAction } from './canvas-engine'
+import type { CloudPickEvent } from './cloud-session'
 import type { DeliveryVia } from './mailbox'
 import type { ProgressNotification, TaskProgress } from './progress'
 import type { ChatAttachment, Conversation } from './chat-store'
@@ -454,7 +455,7 @@ export function createBridge(t: BridgeTransport) {
     onNotify: (callback: (payload: CanvasNotifyPayload) => void): (() => void) => t.on('canvas:notify', (p) => callback(p as CanvasNotifyPayload)),
     createResearch: (input: { title: string; background?: string; projectPath: string; agent?: AgentCliId; model?: string; effort?: AgentEffort }): Promise<Research> => t.invoke('canvas:research:create', input),
     /** One text: a link to the person's own PR goes to PR 照護, anything else is planned first. Answers the id of what it made. */
-    submit: (input: { text: string; projectPath: string; agent?: AgentCliId; model?: string; effort?: AgentEffort; schedule?: PlanSchedule; kind?: ResearchKind; attachments?: AttachmentInput[] }): Promise<{ id: string }> => t.invoke('canvas:submit', input),
+    submit: (input: { text: string; projectPath: string; agent?: AgentCliId; model?: string; effort?: AgentEffort; schedule?: PlanSchedule; kind?: ResearchKind; attachments?: AttachmentInput[]; cloud?: CloudChoice | null }): Promise<{ id: string }> => t.invoke('canvas:submit', input),
     setResearchKind: (input: { researchId: string; kind: ResearchKind }): Promise<Research> => t.invoke('canvas:research:kind', input),
     continueResearch: (input: { researchId: string; text?: string }): Promise<Research> => t.invoke('canvas:research:continue', input),
     /** The person's answer to a plan that stopped. */
@@ -471,7 +472,7 @@ export function createBridge(t: BridgeTransport) {
     rerun: (taskId: string): Promise<void> => t.invoke('canvas:task:rerun', taskId),
     goBack: (input: { taskId: string; nodeId: string; note?: string }): Promise<void> => t.invoke('canvas:task:goBack', input),
     decide: (input: { taskId: string; action: DecideAction; note?: string; nodeId?: string; requestId?: string }): Promise<void> => t.invoke('canvas:task:decide', input),
-    editTask: (input: { taskId: string; title?: string; baseBranch?: string; after?: string[] }): Promise<CanvasTask> => t.invoke('canvas:task:edit', input),
+    editTask: (input: { taskId: string; title?: string; baseBranch?: string; after?: string[]; cloud?: CloudChoice | null }): Promise<CanvasTask> => t.invoke('canvas:task:edit', input),
     deleteTask: (taskId: string): Promise<void> => t.invoke('canvas:task:delete', taskId),
     nightAdd: (input: { taskId: string; templateId?: string }): Promise<void> => t.invoke('canvas:night:add', input),
     nightRemove: (taskId: string): Promise<void> => t.invoke('canvas:night:remove', taskId),
@@ -507,7 +508,14 @@ export function createBridge(t: BridgeTransport) {
     restoreTemplate: (templateId: string): Promise<LoopTemplate> => t.invoke('canvas:template:restore', templateId),
     createTemplate: (input: { name?: string }): Promise<LoopTemplate> => t.invoke('canvas:template:create', input),
     deleteTemplate: (templateId: string): Promise<void> => t.invoke('canvas:template:delete', templateId),
-    saveSettings: (input: { maxRunning?: number | null; planning?: PlanningAgent }): Promise<CanvasSettings> => t.invoke('canvas:settings:save', input),
+    saveSettings: (input: { maxRunning?: number | null; planning?: PlanningAgent; cloudEnvironments?: CloudEnvironment[] }): Promise<CanvasSettings> => t.invoke('canvas:settings:save', input),
+    /** The environment `claude --cloud` uses by default; null = none is set. */
+    cloudDefault: (): Promise<string | null> => t.invoke('canvas:cloud:default'),
+    /** Open Claude Code's own environment picker; what comes of it is told by `onCloudPick`. */
+    startCloudPick: (): Promise<void> => t.invoke('canvas:cloud:pick'),
+    inputCloudPick: (data: string): Promise<void> => t.invoke('canvas:cloud:pickInput', data),
+    cancelCloudPick: (): Promise<void> => t.invoke('canvas:cloud:pickCancel'),
+    onCloudPick: (callback: (event: CloudPickEvent) => void): (() => void) => t.on('canvas:cloud:event', (e) => callback(e as CloudPickEvent)),
     /** Join a session core started; null when it is not running. */
     attach: (input: { sessionKey: string; cols?: number; rows?: number }): Promise<{ pid: number; scrollback: string | null; attached?: boolean } | null> => t.invoke('canvas:attach', input),
     progress: (sessionKey: string): Promise<TaskProgress | null> => t.invoke('canvas:progress', sessionKey),
@@ -685,6 +693,9 @@ export interface CanvasResearchFiles {
   conclusion: string | null
   criteria: string
 }
+
+/** An environment on the person's list, as a frontend names it. */
+export type CloudChoice = Pick<CloudEnvironment, 'agent' | 'id'>
 
 export interface CanvasSpecVersions {
   versions: { version: number; spec: string | null; plan: string | null; record?: AdjustmentRecord }[]

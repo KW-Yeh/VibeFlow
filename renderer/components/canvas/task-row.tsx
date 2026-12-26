@@ -1,11 +1,12 @@
-import { Check, Loader2 } from 'lucide-react'
+import { Check, ExternalLink, Loader2 } from 'lucide-react'
 import { useState } from 'react'
 
+import { inCloud } from '../../../packages/core/src/canvas'
 import { ProgressBar, formatTokens, usageTotal } from '@/components/task-progress'
 import { Button } from '@/components/ui/button'
-import { canvasApi } from '@/lib/api'
+import { canvasApi, openExternal } from '@/lib/api'
 import {
-  LEFT_WORK, STEP_STATE_LABELS, TONE_DOT, doingNow, duration, finishedAt, leftWork, outcomeLine, sessionOf, spent, statusLine, stepsOf, tokenView, typeLabel, workedFor,
+  LEFT_WORK, STEP_STATE_LABELS, TONE_DOT, cloudSessionOf, doingNow, duration, finishedAt, leftWork, outcomeLine, sessionOf, spent, statusLine, stepsOf, tokenView, typeLabel, workedFor,
   type FactoryItem, type StepState, type StepView, type TokenTone,
 } from '@/lib/canvas-view'
 import type { CanvasState, CanvasTask, Research } from '@/lib/types'
@@ -85,6 +86,7 @@ export function TaskRow({ item, state, now, selected, onOpen, run, connected }: 
   const progress = useSessionProgress(tone === 'run' || tone === 'retry' ? sessionOf(item) : null)
   const doing = doingNow(progress)
   const tokens = progress ? usageTotal(progress.runUsage) : 0
+  const cloud = task && cloudSessionOf(task)
   const startable = task && !task.adjustment && (task.parked || task.placement?.queued === 'held' || (task.status === 'confirmed' && state.templates.some((t) => t.id === task.suggestedLoop)))
   const start = () => {
     const api = canvasApi()
@@ -141,6 +143,7 @@ export function TaskRow({ item, state, now, selected, onOpen, run, connected }: 
             {task.parked ? '接著做' : '開始'}
           </Button>
         )}
+        {task && inCloud(task) && cloud && <Button size="sm" variant="outline" className="text-sm" aria-label={`在瀏覽器打開「${item.title}」的雲端 session`} onClick={() => void openExternal(cloud.url)}><ExternalLink className="size-4" />雲端</Button>}
         <Button size="sm" variant="outline" className="text-sm" aria-label={`打開「${item.title}」的 Terminal`} onClick={() => onOpen(item.id, 'terminal')}>Terminal</Button>
       </span>
     </li>

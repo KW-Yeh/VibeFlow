@@ -16,7 +16,7 @@ import {
 import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog-shell'
 import { LibraryPanel } from '@/components/library-panel'
-import { JiraAuthTerminal } from '@/components/jira-auth-terminal'
+import { CliTerminal } from '@/components/cli-terminal'
 import { AutoModeSwitch, TaskAutoModeToggle } from '@/components/task-auto-mode-toggle'
 import { UpdateCheckSection } from '@/components/update-check-section'
 import { AutonomousSettingsSection } from '@/components/autonomous'
@@ -28,6 +28,7 @@ import { RemoteSettingsSection } from '@/components/remote-settings'
 import {
   cancelGithubAuthLogin,
   cancelJiraAuthLogin,
+  inputJiraAuthLogin,
   detectAgents,
   getGithubAuthStatus,
   getAppVersion,
@@ -450,7 +451,7 @@ export function SettingsDialog({
           {jiraPhase === 'waiting' && <p className="flex items-center gap-2 text-muted-foreground"><Loader2 className="size-4 animate-spin" />請在瀏覽器完成授權；若帳號有多個 site，再於下方終端選擇。</p>}
           {jiraError && <p role="alert" className="text-destructive">{jiraError}</p>}
         </div>
-        {(jiraBusy || jiraOutput) && <JiraAuthTerminal output={jiraOutput} active={jiraBusy} />}
+        {(jiraBusy || jiraOutput) && <CliTerminal output={jiraOutput} active={jiraBusy} label="Atlassian CLI 登入終端" onInput={(data) => void inputJiraAuthLogin(data)} />}
         {jiraStatus?.installed === false ? <div className="flex gap-2">
           <Button variant="outline" size="sm" onClick={() => void openExternal('https://developer.atlassian.com/cloud/acli/guides/install-acli/')}><ExternalLink />安裝說明</Button>
           <Button size="sm" onClick={() => void getJiraAuthStatus().then(setJiraStatus)}><RefreshCw />重新檢查</Button>

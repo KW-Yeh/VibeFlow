@@ -367,3 +367,19 @@ test('a PR whose branch is still out in another worktree says whose, and leaves 
   assert.match(await waits('held0003'), /分支「mine」正在 .*project 使用。先在那裡切到別的分支/)
   await git(projectPath, 'worktree', 'remove', '--force', kept)
 })
+
+test('cloud environments: kept in the settings, chosen by id, refused when not on the list', async (t) => {
+  const { core, projectPath } = await setup(t)
+  const h = core.handlers
+  const env = { agent: 'claude', id: 'env_abcd1234', name: 'Node' }
+  assert.deepEqual((await h['canvas:settings:save']({ cloudEnvironments: [env] })).cloudEnvironments, [env])
+  for (const bad of ['x', [{ agent: 'claude', id: '--x' }], [env, env]]) assert.throws(() => h['canvas:settings:save']({ cloudEnvironments: bad }))
+  t.after(() => mutateCanvas((s) => ({ ...s, settings: { ...s.settings, cloudEnvironments: undefined } })))
+  const { id } = await h['canvas:submit']({ text: 'Add export', projectPath, cloud: { agent: 'claude', id: env.id, name: 'made up' } })
+  assert.deepEqual(readCanvas().researches.find((r) => r.id === id).cloud, env)
+  assert.throws(() => h['canvas:submit']({ text: 'x', projectPath, cloud: { agent: 'claude', id: 'env_other000' } }), /不在清單/)
+  mutateCanvas((s) => ({ ...s, tasks: [...s.tasks, { id: 'cloudy', title: 'x', projectPath, projectName: 'p', after: [], status: 'confirmed', createdAt: 0, runs: [] }] }))
+  assert.deepEqual(h['canvas:task:edit']({ taskId: 'cloudy', cloud: { agent: 'claude', id: env.id } }).cloud, env)
+  assert.deepEqual(h['canvas:task:edit']({ taskId: 'cloudy', title: 'y' }).cloud, env, 'nothing said leaves it')
+  assert.equal(h['canvas:task:edit']({ taskId: 'cloudy', cloud: null }).cloud, undefined)
+})

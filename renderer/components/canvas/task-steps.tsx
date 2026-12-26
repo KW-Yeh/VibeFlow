@@ -23,6 +23,7 @@ export interface StepDoc {
 }
 
 function NodeFacts({ node, nodes, rounds = 0 }: { node: LoopNode; nodes: readonly LoopNode[]; rounds?: number }) {
+  if (node.kind === 'cloud') return <p className="text-xs text-muted-foreground">一個雲端 session 從寫程式做到開好 Draft PR。看到 PR 後，VibeFlow 把分支帶回本機，接著做後面的步驟。</p>
   const rows: [string, string][] = SESSIONLESS.includes(node.kind) ? [] : [
     ['CLI', [node.agent === 'codex' ? 'Codex' : 'Claude', node.model || 'CLI 預設模型', `effort ${node.effort ?? 'auto'}`].join(' · ')],
     ['寫入權限', `${WRITE_LABELS[node.write]}${node.lock ? '，完成後鎖定' : ''}`],

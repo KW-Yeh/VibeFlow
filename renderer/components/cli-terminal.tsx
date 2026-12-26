@@ -1,15 +1,17 @@
 import { useEffect, useRef } from 'react'
 import type { Terminal as XTerm } from '@xterm/xterm'
-import { inputJiraAuthLogin } from '@/lib/api'
 import { hideTerminalLink, openTerminalLink, registerTerminalUrls, showTerminalLink } from '@/lib/terminal-links'
 
-export function JiraAuthTerminal({ output, active }: { output: string; active: boolean }) {
+/** A CLI's own dialog, for the person to answer: `output` is all it has written so far. */
+export function CliTerminal({ output, active, label, onInput }: { output: string; active: boolean; label: string; onInput: (data: string) => void }) {
   const container = useRef<HTMLDivElement>(null)
   const terminal = useRef<XTerm | null>(null)
   const written = useRef('')
   const activeRef = useRef(active)
   const outputRef = useRef(output)
+  const inputRef = useRef(onInput)
   activeRef.current = active
+  inputRef.current = onInput
   outputRef.current = output
 
   useEffect(() => {
@@ -38,7 +40,7 @@ export function JiraAuthTerminal({ output, active }: { output: string; active: b
       fit.fit()
       resize = new ResizeObserver(() => fit.fit())
       resize.observe(container.current)
-      term.onData((data) => { if (activeRef.current) void inputJiraAuthLogin(data) })
+      term.onData((data) => { if (activeRef.current) inputRef.current(data) })
       current = term
       terminal.current = term
       written.current = ''
@@ -64,5 +66,5 @@ export function JiraAuthTerminal({ output, active }: { output: string; active: b
     written.current = output
   }, [output])
 
-  return <div ref={container} className="h-48 w-full overflow-hidden rounded-sm border border-border bg-[#111827] p-1" tabIndex={0} aria-label="Atlassian CLI 登入終端" />
+  return <div ref={container} className="h-48 w-full overflow-hidden rounded-sm border border-border bg-[#111827] p-1" tabIndex={0} aria-label={label} />
 }

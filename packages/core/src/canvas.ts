@@ -26,6 +26,13 @@ export const RESEARCH_KIND_LABELS: Record<ResearchKind, string> = {
 /** researching → awaiting_confirm → confirmed; waiting = stopped for the person. */
 export type ResearchStatus = 'researching' | 'awaiting_confirm' | 'waiting' | 'confirmed' | 'concluded'
 
+/** A cloud environment the person added: the CLI gives VibeFlow no list to read. */
+export interface CloudEnvironment {
+  agent: AgentCliId
+  id: string
+  name: string
+}
+
 /** One task the research suggests splitting off, as the person may still edit it. */
 export interface TaskProposal {
   key: string
@@ -39,6 +46,8 @@ export interface TaskProposal {
   note?: string
   /** Ids of the acceptance criteria this task answers for (`AC-1`); absent = every one in the spec. */
   criteria?: string[]
+  /** Where it runs; absent = on this computer. Only the person says so, never the planning agent. */
+  cloud?: CloudEnvironment
 }
 
 export interface KindChoice {
@@ -121,6 +130,8 @@ export interface Research {
   quotaWait?: QuotaWait
   /** Where its tasks go once the plan is through; absent = now. */
   schedule?: PlanSchedule
+  /** Where its tasks run; the planning itself is always on this computer. */
+  cloud?: CloudEnvironment
   /** The project's HEAD the plan was written against. */
   planSha?: string
   status: ResearchStatus
@@ -186,10 +197,10 @@ export const CHECK_LABELS: Record<NodeCheck, string> = {
 
 export type NodeKind =
   | 'blank' | 'implement' | 'reproduce' | 'characterize' | 'verify'
-  | 'review' | 'open_pr' | 'watch_pr' | 'retro' | 'confirm' | 'finish'
+  | 'review' | 'open_pr' | 'watch_pr' | 'retro' | 'confirm' | 'cloud' | 'finish'
 
-/** Nodes VibeFlow runs itself or that wait for the person: no agent session of their own. */
-export const SESSIONLESS: readonly NodeKind[] = ['confirm', 'finish']
+/** Nodes VibeFlow runs itself or that wait for the person or the cloud: no agent session on this computer. */
+export const SESSIONLESS: readonly NodeKind[] = ['confirm', 'cloud', 'finish']
 
 export interface SendBack {
   /** Id of an earlier node. */
@@ -258,7 +269,7 @@ export type CanvasTaskStatus = 'confirmed' | 'queued' | 'running' | 'waiting' | 
 export type WaitKind =
   | 'permission' | 'check_failed' | 'rounds_exhausted' | 'no_report' | 'question' | 'confirm'
   | 'deps_stopped' | 'launch_failed' | 'session_lost' | 'pr_watch_failed'
-  | 'repeated_failure' | 'scope_exceeded' | 'adjust' | 'preflight' | 'pr_blocked'
+  | 'repeated_failure' | 'scope_exceeded' | 'adjust' | 'preflight' | 'pr_blocked' | 'cloud_quiet'
 
 export interface CanvasWaiting {
   kind: WaitKind
@@ -278,6 +289,23 @@ export interface CanvasWaiting {
 }
 
 export type RunResult = 'pass' | 'fail' | 'done' | 'sent_back' | 'stopped' | 'skipped'
+
+/** The session a task was handed to, as far as VibeFlow can know it. */
+export interface CloudSession {
+  agent: AgentCliId
+  id: string
+  url?: string
+  /** In the description of its PR: how the PR is told from any other. */
+  mark: string
+  at: number
+  /** When it was last told something, or the person chose to wait on. */
+  toldAt?: number
+  /** The spec version and the number of hints it was given: with others it is no longer the same work. */
+  version: number
+  hints: number
+  /** Codex said its turn was over. */
+  endedAt?: number
+}
 
 export interface NodeRun {
   seq: number
@@ -319,6 +347,8 @@ export interface NodeRun {
   specVersion?: number
   /** watch_pr: set while the session waits for the next PR event; it stays open and nothing is asked of it. */
   idleAt?: number
+  /** cloud: absent while the session is being opened. */
+  cloud?: CloudSession
 }
 
 export interface CanvasLock {
@@ -365,6 +395,8 @@ export interface CanvasPlacement {
   theirs?: Record<string, string>
   /** The worktree as the last agent left it, while none has the step in hand: what changes from here on is the person's. */
   left?: WorktreeMark
+  /** Stopped at the cloud step: the session goes on over there, and 接著做 follows it again. */
+  cloud?: CloudSession
 }
 
 export interface CanvasTask {
@@ -381,6 +413,8 @@ export interface CanvasTask {
   /** Ids of tasks that must finish first. */
   after: string[]
   suggestedLoop?: string
+  /** The cloud environment that does the work up to the PR; absent = this computer. */
+  cloud?: CloudEnvironment
   /** Why this kind of work, in the planning agent's words. */
   kindReason?: string
   scope?: PlanScope
@@ -485,6 +519,7 @@ export interface CanvasSettings {
   planning?: PlanningAgent
   /** Read through resolveNightSettings. */
   night?: NightSettings
+  cloudEnvironments?: CloudEnvironment[]
 }
 
 export interface NightSettings {
@@ -554,11 +589,12 @@ export const NODE_KIND_LABELS: Record<NodeKind, string> = {
   watch_pr: '監看 PR review',
   retro: '復盤',
   confirm: '等我確認',
+  cloud: '雲端執行',
   finish: '收工',
 }
 
 /** Node kinds offered in the editor's template row (收工 is always last and never added). */
-export const NODE_TEMPLATE_KINDS: readonly Exclude<NodeKind, 'finish'>[] = [
+export const NODE_TEMPLATE_KINDS: readonly Exclude<NodeKind, 'finish' | 'cloud'>[] = [
   'blank', 'implement', 'reproduce', 'characterize', 'verify', 'review', 'open_pr', 'watch_pr', 'retro', 'confirm',
 ]
 
@@ -640,6 +676,7 @@ const NODE_DEFAULTS: Record<NodeKind, NodeDefaults> = {
     deliverable: { name: '品味候選', sections: [] },
   },
   confirm: { prompt: '', write: 'none', reads: ['reports'], checks: [] },
+  cloud: { prompt: '', write: 'none', reads: [], checks: [] },
   finish: { prompt: '', write: 'none', reads: [], checks: [] },
 }
 
@@ -813,6 +850,21 @@ export function currentNode(task: Pick<CanvasTask, 'placement'>): LoopNode | nul
   return p ? p.nodes[p.index] ?? null : null
 }
 
+/** The steps of a task that runs in the cloud: one session does everything up to the PR, and what the flow has after that stays here. */
+export function cloudNodes(nodes: readonly LoopNode[], cloud: CloudEnvironment): LoopNode[] {
+  const opens = nodes.map((n) => n.kind).lastIndexOf('open_pr')
+  const rest = opens === -1 ? nodes.findIndex((n) => n.kind === 'watch_pr' || n.kind === 'finish') : opens + 1
+  const kept = structuredClone(rest === -1 ? [] : nodes.slice(rest))
+  return [
+    makeNode('cloud', 'cloud', cloud.agent),
+    // Nothing before the PR is left to go back to.
+    ...kept.map((n) => (n.sendBack && !kept.some((k) => k.id === n.sendBack!.to) ? { ...n, sendBack: undefined } : n)),
+  ]
+}
+
+/** The task's work is done elsewhere: it takes none of this computer's places. */
+export const inCloud = (task: Pick<CanvasTask, 'placement'>): boolean => currentNode(task)?.kind === 'cloud'
+
 export function currentRun(task: Pick<CanvasTask, 'runs'>): NodeRun | undefined {
   const last = task.runs[task.runs.length - 1]
   return last && !last.endedAt ? last : undefined
@@ -850,7 +902,7 @@ export function idleWatch(task: Pick<CanvasTask, 'placement' | 'provisionedAt' |
 /** A task counts against the running limit only while it can make progress: not while it waits for the person, a usage limit or the PR. */
 export function holdsSlot(task: Pick<CanvasTask, 'status' | 'placement' | 'provisionedAt' | 'runs' | 'quotaWait' | 'adjustment'>): boolean {
   if (task.adjustment) return task.adjustment.status === 'assessing' && !task.adjustment.quotaWait && Boolean(task.placement) && !task.placement!.queued
-  return Boolean(task.placement) && !task.placement!.queued && task.status === 'running' && !task.quotaWait && !idleWatch(task)
+  return Boolean(task.placement) && !task.placement!.queued && task.status === 'running' && !task.quotaWait && !idleWatch(task) && !inCloud(task)
 }
 
 export type JudgeOutcome =
@@ -966,6 +1018,10 @@ export function startable(state: Pick<CanvasState, 'tasks' | 'settings' | 'resea
     const node = currentNode(task)
     if (node && !SESSIONLESS.includes(node.kind) && limited.has(node.agent)) {
       out.quota.push(task.id)
+      continue
+    }
+    if (node?.kind === 'cloud') {
+      out.start.push(task.id)
       continue
     }
     if ((limit !== null && running >= limit) || (task.night && nightFree <= 0)) {
@@ -1380,6 +1436,33 @@ export function parseNodes(value: unknown): LoopNode[] {
   })
 }
 
+/** Which CLI and environment a client means; the name comes from the list. */
+export function parseCloudChoice(value: unknown): Pick<CloudEnvironment, 'agent' | 'id'> | null {
+  if (value === undefined || value === null) return null
+  const o = (typeof value === 'object' ? value : {}) as Record<string, unknown>
+  if ((o.agent !== 'claude' && o.agent !== 'codex') || typeof o.id !== 'string') throw new Error('cloud must name an agent and an environment id')
+  return { agent: o.agent, id: o.id }
+}
+
+/**
+ * An environment as the person added it. The id goes on a command line, so it
+ * is one plain word; Claude's own ids tell its two kinds apart.
+ */
+export function parseCloudEnvironment(value: unknown): CloudEnvironment {
+  const o = (value && typeof value === 'object' ? value : {}) as Record<string, unknown>
+  const choice = parseCloudChoice(value === undefined || value === null ? null : o)
+  if (!choice) throw new Error('an environment needs an agent and an id')
+  const id = choice.id.trim()
+  if (choice.agent === 'claude' ? !/^(env|ccpool)_[A-Za-z0-9_-]{4,100}$/.test(id) : !/^[A-Za-z0-9][A-Za-z0-9_-]{3,100}$/.test(id)) {
+    throw new Error(choice.agent === 'claude' ? 'Claude 的環境 ID 是 env_ 或 ccpool_ 開頭' : 'Codex 的環境 ID 只有英文、數字、- 和 _')
+  }
+  const name = typeof o.name === 'string' ? o.name.trim().slice(0, 60) : ''
+  return { agent: choice.agent, id, name: name || id }
+}
+
+export const sameCloud = (a: Pick<CloudEnvironment, 'agent' | 'id'> | null | undefined, b: Pick<CloudEnvironment, 'agent' | 'id'> | null | undefined): boolean =>
+  a?.agent === b?.agent && a?.id === b?.id
+
 /** The split as the person edited it. */
 export function parseProposalInput(value: unknown): TaskProposal[] {
   if (!Array.isArray(value) || value.length > 30) throw new Error('proposals must be a list of at most 30 tasks')
@@ -1392,6 +1475,7 @@ export function parseProposalInput(value: unknown): TaskProposal[] {
     const loop = typeof o.loop === 'string' && o.loop.trim() ? o.loop.trim().slice(0, 100) : undefined
     const note = typeof o.note === 'string' && o.note.trim() ? o.note.trim().slice(0, 2000) : undefined
     const criteria = criterionIds(asStringList(o.criteria, 'criteria', 200))
+    const cloud = parseCloudChoice(o.cloud)
     return {
       key: o.key.trim(),
       title: o.title.trim(),
@@ -1400,6 +1484,7 @@ export function parseProposalInput(value: unknown): TaskProposal[] {
       ...(loop ? { loop } : {}),
       ...(note ? { note } : {}),
       ...(criteria.length ? { criteria } : {}),
+      ...(cloud ? { cloud: { ...cloud, name: cloud.id } } : {}),
     }
   })
 }

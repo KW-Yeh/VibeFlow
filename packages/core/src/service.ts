@@ -130,10 +130,11 @@ import type { GatewayPort } from './remote/gateway'
 import type { RemoteTurn } from './remote/protocol'
 import type { SessionScreen } from './session-backend'
 import { createTasteService } from './taste-service'
+import { claudeSettingsFile, createCloudPicker, findCloudPr, openCloudSession, readClaudeDefault, tellCloudSession } from './cloud-session'
 import { createCanvasEngine, CanvasError, type DecideAction, type PlanAction } from './canvas-engine'
 import { mutateCanvas, readCanvas, readText, researchDir, taskDir } from './canvas-store'
 import { ADJUST_EFFECTS, type AdjustEffect } from './canvas-adjust'
-import { extractCriteria, isCanvasKey, MAX_SIGNALS, NO_REMOTE, parseCanvasKey, parseNodes, parseProposalInput, PLAN_GATES, RESEARCH_KINDS, validateTemplate, type CanvasTask, type PlanGate, type PlanSchedule, type ResearchKind } from './canvas'
+import { extractCriteria, isCanvasKey, MAX_SIGNALS, NO_REMOTE, parseCanvasKey, parseCloudChoice, parseCloudEnvironment, parseNodes, parseProposalInput, sameCloud, PLAN_GATES, RESEARCH_KINDS, validateTemplate, type CanvasTask, type CloudEnvironment, type TaskProposal, type PlanGate, type PlanSchedule, type ResearchKind } from './canvas'
 import { buildLaunchCommand } from './launch'
 import { runPreflight } from './canvas-preflight'
 import { shiftOpen } from './canvas-night'
@@ -422,6 +423,8 @@ export interface CoreOptions {
   resumeSettleMs?: number
   /** Runs a headless agent (report narratives); tests pass a fake one. */
   agentRunner?: typeof runAgentPrint
+  /** Opens cloud sessions and talks to them; tests pass one that never starts a CLI. */
+  cloudSessions?: { open: typeof openCloudSession; tell: typeof tellCloudSession }
 }
 
 const LIMIT_TEXT = /hit your [\w -]*limit|usage limit reached/i
@@ -458,7 +461,7 @@ export interface Core {
  * take ids; a standalone shell may take a selected folder when no task exists.
  * No channel accepts a client-supplied shell command. Events use one bus.
  */
-export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAuthStatus, acliRunner, jiraAuthStatus, modelCatalog, jevRouter, titleTranslator, prStatus = lookUpPr, quotaProbe = probeAgent, heartbeatClock, resumeSettleMs = 5000, agentRunner = runAgentPrint }: CoreOptions): Core {
+export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAuthStatus, acliRunner, jiraAuthStatus, modelCatalog, jevRouter, titleTranslator, prStatus = lookUpPr, quotaProbe = probeAgent, heartbeatClock, resumeSettleMs = 5000, agentRunner = runAgentPrint, cloudSessions = { open: openCloudSession, tell: tellCloudSession } }: CoreOptions): Core {
   const sink = bus.sink()
   const models = modelCatalog ?? createModelCatalog({ version })
   const readCodexUsage = createCodexUsageReader(version)
@@ -1212,6 +1215,22 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     },
     boardShift: () => getState().release?.enabled === true,
     keepAwake: (on) => keepAwake.set(on),
+    openCloud: (target, cwd, prompt, ended) => cloudSessions.open(target, cwd, prompt, ended),
+    tellCloud: (session, cwd, text, ended) => cloudSessions.tell(session, cwd, text, ended),
+    cloudPr: async (task, find) => {
+      const repo = parseGithubRepo((await getGitInfo(task.projectPath)).remoteUrl)
+      if (!repo) throw new CanvasError('NOT_GITHUB', '這個專案沒有 GitHub remote')
+      const fields = 'number,url,state,headRefName,baseRefName,body,isCrossRepository,createdAt'
+      const gh = ghRunner ?? defaultGhRunner
+      const list = 'number' in find
+        ? [JSON.parse(await gh(['pr', 'view', String(find.number), '--repo', repo, '--json', fields]))]
+        : JSON.parse(await gh(['pr', 'list', '--repo', repo, '--state', 'all', '--limit', '50', '--json', fields]))
+      const pr = 'number' in find ? list[0] : findCloudPr(list, find, task.branch)
+      if (!pr) return null
+      // Its branch has to be checked out from this project's own remote.
+      if (pr.isCrossRepository) throw new CanvasError('FORK_PR', `PR #${pr.number} 來自 fork，工廠接不了`)
+      return { number: pr.number, url: pr.url, state: pr.state, branch: pr.headRefName, base: pr.baseRefName }
+    },
     quotaChanged: () => canvasHeartbeat.sync(),
     watcher: canvasWatcher,
     watchStateFile: (taskId) => path.join(taskDir(taskId), 'pr-watch.json'),
@@ -1297,6 +1316,20 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     if (!path.isAbsolute(dir) || !fs.existsSync(dir) || !fs.statSync(dir).isDirectory()) invalid('projectPath must be an existing absolute directory')
     return dir
   }
+
+  /** Only an environment on the person's list; undefined = nothing said, null = this computer. */
+  function cloudTarget(value: unknown): CloudEnvironment | null | undefined {
+    if (value === undefined) return undefined
+    const choice = checked(() => parseCloudChoice(value))
+    if (!choice) return null
+    return readCanvas().settings.cloudEnvironments?.find((e) => sameCloud(e, choice)) ?? invalid('這個雲端環境不在清單裡，到流程設定的「共用設定」加入')
+  }
+
+  function proposalInput(value: unknown): TaskProposal[] {
+    return checked(() => parseProposalInput(value)).map((p) => (p.cloud ? { ...p, cloud: cloudTarget(p.cloud)! } : p))
+  }
+
+  const cloudPicker = createCloudPicker((event) => bus.emit('canvas:cloud:event', event), { file: claudeSettingsFile(home) })
 
   function planSchedule(value: unknown): PlanSchedule {
     if (value !== undefined && value !== 'now' && value !== 'night') invalid('schedule must be now or night')
@@ -2876,13 +2909,14 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return canvas.createResearch({ title, background, projectPath, ...chosen })
     },
     'canvas:submit': (payload) => {
-      const p = obj<{ text: unknown; projectPath: unknown; agent?: unknown; model?: unknown; effort?: unknown; schedule?: unknown; kind?: unknown; attachments?: unknown }>(payload, 'payload')
+      const p = obj<{ text: unknown; projectPath: unknown; agent?: unknown; model?: unknown; effort?: unknown; schedule?: unknown; kind?: unknown; attachments?: unknown; cloud?: unknown }>(payload, 'payload')
+      const cloud = cloudTarget(p.cloud)
       const text = str(p.text, 'text').trim()
       if (!text || text.length > 20000) invalid('text must be 1 to 20000 characters')
       const projectPath = canvasProject(p.projectPath)
       const attachments = canvasAttachments(p.attachments)
       recordRecentProject(getStore(), projectPath)
-      return canvas.submit({ text, projectPath, ...planningAgent(p), schedule: planSchedule(p.schedule), ...(p.kind === undefined ? {} : { kind: researchKind(p.kind) }), attachments })
+      return canvas.submit({ text, projectPath, ...planningAgent(p), schedule: planSchedule(p.schedule), ...(p.kind === undefined ? {} : { kind: researchKind(p.kind) }), attachments, ...(cloud ? { cloud } : {}) })
     },
     'canvas:research:kind': (payload) => {
       const p = obj<{ researchId: unknown; kind: unknown }>(payload, 'payload')
@@ -2904,11 +2938,11 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     },
     'canvas:research:proposals': (payload) => {
       const p = obj<{ researchId: unknown; proposals: unknown }>(payload, 'payload')
-      return canvas.saveProposals(str(p.researchId, 'researchId'), checked(() => parseProposalInput(p.proposals)))
+      return canvas.saveProposals(str(p.researchId, 'researchId'), proposalInput(p.proposals))
     },
     'canvas:research:confirm': (payload) => {
       const p = obj<{ researchId: unknown; proposals: unknown; start?: unknown; schedule?: unknown }>(payload, 'payload')
-      return canvas.confirmResearch(str(p.researchId, 'researchId'), checked(() => parseProposalInput(p.proposals)), { start: p.start === true, schedule: planSchedule(p.schedule) })
+      return canvas.confirmResearch(str(p.researchId, 'researchId'), proposalInput(p.proposals), { start: p.start === true, schedule: planSchedule(p.schedule) })
     },
     'canvas:research:delete': (researchId) => canvas.deleteResearch(str(researchId, 'researchId')),
     'canvas:research:files': (researchId) => {
@@ -2956,11 +2990,13 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return canvas.basedOn(str(p.taskId, 'taskId'), str(p.text, 'text').slice(0, MAX_MESSAGE_LENGTH))
     },
     'canvas:task:edit': (payload) => {
-      const p = obj<{ taskId: unknown; title?: unknown; baseBranch?: unknown; after?: unknown }>(payload, 'payload')
+      const p = obj<{ taskId: unknown; title?: unknown; baseBranch?: unknown; after?: unknown; cloud?: unknown }>(payload, 'payload')
+      const cloud = cloudTarget(p.cloud)
       return canvas.editTask(str(p.taskId, 'taskId'), {
         ...(p.title === undefined ? {} : { title: str(p.title, 'title').slice(0, 200) }),
         ...(p.baseBranch === undefined ? {} : { baseBranch: str(p.baseBranch, 'baseBranch').slice(0, 200) }),
         ...(p.after === undefined ? {} : { after: checked(() => parseIdList(p.after)) }),
+        ...(cloud === undefined ? {} : { cloud }),
       })
     },
     'canvas:task:delete': (taskId) => canvas.deleteTask(str(taskId, 'taskId')),
@@ -3041,13 +3077,25 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       })
     },
     'canvas:settings:save': (payload) => {
-      const p = obj<{ maxRunning?: unknown; planning?: unknown }>(payload, 'payload')
+      const p = obj<{ maxRunning?: unknown; planning?: unknown; cloudEnvironments?: unknown }>(payload, 'payload')
       if (p.maxRunning !== undefined && p.maxRunning !== null && typeof p.maxRunning !== 'number') invalid('maxRunning must be a number or null')
       const planning = p.planning === undefined ? null : obj<{ agent: unknown; model?: unknown; effort?: unknown }>(p.planning, 'planning')
       if (planning) canvas.setPlanning(planningAgent({ ...planning, agent: str(planning.agent, 'planning.agent') }))
+      if (p.cloudEnvironments !== undefined) {
+        const given = p.cloudEnvironments
+        if (!Array.isArray(given) || given.length > 50) invalid('cloudEnvironments must be a list of at most 50 environments')
+        const list = checked(() => given.map(parseCloudEnvironment))
+        if (list.some((e, i) => list.findIndex((x) => sameCloud(x, e)) !== i)) invalid('同一個環境已經在清單裡')
+        canvas.setCloudEnvironments(list)
+      }
       if (p.maxRunning !== undefined) canvas.setMaxRunning(p.maxRunning as number | null)
       return readCanvas().settings
     },
+    // Claude's own `/remote-env`, for reading which environment the person picks in it.
+    'canvas:cloud:default': () => readClaudeDefault(claudeSettingsFile(home)),
+    'canvas:cloud:pick': () => cloudPicker.start(),
+    'canvas:cloud:pickInput': (data) => cloudPicker.input(str(data, 'input').slice(0, 1000)),
+    'canvas:cloud:pickCancel': () => cloudPicker.cancel(),
     // Attach to a canvas session core started; never starts an agent itself.
     'canvas:attach': async (payload) => {
       const p = obj<{ sessionKey: unknown; cols?: unknown; rows?: unknown }>(payload, 'payload')
@@ -3226,6 +3274,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       clearInterval(nightClock)
       keepAwake.set(false)
       canvasHeartbeat.stop()
+      cloudPicker.cancel()
       taste.stop()
       canvas.stopAll()
       cancelJiraLogin()

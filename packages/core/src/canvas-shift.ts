@@ -70,6 +70,7 @@ export function createShift(c: ShiftContext) {
       if (task.status === 'waiting') fail('TASK_WAITING', '這張任務在等你決定，先處理再排進夜班')
       if (task.status === 'running') {
         const node = currentNode(task)
+        if (node?.kind === 'cloud') fail('IN_CLOUD', '這張任務在雲端執行，不用排進夜班')
         if (!node || node.kind === 'watch_pr' || node.kind === 'finish') fail('NOTHING_LEFT', '這張任務已經沒有要執行的步驟')
         const problem = await pushProblem(task)
         if (problem) fail('PREFLIGHT_FAILED', problem)
@@ -143,7 +144,7 @@ export function createShift(c: ShiftContext) {
 
   async function pushProblem(task: CanvasTask): Promise<string | null> {
     const left = task.placement?.nodes.slice(task.placement.index) ?? []
-    return left.some((n) => n.kind === 'open_pr') && !task.pr ? deps.pushProblem(task.projectPath) : null
+    return left.some((n) => n.kind === 'open_pr' || n.kind === 'cloud') && !task.pr ? deps.pushProblem(task.projectPath) : null
   }
 
   async function check(taskId: string, token: number, signal: AbortSignal): Promise<void> {
@@ -151,10 +152,10 @@ export function createShift(c: ShiftContext) {
     if (!task?.night || signal.aborted) return
     const version = currentVersion(task)
     const problem = await pushProblem(task).catch((err: unknown) => (err as Error).message)
-    // A branch with work on it is past what a clean base can say.
+    // A branch with work on it is past what a clean base can say; the cloud runs the checks on its own.
     const result = problem
       ? { ok: false as const, output: problem }
-      : task.worktreePath || !task.scope?.checks?.length ? { ok: true as const } : await deps.preflight(task, task.scope.checks, signal)
+      : task.worktreePath || currentNode(task)?.kind === 'cloud' || !task.scope?.checks?.length ? { ok: true as const } : await deps.preflight(task, task.scope.checks, signal)
     const now = c.findTask(taskId)
     if (signal.aborted || !now?.night || now.night.at !== token || now.adjustment || currentVersion(now) !== version) return
     c.patchTask(taskId, (t) => ({ ...t, night: { ...t.night!, preflight: { ok: result.ok, version, at: deps.now() } } }))

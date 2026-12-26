@@ -21,6 +21,7 @@ import {
   validateTemplate,
 } from '../../../packages/core/src/canvas'
 import { resolveNightSettings } from '../../../packages/core/src/canvas-night'
+import { CLOUD_SETTINGS_ID, CloudSettings } from '@/components/canvas/cloud-settings'
 import { NightSettingsForm } from '@/components/canvas/night-section'
 import { useAgentModels, useModelEfforts } from '@/components/task-form-layout'
 import { TaskEffortSelect } from '@/components/task-effort-slider'
@@ -477,7 +478,7 @@ function SettingRow({ title, hint, children }: { title: string; hint: string; ch
   )
 }
 
-/** Settings every flow shares: who plans, how many run at once, and the night. */
+/** Settings every flow shares: who plans, how many run at once, the cloud environments, and the night. */
 function GeneralSettings({ state }: { state: CanvasState }) {
   const [error, setError] = useState<string | null>(null)
   const run = (work: () => Promise<unknown> | undefined) => {
@@ -508,6 +509,7 @@ function GeneralSettings({ state }: { state: CanvasState }) {
           options={[...[1, 2, 3, 4, 5, 6, 8, 10].map((n) => ({ value: String(n), label: n === 5 ? '5（預設）' : String(n) })), { value: 'none', label: '不限' }]}
         />
       </SettingRow>
+      <CloudSettings environments={state.settings.cloudEnvironments} />
       <div className="flex flex-col gap-2 border-t border-border py-3">
         <span className="text-sm font-semibold">夜班</span>
         <NightSettingsForm night={resolveNightSettings(state.settings)} run={run} />
@@ -520,7 +522,7 @@ function GeneralSettings({ state }: { state: CanvasState }) {
 const GENERAL = 'general'
 
 /** 流程設定: the flows on the left, the picked one on the right. An opened flow keeps its unsaved edits. */
-export function FlowSettings({ state, connected, onBack }: { state: CanvasState; connected: boolean; onBack: () => void }) {
+export function FlowSettings({ state, connected, toCloud = 0, onBack }: { state: CanvasState; connected: boolean; toCloud?: number; onBack: () => void }) {
   const first = state.templates[0]?.id ?? GENERAL
   const [picked, setPicked] = useState(first)
   const [opened, setOpened] = useState<string[]>([first])
@@ -529,6 +531,13 @@ export function FlowSettings({ state, connected, onBack }: { state: CanvasState;
     setPicked(id)
     setOpened((prev) => (prev.includes(id) ? prev : [...prev, id]))
   }
+  useEffect(() => {
+    if (toCloud) setPicked(GENERAL)
+  }, [toCloud])
+  // Once it is on screen.
+  useEffect(() => {
+    if (toCloud && picked === GENERAL) document.getElementById(CLOUD_SETTINGS_ID)?.scrollIntoView({ block: 'nearest' })
+  }, [toCloud, picked])
   const current = picked === GENERAL || state.templates.some((t) => t.id === picked) ? picked : first
   const create = () => {
     setError(null)
@@ -555,7 +564,7 @@ export function FlowSettings({ state, connected, onBack }: { state: CanvasState;
             {error && <p role="alert" className="px-3 text-xs text-destructive">{error}</p>}
             <button type="button" aria-current={current === GENERAL ? 'page' : undefined} onClick={() => pick(GENERAL)} className={cn(row, 'mt-3 focus-visible:ring-[3px] focus-visible:ring-ring/50', current === GENERAL ? 'bg-accent' : 'hover:bg-accent/60')}>
               <span className="text-sm font-semibold">共用設定</span>
-              <span className="text-xs text-muted-foreground">規劃用的 agent、同時執行上限、夜班</span>
+              <span className="text-xs text-muted-foreground">規劃用的 agent、同時執行上限、雲端環境、夜班</span>
             </button>
           </nav>
           <div className="min-w-0 flex-1">

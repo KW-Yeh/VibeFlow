@@ -126,6 +126,7 @@ export type {
   CanvasTasteScoring,
   CanvasTaskStatus,
   CanvasWaiting,
+  CloudEnvironment,
   LoopNode,
   LoopTemplate,
   NodeCheck,
