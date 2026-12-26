@@ -1,6 +1,6 @@
 import { planStop, taskAsk, typeLabel, type FactoryItem, type Offer, type TokenTone } from '../../packages/core/src/factory-view'
 import type { AttentionAction, AttentionItem } from '@/lib/attention'
-import type { CanvasTask, CanvasTasteScoring, DecideAction, LoopTemplate, PlanAction, PlanSchedule, Research } from '@/lib/types'
+import type { CanvasTask, CanvasTasteScoring, CloudEnvironment, DecideAction, LoopTemplate, PlanAction, PlanSchedule, Research } from '@/lib/types'
 
 export * from '../../packages/core/src/factory-view'
 
@@ -105,6 +105,33 @@ export function itemMatches(item: FactoryItem, query: string, templates: readonl
   const task = item.kind === 'task' ? item.task : null
   const text = [item.title, item.projectName, item.id, typeLabel(item, templates), task?.branch, task?.pr && `PR #${task.pr.number}`].filter(Boolean).join('\n').toLowerCase()
   return words.every((word) => text.includes(word))
+}
+
+/** The cloud session that has the task, or had it last; null when it never went to the cloud. */
+export function cloudSessionOf(task: CanvasTask): { url: string; ended: boolean } | null {
+  const run = task.runs.findLast((r) => r.cloud)
+  return run ? { url: run.cloud!.url ?? 'https://chatgpt.com/codex', ended: Boolean(run.endedAt) } : null
+}
+
+const CLOUD_KEY = 'vibeflow:canvas-cloud'
+
+/** Where the last task was sent, if that environment is still on the list. */
+export function readCloud(environments: readonly CloudEnvironment[] | undefined): CloudEnvironment | null {
+  try {
+    const kept = window.localStorage.getItem(CLOUD_KEY)
+    return environments?.find((e) => `${e.agent}:${e.id}` === kept) ?? null
+  } catch {
+    return null
+  }
+}
+
+export function writeCloud(cloud: CloudEnvironment | null): void {
+  try {
+    if (cloud) window.localStorage.setItem(CLOUD_KEY, `${cloud.agent}:${cloud.id}`)
+    else window.localStorage.removeItem(CLOUD_KEY)
+  } catch {
+    // Blocked storage: the next task just starts from this computer.
+  }
 }
 
 const SCHEDULE_KEY = 'vibeflow:canvas-schedule'

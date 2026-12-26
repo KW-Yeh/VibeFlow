@@ -48,6 +48,8 @@ export function restartAt(p: Pick<CanvasPlacement, 'nodes' | 'index' | 'locks'>,
     const locker = p.nodes.findIndex((n) => n.lock)
     if (locker !== -1 && locker <= p.index) return { index: locker, locks: p.locks.filter((l) => l.nodeId !== p.nodes[locker].id) }
   }
+  // Done in the cloud and back here with its PR: what is new is worked on from there, on the PR itself.
+  if (p.nodes[0]?.kind === 'cloud' && p.index > 0) return { index: Math.min(1, p.index), locks: p.locks }
   const coding = p.nodes.findIndex((n) => n.kind === 'implement')
   return { index: coding === -1 ? 0 : Math.min(coding, p.index), locks: p.locks }
 }

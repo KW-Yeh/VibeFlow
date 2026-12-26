@@ -15,6 +15,7 @@ import {
   SESSIONLESS,
   builtinNodes,
   builtinTemplateId,
+  cloudNodes,
   currentNode,
   currentRun,
   criteriaContract,
@@ -27,6 +28,7 @@ import {
   endsOnQuestion,
   extractCriteria,
   gatePass,
+  inCloud,
   judgeOutcome,
   lockOutcome,
   newTemplateNodes,
@@ -40,6 +42,7 @@ import {
   researchProblems,
   adjustSessionKey,
   researchSessionKey,
+  sameCloud,
   scopeSize,
   startable,
   stoppedDeps,
@@ -52,6 +55,8 @@ import {
   type CanvasState,
   type CanvasTask,
   type CanvasWaiting,
+  type CloudEnvironment,
+  type CloudSession,
   type CriteriaContract,
   type LoopNode,
   type LoopTemplate,
@@ -72,6 +77,7 @@ import { writeAttachmentsTo, type AttachmentInput } from './attachments'
 import {
   PLAN_GO_ON,
   STEP_GO_ON,
+  cloudBrief,
   criteriaReportFormat,
   deliverableFormat,
   kindChangedMessage,
@@ -170,6 +176,11 @@ export interface CanvasDeps {
   prStatus(worktree: string): Promise<PrStatus | null>
   /** An existing PR's branch and link, for taking it over. */
   lookUpPr(projectPath: string, pr: number): Promise<{ number: number; url: string; title: string; branch: string; base: string; repo: string; mine: boolean }>
+  /** Hand the task to a new session in the cloud. `cwd` has the branch checked out that it starts from; `ended` is called when it is known to be over. */
+  openCloud(target: CloudEnvironment, cwd: string, prompt: string, ended: () => void): Promise<{ id: string; url?: string }>
+  tellCloud(session: CloudSession, cwd: string, text: string, ended: () => void): Promise<void>
+  /** The PR a cloud session opened, by its number once that is known; null = none yet. */
+  cloudPr(task: CanvasTask, find: { number: number } | { mark: string; since: number }): Promise<CloudPr | null>
   /** A session began or ended a wait on a usage limit. */
   quotaChanged(): void
   /** Why the project's pull requests cannot be opened from here; null = they can. */
@@ -186,6 +197,14 @@ export interface CanvasDeps {
   scoreTaste(input: { id: string; title: string; projectPath: string; prUrl?: string; diff: string }, transcripts: string[]): Promise<boolean>
 }
 
+export interface CloudPr {
+  number: number
+  url: string
+  state: string
+  branch: string
+  base: string
+}
+
 export interface CreateResearchInput {
   title: string
   background: string
@@ -197,6 +216,8 @@ export interface CreateResearchInput {
   /** The person said what kind of work it is; the agent does not judge it. */
   kind?: ResearchKind
   attachments?: AttachmentInput[]
+  /** Where its tasks run once the plan is confirmed. */
+  cloud?: CloudEnvironment
 }
 
 export interface SubmitInput extends Omit<CreateResearchInput, 'title' | 'background'> {
@@ -242,6 +263,12 @@ const TITLE_MAX = 80
 const REASON_MAX = 500
 
 const CHECK_FAILED = '換手前的檢查沒過：'
+/** How often GitHub is asked whether a cloud session has opened its PR. */
+const CLOUD_POLL_MS = 60_000
+/** A cloud session says nothing on its own: this long without a PR, the person is asked. */
+const CLOUD_QUIET_MS = 2 * 60 * 60_000
+/** Its turn is over; a PR it just opened can take a moment to show. */
+const CLOUD_ENDED_MS = 3 * 60_000
 const REPORT_MAX = 64 * 1024
 const DIFF_MAX = 60_000
 
@@ -535,6 +562,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       ...(input.kind ? { kind: input.kind, kindByUser: true, kindHistory: [{ kind: input.kind, by: 'user' as const, at: deps.now() }] } : {}),
       ...(attachments.length ? { attachments } : {}),
       ...(input.schedule === 'night' ? { schedule: 'night' as const } : {}),
+      ...(input.cloud ? { cloud: input.cloud } : {}),
       ...(planSha ? { planSha } : {}),
       baseline: await workingFiles(input.projectPath),
     }
@@ -586,7 +614,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       const suggested = r.kind ? LOOP_FOR_KIND[r.kind] : null
       const known = (loop: string | undefined) => state().templates.some((t) => t.id === loop)
       const proposals = parsed && 'proposals' in parsed
-        ? parsed.proposals.map((p) => ({ ...p, ...(known(p.loop) || !suggested ? {} : { loop: suggested }) }))
+        ? parsed.proposals.map((p) => ({ ...p, ...(known(p.loop) || !suggested ? {} : { loop: suggested }), ...(r.cloud ? { cloud: r.cloud } : {}) }))
         : undefined
       const read = files.scope && r.kind !== 'investigation' ? parseScope(files.scope) : null
       const scope = read && 'scope' in read ? read.scope : undefined
@@ -834,6 +862,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       ...(p.baseBranch ? { baseBranch: p.baseBranch } : {}),
       after: p.after.flatMap((k) => (ids.has(k) && k !== p.key ? [ids.get(k)!] : [])),
       ...(p.loop ? { suggestedLoop: p.loop } : {}),
+      ...(p.cloud ? { cloud: p.cloud } : {}),
       ...(kindReason ? { kindReason } : {}),
       ...(r.kind ? { kind: r.kind } : {}),
       ...(r.scope ? { scope: r.scope } : {}),
@@ -1149,7 +1178,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
           templateId: template.id,
           templateName: template.name,
           version: template.version,
-          nodes: structuredClone(template.nodes),
+          // One that has a PR is past what the cloud does.
+          nodes: t.cloud && !t.pr && !t.adoptedBranch ? cloudNodes(template.nodes, t.cloud) : structuredClone(template.nodes),
           index: 0,
           placedAt: deps.now(),
           queued: tonight ? 'night' : 'deps',
@@ -1362,6 +1392,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       wait(taskId, { kind: 'confirm', reason: `「${node.name}」等你確認前一個步驟的產出`, report: lastReport(task) })
       return
     }
+    if (node.kind === 'cloud') return enterCloud(taskId, node, feedback)
     if (node.kind === 'watch_pr' && !prEvent && !feedback) return startWatch(taskId)
     if (node.kind === 'open_pr') {
       if (!(await withinScope(taskId))) return
@@ -1372,20 +1403,20 @@ export function createCanvasEngine(deps: CanvasDeps) {
     await launchRun(taskId, node, feedback, prEvent)
   }
 
-  /** Before the PR opens, the real diff answers for the plan's scope; what it did not allow stops for the person. */
-  async function withinScope(taskId: string): Promise<boolean> {
+  /** Before the PR opens, or as it comes back from the cloud, the real diff answers for the plan's scope; what it did not allow stops for the person. */
+  async function withinScope(taskId: string, when = '開 PR 前'): Promise<boolean> {
     const task = findTask(taskId)
     if (!task?.scope || !task.worktreePath || !task.baseSha) return true
     let changed: string[]
     try {
       changed = await taskChanges(deps.git, task.worktreePath, task.baseSha, task.baseBranch)
     } catch (err) {
-      wait(taskId, { kind: 'launch_failed', reason: `開 PR 前讀不到這張任務的 diff：${(err as Error).message.slice(0, 300)}` })
+      wait(taskId, { kind: 'launch_failed', reason: `${when}讀不到這張任務的 diff：${(err as Error).message.slice(0, 300)}` })
       return false
     }
     const { reasons, files } = scopeViolations(task, changed)
     if (!reasons.length) return true
-    wait(taskId, { kind: 'scope_exceeded', reason: `開 PR 前的範圍複查沒過：${reasons.join('；')}`, files })
+    wait(taskId, { kind: 'scope_exceeded', reason: `${when}的範圍複查沒過：${reasons.join('；')}`, files })
     return false
   }
 
@@ -1699,6 +1730,233 @@ export function createCanvasEngine(deps: CanvasDeps) {
     wait(taskId, { kind: 'rounds_exhausted', reason: `「${node.name}」判定沒通過，退回次數用完了`, report: reportText })
   }
 
+  // ------------------------------------------------------------------- cloud
+  //
+  // One cloud session does everything up to the Draft PR. The CLIs can open it
+  // and send it words, but cannot say how it is doing, so the PR is what tells
+  // that it is done; from there the task goes on here as any other.
+
+  /** Runs whose session is being opened by this host. */
+  const opening = new Set<string>()
+  const askedGithub = new Map<string, number>()
+
+  /** The task's run at the cloud step, while it stands there. */
+  function cloudRun(task: CanvasTask | undefined, seq?: number): NodeRun | undefined {
+    const run = task && inCloud(task) && !task.adjustment ? currentRun(task) : undefined
+    return run && (seq === undefined || run.seq === seq) ? run : undefined
+  }
+
+  async function enterCloud(taskId: string, node: LoopNode, feedback?: string): Promise<void> {
+    const task = requireTask(taskId)
+    if (task.pr) return land(taskId)
+    const refuse = (reason: string) => wait(taskId, { kind: 'launch_failed', reason })
+    if (!task.cloud) return refuse('這張任務沒有指定雲端環境')
+    const kept = task.placement!.cloud
+    const hints = task.hints?.length ?? 0
+    const same = kept && kept.version === currentVersion(task) && kept.hints === hints
+    if (!same) {
+      const problem = (await deps.pushProblem(task.projectPath).catch(() => null)) ?? (await unsaved(task).then((loss) => loss && `${loss}，雲端看不到。先處理好再重試`))
+      if (problem) return refuse(problem)
+    }
+    const seq = nextSeq(task)
+    patchTask(taskId, (t) => ({
+      ...t,
+      runs: [...t.runs, { seq, nodeId: node.id, nodeName: node.name, startedAt: deps.now(), ...stamp(task), ...(feedback ? { feedback } : {}), ...(same ? { cloud: { ...kept, toldAt: deps.now() } } : {}) }],
+      placement: { ...t.placement!, feedback: undefined, cloud: undefined },
+    }))
+    if (!same) {
+      opening.add(`${taskId}:${seq}`)
+      // Not in the task's own turn: it takes a while, and the person may stop the task meanwhile.
+      soon(`cloud:${taskId}`, () => openCloud(taskId, seq).finally(() => opening.delete(`${taskId}:${seq}`)))
+    }
+    deps.changed()
+    pump()
+  }
+
+  async function openCloud(taskId: string, seq: number): Promise<void> {
+    const task = findTask(taskId)
+    const run = cloudRun(task, seq)
+    if (!task?.cloud || !task.worktreePath || !run) return
+    const dir = deps.taskDir(taskId)
+    const at = deps.now()
+    const session = { agent: task.cloud.agent, mark: `vibeflow-task: ${taskId}-${seq}`, version: currentVersion(task), hints: task.hints?.length ?? 0 }
+    try {
+      // The cloud starts from what GitHub has.
+      await deps.git(task.worktreePath, ['push', '-u', 'origin', `HEAD:refs/heads/${task.branch}`])
+      const prompt = cloudBrief({
+        taskTitle: task.title,
+        note: task.note,
+        siblings: siblingsOf(task).map((t) => ({ title: t.title, note: t.note, criteria: t.criteria })),
+        ownCriteria: task.criteria,
+        spec: deps.readText(path.join(dir, 'spec.md')),
+        plan: deps.readText(path.join(dir, 'plan.md')),
+        branch: task.branch,
+        base: task.baseBranch,
+        feedback: run.feedback,
+        hints: task.hints,
+        assumptions: task.scope?.questions,
+        baseMoved: task.baseMoved,
+        attachments: task.attachments,
+        mark: session.mark,
+      })
+      const opened = await deps.openCloud(task.cloud, task.worktreePath, prompt, () => cloudEnded(taskId, seq))
+      const cloud: CloudSession = { ...session, ...opened, at }
+      // Also when it was stopped meanwhile: the session is there, and 接著做 follows it.
+      patchRun(taskId, seq, (r) => ({ ...r, cloud: { ...cloud, ...r.cloud } }))
+      patchTask(taskId, (t) => (t.parked && inCloud({ placement: t.parked }) && t.runs.at(-1)?.seq === seq ? { ...t, parked: { ...t.parked, cloud } } : t))
+      deps.changed()
+    } catch (err) {
+      await guarded(taskId, async () => {
+        if (!cloudRun(findTask(taskId), seq)) return
+        await endRun(taskId, 'stopped', assigned(requireTask(taskId)))
+        wait(taskId, { kind: 'launch_failed', reason: `雲端 session 沒有開成：${(err as Error).message.slice(0, REASON_MAX)}` })
+      })
+    }
+  }
+
+  /** Heard only while the host that opened it is up. */
+  function cloudEnded(taskId: string, seq: number): void {
+    const run = findTask(taskId)?.runs.find((r) => r.seq === seq)
+    if (run?.cloud) patchRun(taskId, seq, (r) => ({ ...r, cloud: { ...r.cloud!, endedAt: deps.now() } }))
+  }
+
+  /** The person's words to the session; the task waits on with it. */
+  async function tellCloud(taskId: string, input: string): Promise<void> {
+    const text = input.trim()
+    if (!text) fail('MISSING_TEXT', '要先寫想說什麼')
+    const task = requireTask(taskId)
+    const run = cloudRun(task)
+    if (!run) fail('NOT_IN_CLOUD', '這張任務不在雲端執行')
+    if (!run.cloud) fail('NOT_READY', '雲端 session 還在開，等一下再傳')
+    if (!hasFolder(task)) fail('NOT_READY', 'worktree 不在了，沒辦法從這裡傳訊息。到雲端 session 的網頁處理')
+    patchRun(taskId, run.seq, (r) => ({ ...r, cloud: { ...r.cloud!, endedAt: undefined } }))
+    await deps.tellCloud(run.cloud, task.worktreePath!, text, () => cloudEnded(taskId, run.seq)).catch((err: unknown) => {
+      patchRun(taskId, run.seq, (r) => ({ ...r, cloud: { ...r.cloud!, endedAt: run.cloud!.endedAt } }))
+      throw err
+    })
+    waitOnCloud(taskId, run.seq)
+  }
+
+  function waitOnCloud(taskId: string, seq: number): void {
+    if (!cloudRun(findTask(taskId), seq)) return
+    patchRun(taskId, seq, (r) => ({ ...r, cloud: { ...r.cloud!, toldAt: deps.now() } }))
+    patchTask(taskId, (t) => (t.waiting?.kind === 'cloud_quiet' ? { ...t, status: 'running', waiting: undefined } : t))
+    deps.changed()
+  }
+
+  /** On the clock: has a cloud session opened its PR, or been quiet for too long? */
+  function watchCloud(): void {
+    for (const task of state().tasks) {
+      const run = cloudRun(task)
+      if (!run || (task.status !== 'running' && task.waiting?.kind !== 'cloud_quiet')) continue
+      if (!run.cloud) {
+        if (opening.has(`${task.id}:${run.seq}`) || busy.has(task.id)) continue
+        soon(task.id, async () => {
+          if (cloudRun(findTask(task.id), run.seq)?.cloud !== undefined || !cloudRun(findTask(task.id), run.seq)) return
+          await endRun(task.id, 'stopped', assigned(requireTask(task.id)))
+          wait(task.id, { kind: 'launch_failed', reason: 'VibeFlow 在開雲端 session 的途中重新啟動，不確定有沒有開成。先到雲端的網頁看一下，再決定要不要重試' })
+        })
+      } else if (!busy.has(`cloud:${task.id}`) && deps.now() - (askedGithub.get(task.id) ?? -CLOUD_POLL_MS) >= CLOUD_POLL_MS) {
+        askedGithub.set(task.id, deps.now())
+        soon(`cloud:${task.id}`, () => lookForPr(task.id, run.seq))
+      }
+    }
+  }
+
+  async function lookForPr(taskId: string, seq: number): Promise<void> {
+    const asked = findTask(taskId)
+    const session = cloudRun(asked, seq)?.cloud
+    if (!asked || !session) return
+    let trouble = ''
+    const pr = await deps.cloudPr(asked, { mark: session.mark, since: session.at }).catch((err: unknown) => {
+      trouble = `，GitHub 也讀不到（${(err as Error).message.slice(0, 200)}）`
+      return null
+    })
+    await guarded(taskId, async () => {
+      const task = findTask(taskId)
+      const cloud = cloudRun(task, seq)?.cloud
+      if (!task || !cloud) return
+      if (pr) return takePr(taskId, pr)
+      if (task.status !== 'running') return
+      const now = deps.now()
+      const told = Math.max(cloud.at, cloud.toldAt ?? 0)
+      const ended = cloud.endedAt && cloud.endedAt > told && now - cloud.endedAt > CLOUD_ENDED_MS
+      if (!ended && now - told < CLOUD_QUIET_MS) return
+      wait(taskId, {
+        kind: 'cloud_quiet',
+        reason: `${ended ? '雲端 session 已經停下，但還沒看到它的 PR' : `已經 ${Math.round((now - told) / 3_600_000)} 小時沒有新的狀況，還沒看到它的 PR`}${trouble}。可以打開雲端 session 看它做到哪裡；已經有 PR 的話，把連結貼在「追加或調整」的位置`,
+      })
+    })
+  }
+
+  /** What the person writes to a task that is in the cloud: words for the session, or a link to the PR that lacks its mark. */
+  async function sayToCloud(taskId: string, text: string): Promise<void> {
+    const link = PR_LINK.exec(text.trim())
+    return link?.[0] === text.trim() ? linkCloudPr(taskId, link[1], Number(link[2])) : tellCloud(taskId, text)
+  }
+
+  async function linkCloudPr(taskId: string, repo: string, number: number): Promise<void> {
+    const task = requireTask(taskId)
+    if (!cloudRun(task)) fail('NOT_IN_CLOUD', '這張任務不在雲端執行')
+    const pr = await deps.cloudPr(task, { number })
+    if (!pr || !pr.url.toLowerCase().includes(`/${repo.toLowerCase()}/pull/`)) fail('NO_PR', `這個專案沒有 PR ${repo}#${number}`)
+    if (state().tasks.some((t) => t.id !== taskId && t.status !== 'done' && t.projectPath === task.projectPath && t.pr?.number === number)) fail('PR_TAKEN', `工廠裡已經有處理 PR #${number} 的任務`)
+    await guarded(taskId, async () => {
+      if (!cloudRun(findTask(taskId))) fail('NOT_IN_CLOUD', '這張任務不在雲端執行')
+      await takePr(taskId, pr)
+    })
+  }
+
+  async function takePr(taskId: string, pr: CloudPr): Promise<void> {
+    askedGithub.delete(taskId)
+    patchTask(taskId, (t) => ({ ...t, status: 'running', waiting: undefined, pr: { number: pr.number, url: pr.url } }))
+    await endRun(taskId, 'done')
+    deps.changed()
+    await land(taskId, pr)
+  }
+
+  /** The PR is there: its branch takes the place of the one the cloud started from, and the task goes on here. Can be done again when it failed half way. */
+  async function land(taskId: string, seen?: CloudPr): Promise<void> {
+    const task = requireTask(taskId)
+    const { nodes, index } = task.placement!
+    const number = task.pr!.number
+    try {
+      const pr = seen ?? (await deps.cloudPr(task, { number }))
+      if (!pr) throw new Error('GitHub 上找不到這個 PR')
+      if (pr.state === 'OPEN') await deps.git(task.projectPath, ['fetch', 'origin', pr.branch, pr.base])
+      if (hasFolder(task)) {
+        const loss = await unsaved(task)
+        if (loss) throw new Error(`${loss}。先處理好再重試`)
+        await deps.removeWorktree(task.projectPath, task.worktreePath!)
+      }
+      if (task.branch) {
+        const local = Number.parseInt(await deps.git(task.projectPath, ['rev-list', '--count', `refs/heads/${task.branch}`, '--not', '--remotes']).catch(() => '0'), 10)
+        if (local) throw new Error(`分支「${task.branch}」有 ${local} 個 commit 還沒推上去。先處理好再重試`)
+        await deps.deleteBranch(task.projectPath, task.branch)
+        if (task.branch !== pr.branch) await dropStart(task)
+      }
+      patchTask(taskId, (t) => ({ ...t, branch: pr.branch, adoptedBranch: pr.branch, baseBranch: pr.base, worktreePath: undefined, placement: { ...t.placement!, handoffSha: undefined, theirs: undefined, left: undefined } }))
+      // Merged or closed over there: its branch may be gone, and there is nothing left to look after.
+      if (pr.state !== 'OPEN') return moveOn(taskId, 'done', nodes.length - 1)
+      const made = await deps.provision({ ...requireTask(taskId), branch: undefined })
+      const baseSha = (await deps.git(made.worktreePath, ['merge-base', 'HEAD', `origin/${pr.base}`]).catch(() => '')).trim() || task.baseSha
+      patchTask(taskId, (t) => ({ ...t, ...made, baseBranch: pr.base, ...(baseSha ? { baseSha } : {}), provisionedAt: deps.now() }))
+      await handOver(taskId)
+    } catch (err) {
+      wait(taskId, { kind: 'launch_failed', reason: `雲端已經開好 PR #${number}，但帶回本機失敗：${(err as Error).message.slice(0, REASON_MAX)}` })
+      return
+    }
+    patchPlace(taskId, (p) => ({ ...p, index: index + 1 }))
+    deps.changed()
+    if (await withinScope(taskId, 'PR 帶回本機後')) await enterNode(taskId, index + 1)
+  }
+
+  /** The branch pushed only for the cloud to start from, as long as nobody added to it. */
+  async function dropStart(task: CanvasTask): Promise<void> {
+    if (!task.cloud || !task.branch || !task.baseSha || task.adoptedBranch) return
+    await deps.git(task.projectPath, ['push', `--force-with-lease=refs/heads/${task.branch}:${task.baseSha}`, 'origin', `:refs/heads/${task.branch}`]).catch(() => {})
+  }
+
   // ---------------------------------------------------------------- PR watch
 
   /** Nothing is left to do but wait for news of the PR. */
@@ -1863,7 +2121,9 @@ export function createCanvasEngine(deps: CanvasDeps) {
     if (task.adjustment) await adjusting.endSession(taskId, task.adjustment)
     deps.watcher.stop(taskId)
     // Its place, and what the step had been sent with. A task that never began has none to keep.
-    await endRun(taskId, 'stopped', assigned(task))
+    // A session in the cloud cannot be ended from here: it is followed again when the task goes on.
+    const cloud = cloudRun(task)?.cloud
+    await endRun(taskId, 'stopped', { ...assigned(task), ...(cloud ? { cloud } : {}) })
     await rest(taskId)
     patchTask(taskId, (t) => ({ ...t, status: 'confirmed', placement: undefined, parked: t.worktreePath ? { ...t.placement!, queued: undefined } : undefined, waiting: undefined, adjustment: undefined, night: undefined }))
     deps.changed()
@@ -1931,6 +2191,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
   }
 
   async function decide(taskId: string, action: DecideAction, opts: { note?: string; nodeId?: string; requestId?: string } = {}): Promise<void> {
+    // It takes as long as the CLI does, so not in the task's turn.
+    if (action === 'reply' && findTask(taskId)?.waiting?.kind === 'cloud_quiet') return sayToCloud(taskId, opts.note ?? '')
     return guarded(taskId, async () => {
       const task = requireTask(taskId)
       if (action.startsWith('adjust_')) return adjusting.decide(taskId, action as AdjustAction)
@@ -1939,6 +2201,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       if (!WAIT_ACTIONS[w.kind].includes(action)) fail('INVALID_ACTION', `「${action}」不適用於這個狀況`)
       if (w.kind === 'preflight') return action === 'retry' ? night.recheck(taskId) : action === 'start' ? night.begin(taskId) : night.take(taskId)
       const run = currentRun(task)
+      if (w.kind === 'cloud_quiet' && action === 'go_on') return run && waitOnCloud(taskId, run.seq)
       const key = run ? nodeSessionKey(taskId, run.seq) : null
       if (key && (action === 'reply' || action === 'remind' || action === 'go_on' || action === 'fix')) await requireReady(key)
       const node = currentNode(task)
@@ -2080,7 +2343,10 @@ export function createCanvasEngine(deps: CanvasDeps) {
         if (loss) fail('HAS_CHANGES', `${loss}，刪除會遺失`)
         const commits = await commitsOf(task)
         await deps.removeWorktree(task.projectPath, task.worktreePath)
-        if (commits === 0 && task.branch && !task.adoptedBranch) await deps.deleteBranch(task.projectPath, task.branch)
+        if (commits === 0 && task.branch && !task.adoptedBranch) {
+          await deps.deleteBranch(task.projectPath, task.branch)
+          await dropStart(task)
+        }
       }
       // A finished one no longer holds anybody up; a missing one would read as a dependency that was deleted.
       const release = (t: CanvasTask) => (task.status === 'done' && t.after.includes(taskId) ? { ...t, after: t.after.filter((id) => id !== taskId) } : t)
@@ -2091,9 +2357,11 @@ export function createCanvasEngine(deps: CanvasDeps) {
     })
   }
 
-  function editTask(taskId: string, patch: { title?: string; baseBranch?: string; after?: string[] }): CanvasTask {
+  function editTask(taskId: string, patch: { title?: string; baseBranch?: string; after?: string[]; cloud?: CloudEnvironment | null }): CanvasTask {
     const task = requireTask(taskId)
     if (task.status !== 'confirmed' || task.placement) fail('NOT_CONFIRMED', '只有還沒開始的任務可以修改')
+    if (patch.cloud && task.pr) fail('HAS_PR', '這張任務已經有 PR，只能在本機接著處理')
+    const moved = patch.cloud !== undefined && !sameCloud(patch.cloud, task.cloud)
     const ids = new Set(state().tasks.map((t) => t.id))
     if (patch.after && waitingRing(state().tasks.map((t) => ({ key: t.id, after: t.id === taskId ? patch.after! : t.after }))).includes(taskId)) {
       fail('WAITING_RING', '這樣會讓任務互相等待，沒有一張能開始')
@@ -2103,6 +2371,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
       ...(patch.title?.trim() ? { title: patch.title.trim() } : {}),
       ...(patch.baseBranch !== undefined ? { baseBranch: patch.baseBranch.trim() || undefined } : {}),
       ...(patch.after ? { after: patch.after.filter((id) => ids.has(id) && id !== taskId) } : {}),
+      // Its place belongs to the steps of the other side, so it begins anew, on the branch it has.
+      ...(moved ? { cloud: patch.cloud ?? undefined, parked: undefined } : {}),
     }))!
     deps.changed()
     return next
@@ -2339,6 +2609,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       if (adrift(t)) soon(t.id, () => pickUp(t.id))
       else if (t.status === 'waiting' && t.placement && !t.placement.left && hasFolder(t)) soon(t.id, () => rest(t.id))
     }
+    watchCloud()
   }
 
   /** The host ended while this step was at work: its own conversation goes on, within limits. */
@@ -2426,6 +2697,11 @@ export function createCanvasEngine(deps: CanvasDeps) {
 
   function setPlanning(planning: PlanningAgent): void {
     deps.mutate((s) => ({ ...s, settings: { ...s.settings, planning } }))
+    deps.changed()
+  }
+
+  function setCloudEnvironments(list: CloudEnvironment[]): void {
+    deps.mutate((s) => ({ ...s, settings: { ...s.settings, cloudEnvironments: list } }))
     deps.changed()
   }
 
@@ -2544,7 +2820,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
 
   const adjusting = createAdjusting({
     deps, fail, guarded, findTask, requireTask, patchTask, wait, pump, startTask, startWatch, follow, rest, deliver,
-    handPrEvent, tellRun, rerun, endRun, stopLoop, workBlocker: workOn, startSession, replyAt, soon, siblingsOf, gateOf, newTask: newTaskFrom,
+    handPrEvent, tellRun, tellCloud, rerun, endRun, stopLoop, workBlocker: workOn, startSession, replyAt, soon, siblingsOf, gateOf, newTask: newTaskFrom,
   })
 
   const night = createShift({
@@ -2565,7 +2841,12 @@ export function createCanvasEngine(deps: CanvasDeps) {
       seen: night.seen,
       checksDone: night.checksDone,
     },
-    adjust: adjusting.adjust,
+    /** The person's words, wherever the task is: a session in the cloud gets them as they are. */
+    adjust: async (taskId: string, text: string): Promise<CanvasTask> => {
+      if (!cloudRun(findTask(taskId))) return adjusting.adjust(taskId, text)
+      await sayToCloud(taskId, text)
+      return requireTask(taskId)
+    },
     changeFlow: adjusting.changeFlow,
     versions: adjusting.versions,
     basedOn,
@@ -2606,6 +2887,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     createTemplate,
     deleteTemplate,
     setMaxRunning,
+    setCloudEnvironments,
     quotaWaits,
     deferQuota,
     resumeQuota,

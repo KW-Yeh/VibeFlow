@@ -5,7 +5,7 @@
  */
 import { adjustActions, type AdjustAction } from './canvas-adjust'
 import {
-  FILES_KEPT, LOOP_FOR_KIND, NO_REMOTE, RESEARCH_KIND_LABELS, SCOPE_LABELS, SESSIONLESS, adjustSessionKey, canGoOn, currentNode, currentRun, nodeSessionKey, pendingDeps, researchSessionKey, scopeSize,
+  FILES_KEPT, LOOP_FOR_KIND, NO_REMOTE, RESEARCH_KIND_LABELS, SCOPE_LABELS, SESSIONLESS, adjustSessionKey, canGoOn, cloudNodes, currentNode, currentRun, inCloud, nodeSessionKey, pendingDeps, researchSessionKey, scopeSize,
 } from './canvas'
 import type { CanvasState, CanvasTask, CanvasWaiting, LoopNode, LoopTemplate, PlanSchedule, PlanWaitKind, Research, WaitKind } from './canvas'
 import type { TaskProgress, TokenUsage } from './progress'
@@ -49,6 +49,7 @@ const WAIT_SHORT: Record<WaitKind, string> = {
   adjust: '調整等你決定',
   preflight: '入夜檢查沒過',
   pr_blocked: '開不了 PR',
+  cloud_quiet: '雲端還沒有 PR',
 }
 
 const SILENT_SHORT = '沒有動靜'
@@ -73,6 +74,7 @@ const WAIT_ASK: Record<WaitKind, string> = {
   adjust: '調整後要照這樣做嗎？',
   preflight: '入夜檢查沒過，處理好之前夜班不會執行它',
   pr_blocked: '現在開不了 PR，要處理好再開，還是直接收工？',
+  cloud_quiet: '雲端 session 還沒開 PR，要繼續等嗎？',
 }
 
 /** The line under a task's title. */
@@ -97,6 +99,7 @@ export function tokenView(task: CanvasTask, tasks: readonly CanvasTask[], now: n
   const run = currentRun(task)
   if (task.provisionedAt && currentNode(task)?.kind === 'watch_pr' && (!run || run.idleAt)) return { label: '監看中 · 等 PR 的新狀況', tone: 'idle' }
   if (!task.provisionedAt || !run) return { label: '正在建立 worktree', tone: 'fresh' }
+  if (inCloud(task)) return run.cloud ? { label: `雲端執行中 · ${duration(now - run.startedAt)}`, tone: 'run' } : { label: '正在開雲端 session', tone: 'fresh' }
   const attempt = task.runs.filter((r) => r.nodeId === run.nodeId).length
   if (run.feedback && attempt > 1) return { label: `第 ${attempt} 次 · ${duration(now - run.startedAt)}`, tone: 'retry' }
   return { label: `執行中 · ${duration(now - (run.prEventAt ?? run.startedAt))}`, tone: 'run' }
@@ -149,6 +152,7 @@ export const WAIT_ACTIONS: Record<WaitKind, readonly DecideAction[]> = {
   adjust: ['adjust_apply', 'adjust_apply_all', 'adjust_separate', 'adjust_merge', 'adjust_drop', 'adjust_retry'],
   preflight: ['retry', 'start', 'stop'],
   pr_blocked: ['retry', 'finish', 'back', 'stop'],
+  cloud_quiet: ['go_on', 'reply', 'retry', 'stop'],
 }
 
 const PRIMARY: Partial<Record<WaitKind, DecideAction>> = {
@@ -166,6 +170,7 @@ const PRIMARY: Partial<Record<WaitKind, DecideAction>> = {
   scope_exceeded: 'pass',
   preflight: 'retry',
   pr_blocked: 'retry',
+  cloud_quiet: 'go_on',
 }
 
 /** The same action, named for what it does to this wait. */
@@ -176,6 +181,7 @@ const LABELS_FOR: Partial<Record<WaitKind, Partial<Record<DecideAction, string>>
   pr_watch_failed: { finish: '不再監看，直接收工' },
   preflight: { retry: '重新檢查', start: '現在開始', stop: '移出夜班' },
   pr_blocked: { retry: '重新檢查' },
+  cloud_quiet: { go_on: '繼續等', reply: '傳訊息…', retry: '重開雲端 session' },
 }
 
 /** One way to settle a wait, as every screen offers it. */
@@ -204,6 +210,8 @@ const TEXT_INPUTS = {
   deny: { kind: 'text' as const, placeholder: '告訴 agent 為什麼不行、要改成怎麼做（可以不寫）', submitLabel: '拒絕', optional: true },
   reply: { kind: 'text' as const, placeholder: '回答 agent', submitLabel: '送出' },
 }
+
+const CLOUD_INPUT = { kind: 'text' as const, placeholder: '要雲端 session 做什麼', submitLabel: '送出' }
 
 /** 允許 answers the dialog with Enter, so it needs the whole request on screen. */
 const canAllow = (w: Pick<CanvasWaiting, 'request'>) => Boolean(w.request && !w.request.truncated)
@@ -237,7 +245,7 @@ export function taskAsk(task: CanvasTask): TaskAsk | null {
       case 'allow': return canAllow(w)
       // Esc on a trust or login screen quits the agent.
       case 'deny': return !w.silent
-      case 'go_on': return canGoOn(task)
+      case 'go_on': return w.kind === 'cloud_quiet' || canGoOn(task)
       case 'finish': return w.kind !== 'check_failed' || currentNode(task)?.kind === 'open_pr'
       default: return true
     }
@@ -254,7 +262,7 @@ export function taskAsk(task: CanvasTask): TaskAsk | null {
     id,
     label: LABELS_FOR[w.kind]?.[id] ?? ACTION_LABELS[id],
     primary: id === main,
-    ...(id === 'deny' || id === 'reply' ? { input: TEXT_INPUTS[id] } : {}),
+    ...(id === 'deny' || id === 'reply' ? { input: id === 'reply' && w.kind === 'cloud_quiet' ? CLOUD_INPUT : TEXT_INPUTS[id] } : {}),
     ...(id === 'back' ? { input: { kind: 'choice' as const, options: targets.map((n) => ({ value: n.id, label: n.name })) } } : {}),
   }))
   return { title: w.kind === 'permission' && !canAllow(w) ? inTerminal(w) : WAIT_ASK[w.kind], evidence, offers }
@@ -501,10 +509,11 @@ export function stepsOf(item: FactoryItem, templates: readonly LoopTemplate[]): 
   // One the person stopped keeps its place, so what it finished still shows.
   const p = task.placement ?? task.parked
   const at = p?.index ?? 0
+  const planned = templates.find((t) => t.id === task.suggestedLoop)?.nodes ?? []
   const skipped = (id: string) => task.runs.filter((r) => r.nodeId === id).at(-1)?.result === 'skipped'
   return [
     ...(task.researchId ? [{ id: 'plan', label: '規劃', state: 'done' as const }] : []),
-    ...shown(p?.nodes ?? templates.find((t) => t.id === task.suggestedLoop)?.nodes ?? []).map((node, i): StepView => ({
+    ...shown(p?.nodes ?? (task.cloud && !task.pr ? cloudNodes(planned, task.cloud) : planned)).map((node, i): StepView => ({
       id: node.id,
       label: node.name,
       node,

@@ -3,6 +3,7 @@ import { useEffect, useMemo, useState } from 'react'
 
 import { RESEARCH_KINDS, RESEARCH_KIND_LABELS, SCOPE_LABELS, criteriaIds, scopeSize, unassignedCriteria } from '../../../packages/core/src/canvas'
 import { AdjustForm } from '@/components/canvas/adjust-panel'
+import { CloudSelect } from '@/components/canvas/cloud-select'
 import { PlanQuestions } from '@/components/canvas/plan-questions'
 import type { OpenItem } from '@/components/canvas/task-row'
 import { StepList } from '@/components/canvas/task-steps'
@@ -65,6 +66,7 @@ function ProposalEditor({
             className={cn(ROW_INPUT, 'w-32')}
             options={[{ value: '', label: '先不開始' }, ...state.templates.filter((t) => t.builtin !== 'pr').map((t) => ({ value: t.id, label: t.name }))]}
           />
+          {(p.cloud || state.settings.cloudEnvironments?.length) && <CloudSelect value={p.cloud} environments={state.settings.cloudEnvironments} onChange={(cloud) => set(p.key, { cloud: cloud ?? undefined })} className={cn(ROW_INPUT, 'w-36')} />}
           <IconButton
             aria-label={`刪掉「${p.title}」`}
             disabled={proposals.length === 1}

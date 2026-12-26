@@ -2690,3 +2690,175 @@ test('Web UI: factory — planning asks on the page, work survives the host endi
   await page.locator(`[data-canvas-decision="${second().id}"]`).getByRole('button', { name: '繼續規劃' }).click()
   await eventually(() => second().status === 'awaiting_confirm', `planning goes on\n${hostLog.slice(-2000)}`, 30_000)
 })
+
+test('Web UI: a factory task in the cloud — add an environment by picking it and by its id, choose it, follow the session, take its PR over', { skip: (!hasWeb && 'run npm run build:web first') || (!canFakeGh && 'the stand-ins for gh and git are shell scripts'), timeout: 180_000 }, async (t) => {
+  const browser = await launchBrowser()
+  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
+  t.after(() => browser.close())
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-cloud-e2e-'))
+  const storeDir = path.join(tmp, 'store')
+  const fakeBin = path.join(tmp, 'bin')
+  const home = path.join(tmp, 'home')
+  for (const d of [storeDir, fakeBin, path.join(home, '.claude')]) fs.mkdirSync(d, { recursive: true })
+  installFakeAgents(fakeBin)
+  const { root: repoRoot, projectPath, remotePath, cleanup } = await makeRepo({ withRemote: true })
+  const settingsFile = path.join(home, '.claude', 'settings.json')
+  fs.writeFileSync(settingsFile, JSON.stringify({ model: 'opus', remote: { defaultEnvironmentId: 'env_usual0001' } }))
+  const told = path.join(tmp, 'cloud.jsonl')
+  const pr = path.join(tmp, 'pr.json')
+  // Claude Code's own list of environments, `claude --cloud`, a GitHub remote and `gh`, all made up.
+  const script = (name, js) => {
+    fs.writeFileSync(path.join(tmp, `${name}.cjs`), js)
+    return `NODE_OPTIONS= exec "${process.execPath}" "${path.join(tmp, `${name}.cjs`)}" "$@"`
+  }
+  fs.renameSync(path.join(fakeBin, 'claude'), path.join(fakeBin, 'claude-here'))
+  fs.writeFileSync(path.join(fakeBin, 'claude'), `#!/bin/sh
+case " $* " in *" /remote-env "*|*" --cloud "*) ${script('cloud', `const fs = require('fs')
+const args = process.argv.slice(2)
+if (args.includes('/remote-env')) {
+  console.log('Select remote environment\\r\\n > Node 22 (env_picked0002)')
+  process.stdin.on('data', () => {
+    const now = JSON.parse(fs.readFileSync(${JSON.stringify(settingsFile)}, 'utf8'))
+    fs.writeFileSync(${JSON.stringify(settingsFile)}, JSON.stringify({ ...now, remote: { defaultEnvironmentId: 'env_picked0002' } }))
+    console.log('Set default remote environment to Node 22 (env_picked0002)')
+  })
+} else {
+  fs.appendFileSync(${JSON.stringify(told)}, JSON.stringify(args) + '\\n')
+  console.log(args.includes('-p') ? '{"ok":true,"session_id":"session_01Fake"}' : 'View: https://claude.ai/code/session_01Fake')
+}`)};; esac
+exec "${path.join(fakeBin, 'claude-here')}" "$@"
+`, { mode: 0o755 })
+  const realGit = (process.env.PATH ?? '').split(path.delimiter).map((d) => path.join(d, 'git')).find((f) => fs.existsSync(f))
+  fs.writeFileSync(path.join(fakeBin, 'git'), `#!/bin/sh\ncase "$*" in *"remote get-url origin"*) echo https://github.com/acme/shop.git; exit 0;; esac\nexec "${realGit}" "$@"\n`, { mode: 0o755 })
+  fs.writeFileSync(path.join(fakeBin, 'gh'), `#!/bin/sh
+case "$*" in
+  "repo view"*) echo '{"viewerPermission":"ADMIN"}';;
+  "pr view 7 "*"isCrossRepository"*) cat "${pr}";;
+  "pr list"*"isCrossRepository"*) echo '[]';;
+  *) exit 1;;
+esac
+`, { mode: 0o755 })
+  fs.writeFileSync(path.join(storeDir, 'vibeflow-state.json'), JSON.stringify({
+    version: 7,
+    board: { backlog: [], in_progress: [], done: [] },
+    settings: { autoMode: true, workstationPath: path.join(tmp, 'ws') },
+    recentProjects: [{ path: projectPath, name: path.basename(projectPath), lastUsedAt: Date.now() }],
+  }))
+  const host = spawn(
+    process.execPath,
+    [
+      '--experimental-strip-types', '--no-warnings',
+      '--import', pathToFileURL(path.join(root, 'test', 'support', 'register.mjs')).href,
+      path.join(root, 'packages', 'cli', 'src', 'bin.ts'),
+      '--store-path', storeDir, '--backend', 'pty', '--no-open',
+    ],
+    { env: { ...process.env, PATH: `${fakeBin}${path.delimiter}${process.env.PATH}`, HOME: home, VIBEFLOW_WEB_DIR: webDir }, stdio: ['ignore', 'pipe', 'pipe'] }
+  )
+  let hostLog = ''
+  host.stdout.on('data', (d) => (hostLog += d))
+  host.stderr.on('data', (d) => (hostLog += d))
+  t.after(async () => {
+    host.kill()
+    await cleanup()
+    await removeDir(tmp)
+  })
+  const canvas = () => JSON.parse(fs.readFileSync(path.join(storeDir, 'canvas-state.json'), 'utf8'))
+  const lock = await waitForLock(storeDir)
+  const page = await openPage(browser, { viewport: { width: 1440, height: 900 } })
+  await page.goto(`http://127.0.0.1:${lock.port}/home/?token=${encodeURIComponent(lock.token)}`)
+  const composer = page.getByRole('textbox', { name: '要完成什麼？' })
+  await composer.waitFor()
+
+  // With no environment yet, the choice itself leads to where they are added.
+  const box = page.locator('[data-canvas-page]')
+  await chooseOption(box.getByRole('combobox', { name: '執行位置' }), 'manage')
+  const section = page.getByRole('region', { name: '雲端環境' })
+  await section.getByText('還沒有加入環境').waitFor()
+  await section.getByRole('button', { name: '加入 Claude Code 目前的預設環境' }).waitFor()
+  await section.getByRole('button', { name: '從 Claude 帳號加入' }).click()
+  await waitForTerminal(page, 'env_picked0002')
+  await section.locator('.xterm-helper-textarea').focus()
+  await page.keyboard.press('Enter')
+  await section.locator('[data-cloud-environment="env_picked0002"]').waitFor()
+  assert.deepEqual(JSON.parse(fs.readFileSync(settingsFile, 'utf8')), { model: 'opus', remote: { defaultEnvironmentId: 'env_usual0001' } }, 'the usual environment is back')
+
+  await section.getByRole('textbox', { name: '環境 ID' }).fill('nope')
+  await section.getByRole('button', { name: '用 ID 加入' }).click()
+  await section.getByRole('alert').waitFor()
+  await chooseOption(section.getByRole('combobox', { name: '環境屬於哪個 CLI' }), 'codex')
+  await section.getByRole('textbox', { name: '環境 ID' }).fill('68ab12cd')
+  await section.getByRole('textbox', { name: '顯示名稱' }).fill('Codex web')
+  await section.getByRole('button', { name: '用 ID 加入' }).click()
+  await section.locator('[data-cloud-environment="68ab12cd"]').waitFor()
+  await section.getByRole('textbox', { name: '「Node 22」的名稱' }).fill('前端')
+  await page.keyboard.press('Enter')
+  await eventually(() => canvas().settings.cloudEnvironments.some((e) => e.name === '前端'), 'the new name is kept')
+  await assertFactoryFits(page)
+  await page.getByRole('button', { name: '回到工廠' }).click()
+
+  // Chosen when it is handed over, and still there to change on the plan.
+  await chooseOption(box.getByRole('combobox', { name: '執行位置' }), 'claude:env_picked0002')
+  await composer.fill('匯出月報')
+  await page.getByText('通過後交給 Claude 雲端').waitFor()
+  await assertFactoryFits(page)
+  await page.getByRole('button', { name: '開始規劃' }).click()
+  const card = page.getByRole('region', { name: '等你決定' })
+  await card.getByText('規格好了，請你確認').waitFor({ timeout: 30_000 })
+  await page.locator(`[data-canvas-open="${canvas().researches[0].id}"]`).first().click()
+  const plan = page.locator('[data-canvas-drawer="plan"]')
+  const where = plan.getByRole('combobox', { name: '執行位置' })
+  assert.equal(await selectValue(where), 'claude:env_picked0002')
+  await assertFactoryFits(page)
+  await plan.getByRole('button', { name: /^確認並開始/ }).click()
+
+  // It runs over there: the row links to the session and nothing opens here.
+  const task = () => canvas().tasks[0]
+  await eventually(() => task()?.runs[0]?.cloud?.id === 'session_01Fake', () => `the session is known\n${JSON.stringify(task()?.waiting)}\n${hostLog.slice(-2000)}`)
+  const id = task().id
+  const row = page.locator(`[data-canvas-row="${id}"]`)
+  await row.getByText(/雲端執行中/).waitFor()
+  await row.getByRole('button', { name: '在瀏覽器打開「匯出按鈕」的雲端 session' }).waitFor()
+  const start = task().branch
+  assert.match(await git(remotePath, 'branch', '--list', start), new RegExp(start))
+  const opened = JSON.parse(fs.readFileSync(told, 'utf8').split('\n')[0])
+  assert.deepEqual(opened.slice(0, 3), ['--settings', '{"remote":{"defaultEnvironmentId":"env_picked0002"}}', '--cloud'])
+  assert.match(opened[3], /按匯出下載 CSV/)
+  await page.locator(`[data-canvas-open="${id}"]`).first().click()
+  const drawer = page.locator('[data-canvas-drawer="task"]')
+  await drawer.getByText('Claude 雲端「前端」').waitFor()
+  await drawer.getByRole('button', { name: '打開雲端 session' }).waitFor()
+  assert.equal(await drawer.getByText('改用其他流程').count(), 0)
+  await assertFactoryFits(page)
+  await drawer.getByRole('tab', { name: 'Terminal' }).click()
+  await drawer.getByText('這一步在雲端執行').waitFor()
+  await drawer.getByRole('tab', { name: '概覽' }).click()
+
+  // Words reach the session; a link to its PR brings the task back to this computer.
+  const message = drawer.getByRole('textbox', { name: '傳訊息給雲端 session' })
+  await message.fill('檔名加月份')
+  await drawer.getByRole('button', { name: '送出', exact: true }).click()
+  await eventually(() => fs.readFileSync(told, 'utf8').includes('檔名加月份'), 'the message is sent')
+  const clone = path.join(repoRoot, 'cloud')
+  await git(repoRoot, 'clone', '-b', start, remotePath, clone)
+  fs.mkdirSync(path.join(clone, 'src'))
+  fs.writeFileSync(path.join(clone, 'src', 'export.ts'), 'export {}\n')
+  await git(clone, 'add', '-A')
+  await git(clone, '-c', 'user.name=cloud', '-c', 'user.email=cloud@example.com', 'commit', '-m', 'export')
+  await git(clone, 'push', 'origin', 'HEAD:refs/heads/claude/export')
+  fs.writeFileSync(pr, JSON.stringify({ number: 7, url: 'https://github.com/acme/shop/pull/7', state: 'OPEN', headRefName: 'claude/export', baseRefName: 'main', body: '', isCrossRepository: false, createdAt: new Date().toISOString() }))
+  await eventually(async () => (await message.inputValue()) === '', 'the box is empty again')
+  await message.fill('https://github.com/acme/shop/pull/7')
+  await drawer.getByRole('button', { name: '送出', exact: true }).click()
+  await eventually(() => task().branch === 'claude/export', () => `the PR is taken over\n${JSON.stringify(task().waiting)}\n${hostLog.slice(-2000)}`)
+  assert.ok(fs.existsSync(path.join(task().worktreePath, 'src', 'export.ts')))
+  await eventually(() => task().placement?.nodes[task().placement.index].kind === 'watch_pr', 'its PR is looked after here')
+  await drawer.getByRole('tab', { name: 'Git diff' }).click()
+  await drawer.getByText('export.ts').first().waitFor()
+
+  // Stopped, a task without a PR could move; this one has one, so it stays here.
+  await drawer.getByRole('tab', { name: '概覽' }).click()
+  await drawer.getByRole('button', { name: '停止', description: /^按住以停止/ }).click({ delay: 1500 })
+  await eventually(() => task().status === 'confirmed', 'stopped')
+  assert.equal(await drawer.getByRole('combobox', { name: '執行位置' }).count(), 0)
+})

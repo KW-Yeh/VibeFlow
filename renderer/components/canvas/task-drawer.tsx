@@ -1,7 +1,7 @@
-import { X } from 'lucide-react'
+import { ExternalLink, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 
-import { SCOPE_LABELS, SESSIONLESS, adjustSessionKey, currentNode, currentRun, nodeSessionKey, researchSessionKey } from '../../../packages/core/src/canvas'
+import { SCOPE_LABELS, SESSIONLESS, adjustSessionKey, currentNode, currentRun, inCloud, nodeSessionKey, researchSessionKey } from '../../../packages/core/src/canvas'
 import { currentVersion } from '../../../packages/core/src/canvas-adjust'
 import { AttentionFailureLine } from '@/components/attention-failure-line'
 import { AttentionItemView } from '@/components/attention-item-view'
@@ -10,6 +10,7 @@ import { ADJUST_FIELD_ID, AdjustBox, FlowPicker, SpecVersions, useSpecVersions }
 import { CanvasDecisionBar } from '@/components/canvas/canvas-decision-bar'
 import { CanvasPrChip, canvasTaskHasPr } from '@/components/canvas/canvas-pr'
 import { CanvasTerminals, type PoolEntry } from '@/components/canvas/canvas-terminals'
+import { AGENT_LABELS, CloudSelect } from '@/components/canvas/cloud-select'
 import { PlanPane } from '@/components/canvas/plan-pane'
 import type { DrawerTab, OpenItem } from '@/components/canvas/task-row'
 import { History, StepList } from '@/components/canvas/task-steps'
@@ -20,10 +21,10 @@ import { fieldClass } from '@/components/ui/field'
 import { HoldButton } from '@/components/ui/hold-button'
 import { IconButton } from '@/components/ui/icon-button'
 import { Select } from '@/components/ui/select'
-import { canvasApi } from '@/lib/api'
+import { canvasApi, openExternal } from '@/lib/api'
 import { useAttention } from '@/lib/attention-context'
 import {
-  LEFT_WORK, attentionOf, backTargets, duration, findItem, leftWork, sessionOf, spent, statusLine, stepsOf, tasteScoringLabel, typeLabel, workedFor, type CanvasDecisions, type FactoryItem,
+  LEFT_WORK, attentionOf, backTargets, cloudSessionOf, duration, findItem, leftWork, sessionOf, spent, statusLine, stepsOf, tasteScoringLabel, typeLabel, workedFor, type CanvasDecisions, type FactoryItem,
 } from '@/lib/canvas-view'
 import { TASTE_KINDS, useTasteEntries } from '@/lib/taste-attention'
 import type { CanvasState, CanvasTask, CanvasTaskFiles, TaskArtifact, TaskProgress } from '@/lib/types'
@@ -139,7 +140,7 @@ function canJoinNight(task: CanvasTask, state: CanvasState): boolean {
   if (task.adjustment) return false
   if (task.status === 'confirmed') return state.templates.some((t) => t.id === task.suggestedLoop)
   const node = currentNode(task)
-  if (task.status === 'running') return Boolean(node && node.kind !== 'watch_pr' && node.kind !== 'finish')
+  if (task.status === 'running') return Boolean(node && node.kind !== 'cloud' && node.kind !== 'watch_pr' && node.kind !== 'finish')
   return task.status === 'queued'
 }
 
@@ -220,6 +221,9 @@ function TaskActions({ task, state, onOpen, onOpenShell, onClose }: { task: Canv
         )}
         {task.status === 'confirmed' && !task.adjustment && (
           <>
+            {!task.pr && (task.cloud || state.settings.cloudEnvironments?.length) && (
+              <CloudSelect value={task.cloud} environments={state.settings.cloudEnvironments} disabled={busy} className={cn(fieldClass, 'h-8 w-40 px-2 py-1 text-sm')} onChange={(cloud) => act(() => canvasApi()?.editTask({ taskId: task.id, cloud: cloud && { agent: cloud.agent, id: cloud.id } }))} />
+            )}
             <Select
               aria-label="用哪個流程開始"
               value={chosen}
@@ -241,7 +245,7 @@ function TaskActions({ task, state, onOpen, onOpenShell, onClose }: { task: Canv
         )}
         {(task.status === 'running' || task.status === 'waiting') && !task.night && !task.placement?.queued && (
           <>
-            <Button size="sm" variant="outline" disabled={busy || Boolean(task.adjustment)} onClick={() => act(() => canvasApi()?.rerun(task.id))}>重跑這一步</Button>
+            <Button size="sm" variant="outline" disabled={busy || Boolean(task.adjustment)} onClick={() => act(() => canvasApi()?.rerun(task.id))}>{inCloud(task) ? '重開雲端 session' : '重跑這一步'}</Button>
             <Button size="sm" variant="outline" disabled={busy || targets.length === 0 || Boolean(task.adjustment)} onClick={() => setBackOpen((v) => !v)}>退回到…</Button>
           </>
         )}
@@ -256,7 +260,7 @@ function TaskActions({ task, state, onOpen, onOpenShell, onClose }: { task: Canv
           <HoldButton
             onConfirm={() => act(() => canvasApi()?.stop(task.id))}
             disabled={busy}
-            title="按住以停止：結束 session，記住目前的步驟，branch 與 worktree 保留；之後可以從這裡接著做"
+            title={inCloud(task) ? '按住以停止：VibeFlow 不再等它的 PR。雲端 session 會繼續，要到雲端的網頁停止；之後可以從這裡接著等' : '按住以停止：結束 session，記住目前的步驟，branch 與 worktree 保留；之後可以從這裡接著做'}
             className={DANGER}
           >
             停止
@@ -295,6 +299,7 @@ function TaskPane({ item, task, state, files, now, progress, open, onOpen, onOpe
 }) {
   const versions = useSpecVersions(task, open)
   const size = task.approval?.size
+  const cloud = cloudSessionOf(task)
   return (
     <div className="flex flex-col gap-6">
       {leftWork(item) && (
@@ -316,7 +321,14 @@ function TaskPane({ item, task, state, files, now, progress, open, onOpen, onOpe
         {task.kindReason && <p><span className="text-muted-foreground">為什麼選這個：</span>{task.kindReason}</p>}
         {task.approval?.by === 'auto' && <p><span className="text-muted-foreground">規格自動通過：</span>{task.approval.reason}</p>}
         {task.launchError && task.status !== 'waiting' && <p className="text-destructive">{task.launchError}</p>}
-        <FlowPicker task={task} blocker={versions?.flowBlocker} />
+        {(task.cloud || cloud) && (
+          <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="min-w-0 break-words"><span className="text-muted-foreground">執行位置：</span>{task.cloud ? `${AGENT_LABELS[task.cloud.agent]} 雲端「${task.cloud.name}」` : '本機'}</span>
+            {cloud && <Button size="sm" variant="outline" className="text-sm" onClick={() => void openExternal(cloud.url)}><ExternalLink className="size-4" />打開雲端 session</Button>}
+          </p>
+        )}
+        {cloud && task.parked && inCloud({ placement: task.parked }) && <p className="text-warning">VibeFlow 不再等它的 PR，但雲端 session 還會繼續。要停掉它，到雲端 session 的網頁停止。</p>}
+        {!(inCloud(task) && currentRun(task)) && <FlowPicker task={task} blocker={versions?.flowBlocker} />}
       </section>
       <div className="flex flex-col gap-3">
         <AdjustBox key={task.status === 'done' ? 'done' : 'live'} task={task} onOpenResearch={onOpen} />
@@ -376,6 +388,7 @@ function terminalOf(item: FactoryItem, tasks: readonly CanvasTask[], assessor: b
       ? `還沒開始：${statusLine(item, tasks, Date.now())}。開始後這裡會顯示目前步驟的 session。`
       : node?.kind === 'confirm'
         ? `「${node.name}」等你決定，沒有 session。`
+        : node?.kind === 'cloud' && run ? '這一步在雲端執行，本機沒有 session。在「概覽」打開雲端 session 看進度，或傳訊息給它。'
         : task.status === 'waiting' ? '目前沒有執行中的 session。處理上方的事項後會繼續。' : '正在準備 session…'
   return { entry: null, note: '', empty, readOnly: false }
 }
