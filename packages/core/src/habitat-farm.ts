@@ -470,15 +470,17 @@ const objects: HabitatTheme['objects'] = {
       ball([1.5, 0.7, 1.1], [0, 0.08, 0], 'hay', { blend: 0.16 }),
       ball([0.9, 0.7, 0.8], [0.15, 0.24, -0.05], 'hay', { blend: 0.16 }),
       ball([0.7, 0.4, 0.7], [-0.5, 0.1, 0.15], 'hay', { blend: 0.16 }),
+      leaves([1.3, 0.6, 1], [0, 0.26, 0], 'straw'),
       // A pitchfork left standing in it.
       rod([0.04, 1.45, 0.04], [0.32, 0.95, -0.1], 'paleWood', { turn: [-10, 0, -12] }),
     ],
   },
   strawBed: {
     parts: [
-      ball([1.7, 0.22, 1.5], [0, 0.01, 0], 'hay', { blend: 0.1 }),
+      ball([1.6, 0.16, 1.4], [0, 0.01, 0], 'hay'),
+      // Loose stalks round the rim; the middle stays clear for whoever lies there.
       ...[10, 58, 101, 152, 205, 248, 300].map((angle, i) =>
-        ball([0.72 + (i % 3) * 0.1, 0.24 + (i % 2) * 0.06, 0.4], [Math.sin(angle * RAD) * 0.72, 0.04, Math.cos(angle * RAD) * 0.64], 'hay', { turn: [0, angle, 0], blend: 0.1 })),
+        leaves([0.62, 0.2 + (i % 3) * 0.04, 0.42], [Math.sin(angle * RAD) * 0.66, 0.07, Math.cos(angle * RAD) * 0.58], 'straw', { turn: [0, angle, 0] })),
     ],
   },
   fence: {
@@ -704,12 +706,12 @@ const objects: HabitatTheme['objects'] = {
   },
   crate: {
     parts: [
-      ...[0.08, 0.22].flatMap((y) => [
+      ...[0.055, 0.195].flatMap((y) => [
         box([0.6, 0.11, 0.03], [0, y, 0.2], 'paleWood'), box([0.6, 0.11, 0.03], [0, y, -0.2], 'paleWood'),
         ...pair(box([0.03, 0.11, 0.38], [0.285, y, 0], 'paleWood')),
       ]),
-      box([0.56, 0.03, 0.38], [0, 0.04, 0], 'paleWood'),
-      ...[-0.17, 0, 0.17].flatMap((x) => [-0.09, 0.09].map((z) => ball([0.16, 0.155, 0.16], [x, 0.2, z], 'apple'))),
+      box([0.56, 0.03, 0.38], [0, 0.016, 0], 'paleWood'),
+      ...[-0.17, 0, 0.17].flatMap((x) => [-0.09, 0.09].map((z) => ball([0.16, 0.155, 0.16], [x, 0.18, z], 'apple'))),
     ],
   },
   milkCan: {
@@ -890,6 +892,7 @@ export const FARM_THEME: HabitatTheme = {
     brass: { color: '#d9a441', surface: 'metal', roughness: 0.25, metalness: 1, grain: 0.3 },
     stone: { color: '#9b968c', color2: '#6f6c62', surface: 'stone', roughness: 0.88, grain: 0.7 },
     hay: { color: '#dcb35c', color2: '#b88a3a', surface: 'fur', roughness: 0.95, subsurface: 0.35, grain: 0.35 },
+    straw: { color: '#e2bf6e', color2: '#b88f45', surface: 'grass', roughness: 0.9, subsurface: 0.5, grain: 0.3 },
     rope: { color: '#b8976a', surface: 'fabric', roughness: 0.95, grain: 0.06 },
     wicker: { color: '#b98a4f', color2: '#8c6233', surface: 'fabric', roughness: 0.85, grain: 0.12 },
     plaidShirt: { color: '#3f6d8c', color2: '#7ba3b8', surface: 'fabric', roughness: 0.9, grain: 0.16 },
@@ -951,7 +954,7 @@ export const FARM_THEME: HabitatTheme = {
     { object: 'well', at: [1.9, 0, 1.2], turn: 18 },
     { object: 'wagon', at: [7, 0, -6.6], turn: 78 },
     { object: 'coop', at: [11.6, 0, -6.4], turn: -8 },
-    { object: 'oak', at: [13, 0, -0.4] },
+    { object: 'oak', at: [13, 0, -0.4], turn: 130 },
     { object: 'lantern', at: [4.9, 0, 11.2], turn: 180 },
     { object: 'signpost', at: [-0.9, 0, 9.9], turn: 24 },
 
@@ -993,7 +996,7 @@ export const FARM_THEME: HabitatTheme = {
   stations: [
     { at: [-0.6, 0, -5.6], turn: 150, pose: 'graze', activity: '整理乾草', props: [{ object: 'hayPile', at: [0, 0, 1.45] }] },
     { at: [-5.1, 0, 4.9], turn: 0, pose: 'stand', activity: '巡視菜園' },
-    { at: [2.2, 0, 3.4], turn: 80, pose: 'stand', activity: '看著浮標', props: [{ object: 'rodStand', at: [0.45, 0, 0.75] }] },
+    { at: [2.7, 0, 3.3], turn: 78, pose: 'stand', activity: '看著浮標', props: [{ object: 'rodStand', at: [0.45, 0, 0.75] }] },
     { at: [11.2, 0, -3.7], turn: 175, pose: 'stand', activity: '清點雞蛋', props: [{ object: 'eggNest', at: [0.45, 0, 1.15] }] },
     { at: [-9.9, 0, 1.5], turn: -95, pose: 'stand', activity: '採收蘋果', props: [{ object: 'crate', at: [-1, 0, 0.7], turn: 15 }] },
     { at: [-0.2, 0, 0.9], turn: 85, pose: 'stand', activity: '檢查水井', props: [{ object: 'milkCan', at: [0.95, 0, 0.6] }] },

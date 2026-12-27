@@ -175,6 +175,8 @@ export function themeGuide(): string {
 - \`joints\`：\`{ 關節名稱: { "pivot": [x, y, z], "parent"?: 關節名稱 } }\`，最多 32 個。\`pivot\` 是轉動的點，也從腳底的原點算起；\`parent\` 省略就是 \`body\`。\`body\` 不用寫。不能互為父子。
 - \`eyes\`（可省略，最多 8 個）：\`{ "at", "size", "joint"? }\`，會眨眼的深色亮球；放在頭上時 \`joint\` 寫 \`head\`。
 
+有 \`blend\` 的部件也會和父關節的表面融在一起；想保留清楚的邊界（頭髮、項圈、腰帶），就在中間加一個沒有部件的關節。
+
 會動的關節只有這些名稱，其他名稱只會跟著父關節：${code(JOINTS)}。
 biped 用 legL／legR、armL／armR；quadruped 用 legFL／legFR／legBL／legBR、tail、earL／earR；bird 用 legL／legR、wingL／wingR。
 
@@ -186,7 +188,7 @@ biped 用 legL／legR、armL／armR；quadruped 用 legFL／legFR／legBL／legB
 
 - \`pose\`：${code(POSES)}。坐姿（\`sit\`、\`type\`）要給 \`seat\`，是椅面的高度，角色的臀部會放在那裡。
 - \`turn\`：0 面向 +z。\`activity\`：工作時名牌上的字，例如「整理乾草」，最多 20 字。
-- \`props\`：這個位子上的物件，格式和擺放一樣，但座標從位子算起，最多 24 個。桌子放在角色前方（+z）。
+- \`props\`：這個位子上的物件，格式和擺放一樣，但座標從位子算起，也跟著位子的 \`turn\` 一起轉，最多 24 個。桌子放在角色前方（+z）。
 
 ## 鏡面、燈、粒子
 

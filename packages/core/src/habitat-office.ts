@@ -73,7 +73,7 @@ function person({ label, tall = 1, wide = 1, belly = 0, skin, top, sleeves = top
     ...pair(pill([0.126, 0.46, 0.138], [hip, 0.28, 0], bottom, { joint: 'shinL', blend: 0.06 })),
     ...pair(rod([0.135, 0.12, 0.15], [hip, 0.13, 0], bottom, { joint: 'shinL', blend: 0.04 })),
     ...pair(ball([0.108, 0.11, 0.27], [hip, 0.055, 0.045], shoes, { joint: 'shinL' })),
-    ...pair(box([0.11, 0.028, 0.268], [hip, 0.014, 0.045], 'sole', { joint: 'shinL', round: 1 })),
+    ...pair(ball([0.112, 0.044, 0.276], [hip, 0.022, 0.045], 'sole', { joint: 'shinL' })),
     // Head.
     ball([0.255, 0.285, 0.265], [0, 1.605, 0.005], skin, { joint: 'head', blend: 0.03 }),
     ball([0.19, 0.16, 0.19], [0, 1.535, 0.03], skin, { joint: 'head', blend: 0.03 }),
@@ -107,12 +107,12 @@ function person({ label, tall = 1, wide = 1, belly = 0, skin, top, sleeves = top
   }
 }
 
-const hair = (size: Vec3, at: Vec3, material: string, extra: Extra = {}) => ball(size, at, material, { joint: 'hair', blend: 0.03, ...extra })
+const hair = (size: Vec3, at: Vec3, material: string, extra: Extra = {}) => ball(size, at, material, { joint: 'hair', blend: 0.018, ...extra })
 const brows = (material: string) => pair(box([0.05, 0.011, 0.014], [0.05, 1.65, 0.127], material, { joint: 'head', round: 1, turn: [0, 14, -5] }))
 const glasses = (across: number, material: string) => [
   ...pair(ring(across, 0.009, [0.052, 1.61, 0.15], material, { joint: 'head', turn: [90, 0, 0] })),
   box([0.03, 0.008, 0.008], [0, 1.617, 0.152], material, { joint: 'head' }),
-  ...pair(box([0.007, 0.009, 0.15], [0.05 + across / 2 + 0.03, 1.617, 0.075], material, { joint: 'head', turn: [0, 14, 0] })),
+  ...pair(box([0.007, 0.009, 0.155], [0.114, 1.617, 0.075], material, { joint: 'head', turn: [0, -13, 0] })),
 ]
 /** The shirt an open jacket shows. */
 const shirtFront = (material: string) => ball([0.13, 0.4, 0.1], [0, 1.22, 0.086], material)
@@ -122,10 +122,10 @@ const characters: HabitatTheme['characters'] = {
     label: '工程師', skin: 'skinLight', top: 'accent', bottom: 'denim', shoes: 'whiteLeather',
     extras: [
       ...brows('blackHair'),
-      hair([0.29, 0.22, 0.29], [0, 1.695, -0.025], 'blackHair'),
+      hair([0.29, 0.28, 0.29], [0, 1.7, -0.025], 'blackHair'),
       hair([0.27, 0.24, 0.16], [0, 1.625, -0.075], 'blackHair'),
       ...([[0.07, 1.785, 0.05], [-0.06, 1.79, 0.03], [0.01, 1.795, -0.05], [0.1, 1.76, -0.04], [-0.1, 1.755, -0.03]] as Vec3[])
-        .map((at) => hair([0.11, 0.08, 0.12], at, 'blackHair')),
+        .map((at) => hair([0.12, 0.11, 0.13], at, 'blackHair', { blend: 0.012 })),
       hair([0.13, 0.07, 0.07], [0.045, 1.725, 0.105], 'blackHair', { turn: [0, 0, -14] }),
       hair([0.11, 0.065, 0.07], [-0.06, 1.722, 0.1], 'blackHair', { turn: [0, 0, 16] }),
       // Hood lying on the back, pocket, and headphones round the neck.
@@ -211,8 +211,8 @@ const characters: HabitatTheme['characters'] = {
     label: '實習生', tall: 1.05, wide: 0.92, skin: 'skinDeep', top: 'accent', bottom: 'denim', shoes: 'redCanvas', speed: 1.3,
     extras: [
       ...brows('blackHair'),
-      hair([0.36, 0.32, 0.36], [0, 1.735, -0.03], 'curlyHair', { blend: 0.05 }),
-      ...pair(hair([0.17, 0.2, 0.22], [0.115, 1.665, -0.05], 'curlyHair', { blend: 0.05 })),
+      hair([0.36, 0.32, 0.36], [0, 1.735, -0.03], 'curlyHair', { blend: 0.025 }),
+      ...pair(hair([0.17, 0.2, 0.22], [0.115, 1.665, -0.05], 'curlyHair', { blend: 0.025 })),
       ...([[0.1, 1.85, 0.02], [-0.1, 1.85, 0.03], [0, 1.875, -0.07], [0.06, 1.77, 0.11], [-0.06, 1.775, 0.11]] as Vec3[])
         .map((at) => hair([0.13, 0.12, 0.13], at, 'curlyHair')),
       // An open jacket over a white tee, and a lanyard.
@@ -233,8 +233,8 @@ const characters: HabitatTheme['characters'] = {
       hair([0.11, 0.34, 0.1], [0, 1.545, -0.215], 'blondeHair', { turn: [10, 0, 0], blend: 0.04 }),
       // Headset with a microphone.
       ...pair(rod([0.075, 0.03, 0.075], [0.145, 1.6, 0], 'blackPlastic', { joint: 'head', turn: [0, 0, 90] })),
-      pill([0.014, 0.13, 0.014], [0.115, 1.553, 0.075], 'blackPlastic', { joint: 'head', turn: [65, -36, 0] }),
-      ball([0.024, 0.024, 0.024], [0.075, 1.53, 0.13], 'blackPlastic', { joint: 'head' }),
+      pill([0.013, 0.155, 0.013], [0.112, 1.56, 0.078], 'blackPlastic', { joint: 'head', turn: [117.6, 0, 33.2] }),
+      ball([0.024, 0.024, 0.024], [0.068, 1.531, 0.138], 'blackPlastic', { joint: 'head' }),
       ...pair(box([0.075, 0.03, 0.05], [0.04, 1.385, 0.055], 'whiteCotton', { turn: [30, 24, -28], round: 0.4 })),
     ],
   }),
@@ -614,9 +614,9 @@ const objects: HabitatTheme['objects'] = {
   },
   rug: {
     parts: [
-      box([3.6, 0.016, 2.7], [0, 0.008, 0], 'rugWool', { round: 0.5 }),
-      ...[-1.05, 1.05].map((z) => box([3.4, 0.004, 0.12], [0, 0.018, z], 'rugStripe')),
-      ...[-0.8, 0.8].map((z) => box([3.4, 0.004, 0.05], [0, 0.018, z], 'rugStripe')),
+      box([3.6, 0.04, 2.7], [0, 0.02, 0], 'rugWool', { round: 0.5 }),
+      ...[-1.05, 1.05].map((z) => box([3.4, 0.004, 0.12], [0, 0.041, z], 'rugStripe')),
+      ...[-0.8, 0.8].map((z) => box([3.4, 0.004, 0.05], [0, 0.041, z], 'rugStripe')),
     ],
   },
   floorLamp: {
@@ -739,7 +739,7 @@ export const OFFICE_THEME: HabitatTheme = {
     snakeLeaf: { color: '#5a8a50', color2: '#c0c46a', surface: 'leaf', roughness: 0.45, subsurface: 0.5, grain: 0.15 },
     pottingSoil: { color: '#46362a', surface: 'soil', roughness: 1, grain: 0.2 },
     ceramic: { color: '#e9e2d6', color2: '#d3c8b8', surface: 'tile', roughness: 0.35, grain: 4 },
-    enamel: { color: '#f2efe8', surface: 'metal', roughness: 0.3, grain: 0.8 },
+    enamel: { color: '#f2efe8', surface: 'plain', roughness: 0.3, grain: 0.8 },
     blackSteel: { color: '#2c2e30', color2: '#393b3d', surface: 'metal', roughness: 0.5, metalness: 0.6, grain: 0.8 },
     steel: { color: '#aeb2b5', surface: 'metal', roughness: 0.3, metalness: 1, grain: 0.5 },
     aluminium: { color: '#cfd2d4', surface: 'metal', roughness: 0.32, metalness: 1, grain: 0.6 },
@@ -829,7 +829,7 @@ export const OFFICE_THEME: HabitatTheme = {
     // Lounge.
     { object: 'rug', at: [-5.7, 0, 1.7] },
     { object: 'sofa', at: [-5.7, 0, 0.25] },
-    { object: 'coffeeTable', at: [-5.5, 0.016, 2.1] },
+    { object: 'coffeeTable', at: [-5.5, 0.04, 2.1] },
     { object: 'floorLamp', at: [-7.2, 0, 0.1] },
     { object: 'floorPlant', at: [-4.1, 0, -0.1] },
     { object: 'snakePlant', at: [-8.4, 0, -3.1], scale: 1.15 },
@@ -887,8 +887,8 @@ export const OFFICE_THEME: HabitatTheme = {
       props: [{ object: 'woodChair', at: [0, 0.02, -0.02] }, { object: 'papers', at: [0.1, 0.72, 0.55] }],
     },
     {
-      at: [-7.6, 0, 2], turn: 80, pose: 'sit', seat: SEAT, activity: '研讀資料',
-      props: [{ object: 'armchair', at: [0, 0.016, -0.02] }, { object: 'sideTable', at: [0.66, 0.016, 0] }, { object: 'bookStack', at: [0.66, 0.53, 0], turn: 30 }],
+      at: [-8, 0, 2], turn: 80, pose: 'sit', seat: SEAT, activity: '研讀資料',
+      props: [{ object: 'armchair', at: [0, 0, -0.02] }, { object: 'sideTable', at: [0.72, 0, 0] }, { object: 'bookStack', at: [0.72, 0.5125, 0], turn: 30 }],
     },
     {
       at: [-4.2, 0, -3.5], turn: 20, pose: 'stand', activity: '監看服務',
