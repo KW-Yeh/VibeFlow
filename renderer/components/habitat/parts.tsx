@@ -1,0 +1,229 @@
+import { ArrowUp } from 'lucide-react'
+import { useCallback, useId, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
+
+import type { HabitatAgent, HabitatCli, HabitatStatus } from '../../../packages/core/src/habitat'
+import { TaskEffortSelect } from '@/components/task-effort-slider'
+import { useAgentModels, useModelEfforts } from '@/components/task-form-layout'
+import { fieldClass } from '@/components/ui/field'
+import { IconButton } from '@/components/ui/icon-button'
+import { Select } from '@/components/ui/select'
+import { inkOn, STATUS_WORD } from '@/lib/habitat-view'
+import type { AgentEffort } from '@/lib/types'
+import { cn } from '@/lib/utils'
+
+/** What stands over the scene: nearly solid, so its text reads on a bright sky as on a dark floor. */
+export const SURFACE = 'rounded-lg border border-border bg-background/92 shadow-lg'
+export const FIELD = cn(fieldClass, 'px-2.5 py-1.5 text-sm')
+export const DANGER = 'h-8 shrink-0 rounded-lg border border-destructive/50 px-3 text-sm text-destructive disabled:opacity-50'
+
+export function Avatar({ agent, className }: { agent: Pick<HabitatAgent, 'name' | 'color'>; className?: string }) {
+  return (
+    <span aria-hidden="true" className={cn('flex size-7 shrink-0 items-center justify-center rounded-full text-sm font-semibold', className)} style={{ background: agent.color, color: inkOn(agent.color) }}>
+      {[...agent.name.trim()][0] ?? ''}
+    </span>
+  )
+}
+
+const MARK: Record<HabitatStatus, string> = {
+  asleep: 'ring-[1.5px] ring-inset ring-muted-foreground',
+  idle: 'bg-muted-foreground',
+  // The app's own colour for work, not the theme's accent, which may be close to the warning.
+  working: 'bg-tag-blue',
+  waiting: 'bg-warning',
+}
+
+/** The state in a word, with a mark beside it. With `wordRef` the word is left empty, for who holds the ref to write. */
+export function Status({ status, className, wordRef }: { status: HabitatStatus; className?: string; wordRef?: Ref<HTMLSpanElement> }) {
+  return (
+    <span className={cn('inline-flex shrink-0 items-center gap-1.5 text-xs', status === 'waiting' ? 'text-warning' : 'text-muted-foreground', className)}>
+      <span aria-hidden="true" className={cn('size-2 rounded-full', MARK[status])} />
+      {wordRef ? <span ref={wordRef} /> : STATUS_WORD[status]}
+    </span>
+  )
+}
+
+export function Field({ label, note, children }: { label: string; note?: ReactNode; children: ReactNode }) {
+  return (
+    <label className="flex flex-col gap-1.5">
+      <span className="text-sm font-medium">{label}</span>
+      {children}
+      {note && <span className="text-xs text-muted-foreground">{note}</span>}
+    </label>
+  )
+}
+
+export function Problem({ children }: { children: ReactNode }) {
+  return children ? <p role="alert" className="break-words text-sm text-destructive">{children}</p> : null
+}
+
+/** A strength from 0 to 100. `onDone` comes once the person lets go. */
+export function Slider({ label, term, hint, value, mark, onInput, onDone, onPoint, ends }: {
+  label: string
+  term?: string
+  hint?: string
+  value: number
+  /** Where the theme set it. */
+  mark?: number
+  onInput: (value: number) => void
+  onDone?: () => void
+  onPoint?: () => void
+  /** What the two ends mean, under them. */
+  ends?: [string, string]
+}) {
+  const id = useId()
+  const moved = useRef(false)
+  const done = () => {
+    if (!moved.current) return
+    moved.current = false
+    onDone?.()
+  }
+  return (
+    <div onPointerEnter={onPoint}>
+      <div className="flex items-baseline gap-2">
+        <label htmlFor={id} className="text-sm">{label}</label>
+        {term && <span lang="en" className="min-w-0 truncate text-xs text-muted-foreground">{term}</span>}
+        <span className="ml-auto text-xs tabular-nums text-muted-foreground">{value}</span>
+      </div>
+      <div className="relative">
+        <input
+          id={id}
+          type="range"
+          min={0}
+          max={100}
+          value={value}
+          aria-describedby={hint ? `${id}-hint` : undefined}
+          onFocus={onPoint}
+          onChange={(event) => {
+            moved.current = true
+            onInput(Number(event.target.value))
+          }}
+          onPointerUp={done}
+          onKeyUp={done}
+          onBlur={done}
+          className="relative z-10 block h-5 w-full cursor-pointer rounded-sm accent-primary outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50"
+        />
+        {mark !== undefined && (
+          // The thumb is 16px wide, so its middle never reaches the ends of the track.
+          <span aria-hidden="true" className="absolute bottom-0 h-1 w-0.5 -translate-x-1/2 rounded-full bg-muted-foreground" style={{ left: `calc(8px + (100% - 16px) * ${mark / 100})` }} />
+        )}
+      </div>
+      {ends && <div aria-hidden="true" className="flex justify-between text-xs text-muted-foreground"><span>{ends[0]}</span><span>{ends[1]}</span></div>}
+      {hint && <span id={`${id}-hint`} className="sr-only">{hint}</span>}
+    </div>
+  )
+}
+
+export interface RunChoice {
+  agentCli: HabitatCli
+  model?: string
+  effort?: string
+}
+
+/** Which CLI, model and effort, for an agent or a theme's designer. */
+export function RunFields({ value, onChange }: { value: RunChoice; onChange: (patch: Partial<RunChoice>) => void }) {
+  const models = useAgentModels(value.agentCli)
+  const effort = (value.effort ?? 'auto') as AgentEffort
+  const latest = useRef(onChange)
+  latest.current = onChange
+  const setEffort = useCallback((next: AgentEffort) => latest.current({ effort: next === 'auto' ? undefined : next }), [])
+  const levels = useModelEfforts(models, value.agentCli, value.model ?? '', effort, setEffort)
+  const listed = models ?? []
+  return (
+    <div className="grid grid-cols-2 gap-3">
+      <Field label="CLI">
+        <Select
+          aria-label="CLI"
+          value={value.agentCli}
+          onChange={(agentCli) => onChange({ agentCli, model: undefined, effort: undefined })}
+          className={FIELD}
+          options={[{ value: 'claude', label: 'Claude' }, { value: 'codex', label: 'Codex' }]}
+        />
+      </Field>
+      <Field label="推理強度">
+        <TaskEffortSelect value={effort} onChange={setEffort} levels={levels} className={FIELD} />
+      </Field>
+      <div className="col-span-2">
+        <Field label="模型">
+          <Select
+            aria-label="模型"
+            value={value.model ?? ''}
+            onChange={(model) => onChange({ model: model || undefined })}
+            className={FIELD}
+            options={[
+              { value: '', label: 'CLI 預設' },
+              ...(value.model && !listed.some((m) => m.id === value.model) ? [{ value: value.model, label: value.model }] : []),
+              ...listed.map((m) => ({ value: m.id, label: m.label })),
+            ]}
+          />
+        </Field>
+      </div>
+    </div>
+  )
+}
+
+// What was typed and not sent outlives the panel it was typed in.
+const unsent = new Map<string, string>()
+
+export function TellBox({ of, label, placeholder, busy, onSend }: {
+  /** Whose words these are: each keeps its own unsent text. */
+  of: string
+  label: string
+  placeholder: string
+  busy: boolean
+  /** Whether it was sent. */
+  onSend: (text: string) => Promise<boolean>
+}) {
+  const [text, setText] = useState(() => unsent.get(of) ?? '')
+  const change = (next: string) => {
+    setText(next)
+    if (next) unsent.set(of, next)
+    else unsent.delete(of)
+  }
+  const send = async () => {
+    const sent = text.trim()
+    // Waking an agent takes a while; what was typed since is another message.
+    if (sent && !busy && (await onSend(sent)) && unsent.get(of) === text) change('')
+  }
+  const onKeyDown = (event: KeyboardEvent) => {
+    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+    event.preventDefault()
+    void send()
+  }
+  return (
+    <div className="relative">
+      <textarea aria-label={label} rows={2} value={text} placeholder={placeholder} onChange={(event) => change(event.target.value)} onKeyDown={onKeyDown} className={cn(FIELD, 'block resize-none pr-11')} />
+      <IconButton aria-label="送出" title="送出（Enter）" disabled={busy || !text.trim()} onClick={() => void send()} className="absolute bottom-1.5 right-1.5 bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground">
+        <ArrowUp className="size-4" />
+      </IconButton>
+    </div>
+  )
+}
+
+/** Left and right go through the tabs, as in any tab list. */
+export function Tabs<T extends string>({ label, tabs, value, onChange }: { label: string; tabs: readonly { id: T; label: string }[]; value: T; onChange: (next: T) => void }) {
+  const step = (event: KeyboardEvent<HTMLElement>) => {
+    const by = event.key === 'ArrowRight' ? 1 : event.key === 'ArrowLeft' ? -1 : 0
+    if (!by) return
+    event.preventDefault()
+    const at = (tabs.findIndex((t) => t.id === value) + by + tabs.length) % tabs.length
+    event.currentTarget.querySelectorAll<HTMLElement>('[role="tab"]')[at].focus()
+    onChange(tabs[at].id)
+  }
+  return (
+    <div role="tablist" aria-label={label} onKeyDown={step} className="flex gap-1">
+      {tabs.map((tab) => (
+        <button
+          key={tab.id}
+          type="button"
+          role="tab"
+          aria-selected={tab.id === value}
+          tabIndex={tab.id === value ? 0 : -1}
+          onClick={() => onChange(tab.id)}
+          className={cn('rounded-sm px-2 py-1 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50', tab.id === value ? 'bg-foreground/10 font-medium text-foreground' : 'text-muted-foreground hover:text-foreground')}
+        >
+          {tab.label}
+        </button>
+      ))}
+    </div>
+  )
+}

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react'
+import dynamic from 'next/dynamic'
 import Head from 'next/head'
 import { flushSync } from 'react-dom'
 import { AnimatePresence } from 'motion/react'
@@ -30,7 +31,7 @@ import { withNotificationDefaults } from '@/components/notification-settings'
 import { DialogShell } from '@/components/ui/dialog-shell'
 import { TagsProvider } from '@/components/task-tags'
 import { moveTaskInColumn } from '@/lib/board-order'
-import { FileText, Inbox, Loader2, Moon, Terminal, X } from 'lucide-react'
+import { FileText, Inbox, Loader2, Moon, PawPrint, Terminal, X } from 'lucide-react'
 import {
   canvasApi,
   cleanupTask,
@@ -100,6 +101,8 @@ import type {
   TaskProgress,
   VibeFlowState,
 } from '@/lib/types'
+
+const HabitatPage = dynamic(() => import('@/components/habitat/habitat-page').then((m) => m.HabitatPage), { ssr: false })
 
 // Rendered until the persisted state loads, and as a fallback when core is
 // unreachable (static export preview).
@@ -220,6 +223,7 @@ export default function HomePage() {
   const [focusedGridTerminal, setFocusedGridTerminal] = useState<string | null>(null)
   const [terminalLayouts, setTerminalLayouts] = useState<TerminalLayouts>({ workspace: {} })
   const [multiCard, setMultiCard] = useState(false)
+  const [agentHabitat, setAgentHabitat] = useState(false)
   const [workspaceGrid, setWorkspaceGridState] = useState<WorkspaceGrid>({ order: [], groups: [] })
   const [terminalFocus, setTerminalFocus] = useState<{ sessionKey: string; nonce: number } | null>(null)
   const [newTaskOpen, setNewTaskOpen] = useState(false)
@@ -261,6 +265,7 @@ export default function HomePage() {
         setGridTerminals((prev) => withStoredTerminals(prev, state.terminals ?? []))
         if (state.terminalLayouts) setTerminalLayouts(state.terminalLayouts)
         setMultiCard(state.settings.experimental?.multiCardWorkspace === true)
+        setAgentHabitat(state.settings.experimental?.agentHabitat === true)
         if (state.workspaceGrid) setWorkspaceGridState(state.workspaceGrid)
       }
       const where = readViewUrl()
@@ -296,6 +301,7 @@ export default function HomePage() {
       setGridTerminals((prev) => withStoredTerminals(prev, state.terminals ?? []))
       if (state.terminalLayouts) setTerminalLayouts(state.terminalLayouts)
       setMultiCard(state.settings.experimental?.multiCardWorkspace === true)
+      setAgentHabitat(state.settings.experimental?.agentHabitat === true)
       if (state.workspaceGrid) setWorkspaceGridState(state.workspaceGrid)
     })
   }, [])
@@ -320,6 +326,11 @@ export default function HomePage() {
     void setSettings({ experimental: { multiCardWorkspace: next } }).catch(() => setMultiCard(!next))
   }, [])
 
+  const changeAgentHabitat = useCallback((next: boolean) => {
+    setAgentHabitat(next)
+    void setSettings({ experimental: { agentHabitat: next } }).catch(() => setAgentHabitat(!next))
+  }, [])
+
   const saveWorkspaceGrid = useCallback((grid: WorkspaceGrid) => {
     setWorkspaceGridState(grid)
     void setWorkspaceGrid(grid).then((state) => {
@@ -328,6 +339,16 @@ export default function HomePage() {
       if (state?.workspaceGrid) setWorkspaceGridState(state.workspaceGrid)
     }))
   }, [])
+
+  // Switched off, the page is left and its scene let go; it is mounted again the next time it is opened.
+  const [habitatOpened, setHabitatOpened] = useState(false)
+  useEffect(() => {
+    if (!loaded) return
+    if (!agentHabitat) {
+      setHabitatOpened(false)
+      setView((current) => (current === 'habitat' ? 'canvas' : current))
+    } else if (view === 'habitat') setHabitatOpened(true)
+  }, [loaded, agentHabitat, view])
 
   // Written only once restored, so the first render cannot overwrite what a reload should bring back.
   useEffect(() => {
@@ -769,6 +790,7 @@ export default function HomePage() {
     () => [
       { id: 'inbox', label: '收件匣', icon: Inbox, page: 'github' },
       { id: 'terminals', label: '終端機', icon: Terminal, page: 'terminals' },
+      ...(agentHabitat ? [{ id: 'habitat', label: 'Agent 棲地', icon: PawPrint, badge: '實驗', page: 'habitat' as const }] : []),
       {
         id: 'release',
         label: `下班派工（${tonight}）`,
@@ -786,7 +808,7 @@ export default function HomePage() {
       },
       { id: 'reports', label: '晨報', icon: FileText, onSelect: () => setReportsOpen(true) },
     ],
-    [tonight, release?.enabled, concurrency]
+    [tonight, release?.enabled, concurrency, agentHabitat]
   )
 
   const openSettings = (category: SettingsCategory = 'general') => {
@@ -871,7 +893,7 @@ export default function HomePage() {
                   onSaveLayout={saveTerminalLayout}
                   onClose={closeGridTerminal}
                 >
-                <div className={view === 'terminals' || view === 'canvas' ? 'hidden' : 'h-full'}>
+                <div className={view === 'terminals' || view === 'canvas' || view === 'habitat' ? 'hidden' : 'h-full'}>
                 <KanbanBoard
                   onSelectTask={selectInWorkspace}
                   onOpenTaskSheet={handleOpenEditTask}
@@ -943,6 +965,11 @@ export default function HomePage() {
                     onNewTask={handleOpenNewTask}
                   />
                 </div>
+                {habitatOpened && (
+                  <div className={view === 'habitat' ? 'h-full' : 'hidden'}>
+                    <HabitatPage view={view} onViewChange={selectView} onNewTask={handleOpenNewTask} active={view === 'habitat'} />
+                  </div>
+                )}
                 </TerminalHostProvider>
                 </div>
               </div>
@@ -1035,6 +1062,8 @@ export default function HomePage() {
               appearance={appearance}
               multiCardWorkspace={multiCard}
               onMultiCardWorkspaceChange={changeMultiCard}
+              agentHabitat={agentHabitat}
+              onAgentHabitatChange={changeAgentHabitat}
               saving={savingSettings}
               error={settingsError}
               onSave={handleSaveSettings}

@@ -1,0 +1,244 @@
+import { useEffect, useLayoutEffect, useRef, useState } from 'react'
+import { useReducedMotion } from 'motion/react'
+
+import type { HabitatStatus } from '../../../packages/core/src/habitat'
+import type { CameraMode, HabitatTheme, Look } from '../../../packages/core/src/habitat-theme'
+import { Status } from '@/components/habitat/parts'
+import type { HabitatEngine, Inset, LabelSpot, Resident } from '@/lib/habitat/contract'
+import { insetOf, labelReach, placeLabels, STATUS_WORD, type LabelBox } from '@/lib/habitat-view'
+import { errorText } from '@/lib/use-canvas'
+
+/** After an error, how long without a frame before the scene counts as gone. */
+const STILL_MS = 2000
+
+/** How near the pointer must be, in pixels, for a small name to open. */
+const POINT_AT = 48
+
+interface LabelNode {
+  root: HTMLButtonElement
+  words: HTMLElement
+  /** What it is doing: written here, never by React, as it can change on any frame. */
+  doing: HTMLElement
+  /** 0 = to be measured again: its words changed, or it was never on screen. */
+  width: number
+  height: number
+  /** How far above its agent it hangs now; eased, so making way is not a jump. */
+  lift: number
+}
+
+/**
+ * The drawing and the names over it. The engine lives as long as this does;
+ * everything else reaches it as calls. Names are moved straight in the DOM,
+ * every frame, without React.
+ */
+export function HabitatScene({ theme, look, residents, camera, selected, active, onPick, onCamera, onTrouble, onFail }: {
+  theme: HabitatTheme
+  look: Look
+  residents: Resident[]
+  camera: CameraMode
+  selected: string | null
+  active: boolean
+  onPick: (id: string | null) => void
+  onCamera: (mode: CameraMode) => void
+  /** Something went wrong, and what was there is still drawn. */
+  onTrouble: (message: string) => void
+  /** The scene cannot be drawn. */
+  onFail: (reason: string) => void
+}) {
+  const canvas = useRef<HTMLCanvasElement>(null)
+  const nodes = useRef(new Map<string, LabelNode>())
+  const pointer = useRef<{ x: number; y: number } | null>(null)
+  const [engine, setEngine] = useState<HabitatEngine | null>(null)
+  const reducedMotion = useReducedMotion() ?? false
+
+  const now = useRef({ theme, residents, selected, active, onPick, onCamera, onTrouble, onFail })
+  now.current = { theme, residents, selected, active, onPick, onCamera, onTrouble, onFail }
+
+  useEffect(() => {
+    let live = true
+    let made: HabitatEngine | null = null
+    const full = new Set<string>()
+    const boxes = new Map<string, LabelBox>()
+
+    let drawnAt = 0
+    let check: ReturnType<typeof setTimeout> | undefined
+
+    // The engine says what is wrong, not whether it goes on: frames that keep coming do.
+    const onError = (message: string) => {
+      if (!drawnAt) return now.current.onFail(message)
+      const since = drawnAt
+      now.current.onTrouble(message)
+      clearTimeout(check)
+      check = setTimeout(() => {
+        if (drawnAt === since && now.current.active && !document.hidden) now.current.onFail(message)
+      }, STILL_MS)
+    }
+
+    const onLabels = (spots: readonly LabelSpot[]) => {
+      drawnAt = performance.now()
+      const { theme: shown, residents: all, selected: chosen } = now.current
+      const always = shown.ui.labels === 'always'
+      boxes.clear()
+      for (const spot of spots) {
+        const node = nodes.current.get(spot.id)
+        if (!node) continue
+        const doing = spot.activity ?? STATUS_WORD[all.find((r) => r.id === spot.id)?.mood ?? 'idle']
+        if (node.doing.textContent !== doing) {
+          node.doing.textContent = doing
+          node.width = 0
+        }
+        if (!node.width) {
+          node.width = node.words.offsetWidth
+          node.height = node.words.offsetHeight
+        }
+        const at = pointer.current
+        const near = at !== null && Math.abs(at.x - spot.x) < POINT_AT && at.y > spot.y - POINT_AT && at.y < spot.y + POINT_AT * 2
+        const waits = all.some((r) => r.id === spot.id && r.mood === 'waiting')
+        boxes.set(spot.id, { width: node.width, height: node.height, rank: spot.id === chosen ? 3 : near ? 2 : waits ? 1 : 0 })
+      }
+      const far = always ? labelReach(shown) : 0
+      const places = placeLabels(spots, boxes, { width: canvas.current?.clientWidth ?? 0, far, full })
+      full.clear()
+      for (const place of places) {
+        const node = nodes.current.get(place.id)
+        if (!node) continue
+        if (place.mode === 'full') full.add(place.id)
+        if (node.root.dataset.mode !== place.mode) node.root.dataset.mode = place.mode
+        if (place.mode === 'hidden') continue
+        const anchor = spots.find((s) => s.id === place.id)!.y
+        node.lift += (anchor - place.y - node.lift) * 0.25
+        node.root.style.transform = `translate3d(${place.x.toFixed(1)}px, ${(anchor - node.lift).toFixed(1)}px, 0)`
+      }
+    }
+
+    void (async () => {
+      if (!document.createElement('canvas').getContext('webgl2')) throw new Error('這個瀏覽器沒有 WebGL2')
+      const { createEngine } = await import('@/lib/habitat/engine')
+      if (!live || !canvas.current) return
+      made = createEngine(canvas.current, {
+        onPick: (id) => now.current.onPick(id),
+        onLabels,
+        onCamera: (mode) => now.current.onCamera(mode),
+        onError,
+      })
+      setEngine(made)
+    })().catch((err: unknown) => { if (live) now.current.onFail(errorText(err)) })
+
+    return () => {
+      live = false
+      clearTimeout(check)
+      made?.dispose()
+      setEngine(null)
+    }
+  }, [])
+
+  // A theme that breaks the drawing must not break the page around it.
+  const tell = (work: (e: HabitatEngine) => void) => {
+    if (!engine) return
+    try {
+      work(engine)
+    } catch (err) {
+      now.current.onFail(errorText(err))
+    }
+  }
+  useEffect(() => tell((e) => e.setReducedMotion(reducedMotion)), [engine, reducedMotion])
+  useEffect(() => tell((e) => e.setTheme(theme)), [engine, theme])
+  useEffect(() => tell((e) => e.setLook(look)), [engine, look])
+  useEffect(() => tell((e) => e.setResidents(residents)), [engine, residents])
+  // The theme is named too: a new one starts from its own view.
+  useEffect(() => tell((e) => e.setCamera(camera)), [engine, camera, theme])
+  useEffect(() => tell((e) => e.focus(selected)), [engine, selected])
+  useEffect(() => tell((e) => e.setActive(active)), [engine, active])
+
+  // After every render, as the page moves its panels by rendering; between renders, when one or the window changes size.
+  const measure = useRef<() => void>(() => undefined)
+  useEffect(() => {
+    if (!engine || !canvas.current) return
+    const stage = canvas.current
+    const page = stage.closest('[data-habitat-page]')
+    let told: Inset | null = null
+    const watched = new Set<Element>([stage])
+    const read = () => {
+      const covers = [...(page?.querySelectorAll('[data-habitat-cover]') ?? [])]
+      for (const cover of covers) {
+        if (watched.has(cover)) continue
+        watched.add(cover)
+        observer.observe(cover)
+      }
+      const inset = insetOf(stage.getBoundingClientRect(), covers.map((cover) => cover.getBoundingClientRect()))
+      if (told && told.left === inset.left && told.right === inset.right && told.bottom === inset.bottom) return
+      told = inset
+      tell((e) => e.setInset(inset))
+    }
+    const observer = new ResizeObserver(read)
+    observer.observe(stage)
+    measure.current = read
+    return () => {
+      observer.disconnect()
+      measure.current = () => undefined
+    }
+  }, [engine])
+  useEffect(() => measure.current())
+
+  return (
+    <div
+      className="absolute inset-0 overflow-hidden bg-card"
+      onPointerMove={(event) => {
+        const box = event.currentTarget.getBoundingClientRect()
+        pointer.current = { x: event.clientX - box.left, y: event.clientY - box.top }
+      }}
+      onPointerLeave={() => { pointer.current = null }}
+    >
+      <canvas ref={canvas} role="application" aria-label={`${theme.name}：${residents.length} 個 agent。用名冊選取每一個。`} className="absolute inset-0 size-full touch-none outline-none focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-ring/50" />
+      {residents.map((resident) => (
+        <SceneLabel key={resident.id} id={resident.id} name={resident.name} color={resident.color} status={resident.mood} selected={resident.id === selected} nodes={nodes.current} onPick={onPick} />
+      ))}
+      {!engine && <p role="status" className="absolute inset-x-0 top-1/2 text-center text-sm text-muted-foreground">正在布置場景…</p>}
+    </div>
+  )
+}
+
+function SceneLabel({ id, name, color, status, selected, nodes, onPick }: {
+  id: string
+  name: string
+  color: string
+  status: HabitatStatus
+  selected: boolean
+  nodes: Map<string, LabelNode>
+  onPick: (id: string) => void
+}) {
+  const root = useRef<HTMLButtonElement>(null)
+  const words = useRef<HTMLSpanElement>(null)
+  const doing = useRef<HTMLSpanElement>(null)
+  useLayoutEffect(() => {
+    if (!root.current || !words.current || !doing.current) return
+    nodes.set(id, { root: root.current, words: words.current, doing: doing.current, width: 0, height: 0, lift: nodes.get(id)?.lift ?? 0 })
+  }, [id, name, nodes])
+  useEffect(() => () => { nodes.delete(id) }, [id, nodes])
+  return (
+    // The roster holds the same agents for the keyboard and for screen readers.
+    <button
+      ref={root}
+      type="button"
+      tabIndex={-1}
+      aria-hidden="true"
+      data-mode="hidden"
+      data-habitat-label={id}
+      onClick={() => onPick(id)}
+      className="group absolute left-0 top-0 size-0 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50 data-[mode=hidden]:invisible"
+    >
+      <span
+        ref={words}
+        className="absolute bottom-0 left-0 flex -translate-x-1/2 items-center gap-1.5 whitespace-nowrap rounded-full bg-background/85 ring-1 ring-border py-1 pl-2 pr-2.5 text-xs opacity-0 transition-opacity group-data-[mode=dot]:pointer-events-none group-data-[mode=full]:opacity-100 motion-reduce:transition-none"
+        style={selected ? { boxShadow: `0 0 0 1.5px ${color}` } : undefined}
+      >
+        <span className="font-medium text-foreground">{name}</span>
+        <Status status={status} wordRef={doing} />
+      </span>
+      <span
+        className="absolute bottom-0 left-0 size-3 -translate-x-1/2 rounded-full border-2 border-background opacity-0 transition-opacity group-data-[mode=dot]:opacity-100 group-data-[mode=full]:pointer-events-none motion-reduce:transition-none"
+        style={{ background: color }}
+      />
+    </button>
+  )
+}

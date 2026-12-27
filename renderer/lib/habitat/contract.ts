@@ -32,6 +32,15 @@ export interface LabelSpot {
   distance: number
   /** Off screen or behind the camera. */
   hidden: boolean
+  /** What it does at its station (`ThemeStation.activity`); only while it works there. */
+  activity?: string
+}
+
+/** CSS pixels of the canvas covered by panels, so a followed resident stays in view. */
+export interface Inset {
+  left: number
+  right: number
+  bottom: number
 }
 
 export interface HabitatEngine {
@@ -41,6 +50,8 @@ export interface HabitatEngine {
   setCamera(mode: CameraMode): void
   /** Ease the camera to a resident and follow it; null lets go. */
   focus(id: string | null): void
+  /** Centre the view in what the panels leave free. */
+  setInset(inset: Inset): void
   /** Draws only while active. */
   setActive(active: boolean): void
   /** Fewer moving things and no motion blur (prefers-reduced-motion). */
