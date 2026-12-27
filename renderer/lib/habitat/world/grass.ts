@@ -8,13 +8,15 @@ import { mirrorDistance, type Terrain } from './terrain'
 
 const BLADES = 5
 const MAX_TUFTS = 56_000
+/** Metres beyond which a blade is a single triangle. */
+const PLAIN = 11
 /** Tufts to a square metre at density 1. */
 const THICK = 32
 
 /** A handful of blades, 1 high, about 0.25 across. */
-function tuft(): { position: Float32Array; normal: Float32Array; index: number[] } {
+function tuft(): { position: Float32Array; normal: Float32Array; index: number[]; plain: number[] } {
   const random = seeded(5)
-  const position: number[] = [], normal: number[] = [], index: number[] = []
+  const position: number[] = [], normal: number[] = [], index: number[] = [], plain: number[] = []
   for (let b = 0; b < BLADES; b++) {
     const a = (b / BLADES) * Math.PI * 2 + random(), r = 0.02 + random() * 0.1, turn = random() * Math.PI * 2
     const x = Math.cos(a) * r, z = Math.sin(a) * r
@@ -29,8 +31,14 @@ function tuft(): { position: Float32Array; normal: Float32Array; index: number[]
       }
     }
     index.push(start, start + 1, start + 2, start + 1, start + 3, start + 2, start + 2, start + 3, start + 4)
+    // Wider at the foot, for the same green.
+    for (const side of [-1, 1]) {
+      position.push(x + wx * wide * 1.35 * side, 0, z + wz * wide * 1.35 * side)
+      normal.push(...normal.slice((start + (side + 1) / 2) * 3, (start + (side + 1) / 2) * 3 + 3))
+    }
+    plain.push(start + 5, start + 6, start + 4)
   }
-  return { position: Float32Array.from(position), normal: Float32Array.from(normal), index }
+  return { position: Float32Array.from(position), normal: Float32Array.from(normal), index, plain }
 }
 
 export function buildGrass(theme: HabitatTheme, kit: MaterialKit, stuff: Stuff, terrain: Terrain, solids: readonly { x: number; z: number; radius: number }[]): { group: THREE.Group; dispose(): void } {
@@ -72,7 +80,7 @@ export function buildGrass(theme: HabitatTheme, kit: MaterialKit, stuff: Stuff, 
   const linear = ([r, g, b, w]: number[]) => new THREE.Vector4((r / 255) ** 2.2, (g / 255) ** 2.2, (b / 255) ** 2.2, w / 255)
   const material = kit.grass({ uTall: { value: cover.height }, uGrassA: { value: linear(stuff.a) }, uGrassB: { value: linear(stuff.b) }, uGrassSub: { value: Math.max(0.3, stuff.subsurface) } })
   const shape = tuft()
-  const position = new THREE.BufferAttribute(shape.position, 3), normal = new THREE.BufferAttribute(shape.normal, 3), index = new THREE.BufferAttribute(new Uint16Array(shape.index), 1)
+  const position = new THREE.BufferAttribute(shape.position, 3), normal = new THREE.BufferAttribute(shape.normal, 3), index = new THREE.BufferAttribute(new Uint16Array([...shape.index, ...shape.plain]), 1)
   const geometries: THREE.InstancedBufferGeometry[] = []
   const eye = new THREE.Vector3()
   chunks.forEach(({ spots, blades }, c) => {
@@ -97,6 +105,7 @@ export function buildGrass(theme: HabitatTheme, kit: MaterialKit, stuff: Stuff, 
     mesh.receiveShadow = true
     mesh.onBeforeRender = (_renderer, _scene, camera) => {
       const nearest = Math.max(1, eye.setFromMatrixPosition(camera.matrixWorld).distanceTo(middle) - radius)
+      if (nearest > PLAIN) geometry.setDrawRange(shape.index.length, shape.plain.length); else geometry.setDrawRange(0, shape.index.length)
       geometry.instanceCount = Math.ceil(count * clamp(Math.min(1, GRASS_NEAR / nearest) ** 1.7 * 1.18, 0, 1))
     }
     group.add(mesh)

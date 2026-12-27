@@ -5,6 +5,7 @@ import type { BuildWorld, World } from '../contract'
 import { MeshBuffer, resolveStuff, type Stuff } from './buffer'
 import { characterMaker } from './character'
 import { buildGrass } from './grass'
+import { apparent, drawLevels, type Level } from './levels'
 import { createMaterials, type LookUniforms } from './materials'
 import { melt, meltArea } from './melt'
 import { clamp, hashText, mix, seeded } from './noise'
@@ -14,6 +15,11 @@ import { buildTerrain, mirrorDistance, type Terrain } from './terrain'
 
 /** Triangles for everything that stands on the ground, before it is cut by the camera. */
 const OBJECT_TRIANGLES = 200_000
+/** Things lower on screen than this (2 is all of it) are drawn in their plain form, which has this much detail. */
+const PLAIN_BELOW = 0.3
+const PLAIN_DETAIL = 0.42
+/** Copies are drawn in groups, so that those out of sight or far away cost less; a group is worth a draw at this many triangles. */
+const GROUP_TRIANGLES = 12_000
 
 interface Spot { x: number; z: number; /** Above the ground. */ y: number; turn: number; scale: number; /** Where the ground is measured, when not under it. */ from?: [number, number]; /** Metres its foot reaches; sunk that much into a slope. */ foot?: number }
 
@@ -95,15 +101,15 @@ export const buildWorld: BuildWorld = (theme, shared): World => {
   const meshes: THREE.InstancedMesh[] = []
   const standing: { mesh: THREE.InstancedMesh; index: number; y: number; base: number; relief: number }[] = []
 
-  const build = (name: string, detail: number) => {
+  const build = (name: string, detail: number, buffers = { solid: new MeshBuffer(), foliage: new MeshBuffer(), glass: new MeshBuffer() }, dots?: number) => {
     const object = theme.objects[name]
-    const buffers = { solid: new MeshBuffer(), foliage: new MeshBuffer(), glass: new MeshBuffer() }
     const sway = object.sway ? (y: number) => object.sway! * 0.05 * Math.pow(Math.max(0, y), 1.35) : undefined
     const melted = object.parts.filter((p) => p.blend && p.shape !== 'foliage' && stuffOf(p.material).surface !== 'glass')
     for (const part of object.parts) {
       if (melted.length > 1 && melted.includes(part)) continue
+      if (part.shape === 'foliage' && dots !== undefined) continue
       const stuff = stuffOf(part.material)
-      addPart(part.shape === 'foliage' ? buffers.foliage : stuff.surface === 'glass' ? buffers.glass : buffers.solid, part, stuff, { detail, sway })
+      addPart(part.shape === 'foliage' ? buffers.foliage : stuff.surface === 'glass' ? buffers.glass : buffers.solid, part, stuff, { detail, dots, sway })
     }
     if (melted.length > 1) {
       const least = Math.min(...melted.map((p) => Math.min(...p.size)))
@@ -132,38 +138,66 @@ export const buildWorld: BuildWorld = (theme, shared): World => {
   // Copies share what triangles there are: many of a thing are each drawn more plainly.
   const plans = [...spots].map(([name, list]) => {
     const buffers = build(name, 1)
-    return { name, list, buffers, cost: weigh(buffers) * list.length }
+    return { name, list, buffers, detail: 1, cost: weigh(buffers) * list.length }
   })
   const total = plans.reduce((sum, p) => sum + p.cost, 0)
   if (total > OBJECT_TRIANGLES) {
     // The heaviest give way first: everything is held to the same level, found by halving.
     let lo = 0, hi = Math.max(...plans.map((p) => p.cost))
     for (let i = 0; i < 24; i++) { const level = (lo + hi) / 2; if (plans.reduce((sum, p) => sum + Math.min(p.cost, level), 0) > OBJECT_TRIANGLES) hi = level; else lo = level }
-    for (const plan of plans) if (plan.cost > lo * 1.05) plan.buffers = build(plan.name, clamp(Math.sqrt(lo / plan.cost), 0.12, 1))
+    for (const plan of plans) if (plan.cost > lo * 1.05) { plan.detail = clamp(Math.sqrt(lo / plan.cost), 0.12, 1); plan.buffers = build(plan.name, plan.detail) }
   }
 
   const turn = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), at = new THREE.Vector3(), size = new THREE.Vector3(), whole = new THREE.Matrix4()
-  for (const { name, list, buffers } of plans) for (const kind of ['solid', 'foliage', 'glass'] as const) {
-    const buffer = buffers[kind]
-    if (!buffer.count) continue
-    const geometry = buffer.geometry()
-    geometries.push(geometry)
-    const mesh = new THREE.InstancedMesh(geometry, materials[kind], list.length)
-    mesh.name = name
-    mesh.receiveShadow = true
-    mesh.castShadow = kind !== 'glass'
-    if (kind === 'foliage') mesh.customDepthMaterial = depths.leaf
-    else if (theme.objects[name].sway) mesh.customDepthMaterial = depths.sway
-    if (kind === 'glass') mesh.renderOrder = 2
-    list.forEach((spot, i) => {
-      const [base, relief] = spot.from ? terrain.terms(spot.from[0], spot.from[1]) : terrain.terms(spot.x, spot.z)
-      const steep = spot.foot ? Math.hypot(terrain.terms(spot.x + 0.3, spot.z)[1] - relief, terrain.terms(spot.x, spot.z + 0.3)[1] - relief) / 0.3 : 0
-      whole.compose(at.set(spot.x, 0, spot.z), turn.setFromAxisAngle(up, (spot.turn * Math.PI) / 180), size.setScalar(spot.scale))
-      mesh.setMatrixAt(i, whole)
-      standing.push({ mesh, index: i, y: spot.y, base, relief: relief - steep * (spot.foot ?? 0) })
+  /** Neighbours stay together: halved across the longer side until a group is small. */
+  const groupsOf = (list: Spot[], each: number): Spot[][] => {
+    if (list.length < 6 || list.length * each <= GROUP_TRIANGLES) return [list]
+    const spread = (k: 'x' | 'z') => Math.max(...list.map((s) => s[k])) - Math.min(...list.map((s) => s[k]))
+    const k = spread('x') > spread('z') ? 'x' : 'z'
+    if (spread(k) < 8) return [list]
+    const sorted = [...list].sort((p, q) => p[k] - q[k]), half = sorted.length >> 1
+    return [...groupsOf(sorted.slice(0, half), each), ...groupsOf(sorted.slice(half), each)]
+  }
+  for (const { name, list, buffers, detail } of plans) {
+    const kinds = ['solid', 'foliage', 'glass'] as const
+    const near = kinds.map((kind) => buffers[kind].index.length)
+    if (near[0] > 300) {
+      const [xs, ys, zs] = [0, 1, 2].map((k) => { let low = Infinity, high = -Infinity; for (let i = k; i < buffers.solid.position.length; i += 3) { low = Math.min(low, buffers.solid.position[i]); high = Math.max(high, buffers.solid.position[i]) } return high - low })
+      // Without its leaves: another set of them would jump about.
+      build(name, detail * PLAIN_DETAIL, buffers, Math.max(xs, ys, zs) * 0.2)
+    }
+    const groups = groupsOf(list, near.reduce((sum, count) => sum + count, 0) / 3)
+    kinds.forEach((kind, n) => {
+      const buffer = buffers[kind]
+      if (!buffer.count) return
+      const geometry = buffer.geometry()
+      geometries.push(geometry)
+      const levels: Level[] = [{ start: 0, count: near[n] }]
+      if (kind !== 'foliage' && buffer.index.length > near[n]) levels.push({ start: near[n], count: buffer.index.length - near[n] })
+      geometry.computeBoundingSphere()
+      const tall = geometry.boundingSphere!.radius * 2
+      for (const copies of groups) {
+        const mesh = new THREE.InstancedMesh(geometry, materials[kind], copies.length)
+        mesh.name = name
+        mesh.receiveShadow = true
+        mesh.castShadow = kind !== 'glass'
+        if (kind === 'foliage') mesh.customDepthMaterial = depths.leaf
+        else if (theme.objects[name].sway) mesh.customDepthMaterial = depths.sway
+        if (kind === 'glass') mesh.renderOrder = 2
+        const largest = tall * Math.max(...copies.map((spot) => spot.scale))
+        // Nothing turns or moves the world, so the group's sphere is where it stands.
+        drawLevels(mesh, levels, (camera) => (apparent(camera, mesh.boundingSphere!.center, mesh.boundingSphere!.radius, largest) < PLAIN_BELOW ? 1 : 0))
+        copies.forEach((spot, i) => {
+          const [base, relief] = spot.from ? terrain.terms(spot.from[0], spot.from[1]) : terrain.terms(spot.x, spot.z)
+          const steep = spot.foot ? Math.hypot(terrain.terms(spot.x + 0.3, spot.z)[1] - relief, terrain.terms(spot.x, spot.z + 0.3)[1] - relief) / 0.3 : 0
+          whole.compose(at.set(spot.x, 0, spot.z), turn.setFromAxisAngle(up, (spot.turn * Math.PI) / 180), size.setScalar(spot.scale))
+          mesh.setMatrixAt(i, whole)
+          standing.push({ mesh, index: i, y: spot.y, base, relief: relief - steep * (spot.foot ?? 0) })
+        })
+        meshes.push(mesh)
+        group.add(mesh)
+      }
     })
-    meshes.push(mesh)
-    group.add(mesh)
   }
 
   const grass = theme.ground.cover && theme.ground.cover.density > 0 ? buildGrass(theme, kit, stuffOf(theme.ground.cover.material), terrain, obstacles) : null

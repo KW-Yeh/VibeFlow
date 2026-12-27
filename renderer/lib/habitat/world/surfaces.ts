@@ -195,8 +195,8 @@ const RELIEFS: Record<Exclude<Surface, 'screen'>, () => Relief> = {
       return f * f * (1 - smooth(0.86, 1, f))
     })
     return {
-      height: field((k) => -ring[k] * 0.35 + fibre[k] * 0.5), second: field((k) => ring[k] * 0.75 + fibre[k] * 0.5 + broad[k] * 0.5 + 0.12),
-      rough: field((k) => 0.45 + ring[k] * 0.25 + fibre[k] * 0.5 + broad[k] * 0.4), bump: 0.13,
+      height: field((k) => -ring[k] * 0.55 + fibre[k] * 0.45), second: field((k) => ring[k] * 0.75 + fibre[k] * 0.5 + broad[k] * 0.5 + 0.12),
+      rough: field((k) => 0.45 + ring[k] * 0.25 + fibre[k] * 0.5 + broad[k] * 0.4), bump: 0.15,
     }
   },
   leaf() {
@@ -239,7 +239,7 @@ const RELIEFS: Record<Exclude<Surface, 'screen'>, () => Relief> = {
       return smooth(0.0035, 0.0095, d)
     })
     const own = field((_k, x, y) => tone[(Math.floor((y / N) * 12) * 4 + (Math.floor((x / N) * 4 + (Math.floor((y / N) * 12) % 2) * 0.5) % 4)) & 63])
-    return { height: field((k) => brick[k] * (0.9 + own[k] * 0.25) + f[k] * 0.16), second: field((k) => (1 - brick[k]) * 1.1 + brick[k] * (own[k] * 0.42 + f[k] * 0.3)), rough: field((k) => 0.65 - brick[k] * 0.25 + own[k] * 0.2 + f[k] * 0.5), bump: 0.4 }
+    return { height: field((k, x, y) => brick[k] * (0.9 + own[k] * 0.25 + (own[k] - 0.5) * (((y * 12) / N) % 1 - 0.5) * 0.35) + f[k] * 0.16), second: field((k) => (1 - brick[k]) * 1.1 + brick[k] * (own[k] * 0.42 + f[k] * 0.3)), rough: field((k) => 0.65 - brick[k] * 0.25 + own[k] * 0.2 + f[k] * 0.5), bump: 0.4 }
   },
   tile() {
     const f = fbm(4, 4, 4, 28), random = seeded(29), tone = Float32Array.from({ length: 16 }, random)

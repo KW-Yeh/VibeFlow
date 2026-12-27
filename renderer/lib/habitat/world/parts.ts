@@ -10,6 +10,8 @@ import { LEAF_CELLS, SURFACE_DEFAULTS } from './surfaces'
 export interface PartOptions {
   /** 1 for something seen close, less when there are many copies. */
   detail: number
+  /** For the plain form of an object: parts smaller than this many metres may lose their roundness, and those twice as wide keep more of it. */
+  dots?: number
   /** Metres a point at this height leans in a wind of 1. */
   sway?: (y: number) => number
   /** Called once per vertex added. */
@@ -161,9 +163,9 @@ function turned(s: Shaper, part: ThemePart, outline: Vec2[], round: number, roug
   }
 }
 
-function sphere(s: Shaper, part: ThemePart, detail: number, stretch: number): void {
+function sphere(s: Shaper, part: ThemePart, detail: number, stretch: number, dot: boolean): void {
   const [w, h, d] = part.size
-  const round = segments(Math.max(w, d), detail, 7, 36), down = Math.max(5, Math.round(round * 0.6))
+  const round = segments(Math.max(w, d), detail, dot ? 4 : 7, 36), down = Math.max(dot ? 3 : 5, Math.round(round * 0.6))
   const start = s.start()
   for (let j = 0; j <= down; j++) for (let i = 0; i <= round; i++) {
     const a = (i / round) * Math.PI * 2, b = (j / down) * Math.PI
@@ -288,15 +290,16 @@ export function addPart(buffer: MeshBuffer, part: ThemePart, stuff: Stuff, optio
   const [w, h, d] = part.size
   if (part.shape === 'foliage') return foliage(buffer, part, stuff, options)
   const s = new Shaper(buffer, part, stuff, options)
-  const { detail } = options
   const wide = Math.max(w, d)
+  const detail = options.dots && wide > options.dots * 2 ? Math.min(1, options.detail * 1.9) : options.detail
+  const dot = Math.max(w, h, d) < (options.dots ?? 0)
   switch (part.shape) {
     case 'box': return box(s, part, detail)
     case 'sphere':
       if (stuff.surface === 'stone') return lump(s, part, detail, 11)
       if (stuff.surface === 'leaf' && wide > 0.25) return lump(s, part, detail, 0)
-      return sphere(s, part, detail, 0)
-    case 'capsule': return sphere(s, part, detail, Math.max(0, h - Math.min(w, d)))
+      return sphere(s, part, detail, 0, dot)
+    case 'capsule': return sphere(s, part, detail, Math.max(0, h - Math.min(w, d)), dot)
     case 'torus': return torus(s, part, detail)
     case 'lathe': return turned(s, part, part.profile ?? [[1, 0], [1, 1]], segments(wide, detail, 8, 40), 0)
     case 'cylinder': {
@@ -305,7 +308,7 @@ export function addPart(buffer: MeshBuffer, part: ThemePart, stuff: Stuff, optio
       const steps = bark ? Math.round(clamp((h / wide) * 1.5 * detail, 2, 12)) : 0
       const wall: Vec2[] = Array.from({ length: Math.max(0, steps - 1) }, (_, i) => [1, (i + 1) / steps])
       const outline: Vec2[] = detail < 0.45 ? [[0, 0], [1, 0], ...wall, [1, 1], [0, 1]] : [[0, 0], [1 - br * 2, 0], [1, by], ...wall, [1, 1 - by], [1 - br * 2, 1], [0, 1]]
-      return turned(s, part, tapered(part, outline), segments(wide * (bark ? 1.6 : 1), detail, 6, 40), bark ? wide * 0.2 : 0)
+      return turned(s, part, tapered(part, outline), segments(wide * (bark ? 1.6 : 1), detail, wide < (options.dots ?? 0) * 0.3 ? 3 : 6, 40), bark ? wide * 0.2 : 0)
     }
     case 'cone': {
       const steps = stuff.surface === 'leaf' ? 6 : 1

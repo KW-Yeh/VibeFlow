@@ -209,7 +209,7 @@ export function buildTerrain(theme: HabitatTheme, kit: MaterialKit, stuffOf: (na
     uGroundC: { value: layers.map((s) => new THREE.Vector4(s.layer, 1 / s.grain, treatment(s), s.subsurface)) },
     uPaths: { value: maskTexture },
     uPathArea: { value: new THREE.Vector2(area[0], area[1]) },
-    uGroundBump: { value: shade < 1 ? 0.75 : 1.25 },
+    uGroundBump: { value: shade < 1 ? 0.6 : 1 },
     uPathCount: { value: shown.length },
   })
   const mesh = new THREE.Mesh(geometry, material)

@@ -163,6 +163,12 @@ habSub = ${strength} * uSub;
 `
 
 const BUMP = /* glsl */ `
+// Gentle through the middle of the range, steep towards its end.
+float habRelief() { return uNormal * (1.0 + 0.9 * uNormal * uNormal * uNormal); }
+// Averaged over many texels a relief flattens out; this gives back what the eye would still make of it.
+float habFar(vec2 dx, vec2 dy) { return 1.0 + 0.35 * clamp(log2(512.0 * max(1e-6, max(length(dx), length(dy)))), 0.0, 3.0); }
+// The broad unevenness that is left to see where the fine is lost: none within a few metres.
+float habBroad(vec3 at) { return smoothstep(0.004, 0.016, length(fwidth(at))); }
 vec3 habBump(vec3 at, vec3 n, vec2 dH, float strength) {
   vec3 px = dFdx(at), py = dFdy(at);
   vec3 r1 = cross(py, n), r2 = cross(n, px);
@@ -206,7 +212,8 @@ void habSurface(vec3 t, vec3 n, float layer, vec3 at) {
   if (w.z > 0.0) { vec4 s = textureGrad(uMaps, vec3(t.xy, layer), dx.xy, dy.xy); vec2 k = habSlope(s); g += w.z * vec3(k.x, k.y, 0.0); rest += w.z * s.zw; }
   vec3 px = dFdx(at), py = dFdy(at);
   float metres = sqrt((dot(px, px) + dot(py, py)) / max(1e-12, dot(dx, dx) + dot(dy, dy)));
-  habDH = vec2(dot(g, dx), dot(g, dy)) * metres;
+  vec2 fx = w.y > 0.5 ? dx.xz : w.x > 0.5 ? dx.zy : dx.xy, fy = w.y > 0.5 ? dy.xz : w.x > 0.5 ? dy.zy : dy.xy;
+  habDH = vec2(dot(g, dx), dot(g, dy)) * metres * habFar(fx, fy);
   habDetail = vec4(rest, 0.0, 0.0);
 }
 float habAmount() { return 1.0 - (1.0 - uNoise) * (1.0 - uNoise); }
@@ -228,7 +235,15 @@ ${SUB('vFx.x')}
 `],
   ['roughnessmap_fragment', 'float roughnessFactor = clamp(vA.a + (habDetail.x - 0.5) * 1.1 * uRough * smoothstep(0.0, 0.25, vA.a + 0.1), 0.03, 1.0);'],
   ['metalnessmap_fragment', 'float metalnessFactor = vB.a;'],
-  ['normal_fragment_maps', 'normal = habBump(-vViewPosition, normal, habDH, uNormal * 1.25);'],
+  ['normal_fragment_maps', /* glsl */ `
+#ifdef USE_INSTANCING
+if (!isScreen) {
+  float uneven = texture(uMaps, vec3(vW.xz * 0.7 + vW.y * vec2(0.43, 0.55), ${MACRO_LAYER}.0)).b * 0.022 * habBroad(vW) * smoothstep(0.45, 0.9, vA.a);
+  habDH += vec2(dFdx(uneven), dFdy(uneven));
+}
+#endif
+normal = habBump(-vViewPosition, normal, habDH, habRelief());
+`],
   ['emissivemap_fragment', /* glsl */ `
 if (isScreen) totalEmissiveRadiance = (vA.rgb * 0.35 + mix(vB.rgb, shown.rgb * shown.rgb, 0.75) * shown.a) * vFx.y;
 else totalEmissiveRadiance = diffuseColor.rgb * vFx.y;
@@ -338,7 +353,7 @@ nonPerturbedNormal = normal;
   vec2 ux = dFdx(vT.xy), uy = dFdy(vT.xy);
   vec3 tu = px * uy.y - py * ux.y, tv = py * ux.x - px * uy.x;
   vec2 lean = card.xy * 2.0 - 1.0;
-  normal = normalize(normal + (normalize(tu + 1e-9) * lean.x + normalize(tv + 1e-9) * lean.y) * uNormal * 0.9 * (ux.x * uy.y - ux.y * uy.x < 0.0 ? -1.0 : 1.0));
+  normal = normalize(normal + (normalize(tu + 1e-9) * lean.x + normalize(tv + 1e-9) * lean.y) * habRelief() * 0.7 * (ux.x * uy.y - ux.y * uy.x < 0.0 ? -1.0 : 1.0));
 }
 `],
         ['emissivemap_fragment', 'totalEmissiveRadiance = diffuseColor.rgb * vFx.y;'],
@@ -432,7 +447,10 @@ vec4 habPlane(vec2 at, int m, float blend) {
     float groove = (1.0 - smoothstep(0.0, wide, min(edge.x, edge.y))) * min(1.0, 0.0035 / wide);
     a.w = clamp(a.w * 0.75 + own * 0.35 + groove, 0.0, 1.0);
     a.z = clamp(a.z + (own - 0.5) * 0.25 + groove * 0.5, 0.0, 1.0);
-    a.xy += (1.0 - smoothstep(0.0, 0.004, edge)) * sign(board - size * 0.5) * 0.18 * min(1.0, 0.004 / wide);
+    // Sanded flat: the grain hardly stands out, the joints do.
+    a.xy = mix(vec2(0.5), a.xy, 0.22) + (1.0 - smoothstep(0.0, 0.004, edge)) * sign(board - size * 0.5) * 0.2 * min(1.0, 0.004 / wide);
+    // No two boards lie quite level: that still shows when the grooves no longer do.
+    a.xy += (vec2(own, fract(own * 7.3)) - 0.5) * 0.05;
     return a;
   }
   vec4 a = texture(uMaps, vec3(uv, uGroundC[m].x));
@@ -472,7 +490,10 @@ ${SUB('gSub * 0.2')}
 `],
         ['roughnessmap_fragment', 'float roughnessFactor = clamp(gA.a + (gRest.x - 0.5) * 1.1 * uRough * smoothstep(0.0, 0.25, gA.a + 0.1) - vWet * 0.45, 0.04, 1.0);'],
         ['metalnessmap_fragment', 'float metalnessFactor = gB.a;'],
-        ['normal_fragment_maps', 'normal = habBump(-vViewPosition, normal, vec2(dot(gSlope, dFdx(vW.xz)), dot(gSlope, dFdy(vW.xz))), uNormal * uGroundBump);'],
+        ['normal_fragment_maps', /* glsl */ `
+float clods = (near.a * 0.028 + near.b * 0.05) * outdoors * habBroad(vW);
+normal = habBump(-vViewPosition, normal, vec2(dot(gSlope, dFdx(vW.xz)), dot(gSlope, dFdy(vW.xz))) * habFar(dFdx(vW.xz) * uGroundC[0].y, dFdy(vW.xz) * uGroundC[0].y) + vec2(dFdx(clods), dFdy(clods)), habRelief() * uGroundBump);
+`],
         ...LIGHT,
       ],
     })),
