@@ -17,6 +17,15 @@ float clearAir(vec3 dir, float far) {
 }
 `
 
+// The drawn scene. A pixel that is not a number is dropped here, before a blur can spread it.
+const SCENE_GLSL = /* glsl */`
+uniform sampler2D tScene;
+vec3 sceneAt(vec2 uv) {
+  vec3 c = textureLod(tScene, uv, 0.0).rgb;
+  return any(isnan(c)) || any(isinf(c)) ? vec3(0.0) : c;
+}
+`
+
 // Occlusion (alpha) and beams (rgb) share one half-size pass and its blur.
 const NEAR_FAR = /* glsl */`
 ${VIEW_GLSL}${NOISE_GLSL}${LIT_GLSL}${AIR_GLSL}
@@ -183,12 +192,13 @@ void main() {
 }`
 
 const COMPOSE = /* glsl */`
-uniform sampler2D tScene, tNear;
+${SCENE_GLSL}
+uniform sampler2D tNear;
 uniform vec2 uHalf;
 uniform float uAo;
 ${VIEW_GLSL}${AIR_GLSL}
 void main() {
-  vec3 c = textureLod(tScene, vUv, 0.0).rgb;
+  vec3 c = sceneAt(vUv);
   float raw = textureLod(tDepth, vUv, 0.0).r;
   float z = toLinear(raw);
   // The four half-size texels around, those at another depth left out.
@@ -216,7 +226,8 @@ void main() {
 }`
 
 const SMEAR = /* glsl */`
-uniform sampler2D tScene, tMoved;
+${SCENE_GLSL}
+uniform sampler2D tMoved;
 uniform mat4 uBeforeFromView;
 uniform float uShutter, uAspect;
 uniform vec2 uFull;
@@ -232,7 +243,7 @@ void main() {
   }
   v *= uShutter;
   float size = length(v * vec2(uAspect, 1.0));
-  vec3 here = textureLod(tScene, vUv, 0.0).rgb;
+  vec3 here = sceneAt(vUv);
   if (size < 0.75 * uFull.y) { gl_FragColor = vec4(here, 1.0); return; }
   v *= min(1.0, 0.07 / size);
   float jitter = grain(gl_FragCoord.xy);
@@ -245,7 +256,7 @@ void main() {
     // A still background must not take colour from what passes in front of it.
     float w = own || textureLod(tMoved, at, 0.0).a < 0.5 ? 1.0 : 0.0;
     // Hot pixels would leave dotted trails.
-    vec3 c = min(textureLod(tScene, at, 0.0).rgb, vec3(24.0));
+    vec3 c = min(sceneAt(at), vec3(24.0));
     sum += c * w;
     total += w;
   }
@@ -253,11 +264,11 @@ void main() {
 }`
 
 const BRIGHT = /* glsl */`
-uniform sampler2D tSource;
+${SCENE_GLSL}
 uniform vec2 uTexel;
 uniform float uKnee;
 vec3 tap(vec2 o) {
-  vec3 c = min(textureLod(tSource, vUv + o * uTexel, 0.0).rgb, vec3(40.0));
+  vec3 c = min(sceneAt(vUv + o * uTexel), vec3(40.0));
   float l = max(c.r, max(c.g, c.b));
   float over = l - uKnee;
   // Weighed down by its own brightness, so one hot pixel does not flash.
@@ -281,7 +292,8 @@ void main() {
 }`
 
 const FINISH = /* glsl */`
-uniform sampler2D tScene, tBloom;
+${SCENE_GLSL}
+uniform sampler2D tBloom;
 uniform vec3 uBalance, uShadowTint, uLightTint;
 uniform float uExposure, uContrast, uSaturation, uVignette, uAspect, uBloom;
 uniform vec2 uFull;
@@ -293,10 +305,10 @@ vec3 film(vec3 c) {
   return clamp(mat3(1.60475, -0.10208, -0.00327, -0.53108, 1.10813, -0.07276, -0.07367, -0.00605, 1.07602) * c, 0.0, 1.0);
 }
 void main() {
-  vec3 c = textureLod(tScene, vUv, 0.0).rgb;
+  vec3 c = sceneAt(vUv);
   // A little sharpening gives back what the resolve and the enlarging took.
-  vec3 round4 = textureLod(tScene, vUv + vec2(uFull.x, 0.0), 0.0).rgb + textureLod(tScene, vUv - vec2(uFull.x, 0.0), 0.0).rgb
-    + textureLod(tScene, vUv + vec2(0.0, uFull.y), 0.0).rgb + textureLod(tScene, vUv - vec2(0.0, uFull.y), 0.0).rgb;
+  vec3 round4 = sceneAt(vUv + vec2(uFull.x, 0.0)) + sceneAt(vUv - vec2(uFull.x, 0.0))
+    + sceneAt(vUv + vec2(0.0, uFull.y)) + sceneAt(vUv - vec2(0.0, uFull.y));
   vec3 crisp = c - round4 * 0.25;
   c = max(c + clamp(crisp * 0.35, -0.06 * c - 0.002, 0.06 * c + 0.002), 0.0);
   c += textureLod(tBloom, vUv, 0.0).rgb * uBloom;
@@ -388,7 +400,7 @@ export class Post {
     this.compose = screenMaterial(COMPOSE, { ...view, ...air, uHalf, tScene: { value: this.scene.texture }, tNear: { value: this.half[0].texture }, uAo: { value: 0 } })
     this.smear = screenMaterial(SMEAR, { ...view, uFull, uAspect, tScene: { value: null }, tMoved: { value: this.moved.texture }, uBeforeFromView: { value: new THREE.Matrix4() }, uShutter: { value: 1 } })
     const texel = () => ({ tSource: { value: null as THREE.Texture | null }, uTexel: { value: new THREE.Vector2() } })
-    this.bright = screenMaterial(BRIGHT, { ...texel(), uKnee: { value: hdr ? 1.15 : 0.9 } })
+    this.bright = screenMaterial(BRIGHT, { tScene: { value: null }, uTexel: { value: new THREE.Vector2() }, uKnee: { value: hdr ? 1.15 : 0.9 } })
     this.shrink = screenMaterial(SHRINK, texel())
     this.grow = screenMaterial(GROW, texel(), { blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneFactor, transparent: true })
     this.finish = screenMaterial(FINISH, {
@@ -526,7 +538,7 @@ export class Post {
 
   private drawBloom(source: THREE.Texture): void {
     const { screen, bloom, bright, shrink, grow } = this
-    bright.uniforms.tSource.value = source
+    bright.uniforms.tScene.value = source
     bright.uniforms.uTexel.value.copy(this.uFull.value)
     screen.draw(bright, bloom[0])
     for (let i = 1; i < LEVELS; i++) {

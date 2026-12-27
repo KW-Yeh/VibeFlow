@@ -158,7 +158,7 @@ habSub = ${strength} * uSub;
   // Multisampling reads varyings a little outside the triangle, where a dark colour can fall below zero.
   vec3 c = diffuseColor.rgb = max(diffuseColor.rgb, 0.0);
   float green = smoothstep(0.0, 0.12, c.g - c.r);
-  habTint = (c * 0.8 + 0.12 * sqrt(max(c, 0.0))) * mix(vec3(1.25, 0.62, 0.42), vec3(1.15, 1.25, 0.35), green) * RECIPROCAL_PI * 1.4;
+  habTint = (c * 0.8 + 0.12 * sqrt(c)) * mix(vec3(1.25, 0.62, 0.42), vec3(1.15, 1.25, 0.35), green) * RECIPROCAL_PI * 1.4;
 }
 `
 

@@ -86,19 +86,10 @@ float getShadow(sampler2D shadowMap, vec2 shadowMapSize, float shadowIntensity, 
 
 const LOOKUP = 'float getShadow('
 
-// The last chunk of every built-in material. One sample that is not a number would
-// spread through the resolve, the mirrors' smaller copies and the bloom as a black
-// patch, so it is dropped here, before any of them, rather than after.
-const SANE = /* glsl */`
-if (any(isnan(gl_FragColor)) || any(isinf(gl_FragColor))) gl_FragColor = vec4(0.0, 0.0, 0.0, 1.0);
-gl_FragColor.rgb = min(gl_FragColor.rgb, 500.0);
-`
-
 /** Must run before the first material compiles; doing it again changes nothing. */
 export function installChunks(): void {
   const chunk = THREE.ShaderChunk.shadowmap_pars_fragment
   if (chunk.includes('habitatEdge')) return
-  THREE.ShaderChunk.dithering_fragment += SANE
   // The basic lookup is the last of the three that three defines, one per map type.
   const at = chunk.lastIndexOf(LOOKUP)
   if (at < 0) return
