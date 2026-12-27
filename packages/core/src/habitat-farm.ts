@@ -217,7 +217,7 @@ const fox: ThemeCharacter = {
     pill([0.18, 0.34, 0.18], [0, 0.58, 0.24], 'foxCoat', { turn: [24, 0, 0], blend: 0.06 }),
     ring(0.25, 0.06, [0, 0.605, 0.25], 'accent', { turn: [24, 0, 0] }),
     // The loose end of the scarf.
-    box([0.07, 0.17, 0.025], [0.05, 0.505, 0.375], 'accent', { turn: [-8, 0, 8], round: 0.5 }),
+    box([0.07, 0.17, 0.025], [0.105, 0.5, 0.325], 'accent', { turn: [-8, 34, 10], round: 0.5 }),
     ball([0.31, 0.27, 0.29], [0, 0.76, 0.31], 'foxCoat', { joint: 'head', blend: 0.05 }),
     ...pair(ball([0.16, 0.12, 0.16], [0.09, 0.705, 0.36], 'whiteCoat', { joint: 'head', blend: 0.04 })),
     ball([0.12, 0.1, 0.24], [0, 0.71, 0.47], 'whiteCoat', { joint: 'head', blend: 0.04 }),
@@ -834,7 +834,7 @@ export const FARM_THEME: HabitatTheme = {
   ui: { panel: 'right', roster: 'side', accent: '#e0a24a', labels: 'always' },
   camera: {
     start: 'orbit',
-    orbit: { from: [13.5, 7.6, 17], to: [-0.6, 1, -0.6], fov: 36 },
+    orbit: { from: [11.6, 6.4, 14.4], to: [-0.7, 0.7, -0.9], fov: 36 },
     first: { from: [2.4, 1.6, 12.6], to: [-3.4, 1.5, -5], fov: 62 },
     bounds: [14, 13.5],
   },
@@ -843,10 +843,10 @@ export const FARM_THEME: HabitatTheme = {
     zenith: '#5b8fc9', horizon: '#f6d9b4', clouds: 0.38, stars: 0, ambient: 0.95,
   },
   ground: {
-    size: [160, 160],
+    size: [120, 120],
     material: 'meadow',
     relief: { height: 9, scale: 34, flat: 27 },
-    cover: { material: 'grassBlade', density: 0.85, height: 0.21 },
+    cover: { material: 'grassBlade', density: 0.26, height: 0.2 },
     paths: [
       { points: [[4.2, 24], [3, 14], [1.4, 9], [-0.9, 5], [-2.2, 1], [-4.4, -4], [-6, -8.6]], width: 1.9, material: 'dirt' },
       { points: [[-0.9, 5], [0.8, 4.3], [2.3, 4.4]], width: 1.2, material: 'dirt' },
@@ -887,7 +887,7 @@ export const FARM_THEME: HabitatTheme = {
     paleWood: { color: '#c19a66', color2: '#a47d4c', surface: 'wood', roughness: 0.75, grain: 0.6 },
     darkWood: { color: '#33261d', surface: 'wood', roughness: 0.95, grain: 0.6 },
     shingle: { color: '#5e5852', color2: '#7b7064', surface: 'wood', roughness: 0.85, grain: 0.5 },
-    siloMetal: { color: '#c3c7c8', color2: '#a7a9a6', surface: 'metal', roughness: 0.38, metalness: 1, grain: 1.2 },
+    siloMetal: { color: '#c3c7c8', color2: '#a7a9a6', surface: 'metal', roughness: 0.42, metalness: 0.6, grain: 1.2 },
     darkMetal: { color: '#4e5357', color2: '#6a5b4d', surface: 'metal', roughness: 0.5, metalness: 1, grain: 0.7 },
     brass: { color: '#d9a441', surface: 'metal', roughness: 0.25, metalness: 1, grain: 0.3 },
     stone: { color: '#9b968c', color2: '#6f6c62', surface: 'stone', roughness: 0.88, grain: 0.7 },
@@ -955,7 +955,7 @@ export const FARM_THEME: HabitatTheme = {
     { object: 'wagon', at: [7, 0, -6.6], turn: 78 },
     { object: 'coop', at: [11.6, 0, -6.4], turn: -8 },
     { object: 'oak', at: [13, 0, -0.4], turn: 130 },
-    { object: 'lantern', at: [4.9, 0, 11.2], turn: 180 },
+    { object: 'lantern', at: [2, 0, 6.5], turn: 180 },
     { object: 'signpost', at: [-0.9, 0, 9.9], turn: 24 },
 
     // Vegetable garden.
@@ -982,16 +982,16 @@ export const FARM_THEME: HabitatTheme = {
     { object: 'tuft', scatter: { count: 90, area: [-13.6, 2, 2.2, 21], seed: 8, scale: [0.6, 1.3], keepOff: 0.8 } },
     { object: 'tuft', scatter: { count: 90, area: [7, -10.6, 18, 2.4], seed: 9, scale: [0.7, 1.5], keepOff: 0.6 } },
     { object: 'tuft', scatter: { count: 70, area: [7, 3.5, 13, 9], seed: 10, scale: [0.5, 1], keepOff: 0.5 } },
-    { object: 'bush', scatter: { count: 14, area: [7, -13, 20, 4.5], seed: 11, scale: [0.9, 1.7] } },
+    { object: 'bush', scatter: { count: 12, area: [9.2, -13, 17, 4.5], seed: 11, scale: [0.9, 1.7] } },
     { object: 'bush', scatter: { count: 14, area: [-18.5, 0, 4, 28], seed: 12, scale: [0.9, 1.7] } },
     { object: 'rock', scatter: { count: 16, area: [20, 0, 7, 30], seed: 13, scale: [0.7, 1.8] } },
 
     // Trees over the hills on every side.
-    { object: 'farOak', scatter: { count: 60, area: [0, -42, 120, 38], seed: 21, scale: [1.3, 2.4] } },
-    { object: 'farPoplar', scatter: { count: 34, area: [6, -34, 110, 26], seed: 22, scale: [1.3, 2.2] } },
-    { object: 'farOak', scatter: { count: 32, area: [-46, 6, 40, 56], seed: 23, scale: [1.2, 2.2] } },
-    { object: 'farOak', scatter: { count: 26, area: [48, 6, 38, 56], seed: 24, scale: [1.2, 2.2] } },
-    { object: 'farPoplar', scatter: { count: 20, area: [0, 56, 110, 26], seed: 25, scale: [1.2, 2] } },
+    { object: 'farOak', scatter: { count: 44, area: [0, -40, 112, 32], seed: 21, scale: [1.3, 2.4] } },
+    { object: 'farPoplar', scatter: { count: 26, area: [6, -33, 100, 24], seed: 22, scale: [1.3, 2.2] } },
+    { object: 'farOak', scatter: { count: 22, area: [-42, 6, 32, 56], seed: 23, scale: [1.2, 2.2] } },
+    { object: 'farOak', scatter: { count: 18, area: [44, 6, 30, 56], seed: 24, scale: [1.2, 2.2] } },
+    { object: 'farPoplar', scatter: { count: 14, area: [0, 52, 100, 20], seed: 25, scale: [1.2, 2] } },
   ],
   stations: [
     { at: [-0.6, 0, -5.6], turn: 150, pose: 'graze', activity: '整理乾草', props: [{ object: 'hayPile', at: [0, 0, 1.45] }] },
@@ -1014,23 +1014,23 @@ export const FARM_THEME: HabitatTheme = {
   ],
   rests: RESTS.map((at, i) => ({ at: [at[0], 0.1, at[2]] as Vec3, turn: [30, -20, 80, 60, 100, 40, 70, -40][i] })),
   mirrors: [
-    { shape: 'ellipse', at: [POND.x, -0.1, POND.z], size: [POND.width, POND.depth], color: '#4f7f7c', kind: 'water', blur: 0.12 },
+    { shape: 'ellipse', at: [POND.x, -0.1, POND.z], size: [POND.width, POND.depth], color: '#4f7f7c', kind: 'water', blur: 0.05 },
   ],
   lamps: [
     { at: [-6, 2.9, -11.4], color: '#ffb45e', power: 12, range: 9 },
-    { at: [4.52, 1.54, 11.2], color: '#ffb866', power: 5, range: 6 },
+    { at: [1.62, 1.54, 6.5], color: '#ffb866', power: 5, range: 6 },
   ],
   particles: [
     { kind: 'pollen', color: '#ffe9b8', count: 700, size: 0.035, at: [0, 2.2, 1], area: [32, 4.4, 26], speed: 0.25 },
     { kind: 'leaves', color: '#c9a441', count: 50, size: 0.11, at: [-8, 2.6, 2], area: [16, 5, 18], speed: 0.35 },
-    { kind: 'steam', color: '#f4e6d2', count: 30, size: 1.1, at: [7.5, 0.35, 4.5], area: [7, 0.5, 4.8], speed: 0.12 },
+    { kind: 'steam', color: '#f4e6d2', count: 16, size: 1, at: [7.5, 0.35, 4.5], area: [7, 0.5, 4.8], speed: 0.12 },
   ],
   style: {
     grade: { exposure: 1.05, temperature: 0.08, contrast: 1.08, saturation: 1.08, shadows: '#3d5a78', highlights: '#ffe3b5', vignette: 0.28 },
-    air: { color: '#ffdfb0', density: 0.32 },
+    air: { color: '#ffdfb0', density: 0.15 },
   },
   look: {
-    noise: 0.7, normal: 0.65, roughness: 0.6, ao: 0.6, sky: 0.85, shadow: 0.55,
-    reflection: 0.7, subsurface: 0.65, volumetric: 0.45, motionBlur: 0.2, grade: 0.75, particles: 0.65,
+    noise: 0.7, normal: 0.85, roughness: 0.8, ao: 0.65, sky: 0.85, shadow: 0.35,
+    reflection: 0.85, subsurface: 0.7, volumetric: 0.35, motionBlur: 0.2, grade: 0.75, particles: 0.65,
   },
 }

@@ -114,8 +114,9 @@ const glasses = (across: number, material: string) => [
   box([0.03, 0.008, 0.008], [0, 1.617, 0.152], material, { joint: 'head' }),
   ...pair(box([0.007, 0.009, 0.155], [0.114, 1.617, 0.075], material, { joint: 'head', turn: [0, -13, 0] })),
 ]
-/** The shirt an open jacket shows. */
-const shirtFront = (material: string) => ball([0.13, 0.4, 0.1], [0, 1.22, 0.086], material)
+/** The wedge of shirt an open jacket shows: a flat cone standing on its point. */
+const shirtFront = (material: string, long = 0.36) =>
+  part('cone', [0.12 + long * 0.14, long, 0.05], [0, 1.395 - long / 2, 0.117], material, { turn: [170, 0, 0] })
 
 const characters: HabitatTheme['characters'] = {
   engineer: person({
@@ -161,11 +162,11 @@ const characters: HabitatTheme['characters'] = {
       hair([0.17, 0.085, 0.13], [0.045, 1.75, 0.075], 'greyHair', { turn: [0, 0, -16] }),
       // Short beard, on the hair's own surface.
       hair([0.2, 0.12, 0.17], [0, 1.496, 0.046], 'greyHair', { blend: 0.02 }),
-      ...pair(hair([0.03, 0.13, 0.07], [0.118, 1.545, 0.03], 'greyHair', { blend: 0.02 })),
+      ...pair(hair([0.024, 0.12, 0.045], [0.117, 1.55, 0.045], 'greyHair', { blend: 0.02 })),
       ball([0.07, 0.018, 0.03], [0, 1.531, 0.128], 'lips', { joint: 'head' }),
       shirtFront('whiteCotton'),
       ...pair(box([0.075, 0.03, 0.05], [0.04, 1.385, 0.055], 'whiteCotton', { turn: [30, 24, -28], round: 0.4 })),
-      box([0.045, 0.3, 0.02], [0, 1.215, 0.14], 'accent', { round: 0.4, turn: [-3, 0, 0] }),
+      box([0.045, 0.3, 0.02], [0, 1.215, 0.148], 'accent', { round: 0.4, turn: [-7, 0, 0] }),
       box([0.05, 0.045, 0.03], [0, 1.365, 0.112], 'accent', { round: 0.6 }),
     ],
   }),
@@ -216,10 +217,10 @@ const characters: HabitatTheme['characters'] = {
       ...([[0.1, 1.85, 0.02], [-0.1, 1.85, 0.03], [0, 1.875, -0.07], [0.06, 1.77, 0.11], [-0.06, 1.775, 0.11]] as Vec3[])
         .map((at) => hair([0.13, 0.12, 0.13], at, 'curlyHair')),
       // An open jacket over a white tee, and a lanyard.
-      ball([0.17, 0.62, 0.11], [0, 1.11, 0.088], 'whiteCotton'),
+      shirtFront('whiteCotton', 0.44),
       ring(0.17, 0.05, [0, 1.385, 0], 'accent', { turn: [10, 0, 0] }),
-      box([0.062, 0.085, 0.008], [0, 1.09, 0.147], 'paper', { round: 0.2 }),
-      ...pair(rod([0.008, 0.22, 0.008], [0.024, 1.235, 0.138], 'blackPlastic', { turn: [-8, 0, -12] })),
+      box([0.062, 0.085, 0.008], [0, 1.09, 0.158], 'paper', { round: 0.2 }),
+      ...pair(rod([0.008, 0.22, 0.008], [0.024, 1.235, 0.148], 'blackPlastic', { turn: [-8, 0, -12] })),
     ],
   }),
   support: person({
@@ -228,7 +229,7 @@ const characters: HabitatTheme['characters'] = {
       ...brows('blondeHair'),
       hair([0.285, 0.23, 0.29], [0, 1.69, -0.02], 'blondeHair'),
       hair([0.265, 0.22, 0.16], [0, 1.63, -0.065], 'blondeHair'),
-      hair([0.22, 0.07, 0.07], [0.02, 1.72, 0.1], 'blondeHair', { turn: [0, 0, -10] }),
+      hair([0.2, 0.06, 0.05], [0.015, 1.712, 0.1], 'blondeHair', { turn: [0, 0, -8] }),
       hair([0.09, 0.09, 0.09], [0, 1.7, -0.17], 'blondeHair', { blend: 0.02 }),
       hair([0.11, 0.34, 0.1], [0, 1.545, -0.215], 'blondeHair', { turn: [10, 0, 0], blend: 0.04 }),
       // Headset with a microphone.
@@ -648,10 +649,22 @@ const objects: HabitatTheme['objects'] = {
     parts: [
       box([2.5, 0.36, 0.44], [0, 0.18, 0], 'oak', { round: 0.06 }),
       box([2.46, 0.08, 0.42], [0, 0.395, 0], 'chairFabric', { round: 0.7 }),
-      box([0.4, 0.38, 0.12], [-0.9, 0.6, -0.12], 'mustard', { round: 0.9, turn: [-14, 6, 0] }),
-      box([0.38, 0.36, 0.12], [0.86, 0.59, -0.12], 'sofaFabric', { round: 0.9, turn: [-14, -8, 0] }),
+      box([0.36, 0.1, 0.38], [-0.9, 0.475, 0], 'mustard', { round: 0.9 }),
+      box([0.34, 0.32, 0.11], [1.02, 0.58, -0.12], 'sofaFabric', { round: 0.9, turn: [-14, -8, 0] }),
     ],
     solid: 0.6,
+  },
+  daybed: {
+    parts: [
+      box([0.92, 0.1, 2.05], [0, 0.23, 0], 'oak', { round: 0.2 }),
+      ...pair(box([0.06, 0.2, 0.06], [0.4, 0.1, 0.92], 'darkOak')),
+      ...pair(box([0.06, 0.2, 0.06], [0.4, 0.1, -0.92], 'darkOak')),
+      box([0.86, 0.15, 1.98], [0, 0.345, 0], 'rugWool', { round: 0.6 }),
+      box([0.6, 0.1, 0.34], [0, 0.455, -0.76], 'whiteCotton', { round: 0.9 }),
+      // A folded blanket past the feet.
+      box([0.8, 0.05, 0.2], [0, 0.44, 0.88], 'mustard', { round: 0.8 }),
+    ],
+    solid: 0.75,
   },
   figTree: {
     parts: potPlant([
@@ -714,7 +727,7 @@ export const OFFICE_THEME: HabitatTheme = {
   ui: { panel: 'left', roster: 'bottom', accent: '#5fa58a', labels: 'always' },
   camera: {
     start: 'orbit',
-    orbit: { from: [-11.5, 8.4, 13.4], to: [0.4, 0.8, -0.5], fov: 36 },
+    orbit: { from: [-10.8, 7.6, 12.8], to: [-0.5, 0.5, -0.5], fov: 37 },
     first: { from: [-3.2, 1.6, 5.2], to: [4.4, 1.15, -2.4], fov: 64 },
     bounds: [8.5, 6.1],
   },
@@ -744,7 +757,7 @@ export const OFFICE_THEME: HabitatTheme = {
     steel: { color: '#aeb2b5', surface: 'metal', roughness: 0.3, metalness: 1, grain: 0.5 },
     aluminium: { color: '#cfd2d4', surface: 'metal', roughness: 0.32, metalness: 1, grain: 0.6 },
     brass: { color: '#c79a4b', surface: 'metal', roughness: 0.28, metalness: 1, grain: 0.4 },
-    blackPlastic: { color: '#232527', surface: 'plain', roughness: 0.45, grain: 0.2 },
+    blackPlastic: { color: '#232527', color2: '#2b2d2f', surface: 'plain', roughness: 0.45, grain: 0.2 },
     whitePlastic: { color: '#eeeeea', surface: 'plain', roughness: 0.4, grain: 0.2 },
     screenCode: { color: '#7fc4e8', color2: '#1c2836', surface: 'screen', roughness: 0.2, glow: 1.1, grain: 0.3 },
     screenDesign: { color: '#f2a65e', color2: '#5a4fb0', surface: 'screen', roughness: 0.2, glow: 1.1, grain: 0.3 },
@@ -832,7 +845,8 @@ export const OFFICE_THEME: HabitatTheme = {
     { object: 'coffeeTable', at: [-5.5, 0.04, 2.1] },
     { object: 'floorLamp', at: [-7.2, 0, 0.1] },
     { object: 'floorPlant', at: [-4.1, 0, -0.1] },
-    { object: 'snakePlant', at: [-8.4, 0, -3.1], scale: 1.15 },
+    { object: 'daybed', at: [-8.35, 0, -2.5] },
+    { object: 'snakePlant', at: [-8.45, 0, -0.9], scale: 1.15 },
 
     // Meeting corner.
     { object: 'roundTable', at: [5, 0, 4] },
@@ -853,10 +867,10 @@ export const OFFICE_THEME: HabitatTheme = {
     { object: 'gardenTree', at: [1, 0.03, -11], turn: 80, scale: 1.3 },
     { object: 'gardenTree', at: [-6.5, 0.03, -12], turn: 200, scale: 1.4 },
     ...Array.from({ length: 13 }, (_, i) => ({ object: 'hedge', at: [11.6, 0.03, r3(-9 + i * 1.5)] as Vec3, turn: 90 + (i % 2) * 180 })),
-    { object: 'gardenTree', scatter: { count: 34, area: [33, 0, 14, 80], seed: 31, scale: [1.2, 1.9] } },
-    { object: 'gardenTree', scatter: { count: 44, area: [-4, -31, 60, 18], seed: 32, scale: [1.3, 2.1] } },
-    { object: 'gardenTree', scatter: { count: 16, area: [-36, 0, 12, 60], seed: 33, scale: [1.2, 1.8] } },
-    { object: 'gardenTree', scatter: { count: 16, area: [6, 37, 60, 10], seed: 34, scale: [1.2, 1.8] } },
+    { object: 'gardenTree', scatter: { count: 20, area: [31, 0, 12, 70], seed: 31, scale: [1.2, 1.9] } },
+    { object: 'gardenTree', scatter: { count: 26, area: [-4, -28, 60, 14], seed: 32, scale: [1.3, 2.1] } },
+    { object: 'gardenTree', scatter: { count: 10, area: [-33, 0, 10, 56], seed: 33, scale: [1.2, 1.8] } },
+    { object: 'gardenTree', scatter: { count: 10, area: [6, 34, 60, 8], seed: 34, scale: [1.2, 1.8] } },
   ],
   stations: [
     clusterSeat(-0.78, 1, '重構模組', { object: 'monitor', at: [0, 0.72, 0.83] }, { object: 'mug', at: [0.46, 0.72, 0.52], turn: 20 }, { object: 'succulent', at: [-0.56, 0.72, 0.84] }),
@@ -908,6 +922,8 @@ export const OFFICE_THEME: HabitatTheme = {
     [0.6, -4.5, 6.4, 1],
     [-5.6, 4.6, 5, 2.4],
   ],
+  // Couches for a nap; whoever finds them taken sleeps over the desk.
+  rests: [{ at: [-8.35, 0.42, -2.5] }, { at: [8.55, 0.435, 0] }],
   mirrors: [{ shape: 'rect', at: [0, 0, 0], size: [18, 13], color: '#a97b4e', kind: 'floor', blur: 0.3 }],
   lamps: [
     { at: [3.3, 2.3, -1.75], to: [3.3, 0, -1.7], angle: 110, color: '#ffd5a3', power: 9, range: 5 },
@@ -917,15 +933,15 @@ export const OFFICE_THEME: HabitatTheme = {
     { at: [-2.05, 1.13, -2.28], to: [-1.8, 0.72, -2.45], angle: 100, color: '#ffcb8c', power: 3, range: 2.5 },
   ],
   particles: [
-    { kind: 'dust', color: '#ffeccb', count: 800, size: 0.018, at: [1.5, 2, 0], area: [15, 3.8, 12.4], speed: 0.12 },
+    { kind: 'dust', color: '#ffeccb', count: 900, size: 0.017, at: [1.5, 2, 0], area: [15, 3.8, 12.4], speed: 0.12 },
     { kind: 'steam', color: '#ffffff', count: 14, size: 0.12, at: [-7.55, 1.3, -5.96], area: [0.2, 0.4, 0.1], speed: 0.3 },
   ],
   style: {
     grade: { exposure: 1.08, temperature: 0.02, contrast: 1.07, saturation: 1.04, shadows: '#3f5563', highlights: '#ffe6c4', vignette: 0.24 },
-    air: { color: '#ffeedb', density: 0.26 },
+    air: { color: '#ffeedb', density: 0.17 },
   },
   look: {
-    noise: 0.55, normal: 0.6, roughness: 0.65, ao: 0.7, sky: 0.75, shadow: 0.5,
-    reflection: 0.65, subsurface: 0.55, volumetric: 0.5, motionBlur: 0.15, grade: 0.75, particles: 0.6,
+    noise: 0.55, normal: 0.8, roughness: 0.75, ao: 0.7, sky: 0.75, shadow: 0.22,
+    reflection: 0.75, subsurface: 0.6, volumetric: 0.4, motionBlur: 0.15, grade: 0.75, particles: 0.6,
   },
 }
