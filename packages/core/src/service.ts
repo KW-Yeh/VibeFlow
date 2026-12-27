@@ -135,7 +135,11 @@ import { createCanvasEngine, CanvasError, type DecideAction, type PlanAction } f
 import { mutateCanvas, readCanvas, readText, researchDir, taskDir } from './canvas-store'
 import { ADJUST_EFFECTS, type AdjustEffect } from './canvas-adjust'
 import { extractCriteria, isCanvasKey, MAX_SIGNALS, NO_REMOTE, parseCanvasKey, parseCloudChoice, parseCloudEnvironment, parseNodes, parseProposalInput, sameCloud, PLAN_GATES, RESEARCH_KINDS, validateTemplate, type CanvasTask, type CloudEnvironment, type TaskProposal, type PlanGate, type PlanSchedule, type ResearchKind } from './canvas'
-import { buildLaunchCommand } from './launch'
+import { buildLaunchCommand, type LaunchSpec } from './launch'
+import { isHabitatKey } from './habitat'
+import { createHabitat } from './habitat-service'
+import { FARM_THEME } from './habitat-farm'
+import { OFFICE_THEME } from './habitat-office'
 import { runPreflight } from './canvas-preflight'
 import { shiftOpen } from './canvas-night'
 import { createKeepAwake } from './keep-awake'
@@ -147,7 +151,7 @@ import { createNotifier } from './notifier'
 import { readyDependents } from './dependencies'
 import type { Activity, ProgressNotification, TaskProgress, TokenUsage } from './progress'
 import { EventBus } from './events'
-import type { SessionBackend } from './session-backend'
+import type { SessionBackend, StartResult } from './session-backend'
 import { getPlatform } from './platform'
 import type { PickFolderResult } from './folder-dialog'
 import { createHeartbeat, type HeartbeatClock, type ResumeResult } from './heartbeat'
@@ -489,6 +493,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     ],
     onUpdate: (taskId, value) => {
       bus.emit('progress:update', { taskId, progress: value })
+      if (isHabitatKey(taskId)) return habitat.onProgress(taskId, value)
       if (isCanvasKey(taskId)) {
         mailbox.poke(taskId)
         // Not from inside the reading that found it: the engine may be the one asking, halfway through a change.
@@ -527,7 +532,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   const agentActivity = (key: string) => (progress.isTracking(key) ? progress.snapshot(key)?.activity ?? null : null)
   const mailbox = createMailbox({
     write: (key, data) => sessions.write(key, data),
-    activity: agentActivity,
+    activity: (key) => (isHabitatKey(key) ? habitat.activity(key) : agentActivity(key)),
     inbox: (key) => {
       const worktree = findTask(key)?.worktreePath
       if (!worktree) return null
@@ -1091,6 +1096,37 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
 
   /** Every client of a factory session carries this: the last one started is the one that hears it end. */
   const canvasExit = (key: string) => () => void canvas.sessionEnded(key).catch(() => {})
+  /** The command of a session no card owns (the factory's, the habitat's). */
+  async function sessionCommand(key: string, spec: LaunchSpec): Promise<string> {
+    const settings = getSettings()
+    const library = await libraryLaunchInfo(spec.cwd)
+    return buildLaunchCommand({
+      ...spec,
+      // `--resume` is only tried where the conversation is: under the folder the links lead to.
+      cwd: physicalPath(spec.cwd),
+      library: library ?? undefined,
+      autoMode: settings.autoMode,
+      claudeFullscreen: settings.claudeFullscreen === true,
+      eventsDir: eventsDirOf(key),
+    }).replace(/\r$/, '')
+  }
+  // Claude files a conversation under the folder its links lead to.
+  const conversationExists = (cwd: string, sessionId: string) => fs.existsSync(path.join(claudeProjectDir(home, physicalPath(cwd)), `${sessionId}.jsonl`))
+  async function startOwnSession(key: string, cwd: string, command: string, onExit: () => void): Promise<void> {
+    bus.emit('pty:reset', { sessionKey: key })
+    await sessions.start(key, { cwd, command, fresh: true, onExit })
+    terminalDirectories.set(key, cwd)
+  }
+  async function killOwnSession(key: string): Promise<void> {
+    await sessions.kill(key)
+    terminalDirectories.delete(key)
+    mailbox.forget(key)
+  }
+  const unreadyReason = async (key: string) => {
+    const why = await mailbox.unready(key)
+    // An agent at work reads what is typed when it gets to it.
+    return why && why !== 'working' ? REPLY_REFUSED[why] : null
+  }
   const keepAwake = createKeepAwake()
   const canvasWatcher = createPrWatcher(builtinPrScripts(builtinSkillsDir))
   const canvas = createCanvasEngine({
@@ -1108,16 +1144,9 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     taskDir,
     readText,
     command: async ({ key, projectPath, ...spec }) => {
-      const settings = getSettings()
-      const [library, board] = await Promise.all([libraryLaunchInfo(spec.cwd), boardCliLaunchInfo()])
-      return buildLaunchCommand({
+      const board = await boardCliLaunchInfo()
+      return sessionCommand(key, {
         ...spec,
-        // `--resume` is only tried where the conversation is: under the folder the links lead to.
-        cwd: physicalPath(spec.cwd),
-        library: library ?? undefined,
-        autoMode: settings.autoMode,
-        claudeFullscreen: settings.claudeFullscreen === true,
-        eventsDir: eventsDirOf(key),
         env: {
           ...spec.env,
           VIBEFLOW_CANVAS_KEY: key,
@@ -1126,29 +1155,17 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
           VIBEFLOW_CLI: board.cliPath,
           VIBEFLOW_CLI_LOADER: board.loaderPath,
         },
-      }).replace(/\r$/, '')
+      })
     },
     canWrite: async () => Boolean((await boardCliLaunchInfo()).cliPath),
-    startSession: async (key, cwd, command) => {
-      bus.emit('pty:reset', { sessionKey: key })
-      await sessions.start(key, { cwd, command, fresh: true, onExit: canvasExit(key) })
-      terminalDirectories.set(key, cwd)
-    },
-    killSession: async (key) => {
-      await sessions.kill(key)
-      terminalDirectories.delete(key)
-      mailbox.forget(key)
-    },
+    startSession: (key, cwd, command) => startOwnSession(key, cwd, command, canvasExit(key)),
+    killSession: killOwnSession,
     sessionAlive: (key) => sessions.isAlive(key),
     deliver: async (key, text, still) => {
       if (sessions.isAttached?.(key) === false) await sessions.start(key, { cwd: canvas.sessionCwd(key) ?? os.homedir(), onExit: canvasExit(key) })
       await mailbox.deliver(key, text, { still })
     },
-    unready: async (key) => {
-      const why = await mailbox.unready(key)
-      // An agent at work reads what is typed when it gets to it.
-      return why && why !== 'working' ? REPLY_REFUSED[why] : null
-    },
+    unready: unreadyReason,
     keys: (key, data) => {
       sessions.write(key, data)
       progress.input(key, data)
@@ -1157,8 +1174,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     untrack: (key) => progress.untrack(key),
     activity: (key) => agentActivity(key),
     pause: (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-    // Claude files a conversation under the folder its links lead to.
-    conversationExists: (cwd, sessionId) => fs.existsSync(path.join(claudeProjectDir(home, physicalPath(cwd)), `${sessionId}.jsonl`)),
+    conversationExists,
     transcripts: (key) => {
       if (!progress.isTracking(key)) return []
       progress.snapshot(key)
@@ -1248,12 +1264,34 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     reschedule: (key, nextProbeAt) => canvas.deferQuota(key, nextProbeAt),
     intervalMs: () => resolveAutonomousSettings(getSettings()).heartbeatMinutes * 60_000,
   })
+  const habitat = createHabitat({
+    now: () => Date.now(),
+    enabled: () => getSettings().experimental?.agentHabitat === true,
+    builtins: { farm: FARM_THEME, office: OFFICE_THEME },
+    changed: (snapshot) => bus.emit('habitat:changed', snapshot),
+    command: sessionCommand,
+    startSession: (key, cwd, command) => startOwnSession(key, cwd, command, () => habitat.clientGone(key)),
+    killSession: killOwnSession,
+    runningKeys: () => sessions.list(),
+    isAlive: (key) => sessions.isAlive(key),
+    deliver: async (key, text, still) => {
+      if (sessions.isAttached?.(key) === false) await sessions.start(key, { cwd: habitat.sessionCwd(key) ?? os.homedir(), onExit: () => habitat.clientGone(key) })
+      await mailbox.deliver(key, text, { still })
+    },
+    unready: unreadyReason,
+    conversationExists,
+    track: (target) => progress.track(target),
+    untrack: (key) => progress.untrack(key),
+    progress: (key) => (progress.isTracking(key) ? progress.snapshot(key) : null),
+    settleMs: resumeSettleMs,
+  })
   queueMicrotask(() => {
     void canvas.resume().catch(() => {})
   })
   const nightClock = setInterval(() => {
     canvas.night.tick()
     void canvas.checkSessions().catch(() => {})
+    void habitat.check().catch(() => {})
   }, NIGHT_CLOCK_MS)
   nightClock.unref()
 
@@ -1374,8 +1412,28 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       if (!canvas.knowsKey(key)) invalid(`unknown canvas session ${key}`)
       return key
     }
+    if (isHabitatKey(key)) {
+      if (!habitat.knowsKey(key)) invalid(`unknown habitat session ${key}`)
+      return key
+    }
     requireTask(key.split(':')[0])
     return key
+  }
+
+  /** Join a session core started; never starts an agent itself. */
+  async function attachOwnSession(payload: unknown, owns: (key: string) => boolean, cwdOf: (key: string) => string | null, exit: (key: string) => () => void): Promise<StartResult | null> {
+    const p = obj<{ sessionKey: unknown; cols?: unknown; rows?: unknown }>(payload, 'payload')
+    const key = requireSessionKey(p.sessionKey)
+    if (!owns(key)) invalid('not a session of this page')
+    const cwd = cwdOf(key)
+    if (!cwd || !(await sessions.isAlive(key))) return null
+    const cols = typeof p.cols === 'number' ? p.cols : undefined
+    const rows = typeof p.rows === 'number' ? p.rows : undefined
+    if (sessions.kind === 'pty') {
+      if (cols && rows) sessions.resize(key, cols, rows)
+      return { pid: 0, scrollback: sessions.scrollback(key), attached: true }
+    }
+    return sessions.start(key, { cwd, cols, rows, onExit: exit(key) })
   }
 
   function terminalDirectory(sessionKey: unknown): string {
@@ -1383,6 +1441,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     const known = standaloneTerminals.get(key) ?? terminalDirectories.get(key)
     if (known) return known
     if (isCanvasKey(key)) return str(canvas.sessionCwd(key), 'directory')
+    if (isHabitatKey(key)) return str(habitat.sessionCwd(key), 'directory')
     if (isStandaloneKey(key)) {
       const saved = listTerminals().find((item) => item.sessionKey === key)
       if (saved?.taskId) {
@@ -1899,8 +1958,10 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       if (value.claudeFullscreen !== undefined && typeof value.claudeFullscreen !== 'boolean') invalid('claudeFullscreen must be a boolean')
       if (value.tmuxPromptDismissed !== undefined && typeof value.tmuxPromptDismissed !== 'boolean') invalid('tmuxPromptDismissed must be a boolean')
       if (value.experimental !== undefined) {
-        const flag = obj<{ multiCardWorkspace?: unknown }>(value.experimental, 'experimental').multiCardWorkspace
-        if (flag !== undefined && typeof flag !== 'boolean') invalid('experimental.multiCardWorkspace must be a boolean')
+        const flags = obj<{ multiCardWorkspace?: unknown; agentHabitat?: unknown }>(value.experimental, 'experimental')
+        for (const name of ['multiCardWorkspace', 'agentHabitat'] as const) {
+          if (flags[name] !== undefined && typeof flags[name] !== 'boolean') invalid(`experimental.${name} must be a boolean`)
+        }
       }
       if (value.jira !== undefined) {
         const fields = obj<{ storyPointsFields?: unknown }>(value.jira, 'jira')?.storyPointsFields
@@ -2469,6 +2530,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     // A pane closed before its listing reached the frontend still names a shell to end.
     'pty:kill': (sessionKey) => {
       const key = str(sessionKey, 'sessionKey')
+      if (isHabitatKey(key)) return habitat.stop(requireSessionKey(key))
       return teardownSession(STANDALONE_KEY.test(key) ? key : requireSessionKey(key))
     },
 
@@ -3096,21 +3158,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     'canvas:cloud:pick': () => cloudPicker.start(),
     'canvas:cloud:pickInput': (data) => cloudPicker.input(str(data, 'input').slice(0, 1000)),
     'canvas:cloud:pickCancel': () => cloudPicker.cancel(),
-    // Attach to a canvas session core started; never starts an agent itself.
-    'canvas:attach': async (payload) => {
-      const p = obj<{ sessionKey: unknown; cols?: unknown; rows?: unknown }>(payload, 'payload')
-      const key = requireSessionKey(p.sessionKey)
-      if (!isCanvasKey(key)) invalid('not a canvas session')
-      const cwd = canvas.sessionCwd(key)
-      if (!cwd || !(await sessions.isAlive(key))) return null
-      const cols = typeof p.cols === 'number' ? p.cols : undefined
-      const rows = typeof p.rows === 'number' ? p.rows : undefined
-      if (sessions.kind === 'pty') {
-        if (cols && rows) sessions.resize(key, cols, rows)
-        return { pid: 0, scrollback: sessions.scrollback(key), attached: true }
-      }
-      return sessions.start(key, { cwd, cols, rows, onExit: canvasExit(key) })
-    },
+    'canvas:attach': (payload) => attachOwnSession(payload, isCanvasKey, canvas.sessionCwd, canvasExit),
     // From the CLI inside a canvas session: VIBEFLOW_CANVAS_KEY says which one.
     'canvas:report': (payload) => {
       const p = obj<{ sessionKey: unknown; verdict?: unknown; report?: unknown }>(payload, 'payload')
@@ -3135,6 +3183,10 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       if (p.kind !== undefined) return canvas.reportKind(parsed.id, researchKind(p.kind), p.reason === undefined ? undefined : str(p.reason, 'reason'))
       return canvas.researchDone(parsed.id)
     },
+
+    // The habitat (docs/features/agent-habitat): its own state file, its own sessions.
+    ...habitat.handlers,
+    'habitat:attach': (payload) => attachOwnSession(payload, isHabitatKey, habitat.sessionCwd, (key) => () => habitat.clientGone(key)),
 
     // --- plan usage ---
 
@@ -3277,6 +3329,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       cloudPicker.cancel()
       taste.stop()
       canvas.stopAll()
+      habitat.stopAll()
       cancelJiraLogin()
       sessions.shutdown()
       cancelAllChatSends()

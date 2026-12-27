@@ -51,7 +51,7 @@ export interface HabitatThemeEntry {
   name: string
   description: string
   builtin: boolean
-  /** Raised whenever its file is read anew, so the page knows to fetch it again. */
+  /** Raised when the version to draw changes, never by a broken file, so the page knows to fetch it again. */
   revision: number
   /** What is wrong with the file as it stands; the last version that worked stays on screen. */
   problems: ThemeProblem[]

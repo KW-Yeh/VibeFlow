@@ -886,6 +886,13 @@ export function canvasApi(): CanvasApi | null {
   return bridge()?.canvas ?? null
 }
 
+type Habitat = NonNullable<ReturnType<typeof bridge>>['habitat']
+
+/** The habitat API; null without a bridge, so every caller has a no-op path. */
+export function habitatApi(): Habitat | null {
+  return bridge()?.habitat ?? null
+}
+
 /** The person's answer to a stopped card's agent; null without a bridge, rejects when it was not sent. */
 export async function replyToTask(taskId: string, text: string) {
   const b = bridge()

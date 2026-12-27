@@ -100,8 +100,11 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 | `canvas-scope.test.mjs` | `packages/core/src/canvas-scope.ts` | lock and migration files, what a plan did not allow for, a merged base left out of the task's changes |
 | `canvas-store.test.mjs` | `packages/core/src/canvas-store.ts` | upgrading the canvas file: the old one kept once, tasks and edited loops untouched |
 | `canvas-service.test.mjs` | `packages/core/src/service.ts` (canvas handlers) | a research session's folder, launch and environment with no card or branch made, canvas session keys reaching `pty:input` / `canvas:attach`, refusals of unknown ids and bad input, a canvas task without a PR, a task's whole diff from its worktree, then its local branch, its PR, or a reason, attachments and their limits, a session's exit reaching the engine, a conversation filed under the folder a link leads to, the artifacts folder, `canvas:submit` with a text or a PR link, the gate handler, the night handlers and their exclusion with 下班派工, the planning agent from the settings, branches named after the title |
+| `habitat-view.test.mjs` | `renderer/lib/habitat-view.ts` | the habitat page's sums: 真實度 over the twelve aspects, what is kept over a theme's look, name labels making way, accent contrast, strengths typed, drafts shown in the scene |
 | `canvas-view.test.mjs` | `renderer/lib/canvas-view.ts`, `packages/core/src/factory-view.ts` | the factory page's lists (等你決定, 進行中, 已完成) out of plans and tasks, a flow's steps and where an item stands, a question and buttons for every reason to wait, the main button of each wait, a stopped plan in the same shape, changed answers sent back, what an agent does now, how long something waited, usage added up, a finished row's PR / stops / send-backs, the taste scoring line |
 | `canvas-cli.test.mjs` | `packages/cli/src/canvas-command.ts` | argument checks before the host is reached |
+| `habitat-theme.test.mjs` | `packages/core/src/habitat-theme.ts`, `habitat-prompts.ts` | what a theme file is refused for (missing, unknown and oversized fields, names that lead nowhere, joints in a circle, prototype names), both built-in themes pass, the designer's guide names every choice |
+| `habitat.test.mjs` | `packages/core/src/habitat-service.ts`, `habitat-store.ts`, `service.ts` (habitat handlers) | agents with fake sessions: waking with a character, going on with the conversation, status, messages, memory, deletion, ids that try to leave the folder, the feature switched off; themes: a good file, a bad one, a restart |
 | `service.test.mjs` | `packages/core/src/service.ts` | the handler table with a fake session backend: launches, resume, refusals, progress events and usage folded into the card, `continueTask` (usage folded once, brief as the first message, busy / duplicate / failed-start handling), tag and `moveTask` handlers, `taste:*` validation, progress reaching the taste verify loop, taste material captured before cleanup removes the worktree, `watchStore` announcing each change once |
 | `subagents.test.mjs` | `packages/core/src/subagents.ts` | resetting sub-agent hook events |
 | `task-order.test.mjs` | `renderer/lib/task-order.ts` | newest-first card ordering |
@@ -154,7 +157,8 @@ tests never touch the user's git config or network), and `store.mjs`
 (`makeStore()`: a throwaway store whose `workstationPath` sits inside it, so
 creating a card never makes folders under the real `~/Desktop` default),
 `canvas.mjs` (`harness()`: the canvas engine on a real git repo with every other
-dependency faked and recorded in `log`), and `tmp.mjs` (`makeTmpDir()` / `makeTmpDirSync()`: a temp directory removed when
+dependency faked and recorded in `log`), `habitat.mjs` (`miniTheme()`: the smallest theme
+that passes the check), and `tmp.mjs` (`makeTmpDir()` / `makeTmpDirSync()`: a temp directory removed when
 the test file ends; `removeSync(...dirs)`: removes directories in a hook, with retries).
 
 ## Temp files

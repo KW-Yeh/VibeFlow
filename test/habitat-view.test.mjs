@@ -1,0 +1,96 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+
+import { FLAT_LOOK, LOOK_KEYS, resolveLook } from '../packages/core/src/habitat-theme.ts'
+import {
+  AGENT_COLORS, EXAMPLES, addStrengths, contrast, freeColor, inkOn, insetOf, labelReach, lookAtRealism, ownLook, placeLabels, readableAccent, realismOf, residentsOf,
+} from '../renderer/lib/habitat-view.ts'
+
+const look = Object.fromEntries(LOOK_KEYS.map((key, i) => [key, i / 20 + 0.2]))
+const near = (a, b, by = 0.01) => assert.ok(Math.abs(a - b) <= by, `${a} is not near ${b}`)
+
+test('realism runs from flat to full, lands on what was asked and keeps the order of the aspects', () => {
+  assert.equal(realismOf(FLAT_LOOK), 0)
+  assert.deepEqual(lookAtRealism(look, 0), FLAT_LOOK)
+  assert.ok(LOOK_KEYS.every((key) => lookAtRealism(look, 1)[key] === 1))
+  for (const target of [0.1, 0.3, 0.6, 0.9]) {
+    const next = lookAtRealism(look, target)
+    near(realismOf(next), target)
+    assert.ok(LOOK_KEYS.every((key, i) => i === 0 || next[key] >= next[LOOK_KEYS[i - 1]]))
+  }
+  // Both ends can be left again.
+  near(realismOf(lookAtRealism(FLAT_LOOK, 0.5)), 0.5)
+  near(realismOf(lookAtRealism(lookAtRealism(look, 1), 0.5)), 0.5)
+})
+
+test('only what differs from the theme is kept, and it draws the same look', () => {
+  assert.equal(ownLook(look, { ...look }), null)
+  const changed = { ...look, ao: 0, sky: 1 }
+  assert.deepEqual(ownLook(look, changed), { ao: 0, sky: 1 })
+  assert.deepEqual(resolveLook({ look }, ownLook(look, changed)), changed)
+})
+
+const spot = (id, x, y, distance = 10, hidden = false) => ({ id, x, y, distance, hidden })
+const boxes = (entries) => new Map(Object.entries(entries).map(([id, rank]) => [id, { width: 80, height: 20, rank }]))
+const view = { width: 800, far: 30, full: new Set() }
+const byId = (places) => Object.fromEntries(places.map((p) => [p.id, p]))
+
+test('names that would overlap move up, and are dots once there is no room', () => {
+  const ids = ['a', 'b', 'c', 'd', 'e', 'f']
+  const places = placeLabels(ids.map((id) => spot(id, 400, 300)), boxes(Object.fromEntries(ids.map((id) => [id, 0]))), view)
+  const full = places.filter((p) => p.mode === 'full')
+  assert.equal(full.length, 4)
+  assert.deepEqual(full.map((p) => p.y), [300, 276, 252, 228])
+  assert.ok(places.filter((p) => p.mode === 'dot').every((p) => p.y === 300))
+})
+
+test('far names are dots, but not the chosen one, and one at the limit does not blink', () => {
+  const at = byId(placeLabels([spot('a', 100, 100, 32), spot('b', 400, 100, 90), spot('c', 600, 100, 5, true)], boxes({ a: 0, b: 1, c: 0 }), view))
+  assert.equal(at.a.mode, 'dot')
+  assert.equal(at.b.mode, 'full')
+  assert.equal(at.c.mode, 'hidden')
+  assert.equal(placeLabels([spot('a', 100, 100, 32)], boxes({ a: 0 }), { ...view, full: new Set(['a']) })[0].mode, 'full')
+})
+
+test('a name stays inside the scene, and the order ignores distance', () => {
+  assert.equal(placeLabels([spot('a', 2, 100)], boxes({ a: 0 }), view)[0].x, 44)
+  const y = (d) => byId(placeLabels([spot('a', 400, 300, d), spot('b', 400, 300, 10)], boxes({ a: 0, b: 0 }), view)).a.y
+  assert.equal(y(9), y(11))
+  assert.equal(labelReach({ camera: { orbit: { from: [0, 0, 20], to: [0, 0, 0] } } }), 30)
+})
+
+test('a column covers its side of the scene, a drawer or a low strip its bottom, and what stands beside it nothing', () => {
+  const box = (left, top, width, height) => ({ left, top, right: left + width, bottom: top + height })
+  const canvas = box(0, 50, 1000, 800)
+  assert.deepEqual(insetOf(canvas, []), { left: 0, right: 0, bottom: 0 })
+  assert.deepEqual(insetOf(canvas, [box(12, 110, 192, 90), box(628, 62, 360, 776)]), { left: 204, right: 372, bottom: 0 })
+  assert.deepEqual(insetOf(canvas, [box(400, 50, 600, 800), box(250, 780, 140, 58)]), { left: 0, right: 600, bottom: 70 })
+  assert.deepEqual(insetOf(canvas, [box(0, 338, 1000, 512)]), { left: 0, right: 0, bottom: 512 })
+  // The canvas ends where the drawer begins; a hidden panel has no size.
+  assert.deepEqual(insetOf(canvas, [box(0, 850, 1000, 500), box(0, 0, 0, 0)]), { left: 0, right: 0, bottom: 0 })
+})
+
+test('any accent can be read as text, and text on it too', () => {
+  for (const accent of ['#000000', '#123456', '#7a9b3f', '#ffffff', ...AGENT_COLORS]) {
+    assert.ok(contrast(readableAccent(accent), '#262626') >= 4.5, accent)
+    assert.ok(contrast(accent, inkOn(accent)) >= 4.5, accent)
+  }
+  assert.equal(readableAccent('#ffffff'), '#ffffff')
+})
+
+test('strengths split on commas, drop repeats and stop at the limits', () => {
+  const limits = { strengths: 3, strength: 4 }
+  assert.deepEqual(addStrengths(['除錯'], '除錯、寫文件，設計,測試', limits), ['除錯', '寫文件', '設計'])
+  assert.deepEqual(addStrengths([], '  ', limits), [])
+  assert.deepEqual(addStrengths([], '一二三四五六', limits), ['一二三四'])
+})
+
+test('a draft changes only its own resident, and the examples do not look alike', () => {
+  const theme = { characters: { cow: {}, hen: {} } }
+  const agent = (id) => ({ id, name: id, color: '#111111', temperament: { energy: 50, warmth: 20, rigor: 100 }, characters: { farm: 'hen' }, status: 'idle' })
+  const [a, b] = residentsOf([agent('a'), agent('b')], 'farm', theme, { ...agent('a'), name: ' ', color: '#222222', characters: { farm: 'cow' } })
+  assert.deepEqual([a.name, a.color, a.character, a.mood, a.energy], ['a', '#222222', 'cow', 'idle', 0.5])
+  assert.deepEqual([b.color, b.character, b.rigor], ['#111111', 'hen', 1])
+  assert.equal(new Set(EXAMPLES.map((e) => e.color)).size, 3)
+  assert.equal(freeColor(EXAMPLES), AGENT_COLORS.find((c) => !EXAMPLES.some((e) => e.color === c)))
+})

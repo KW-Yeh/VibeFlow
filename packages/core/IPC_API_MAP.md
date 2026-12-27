@@ -265,6 +265,25 @@ The canvas keeps its own `<userData>/canvas-state.json` (`CanvasState`, its own 
 
 `cloud` in `canvas:submit`, `canvas:research:confirm` / `proposals` and `canvas:task:edit` is `{ agent, id }` of an environment in `settings.cloudEnvironments` (`null` in an edit = this computer). While a task is in the cloud, `canvas:task:adjust` sends the text to its session, or takes over the PR a link names.
 
+## Habitat (agent-habitat)
+
+Persistent agents and the scene they live in: `<userData>/habitat-state.json` (`HabitatState`) and `<userData>/habitat/` (`agents/<id>/` and `themes/<id>/` are the sessions' working folders, `kept/<id>.json` the last version of a theme that passed the check). The board and the factory never read it. Sessions are keyed `habitat_a_<agentId>` and `habitat_t_<themeId>`; `pty:input` / `resize` / `scroll-*` / `peek` accept them while the habitat knows the id, and `pty:kill` is the same as stopping. Handlers take ids; the one path is an agent's `projectPath`, an existing absolute directory. With `settings.experimental.agentHabitat` off, start, tell and create are refused (`HABITAT_OFF`); what runs is left alone. Other codes: `UNKNOWN_AGENT`, `UNKNOWN_THEME`, `BUILTIN_THEME`, `TOO_MANY`, `NO_PROJECT`, `NOT_READY` (a dialog, an unsent draft, or no sign of life yet).
+
+| Channel | Where | Replacement | Notes |
+|---|---|---|---|
+| `habitat:state` / event `habitat:changed` | core | `habitat.state()` / `habitat.onChanged(cb)` | The whole `HabitatSnapshot`, sessions' status included |
+| `habitat:agent:save` | core | `habitat.saveAgent(draft)` | Without `id` = new. A running agent hears of it when it wakes next |
+| `habitat:agent:start` / `habitat:agent:stop` | core | `habitat.startAgent(id)` / `habitat.stopAgent(id)` | Claude goes on with its conversation; Codex begins from `MEMORY.md` |
+| `habitat:agent:tell` | core | `habitat.tellAgent(id, text)` | Wakes it with the message, or hands it over through the mailbox |
+| `habitat:agent:delete` | core | `habitat.deleteAgent(id)` | Ends the session and removes the folder |
+| `habitat:memory:read` / `habitat:memory:write` | core | `habitat.readMemory(id)` / `habitat.writeMemory(id, text)` | The agent's `MEMORY.md` |
+| `habitat:theme:read` | core | `habitat.readTheme(id)` | The last version that passed the check, with its revision |
+| `habitat:theme:select` | core | `habitat.selectTheme(id)` | |
+| `habitat:theme:create` | core | `habitat.createTheme({ name, brief, base, agentCli, model?, effort? })` | Copies `base` and starts its designer; does not select it. Nothing stays when the designer cannot start |
+| `habitat:theme:tell` / `habitat:theme:stop` / `habitat:theme:delete` | core | `habitat.tellDesigner(id, text)` / `habitat.stopDesigner(id)` / `habitat.deleteTheme(id)` | Own themes only |
+| `habitat:look:set` | core | `habitat.setLook(themeId, look)` | Replaces the person's strengths for that theme; `null` clears them |
+| `habitat:attach` | core | `habitat.attach({ sessionKey, cols?, rows? })` | As `canvas:attach` |
+
 ## Host-specific
 
 | Channel | Where | Replacement | Notes |

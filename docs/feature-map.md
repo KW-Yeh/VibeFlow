@@ -16,7 +16,7 @@
 
 ## 頂列（每個頁面都有）
 
-頁籤：**工廠**｜**看板**／**任務詳情**／**更多 ▾**。工廠是預設頁面，看板與任務詳情是備援，中間有分隔線（[factory-first](features/factory-first/spec.md)）。工廠頁籤顯示「等你決定」的件數，看板頁籤顯示等你處理的卡片數，瀏覽器分頁標題寫成 `(3) VibeFlow`（只算工廠）；沒有時都不顯示。看板上等你的事不另開頁面，在卡片上處理（看板置頂、決定列）。「更多」的選單是：收件匣、終端機、下班派工 (N)、晨報，有沒有卡片可放的品味提案時多一項「品味提案 (n)」；目前在收件匣或終端機時，「更多」顯示該頁名稱。網址會記錄 `?view=board|workspace|canvas|github|terminals&task=<id>`（工廠的 `task` 是打開側邊欄的規劃或工廠任務），重新整理後仍停在同一個畫面；工廠沒有打開側邊欄時網址不帶參數，只有 `task=<id>` 時打開任務詳情；舊的 `view=queue`、`view=agents` 打開工廠（[view-persistence](features/view-persistence/spec.md)、[attention-queue](features/attention-queue/spec.md)）。右側按鈕：
+頁籤：**工廠**｜**看板**／**任務詳情**／**更多 ▾**。工廠是預設頁面，看板與任務詳情是備援，中間有分隔線（[factory-first](features/factory-first/spec.md)）。工廠頁籤顯示「等你決定」的件數，看板頁籤顯示等你處理的卡片數，瀏覽器分頁標題寫成 `(3) VibeFlow`（只算工廠）；沒有時都不顯示。看板上等你的事不另開頁面，在卡片上處理（看板置頂、決定列）。「更多」的選單是：收件匣、終端機、下班派工 (N)、晨報，有沒有卡片可放的品味提案時多一項「品味提案 (n)」，打開實驗功能後多一項「Agent 棲地」（見 04a）；目前在收件匣、終端機或棲地時，「更多」顯示該頁名稱。網址會記錄 `?view=board|workspace|canvas|github|terminals|habitat&task=<id>`（工廠的 `task` 是打開側邊欄的規劃或工廠任務），重新整理後仍停在同一個畫面；工廠沒有打開側邊欄時網址不帶參數，只有 `task=<id>` 時打開任務詳情；舊的 `view=queue`、`view=agents` 打開工廠（[view-persistence](features/view-persistence/spec.md)、[attention-queue](features/attention-queue/spec.md)）。右側按鈕：
 
 | 頁面 | 右側按鈕 |
 |---|---|
@@ -114,6 +114,18 @@
 - **04.1｜獨立終端機** ✅（空狀態）：「新增 Terminal」→ 選專案或資料夾。**預期：** 在那個目錄開一個不屬於任何卡片的 shell；每個 Terminal 固定半寬、640px 高，依開啟順序兩個一排（頁面窄時一排一個），不能拖曳或改大小；關掉一個，後面的往前補；重新整理後還在。分岔和成員的 session 也排在這裡。沒有開任何 Terminal 時顯示「尚未開啟 Terminal」。規格：[terminal-grid](features/terminal-grid/spec.md)、[terminal-page-columns](features/terminal-page-columns/spec.md)。元件：`terminal-grid.tsx`、`standalone-terminal.tsx`、`terminal-host.tsx`。
 - **04.2｜拖曳文字到另一個 Terminal**：在一個 Terminal 選取文字 → 按住選取區拖到另一個 Terminal 放開（全螢幕 Claude 要先按住 Shift 才能選取）。**預期：** 文字以貼上（bracketed paste）的方式進入目標，不會自動按 Enter；拖回同一個 Terminal 沒有作用；只點一下選取區會取消選取。規格：[text-drag-and-pane-identity](features/text-drag-and-pane-identity/spec.md)。元件：`task-terminal.tsx`、`terminal-text-drag.ts`。
 
+## 04a｜Agent 棲地（實驗）
+
+**入口：** 設定 › 實驗功能 › 打開「Agent 棲地」（預設關閉）→ 頂列「更多」›「Agent 棲地」，網址 `?view=habitat`。關閉時選單沒有這一項，`?view=habitat` 打開工廠；agent 與主題都保留。
+
+- **04a.1｜第一次使用**：還沒有 agent 時進入 → 在「這裡還沒有人住」按範例的「建立」，或「自己設定一個…」。**預期：** 三個範例可以都建立；角色出現在場景與名冊，狀態是「睡著」。之後從名冊的「＋」新增。
+- **04a.2｜跟 agent 說話**：點場景裡的角色、名牌，或名冊的名字 → 面板「對話」→ 輸入後按 Enter，或按「喚醒」。**預期：** 睡著的會先醒來並接續上次的對話；名牌與名冊的狀態（睡著／閒晃／工作中／等你）跟著變；沒有送出時顯示原因並保留文字。「終端機」可以直接輸入，切換分頁或關閉面板不會中斷；按「停止」後記憶與對話保留。
+- **04a.3｜設定與記憶**：面板「設定」改名字、角色、代表色、個性、性情、專長、固定指示、專案、CLI／模型／推理強度 →「儲存」；「記憶」看與改 `MEMORY.md`。**預期：** 角色、顏色與性情在儲存前就能在場景看到；有未儲存的變更時，關閉或切換會先詢問；「按住刪除」會說明記憶一起刪除。
+- **04a.4｜質感**：「質感」→ 拖曳 12 條滑桿、「真實度」，或按「平面」「主題原設」「寫實」。**預期：** 拖曳時立即改變，放開才儲存；刻度是主題原本的位置；每個主題各自記住。
+- **04a.5｜主題**：左上角（面板在左的主題則是右上角）的主題名稱 → 選主題；或「用 Agent 設計新主題」→ 填名稱、想要的樣子、底稿與 CLI →「開始設計」。**預期：** 換主題時 agent 與狀態不變；設計者每存一次檔畫面更新一次，可以繼續告訴它要改什麼、打開它的終端機、停止或刪除主題；檔案有問題時畫面停在上一個可用的版本並列出問題。
+- **04a.6｜視角與退路**：「俯瞰」（拖曳、滾輪）或「第一人稱」（W A S D 走動、拖曳看四周）。**預期：** 沒有 WebGL2 或場景出錯時改成名冊清單並說明原因，設定都還能用；窄視窗的面板從下方打開。
+- 規格：[agent-habitat](features/agent-habitat/spec.md)。元件：`components/habitat/`、`lib/habitat-view.ts`、`lib/use-habitat.ts`；場景在 `lib/habitat/`。
+
 ## 05｜下班派工與晨報
 
 **入口：** 頂列「更多」選單的「下班派工 (N)」「晨報」，以及卡片選單的「排進今晚」。夜班進行中時，狀態膠囊與「停止派工」留在每一頁的頂列右側。
@@ -142,7 +154,7 @@ Agent 頁、成員、階段流程與造型已移除，由工廠取代（[agent-c
 | 模型與 Agent | Claude Code 全螢幕開關、Jev 自動選擇、各 CLI 的 model 清單與重新整理 | [claude-fullscreen](features/claude-fullscreen/spec.md)、[agent-model-catalog](features/agent-model-catalog/spec.md) |
 | 帳號連線 | GitHub CLI 與 Atlassian（Jira）登入 | [jira-inbox](features/jira-inbox/spec.md) |
 | Library | skill／prompt／script 的新增、編輯、匯入，以及還原內建版本 | [builtin-skills](features/builtin-skills/spec.md) |
-| 實驗功能 | 多卡工作區 | [multi-card-workspace](features/multi-card-workspace/spec.md) |
+| 實驗功能 | 多卡工作區、Agent 棲地（見 04a） | [multi-card-workspace](features/multi-card-workspace/spec.md)、[agent-habitat](features/agent-habitat/spec.md) |
 
 - **07.1｜Claude Code 全螢幕**：設定 › 模型與 Agent → 打開「Claude Code 全螢幕」→ 儲存設定 → 啟動或 resume 一張 Claude 卡片。**預期：** 預設是關閉；開啟後下一次啟動的 Claude 使用全螢幕畫面（輸入框固定在底部，對話要用滑鼠滾輪捲動 Claude 自己的畫面，終端機右側的捲軸看不到對話）；關閉後的下一次啟動回到一般模式。執行中的卡片不受影響，Codex 也不受影響。
 - **07.2｜開啟手機遠端**：設定 › 手機遠端 → 填「中繼網址」與「註冊碼」→「儲存中繼」（或「儲存設定」）→ 打開「手機遠端」開關。**預期：** 預設關閉，沒有任何對外連線；網址與註冊碼都儲存後開關才能按。開關立即生效，下方顯示「正在連線到中繼…」「已連線到中繼」或沒連上的原因。儲存過的註冊碼不會再顯示，只能輸入新的取代。「不要睡眠」在手機遠端開啟時讓電腦閒置也不自動睡眠（Windows、macOS），螢幕仍會關閉；闔上筆電或使用電池時仍可能睡眠。
