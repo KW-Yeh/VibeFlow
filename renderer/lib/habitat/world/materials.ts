@@ -158,7 +158,7 @@ habSub = ${strength} * uSub;
   // Multisampling reads varyings a little outside the triangle, where a dark colour can fall below zero.
   vec3 c = diffuseColor.rgb = max(diffuseColor.rgb, 0.0);
   float green = smoothstep(0.0, 0.12, c.g - c.r);
-  habTint = (c * 0.8 + 0.12 * sqrt(c)) * mix(vec3(1.25, 0.62, 0.42), vec3(1.15, 1.25, 0.35), green) * RECIPROCAL_PI * 1.4;
+  habTint = (c * 0.8 + 0.12 * sqrt(max(c, 0.0))) * mix(vec3(1.25, 0.62, 0.42), vec3(1.15, 1.25, 0.35), green) * RECIPROCAL_PI * 1.4;
 }
 `
 
@@ -432,7 +432,7 @@ vec4 habPlane(vec2 at, int m, float blend) {
     float groove = (1.0 - smoothstep(0.0, wide, min(edge.x, edge.y))) * min(1.0, 0.0035 / wide);
     a.w = clamp(a.w * 0.75 + own * 0.35 + groove, 0.0, 1.0);
     a.z = clamp(a.z + (own - 0.5) * 0.25 + groove * 0.5, 0.0, 1.0);
-    a.xy += (1.0 - smoothstep(0.0, 0.004, edge)) * sign(board - size * 0.5) * 0.18;
+    a.xy += (1.0 - smoothstep(0.0, 0.004, edge)) * sign(board - size * 0.5) * 0.18 * min(1.0, 0.004 / wide);
     return a;
   }
   vec4 a = texture(uMaps, vec3(uv, uGroundC[m].x));
