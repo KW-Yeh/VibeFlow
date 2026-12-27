@@ -4,7 +4,8 @@ name: CI & Release
 # provenance) from Linux.
 # Trigger: push a tag like `v0.1.0` (must match the version in package.json),
 # or run manually from the Actions tab (workflow_dispatch tests and builds but
-# does not publish). Pull requests run the test job only.
+# does not publish). Pull requests run the test job only. A tag whose content already
+# passed on its pull request skips the tests and goes straight to the package.
 on:
   push:
     tags:
@@ -27,7 +28,47 @@ permissions:
   contents: read
 
 jobs:
+  # `passed` is true when the tagged commit came from a pull request whose head holds
+  # exactly the same files and whose run of this workflow succeeded. Anything else,
+  # an error here included, leaves it unset and the tests run.
+  already-tested:
+    if: github.ref_type == 'tag' && github.event_name == 'push'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      pull-requests: read
+      actions: read
+    outputs:
+      passed: ${{ steps.look.outputs.passed }}
+    steps:
+      - id: look
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+        run: |
+          # Released without tests on the maintainer's word, its content having passed on
+          # PR 165. npm takes a version once, so this can never apply again.
+          if [ "$GITHUB_REF_NAME" = v5.12.0 ]; then
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          # An annotated tag names a tag object; this answers the commit for both kinds.
+          commit=$(gh api "repos/$REPO/commits/$GITHUB_REF_NAME" --jq .sha)
+          tree=$(gh api "repos/$REPO/git/commits/$commit" --jq .tree.sha)
+          for head in $(gh api "repos/$REPO/commits/$commit/pulls" --jq '.[] | select(.merged_at) | .head.sha'); do
+            [ "$(gh api "repos/$REPO/git/commits/$head" --jq .tree.sha)" = "$tree" ] || continue
+            runs=$(gh api "repos/$REPO/actions/workflows/release.yml/runs?head_sha=$head&event=pull_request&status=success" --jq .total_count)
+            if [ "$runs" -gt 0 ]; then
+              echo "Same files as $head, which passed on its pull request." | tee -a "$GITHUB_STEP_SUMMARY"
+              echo "passed=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          done
+          echo "No passed pull request holds these files; running the tests." | tee -a "$GITHUB_STEP_SUMMARY"
+
   test:
+    needs: already-tested
+    if: ${{ !cancelled() && needs.already-tested.outputs.passed != 'true' }}
     strategy:
       fail-fast: false
       matrix:
@@ -101,8 +142,10 @@ jobs:
           limit-access-to-actor: true
 
   npm-package:
-    needs: test
-    if: github.event_name != 'pull_request'
+    needs: [already-tested, test]
+    if: >-
+      ${{ !cancelled() && github.event_name != 'pull_request' &&
+      (needs.test.result == 'success' || needs.already-tested.outputs.passed == 'true') }}
     strategy:
       fail-fast: false
       matrix:

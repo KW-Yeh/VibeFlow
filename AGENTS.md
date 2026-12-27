@@ -41,7 +41,7 @@ the project folder is chosen **per task** at creation time (there is no global
 | Any CLI command | `npm run vibeflow -- <command>` | `status`, `stop`, `shutdown`, `open <path>`, `doctor`, `update`, `tui`, `task …`, `tag …`, `release …`, `report …` — see `vibeflow --help` |
 | Build Web UI | `npm run build:web` | Static export of the renderer into `app/` (what `vibeflow` serves). `-- --webpack` on restricted runners. |
 | Build npm package | `npm run build:npm` | esbuild bundle of core+cli+tui + the Web UI into `dist-npm/`; then `npm pack ./dist-npm`. Never `npm publish` locally — CI publishes with provenance. |
-| E2E | `npm run test:e2e` | Playwright (playwright-core, the installed Edge/Chrome) drives the Web UI against a real host with a fake agent. Needs `npm run build:web` first. |
+| E2E | `npm run test:e2e` | One file at a time, so slow runners do not start every browser at once. Playwright (playwright-core, the installed Edge/Chrome) drives the Web UI against a real host with a fake agent. Needs `npm run build:web` first. |
 | Phone app (手機遠端) | `npm run build:mobile`; `npm run relay:setup` / `npm run relay:deploy` | The app the relay serves, into `dist-mobile/`; the other two deploy it and the relay to the user's own Cloudflare account, so only on the user's word (`docs/features/mobile-remote/setup.md`). `-- --dry-run` checks without deploying |
 | Doctor | `npm run doctor` | Environment checks; `-- --skip agents` where no agent CLI is installed |
 | Update npm install | `vibeflow update` | Only from the globally installed npm package; installs its `@latest` release and asks the user to restart a running host. Source, npx, and local installs are refused. |
