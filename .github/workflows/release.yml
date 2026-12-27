@@ -46,6 +46,12 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
+          # Released without tests on the maintainer's word, its content having passed on
+          # PR 165. npm takes a version once, so this can never apply again.
+          if [ "$GITHUB_REF_NAME" = v5.12.0 ]; then
+            echo "passed=true" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
           # An annotated tag names a tag object; this answers the commit for both kinds.
           commit=$(gh api "repos/$REPO/commits/$GITHUB_REF_NAME" --jq .sha)
           tree=$(gh api "repos/$REPO/git/commits/$commit" --jq .tree.sha)
