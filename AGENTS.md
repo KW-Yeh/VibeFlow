@@ -70,7 +70,7 @@ sends, the launch environment). The invariants to keep when changing that code:
 - Values read from a `JsonStore` are shared and frozen; copy before changing them. The store
   watcher skips a revision already broadcast, so a write that emits nothing still reaches every frontend.
 - Every board write goes through `writeBoard` / `setBoard`, never `store.set('board', …)`
-  (it strips tags from Done and keeps `workspaceGrid` matched).
+  (it strips tags from Done).
 - A `backlog` card is provisioned at first launch (`ensureProvisioned`), never at creation;
   `--status in_progress|done` provisions at creation and does not auto-launch.
 - `task update` edits text, column and master only — never branch, worktree or project path.
@@ -277,7 +277,7 @@ docs/                      everything that is not code (index: docs/README.md)
   `canvas-adjust.ts` and `canvas-night.ts` are renderer-safe. Changing `builtinNodes` needs a
   higher `BUILTIN_REVISION`.
 - **The habitat (Agent 棲地, experimental) is neither**: agents and sessions of its own; three.js loads only through the dynamic import in `habitat-scene.tsx` ([spec](docs/features/agent-habitat/spec.md)).
-- **Terminal layouts / multi-card workspace**: see [architecture notes](docs/architecture-notes.md). Switching modes must never remount a terminal.
+- **Terminal layouts**: see [architecture notes](docs/architecture-notes.md). Moving a pane must never remount a terminal.
 - **Each Task carries its own `projectPath`/`projectName`.** Anything touching a
   worktree (cleanup, delete, diff, terminal cwd) resolves it from the task, not a global.
 - **Terminal**: `task-terminal.tsx` dynamically imports xterm inside `useEffect`

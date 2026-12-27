@@ -91,7 +91,7 @@ test('taste/ imports only node builtins and taste/ itself', () => {
  * `fs` / `child_process` into the browser build, so they import types, or each
  * other.
  */
-const RENDERER_SAFE = ['launch.ts', 'client.ts', 'ws-transport.ts', 'effort.ts', 'tag-colors.ts', 'board-order.ts', 'status-keys.ts', 'column-labels.ts', 'appearance-settings.ts', 'terminal-layout.ts', 'workspace-grid.ts', 'taste-display.ts', 'canvas.ts', 'canvas-adjust.ts', 'card-state.ts', 'factory-view.ts', 'habitat-theme.ts', 'habitat.ts']
+const RENDERER_SAFE = ['launch.ts', 'client.ts', 'ws-transport.ts', 'effort.ts', 'tag-colors.ts', 'board-order.ts', 'status-keys.ts', 'column-labels.ts', 'appearance-settings.ts', 'terminal-layout.ts', 'taste-display.ts', 'canvas.ts', 'canvas-adjust.ts', 'card-state.ts', 'factory-view.ts', 'habitat-theme.ts', 'habitat.ts']
 
 test('renderer-bundled core modules import only types and each other', () => {
   const violations = RENDERER_SAFE.flatMap((name) => {

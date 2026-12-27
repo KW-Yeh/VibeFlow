@@ -16,7 +16,7 @@
 
 ## 頂列（每個頁面都有）
 
-頁籤：**工廠**｜**看板**／**任務詳情**／**更多 ▾**。工廠是預設頁面，看板與任務詳情是備援，中間有分隔線（[factory-first](features/factory-first/spec.md)）。工廠頁籤顯示「等你決定」的件數，看板頁籤顯示等你處理的卡片數，瀏覽器分頁標題寫成 `(3) VibeFlow`（只算工廠）；沒有時都不顯示。看板上等你的事不另開頁面，在卡片上處理（看板置頂、決定列）。「更多」的選單是：收件匣、終端機、下班派工 (N)、晨報，有沒有卡片可放的品味提案時多一項「品味提案 (n)」，打開實驗功能後多一項「Agent 棲地」（見 04a）；目前在收件匣、終端機或棲地時，「更多」顯示該頁名稱。網址會記錄 `?view=board|workspace|canvas|github|terminals|habitat&task=<id>`（工廠的 `task` 是打開側邊欄的規劃或工廠任務），重新整理後仍停在同一個畫面；工廠沒有打開側邊欄時網址不帶參數，只有 `task=<id>` 時打開任務詳情；舊的 `view=queue`、`view=agents` 打開工廠（[view-persistence](features/view-persistence/spec.md)、[attention-queue](features/attention-queue/spec.md)）。右側按鈕：
+頁籤：**工廠**｜**看板**／**任務詳情**／**更多 ▾**。工廠是預設頁面，看板與任務詳情是備援，中間有分隔線（[factory-first](features/factory-first/spec.md)）。工廠頁籤顯示「等你決定」的件數，看板頁籤顯示等你處理的卡片數，瀏覽器分頁標題寫成 `(3) VibeFlow`（只算工廠）；沒有時都不顯示。看板上等你的事不另開頁面，在卡片上處理（看板置頂、決定列）。「更多」的選單是：收件匣、終端機、下班派工 (N)、晨報，有沒有卡片可放的品味提案時多一項「品味提案 (n)」，以及「Agent 棲地」（實驗，預設開啟，可在設定關掉，見 04a）；目前在收件匣、終端機或棲地時，「更多」顯示該頁名稱。網址會記錄 `?view=board|workspace|canvas|github|terminals|habitat&task=<id>`（工廠的 `task` 是打開側邊欄的規劃或工廠任務），重新整理後仍停在同一個畫面；工廠沒有打開側邊欄時網址不帶參數，只有 `task=<id>` 時打開任務詳情；舊的 `view=queue`、`view=agents` 打開工廠（[view-persistence](features/view-persistence/spec.md)、[attention-queue](features/attention-queue/spec.md)）。右側按鈕：
 
 | 頁面 | 右側按鈕 |
 |---|---|
@@ -60,8 +60,6 @@
 - **02.3｜按住新 Session 接續**：在工作區長按「新 Session 接續」。**預期：** 結束目前的 agent，改開一個新 session，只帶卡片內容、分支與 PR 狀態、todo 和上一次的最後回覆；程式碼和用量都保留。agent 正在工作時會被拒絕。規格：[fresh-session-continuation](features/fresh-session-continuation/spec.md)。
 - **02.4｜分岔對話**：在 Claude 卡片上選「分岔對話」。**預期：** 終端機旁多出一格分岔出來的 session（每張卡最多三格），可以移動或關閉；分岔不計入卡片用量。Codex 卡片或還沒執行過的卡片會說明為什麼不能分岔。規格：[side-chat-fork](features/side-chat-fork/spec.md)、[terminal-quadrants](features/terminal-quadrants/spec.md)。元件：`workspace-terminals.tsx`、`quadrant-grid.tsx`。
 - **02.5｜終端機裡的檔案路徑與網址**：在終端機輸出中點擊本機檔案路徑或網址。**預期：** 圖片和文字檔會在預覽中打開；網址開新分頁，後面緊接全型字或被換行切開時，仍連到完整、正確的網址。規格：[terminal-file-preview](features/terminal-file-preview/spec.md)。元件：`terminal-file-preview.tsx`。
-- **02.6｜單卡／多卡** ✅：任務詳情預設單卡；多卡只能在設定 › 實驗功能開啟（頂列的切換鈕已移除）。**預期：** 每四張進行中的卡片排成一組，每格有自己的 inspector 和版面選單；切換模式時終端機不會重新掛載。規格：[multi-card-workspace](features/multi-card-workspace/spec.md)。元件：`kanban-board.tsx`、`layout-menu.tsx`。
-- **02.7｜多卡的 master／slave 辨識**：多卡模式下，master 的標題列有「Master」標籤，它派出的卡有「Master 標題」標籤（點一下切到 master），兩者 pane 頂端有 master 色的細條。元件：`task-workspace-panel.tsx`、`kanban-board.tsx`。規格：[text-drag-and-pane-identity](features/text-drag-and-pane-identity/spec.md)。
 
 - **02.9｜決定列** ✅：進行中卡有等你的事時，琥珀色的決定列（種類、標題、依據、按鈕）出現在兩處：在看板點卡片打開的卡片詳情最上方，以及任務詳情終端機上方。多件時右側「下一件（i/n）」輪換。卡片詳情裡，已停下的卡顯示 agent 的完整回覆，游標直接在回覆欄，Enter 送出後關掉卡片詳情；送不出去時文字留著並寫出原因。agent 用選擇題問人時寫「卡住：等你回答：<問題>」。終端機上方不顯示「打開終端機」與回覆全文；卡片詳情裡按會離開的動作（打開終端機、看留言、看這段 diff）會關掉卡片詳情並切到任務詳情。送出失敗時下方一行寫原因與「重試」。**預期：** 處理完決定列消失，終端機不重新掛載。元件：`decision-bar.tsx`、`edit-task-dialog.tsx`、`attention-failure-line.tsx`。
 
@@ -116,7 +114,7 @@
 
 ## 04a｜Agent 棲地（實驗）
 
-**入口：** 設定 › 實驗功能 › 打開「Agent 棲地」（預設關閉）→ 頂列「更多」›「Agent 棲地」，網址 `?view=habitat`。關閉時選單沒有這一項，`?view=habitat` 打開工廠；agent 與主題都保留。
+**入口：** 頂列「更多」›「Agent 棲地」，網址 `?view=habitat`。預設開啟；到設定 › 實驗功能可以關掉，關掉過的人維持關閉。關閉時選單沒有這一項，`?view=habitat` 打開工廠；agent 與主題都保留。
 
 - **04a.1｜第一次使用**：還沒有 agent 時進入 → 在「這裡還沒有人住」按範例的「建立」，或「自己設定一個…」。**預期：** 三個範例可以都建立；角色出現在場景與名冊，狀態是「睡著」。之後從名冊的「＋」新增。
 - **04a.2｜跟 agent 說話**：點場景裡的角色、名牌，或名冊的名字 → 面板「對話」→ 輸入後按 Enter，或按「喚醒」。**預期：** 睡著的會先醒來並接續上次的對話；名牌與名冊的狀態（睡著／閒晃／工作中／等你）跟著變，工作時名牌改寫它在工作站做的事（例如「整理乾草」）；選到的角色停在面板沒有蓋住的地方；沒有送出時顯示原因並保留文字。「終端機」可以直接輸入，切換分頁或關閉面板不會中斷；按「停止」後記憶與對話保留。
@@ -154,7 +152,7 @@ Agent 頁、成員、階段流程與造型已移除，由工廠取代（[agent-c
 | 模型與 Agent | Claude Code 全螢幕開關、Jev 自動選擇、各 CLI 的 model 清單與重新整理 | [claude-fullscreen](features/claude-fullscreen/spec.md)、[agent-model-catalog](features/agent-model-catalog/spec.md) |
 | 帳號連線 | GitHub CLI 與 Atlassian（Jira）登入 | [jira-inbox](features/jira-inbox/spec.md) |
 | Library | skill／prompt／script 的新增、編輯、匯入，以及還原內建版本 | [builtin-skills](features/builtin-skills/spec.md) |
-| 實驗功能 | 多卡工作區、Agent 棲地（見 04a） | [multi-card-workspace](features/multi-card-workspace/spec.md)、[agent-habitat](features/agent-habitat/spec.md) |
+| 實驗功能 | Agent 棲地（預設開啟，見 04a） | [agent-habitat](features/agent-habitat/spec.md) |
 
 - **07.1｜Claude Code 全螢幕**：設定 › 模型與 Agent → 打開「Claude Code 全螢幕」→ 儲存設定 → 啟動或 resume 一張 Claude 卡片。**預期：** 預設是關閉；開啟後下一次啟動的 Claude 使用全螢幕畫面（輸入框固定在底部，對話要用滑鼠滾輪捲動 Claude 自己的畫面，終端機右側的捲軸看不到對話）；關閉後的下一次啟動回到一般模式。執行中的卡片不受影響，Codex 也不受影響。
 - **07.2｜開啟手機遠端**：設定 › 手機遠端 → 填「中繼網址」與「註冊碼」→「儲存中繼」（或「儲存設定」）→ 打開「手機遠端」開關。**預期：** 預設關閉，沒有任何對外連線；網址與註冊碼都儲存後開關才能按。開關立即生效，下方顯示「正在連線到中繼…」「已連線到中繼」或沒連上的原因。儲存過的註冊碼不會再顯示，只能輸入新的取代。「不要睡眠」在手機遠端開啟時讓電腦閒置也不自動睡眠（Windows、macOS），螢幕仍會關閉；闔上筆電或使用電池時仍可能睡眠。

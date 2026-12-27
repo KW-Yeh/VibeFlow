@@ -149,7 +149,7 @@ interface TaskTerminalProps {
   belowToolbar?: ReactNode
   /** Drawn over the terminal, which stays mounted beneath it. */
   overlay?: ReactNode
-  /** The container already draws the frame (a multi-card pane), so the terminal draws none. */
+  /** The container already draws the frame (a factory drawer's terminals), so the terminal draws none. */
   frameless?: boolean
   /**
    * Join a session core owns (a canvas research or node, a habitat agent) instead of starting one:

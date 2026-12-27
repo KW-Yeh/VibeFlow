@@ -8,11 +8,14 @@ import {
   DEFAULT_AUTONOMOUS_SETTINGS,
   RETIRED_AGENT_FLOW_NOTE,
   STATE_VERSION,
+  getState,
+  getStore,
   getStoreAtPath,
   normalizeBoard,
   resolveAutonomousSettings,
   writeBoard,
 } from '../packages/core/src/store.ts'
+import { createNodePlatform, setPlatform } from '../packages/core/src/platform.ts'
 
 const tempDirs = []
 test.after(() => removeSync(...tempDirs))
@@ -147,14 +150,21 @@ test('a stored 終端機 page layout is dropped and the card workspaces are kept
   assert.deepEqual(store.get('terminalLayouts'), { workspace })
 })
 
-test('a store without a workspace grid gets an empty one, and board writes keep it matched to the running cards', async () => {
-  const store = getStoreAtPath(await storeDirWith(v4()))
-  assert.deepEqual(store.get('workspaceGrid'), { order: ['b'], groups: [] })
-  const board = normalizeBoard(store.get('board'))
-  writeBoard(store, { ...board, in_progress: [{ id: 'n', title: 'N', branch: 'vf-n' }, ...board.in_progress] })
-  assert.deepEqual(store.get('workspaceGrid').order, ['b', 'n'])
-  writeBoard(store, { ...board, in_progress: [{ id: 'n', title: 'N', branch: 'vf-n' }], done: [...board.done, ...board.in_progress] })
-  assert.deepEqual(store.get('workspaceGrid').order, ['n'])
+test('a store that still holds the removed multi-card workspace loads, and no state carries its grid', async () => {
+  const dir = await storeDirWith({
+    ...v4(),
+    version: STATE_VERSION,
+    settings: { autoMode: false, experimental: { multiCardWorkspace: true, agentHabitat: false } },
+    workspaceGrid: { order: ['b', 'gone'], groups: ['l1r2'] },
+  })
+  setPlatform(createNodePlatform({ userDataDir: dir }))
+  const state = getState()
+  assert.deepEqual(state.board.in_progress.map((t) => t.id), ['b'])
+  assert.equal('workspaceGrid' in state, false)
+  assert.equal(state.settings.autoMode, false)
+  assert.equal(state.settings.experimental.agentHabitat, false)
+  writeBoard(getStore(), { ...state.board, in_progress: [], done: [...state.board.in_progress, ...state.board.done] })
+  assert.deepEqual(getState().board.done.map((t) => t.id), ['b', 'c'])
 })
 
 test('agent-canvas AC-14: v6 → v7 drops the Agent page — members, pipelines, retros, skins and their folders', async () => {

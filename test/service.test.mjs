@@ -1315,19 +1315,6 @@ test('moveTask reorders within a column and refuses an anchor elsewhere', async 
   assert.throws(() => core.handlers['vibeflow:moveTask']({ taskId: second.id, beforeId: first.id }), { code: 'INVALID_MOVE' })
 })
 
-test('workspaceGrid:set stores the order of running cards and rejects anything else', async (t) => {
-  const { core, task } = await coreWithTask(t)
-  const board = getStore().get('board')
-  setBoard({ ...board, backlog: board.backlog.filter((x) => x.id !== task.id), in_progress: [...board.in_progress, board.backlog.find((x) => x.id === task.id)] })
-  const running = getStore().get('board').in_progress.map((x) => x.id)
-  assert.ok(running.includes(task.id))
-  const state = core.handlers['workspaceGrid:set']({ order: [...running].reverse(), groups: ['full'] })
-  assert.deepEqual(state.workspaceGrid.order, [...running].reverse())
-  assert.deepEqual(state.workspaceGrid.groups, ['full'])
-  assert.throws(() => core.handlers['workspaceGrid:set']({ order: ['not-running'], groups: [] }), { code: 'INVALID_REQUEST' })
-  assert.throws(() => core.handlers['workspaceGrid:set']({ order: running, groups: ['bogus'] }), { code: 'INVALID_REQUEST' })
-})
-
 test('the tmux 「不再提示」 choice is a boolean kept in the store', async (t) => {
   const { core } = await coreWithTask(t)
   assert.equal(core.handlers['vibeflow:getState']().settings.tmuxPromptDismissed, undefined)
@@ -1350,15 +1337,6 @@ test('the Claude fullscreen setting is a boolean that reaches the next launch', 
   const resumed = sessions.starts.at(-1).command
   assert.ok(!resumed.includes('CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN'))
   assert.ok(resumed.includes('"tui":"fullscreen"'))
-})
-
-test('the multi-card workspace switch is a boolean setting that merges with the rest', async (t) => {
-  const { core } = await coreWithTask(t)
-  const state = core.handlers['vibeflow:setSettings']({ experimental: { multiCardWorkspace: true } })
-  assert.equal(state.settings.experimental.multiCardWorkspace, true)
-  assert.throws(() => core.handlers['vibeflow:setSettings']({ experimental: { multiCardWorkspace: 'yes' } }), { code: 'INVALID_REQUEST' })
-  core.handlers['vibeflow:setSettings']({ experimental: { multiCardWorkspace: false } })
-  assert.equal(getStore().get('settings').experimental.multiCardWorkspace, false)
 })
 
 const claudeAnswer = (answer) => JSON.stringify({ result: answer })

@@ -36,11 +36,12 @@ function fakeSessions(alive = new Set()) {
   }
 }
 
-async function setup(t, { on = true } = {}) {
+/** `on`: the stored switch; left out, the store never had one. */
+async function setup(t, { on } = {}) {
   const storeDir = await makeTmpDir('vf-habitat-')
   const home = await makeTmpDir('vf-habitat-home-')
   setPlatform(createNodePlatform({ userDataDir: storeDir }))
-  getStore().set('settings', { workstationPath: path.join(home, 'ws'), experimental: { agentHabitat: on } })
+  getStore().set('settings', { workstationPath: path.join(home, 'ws'), ...(on === undefined ? {} : { experimental: { agentHabitat: on } }) })
   const alive = new Set()
   const boot = () => {
     const sessions = fakeSessions(alive)
@@ -253,8 +254,22 @@ test('with the feature off nothing starts, and what runs is left alone', async (
   assert.equal(await sessions.isAlive(`habitat_a_${id}`), false)
 })
 
+test('the feature is on until it is switched off, and a stored off stays off', async (t) => {
+  const fresh = await setup(t)
+  assert.equal(getStore().get('settings').experimental, undefined)
+  const { id } = await fresh.call('agent:save', DRAFT)
+  await fresh.call('agent:start', id)
+
+  const off = await setup(t, { on: false })
+  const saved = await off.call('agent:save', DRAFT)
+  await assert.rejects(off.call('agent:start', saved.id), { code: 'HABITAT_OFF' })
+  // Another flag left by a removed feature does not count as a choice.
+  getStore().set('settings', { ...getStore().get('settings'), experimental: { multiCardWorkspace: true } })
+  await off.call('agent:start', saved.id)
+})
+
 test('a host that never saw the habitat makes no file for it', async (t) => {
-  const { storeDir } = await setup(t, { on: false })
+  const { storeDir } = await setup(t)
   await new Promise((resolve) => setTimeout(resolve, 50))
   assert.equal(existsSync(path.join(storeDir, 'habitat-state.json')), false)
 })

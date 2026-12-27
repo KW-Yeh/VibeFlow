@@ -31,8 +31,6 @@ interface WorkspaceTaskRailProps {
   onStartTask: (taskId: string) => void
   collapsed: boolean
   onCollapsedChange: (collapsed: boolean) => void
-  /** In the multi-card workspace: where each running card sits, e.g. 「2·左」. */
-  positions?: Record<string, string>
 }
 
 type Branch = 'none' | 'middle' | 'last'
@@ -113,7 +111,6 @@ export function WorkspaceTaskRail({
   onStartTask,
   collapsed,
   onCollapsedChange,
-  positions,
 }: WorkspaceTaskRailProps) {
   const rows = orderRunning(running)
   const backlogRows = orderBacklog(backlog, running)
@@ -318,11 +315,7 @@ export function WorkspaceTaskRail({
             {task.title}
           </span>
           {unread && <span role="img" aria-label="有新的回覆" className="size-1.5 shrink-0 rounded-full bg-primary" />}
-          {positions?.[task.id] ? (
-            <span title="在多卡工作區的位置" className="shrink-0 text-xs tabular-nums text-muted-foreground">{positions[task.id]}</span>
-          ) : (
-            <TaskId id={task.id} className="font-normal" />
-          )}
+          <TaskId id={task.id} className="font-normal" />
         </span>
         <span className={cn('min-w-0 truncate pl-[22px] text-xs', busy || isMaster ? 'text-muted-foreground' : SUB_TONE[state.kind])}>
           {busy ? CARD_BUSY_DETAIL[busy] : isMaster ? masterLine(task.id) : cardStateLine(state, now)}
