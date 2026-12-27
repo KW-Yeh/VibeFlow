@@ -145,13 +145,20 @@ export function HabitatPage({ view, onViewChange, onNewTask, active }: {
 
   useEffect(() => {
     if (!open || !active) return
-    const onKey = (event: KeyboardEvent) => {
-      if (event.key !== 'Escape' || event.defaultPrevented || event.isComposing) return
-      if ((event.target as Element | null)?.closest('.xterm') || document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]')) return
-      close()
+    // Asked before anything has heard the key: a dialog it has just closed is no longer there to hold this back.
+    let theirs = false
+    const onKeyFirst = (event: KeyboardEvent) => {
+      theirs = Boolean((event.target as Element | null)?.closest('.xterm') || document.querySelector('[role="dialog"], [role="menu"], [role="listbox"]'))
     }
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key === 'Escape' && !theirs && !event.defaultPrevented && !event.isComposing) close()
+    }
+    window.addEventListener('keydown', onKeyFirst, true)
     window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    return () => {
+      window.removeEventListener('keydown', onKeyFirst, true)
+      window.removeEventListener('keydown', onKey)
+    }
   }, [open, active, close])
 
   // ── The scene ──
@@ -320,7 +327,8 @@ export function HabitatPage({ view, onViewChange, onNewTask, active }: {
                 <CanvasTerminals current={terminal} live={live} visible={active && showsTerminal} readOnly={!connected} empty={agent ? `${agent.name}睡著了，沒有終端機。到「對話」喚醒它。` : '設計者沒有在執行。到「主題」跟它說要改什麼，就會繼續。'} toolbar={<span className="min-w-0 flex-1 text-xs text-muted-foreground">可以直接在這裡輸入。離開頁面不會中斷。</span>} />
               </div>
               {open && !showsTerminal && (
-                <fieldset disabled={!connected} className="flex min-h-0 min-w-0 flex-1 flex-col">
+                // As a box of its own a fieldset does not pass the panel's max-height on, and the panel could not scroll.
+                <fieldset disabled={!connected} className="contents">
                   {agent && panel.kind === 'agent' && panel.tab === 'about' && <AgentAbout key={agent.id} agent={agent} onTerminal={() => go({ ...panel, tab: 'terminal' }, false)} />}
                   {agent && panel.kind === 'agent' && panel.tab === 'memory' && <AgentMemory key={agent.id} agent={agent} onDirty={markDirty} />}
                   {agent && drawn && panel.kind === 'agent' && panel.tab === 'settings' && (

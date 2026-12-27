@@ -111,6 +111,12 @@ export class Motion {
     this.frame += 2
   }
 
+  /** The characters are gone: a skeleton kept here would keep the whole world it stood in. */
+  clear(): void {
+    for (const pose of this.poses.values()) pose.texture.dispose()
+    this.poses.clear()
+  }
+
   /** Records where everything is; returns whether anything moved enough to show. */
   collect(scene: THREE.Scene, camera: THREE.PerspectiveCamera, skip: THREE.Object3D, shutter: number, height: number): boolean {
     this.frame++
@@ -241,8 +247,7 @@ export class Motion {
   dispose(): void {
     this.rigidMaterial.dispose()
     this.skinnedMaterial.dispose()
-    for (const pose of this.poses.values()) pose.texture.dispose()
-    this.poses.clear()
+    this.clear()
     // The geometries and skeletons belong to the world.
     this.scene.clear()
   }

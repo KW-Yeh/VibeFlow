@@ -108,7 +108,7 @@ export function Slider({ label, term, hint, value, mark, onInput, onDone, onPoin
         )}
       </div>
       {ends && <div aria-hidden="true" className="flex justify-between text-xs text-muted-foreground"><span>{ends[0]}</span><span>{ends[1]}</span></div>}
-      {hint && <span id={`${id}-hint`} className="sr-only">{hint}</span>}
+      {hint && <span id={`${id}-hint`} hidden>{hint}</span>}
     </div>
   )
 }

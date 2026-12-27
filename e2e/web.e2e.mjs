@@ -65,6 +65,7 @@ async function readOptions(trigger) {
 const FAKE_AGENT = `#!/bin/sh
 if [ "$1" = "-p" ]; then NODE_OPTIONS= exec "${process.execPath}" "${path.join(root, 'e2e', 'fake-claude-models.mjs')}"; fi
 if [ -n "$VIBEFLOW_CANVAS_KEY" ]; then NODE_OPTIONS= exec "${process.execPath}" "${path.join(root, 'e2e', 'fake-canvas-agent.mjs')}" "$@"; fi
+case "$PWD" in */habitat/agents/*|*/habitat/themes/*) NODE_OPTIONS= exec "${process.execPath}" "${path.join(root, 'e2e', 'fake-habitat-agent.mjs')}" "$@";; esac
 if [ -n "$FAKE_AGENT_ARGV_LOG" ]; then { echo '=== launch'; printf '%s\\n' "$@"; echo '=== end'; } >> "$FAKE_AGENT_ARGV_LOG"; fi
 echo "fake-claude ready"
 echo 'cjk-row:你「你」你「你」你「你」你「你」你「你」你「你」'
@@ -2861,4 +2862,138 @@ esac
   await drawer.getByRole('button', { name: '停止', description: /^按住以停止/ }).click({ delay: 1500 })
   await eventually(() => task().status === 'confirmed', 'stopped')
   assert.equal(await drawer.getByRole('combobox', { name: '執行位置' }).count(), 0)
+})
+
+// The page is driven without its scene: a runner draws WebGL2 in software, seconds a frame, and
+// with no WebGL2 everything but the drawing must work anyway (agent-habitat, acceptance 7).
+test('Web UI: habitat — switched on, an agent wakes and goes on with its conversation, themes, sliders, reload, a designer\'s good and broken file (agent-habitat)', { skip: !hasWeb && 'run npm run build:web first', timeout: 120_000 }, async (t) => {
+  const browser = await launchBrowser()
+  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
+  t.after(() => browser.close())
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-habitat-e2e-'))
+  const storeDir = path.join(tmp, 'store')
+  const fakeBin = path.join(tmp, 'bin')
+  const home = path.join(tmp, 'home')
+  for (const d of [storeDir, fakeBin, home]) fs.mkdirSync(d, { recursive: true })
+  installFakeAgents(fakeBin)
+  fs.writeFileSync(
+    path.join(storeDir, 'vibeflow-state.json'),
+    JSON.stringify({ version: 7, board: { backlog: [], in_progress: [], done: [] }, settings: { autoMode: true, workstationPath: path.join(tmp, 'ws') } })
+  )
+  const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') ?? 'PATH'
+  const host = spawn(
+    process.execPath,
+    [
+      '--experimental-strip-types', '--no-warnings',
+      '--import', pathToFileURL(path.join(root, 'test', 'support', 'register.mjs')).href,
+      path.join(root, 'packages', 'cli', 'src', 'bin.ts'),
+      '--store-path', storeDir, '--backend', 'pty', '--no-open',
+    ],
+    {
+      env: { ...process.env, [pathKey]: `${fakeBin}${path.delimiter}${process.env[pathKey]}`, HOME: home, USERPROFILE: home, VIBEFLOW_WEB_DIR: webDir },
+      stdio: 'ignore',
+    }
+  )
+  t.after(async () => {
+    host.kill()
+    await removeDir(tmp)
+  })
+
+  const lock = await waitForLock(storeDir)
+  const page = await openPage(browser, { viewport: { width: 1440, height: 900 } })
+  const errors = []
+  page.on('pageerror', (err) => errors.push(err.message))
+  await page.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return kind === 'webgl2' ? null : getContext.call(this, kind, ...rest) }
+  })
+  const scripts = []
+  page.on('request', (request) => { if (request.resourceType() === 'script') scripts.push(path.basename(new URL(request.url()).pathname)) })
+
+  // Off: no entry, no page, and three.js is never asked for.
+  const chunks = path.join(webDir, '_next', 'static', 'chunks')
+  const three = fs.readdirSync(chunks).filter((name) => name.endsWith('.js') && fs.readFileSync(path.join(chunks, name), 'utf8').includes('WebGLRenderer'))
+  assert.ok(three.length > 0, 'the build holds three.js')
+  await page.goto(`http://127.0.0.1:${lock.port}/home/?token=${encodeURIComponent(lock.token)}&view=habitat`)
+  await page.locator('[data-canvas-page]').waitFor()
+  assert.ok(!(await moreEntries(page)).some((entry) => entry.includes('棲地')))
+  assert.deepEqual(scripts.filter((name) => three.includes(name)), [])
+
+  const toggle = async () => {
+    await page.getByRole('button', { name: '設定', exact: true }).filter({ visible: true }).first().click()
+    const dialog = page.getByRole('dialog', { name: '設定' })
+    await dialog.getByRole('button', { name: '實驗功能' }).click()
+    await dialog.getByRole('switch', { name: 'Agent 棲地' }).click()
+    await page.keyboard.press('Escape')
+    await dialog.waitFor({ state: 'detached' })
+  }
+  await toggle()
+  await goMore(page, 'Agent 棲地')
+  await page.getByText('這個瀏覽器沒有 WebGL2').waitFor()
+
+  // An agent, renamed; leaving with unsaved changes asks, and Escape goes back to them.
+  const roster = page.getByRole('navigation', { name: '名冊' })
+  await page.getByRole('button', { name: '建立石頭' }).click()
+  await roster.getByRole('button', { name: /石頭/ }).click()
+  const panel = page.getByRole('complementary')
+  await panel.getByRole('tab', { name: '設定' }).click()
+  // Long settings scroll inside the panel; its save button is never pushed off it.
+  assert.equal(await panel.evaluate((el) => el.scrollHeight - el.clientHeight), 0)
+  await panel.getByLabel('名字').fill('石頭二號')
+  const leaving = page.getByRole('dialog', { name: '放棄還沒儲存的變更？' })
+  await page.keyboard.press('Escape')
+  await leaving.waitFor()
+  await page.keyboard.press('Escape')
+  await leaving.waitFor({ state: 'detached' })
+  await panel.getByRole('button', { name: '儲存', exact: true }).click()
+  await roster.getByRole('button', { name: /石頭二號/ }).waitFor()
+
+  // Stopped and told something, it wakes in the conversation it had.
+  await panel.getByRole('tab', { name: '對話' }).click()
+  await panel.getByRole('button', { name: '喚醒' }).click()
+  await panel.getByText('這是第 1 則訊息。').waitFor()
+  await panel.getByRole('button', { name: '停止' }).click()
+  await panel.getByRole('button', { name: '喚醒' }).waitFor()
+  await panel.getByRole('textbox', { name: '傳訊息給石頭二號' }).fill('還記得嗎')
+  await page.keyboard.press('Enter')
+  await panel.getByText('這是第 2 則訊息。').waitFor()
+
+  const tool = (name) => page.locator(`[data-habitat-tool="${name}"]`)
+  await tool('themes').click()
+  await panel.getByRole('button', { name: /辦公室/ }).click()
+  await tool('themes').filter({ hasText: '辦公室' }).waitFor()
+  await tool('look').click()
+  await panel.getByRole('slider', { name: /^體積光/ }).press('Home')
+  const habitat = () => JSON.parse(fs.readFileSync(path.join(storeDir, 'habitat-state.json'), 'utf8'))
+  await eventually(() => habitat().looks.office?.volumetric === 0, 'the slider is kept')
+
+  await page.reload()
+  await tool('themes').filter({ hasText: '辦公室' }).waitFor()
+  await roster.getByRole('button', { name: /石頭二號.*這是第 2 則訊息/ }).waitFor()
+  await tool('look').click()
+  assert.equal(await panel.getByRole('slider', { name: /^體積光/ }).inputValue(), '0')
+
+  // Its designer's file: a good one shows at once, a broken one leaves what was there and says why.
+  await tool('themes').click()
+  await panel.getByRole('button', { name: '用 Agent 設計新主題' }).click()
+  await panel.getByLabel('名稱').fill('深夜辦公室')
+  await panel.getByLabel('想要的樣子').fill('晚上，只有檯燈亮著')
+  await panel.getByRole('button', { name: '開始設計' }).click()
+  await tool('themes').filter({ hasText: '深夜辦公室' }).waitFor()
+  const file = path.join(storeDir, 'habitat', 'themes', habitat().themes[0].id, 'theme.json')
+  const theme = JSON.parse(fs.readFileSync(file, 'utf8'))
+  fs.writeFileSync(file, JSON.stringify({ ...theme, name: '海邊辦公室' }))
+  await tool('themes').filter({ hasText: '海邊辦公室' }).waitFor()
+  fs.writeFileSync(file, JSON.stringify({ ...theme, name: '壞掉的', script: 'alert(1)' }))
+  await panel.getByText('theme.json 有 1 個問題').click()
+  await panel.getByText('is not a known field').waitFor()
+  assert.match(await tool('themes').innerText(), /海邊辦公室/)
+
+  // Off again: the page is left, its agents stay.
+  await toggle()
+  await page.locator('[data-canvas-page]').waitFor()
+  assert.equal(await page.locator('[data-habitat-page]').count(), 0)
+  assert.equal(habitat().agents.length, 1)
+  assert.deepEqual(errors, [])
 })

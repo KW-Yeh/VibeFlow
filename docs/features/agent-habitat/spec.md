@@ -1,6 +1,6 @@
 # Spec：Agent 棲地（實驗功能）
 
-- 狀態：實作中，決策（D1 至 D8）尚未經使用者確認
+- 狀態：已實作並驗收（見 plan.md 的驗收紀錄），決策（D1 至 D8）尚未經使用者確認
 - 需求來源：使用者描述（2026-12-27）
 - 工作方式：BMad（Analyst → PM → Architect → Story → Dev → QA）。本檔是 Brief 與 PRD，[plan.md](plan.md) 是 Architecture 與驗收紀錄，[stories/](stories/) 每張 story 交給一個獨立 context 的 agent
 

@@ -197,6 +197,8 @@ export class Mirrors {
       vertexShader: 'varying vec3 vFlat; void main() { vec4 p = modelMatrix * vec4(position, 1.0); vFlat = p.xyz; gl_Position = projectionMatrix * viewMatrix * p; }',
       fragmentShader: FLOOR,
       transparent: true, depthWrite: false, premultipliedAlpha: true,
+      // It lies on ground that may be one huge quad, whose rounded depth is off by more than the 4 mm between them.
+      polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor,
     })
   }

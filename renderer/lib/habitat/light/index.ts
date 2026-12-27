@@ -86,6 +86,7 @@ class HabitatStage implements Stage {
     this.shared.uSunDir.value.copy(this.sky.towards)
     this.shared.uSunColor.value.copy(this.sky.sunTint).multiplyScalar(this.sky.sunPower)
     this.sun.forget()
+    this.motion.clear()
     this.setLamps(theme.lamps)
     this.mirrors.setTheme(theme.mirrors, heightAt)
     this.particles.setTheme(theme.particles)
