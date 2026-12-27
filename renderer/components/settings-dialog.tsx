@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   Clipboard,
   ExternalLink,
-  LayoutGrid,
   PawPrint,
   Loader2,
   LogOut,
@@ -94,8 +93,6 @@ interface SettingsDialogProps {
   /** Applied as soon as it changes; not part of the save. */
   appearance: ResolvedAppearance
   /** Applied as soon as it changes; not part of the save. */
-  multiCardWorkspace: boolean
-  onMultiCardWorkspaceChange: (value: boolean) => void
   /** Applied as soon as it changes; not part of the save. */
   agentHabitat: boolean
   onAgentHabitatChange: (value: boolean) => void
@@ -126,8 +123,6 @@ export function SettingsDialog({
   notifications,
   jiraStoryPointsFields,
   appearance,
-  multiCardWorkspace,
-  onMultiCardWorkspaceChange,
   agentHabitat,
   onAgentHabitatChange,
   saving,
@@ -652,19 +647,6 @@ export function SettingsDialog({
 
   const content: Record<SettingsCategory, React.ReactNode> = {
     experimental: (
-      <div className="space-y-4">
-      <section className="space-y-2.5 rounded-lg border border-border/50 p-4">
-        <div className="flex items-center justify-between gap-3">
-          <span className="flex items-center gap-1.5 text-base font-medium">
-            <LayoutGrid className="size-4 text-muted-foreground" />
-            多卡工作區
-          </span>
-          <AutoModeSwitch label="多卡工作區" value={multiCardWorkspace} onChange={onMultiCardWorkspaceChange} />
-        </div>
-        <p className="text-sm text-muted-foreground">
-          工作區同時顯示所有進行中的卡片，每四張一組往下捲；每一格有自己的任務、Artifacts 與 Git diff。關閉後回到一次看一張卡。
-        </p>
-      </section>
       <section className="space-y-2.5 rounded-lg border border-border/50 p-4">
         <div className="flex items-center justify-between gap-3">
           <span className="flex items-center gap-1.5 text-base font-medium">
@@ -674,10 +656,9 @@ export function SettingsDialog({
           <AutoModeSwitch label="Agent 棲地" value={agentHabitat} onChange={onAgentHabitatChange} />
         </div>
         <p className="text-sm text-muted-foreground">
-          養一群長期存在的 agent，各有個性與記憶，住在一個 3D 場景裡。打開後從「更多」選單進入。關閉不會刪除任何 agent。
+          養一群長期存在的 agent，各有個性與記憶，住在一個 3D 場景裡。從「更多」選單進入。預設開啟；關閉不會刪除任何 agent。
         </p>
       </section>
-      </div>
     ),
     general: (
         <div className="space-y-6">

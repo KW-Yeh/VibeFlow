@@ -59,11 +59,9 @@ import { ResumeSummary } from '@/components/resume-summary'
 import { MENU_ITEM } from '@/components/board-columns'
 import { SECTION_LABEL } from '@/components/ui/section-label'
 import { taskAgent, taskArtifactsDir } from '@/lib/claude'
-import { PaneTerminals, WorkspaceTerminals } from '@/components/workspace-terminals'
+import { WorkspaceTerminals } from '@/components/workspace-terminals'
 import { DragGrip, dragHandleFor } from '@/components/quadrant-grid'
-import { PortalSlot, useDetachedContainer } from '@/components/portal-slot'
 import { useTerminalHost } from '@/components/terminal-host'
-import { createPortal } from 'react-dom'
 import { jevResultLabel, jevRoutingLabel } from '@/lib/jev'
 import {
   retainExistingDiffContents,
@@ -239,15 +237,6 @@ interface TaskWorkspacePanelProps {
   onSelectTask?: (taskId: string) => void
   /** The card's pull request, when GitHub knows one. */
   pr?: GithubLink
-  /** 'pane' = one cell of the multi-card workspace: forks as tabs, the inspector inside the pane. */
-  variant?: 'single' | 'pane'
-  /** A pane that fills its group may dock its inspector beside the terminal. */
-  dockInspector?: boolean
-  /** A pane's drag handle and layout menu, shown in its toolbar. */
-  paneGrip?: React.ReactNode
-  paneMenu?: React.ReactNode
-  /** Off = stop polling artifacts and the diff, for a pane scrolled out of view. */
-  polling?: boolean
 }
 
 function InfoSection({
@@ -940,13 +929,7 @@ export function TaskWorkspacePanel({
   master = null,
   onSelectTask,
   pr,
-  variant = 'single',
-  dockInspector = false,
-  paneGrip,
-  paneMenu,
-  polling = true,
 }: TaskWorkspacePanelProps) {
-  const pane = variant === 'pane'
   const isMaster = task.role === 'master'
   const repoless = isMaster
   const [activeTaskTab, setActiveTaskTab] = useState<TaskTab | null>(null)
@@ -968,7 +951,7 @@ export function TaskWorkspacePanel({
   const artifactsDir = taskArtifactsDir(task.worktreePath, task.workspacePath)
   // Polled at the panel so the tab's changed-file count stays live while
   // another tab is showing — same reason the artifact list is polled here.
-  const diff = useTaskDiff(task.id, !repoless && polling)
+  const diff = useTaskDiff(task.id, !repoless)
   // Badge counts verification screenshots only — a count that included the
   // agent's scripts and logs said nothing about whether there was anything to see.
   const shotCount = artifacts.filter(isVerificationShot).length
@@ -990,7 +973,6 @@ export function TaskWorkspacePanel({
     setArtifacts([])
   }
   useEffect(() => {
-    if (!polling) return
     let active = true
     let timer: ReturnType<typeof setTimeout> | undefined
 
@@ -1017,7 +999,7 @@ export function TaskWorkspacePanel({
       active = false
       if (timer) clearTimeout(timer)
     }
-  }, [task.id, polling])
+  }, [task.id])
 
   const launchCommand = launch?.launch
   const launchNonce = launch?.nonce ?? 0
@@ -1063,7 +1045,7 @@ export function TaskWorkspacePanel({
   // ── Inspector: docked beside the terminal, or a rail that opens a drawer ──
   const inspectorMode = useInspectorMode()
   const dockable = useDockable()
-  const docked = dockable && inspectorMode === 'docked' && (!pane || dockInspector)
+  const docked = dockable && inspectorMode === 'docked'
   const [drawerOpen, setDrawerOpen] = useState(false)
   const inspectorShown = docked || drawerOpen
 
@@ -1125,7 +1107,7 @@ export function TaskWorkspacePanel({
             </IconButton>
           ) : (
             <>
-              {dockable && (!pane || dockInspector) && (
+              {dockable && (
                 <IconButton
                   aria-label="固定側欄"
                   title="固定在終端機旁"
@@ -1271,27 +1253,12 @@ export function TaskWorkspacePanel({
   const host = useTerminalHost()
   const split = host.workspaceCells(task.id).length > 1
   const [dragKey, setDragKey] = useState<string | null>(null)
-  const mainContainer = useDetachedContainer('flex min-h-0 min-w-0 flex-1 flex-col')
-  const grip = pane
-    ? paneGrip
-    : split ? <DragGrip handle={dragHandleFor(task.id, setDragKey)} label="移動主線終端機" /> : null
+  const grip = split ? <DragGrip handle={dragHandleFor(task.id, setDragKey)} label="移動主線終端機" /> : null
   const mainTerminal = (
     <TaskTerminal
       taskId={task.id}
       belowToolbar={
         <>
-          {pane && master && (
-            <button
-              type="button"
-              onClick={() => onSelectTask?.(master.id)}
-              title="切到 master 卡片"
-              className="flex w-full shrink-0 items-center gap-1.5 border-b border-border bg-master/5 px-3 py-1 text-left text-xs text-master outline-none transition-colors motion-reduce:transition-none hover:bg-master/10 focus-visible:ring-[3px] focus-visible:ring-ring/50"
-            >
-              <Network aria-hidden className="size-3 shrink-0" />
-              <span className="shrink-0">Master</span>
-              <span className="min-w-0 truncate font-medium">{master.title}</span>
-            </button>
-          )}
           <DecisionBar taskId={task.id} />
           <ResumeSummary task={task} progress={progress ?? null} />
         </>
@@ -1305,7 +1272,6 @@ export function TaskWorkspacePanel({
       onLaunchAgent={() => onLaunchAgent(task)}
       onContinueSession={task.launchedAt != null ? () => onContinueSession(task) : undefined}
       active={active}
-      frameless={pane}
       toolbarStart={
         <>
           {grip}
@@ -1336,8 +1302,6 @@ export function TaskWorkspacePanel({
         </>
       }
       toolbarEnd={
-        <>
-        {pane && paneMenu}
         <Button
           size="sm"
           className="h-7 shrink-0 px-2.5 text-xs"
@@ -1349,7 +1313,6 @@ export function TaskWorkspacePanel({
           <Check className="size-3.5" />
           完成
         </Button>
-        </>
       }
       actionsMenu={{
         menuItems: (close) => (
@@ -1411,22 +1374,13 @@ export function TaskWorkspacePanel({
             onPointerDown={() => setDrawerOpen(false)}
           >
             {tagAnchor && <TagPicker task={task} anchor={tagAnchor} onClose={() => setTagAnchor(null)} />}
-            {pane ? (
-              <PaneTerminals
-                task={task}
-                notice={forkError ? `無法分岔：${forkError}` : null}
-                main={<PortalSlot container={mainContainer} />}
-              />
-            ) : (
-              <WorkspaceTerminals
-                task={task}
-                notice={forkError ? `無法分岔：${forkError}` : null}
-                main={<PortalSlot container={mainContainer} />}
-                dragKey={dragKey}
-                onDragKeyChange={setDragKey}
-              />
-            )}
-            {mainContainer && createPortal(mainTerminal, mainContainer)}
+            <WorkspaceTerminals
+              task={task}
+              notice={forkError ? `無法分岔：${forkError}` : null}
+              main={mainTerminal}
+              dragKey={dragKey}
+              onDragKeyChange={setDragKey}
+            />
           </div>
           {!docked && drawerOpen && (
             <aside

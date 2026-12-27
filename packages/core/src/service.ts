@@ -17,7 +17,6 @@ import {
   forkTerminals,
   getTerminalLayouts,
   setWorkspaceLayout,
-  setWorkspaceGrid,
   removeTask,
   removeTerminals,
   resolveNotificationSettings,
@@ -34,7 +33,6 @@ import {
   type VibeFlowState,
 } from './store'
 import { WORKSPACE_LIMIT, layoutProblem, placeInWorkspace, type LayoutCell } from './terminal-layout'
-import { gridProblem, type WorkspaceGrid } from './workspace-grid'
 import { projectWorkstationPath, taskAttachmentStagingPath } from './workspace'
 import { AGENT_EFFORTS, detectAgents, type AgentCliId, type AgentEffort } from './agents'
 import { createModelCatalog, type ModelCatalog } from './agent-models'
@@ -1266,7 +1264,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   })
   const habitat = createHabitat({
     now: () => Date.now(),
-    enabled: () => getSettings().experimental?.agentHabitat === true,
+    enabled: () => getSettings().experimental?.agentHabitat !== false,
     builtins: { farm: FARM_THEME, office: OFFICE_THEME },
     changed: (snapshot) => bus.emit('habitat:changed', snapshot),
     command: sessionCommand,
@@ -1958,10 +1956,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       if (value.claudeFullscreen !== undefined && typeof value.claudeFullscreen !== 'boolean') invalid('claudeFullscreen must be a boolean')
       if (value.tmuxPromptDismissed !== undefined && typeof value.tmuxPromptDismissed !== 'boolean') invalid('tmuxPromptDismissed must be a boolean')
       if (value.experimental !== undefined) {
-        const flags = obj<{ multiCardWorkspace?: unknown; agentHabitat?: unknown }>(value.experimental, 'experimental')
-        for (const name of ['multiCardWorkspace', 'agentHabitat'] as const) {
-          if (flags[name] !== undefined && typeof flags[name] !== 'boolean') invalid(`experimental.${name} must be a boolean`)
-        }
+        const { agentHabitat } = obj<{ agentHabitat?: unknown }>(value.experimental, 'experimental')
+        if (agentHabitat !== undefined && typeof agentHabitat !== 'boolean') invalid('experimental.agentHabitat must be a boolean')
       }
       if (value.jira !== undefined) {
         const fields = obj<{ storyPointsFields?: unknown }>(value.jira, 'jira')?.storyPointsFields
@@ -2479,18 +2475,6 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       if (cells.some((c) => !known.has(c.sessionKey))) invalid('unknown terminal in layout')
       if (!cells.some((c) => c.sessionKey === task.id)) invalid('the card\'s own terminal must stay in its layout')
       setWorkspaceLayout(task.id, cells)
-      const state = getState()
-      bus.emit('state:changed', state)
-      return state
-    },
-
-    'workspaceGrid:set': (payload) => {
-      const problem = gridProblem(payload)
-      if (problem) invalid(problem)
-      const grid = payload as WorkspaceGrid
-      const running = new Set(getState().board.in_progress.map((t) => t.id))
-      if (grid.order.some((id) => !running.has(id))) invalid('order lists a card that is not running')
-      setWorkspaceGrid({ order: [...grid.order], groups: [...grid.groups] })
       const state = getState()
       bus.emit('state:changed', state)
       return state

@@ -53,7 +53,6 @@ import {
   onTerminalForked,
   persistBoard,
   setTerminalLayout,
-  setWorkspaceGrid,
   pickFolder,
   setRelease,
   setSettings,
@@ -85,7 +84,6 @@ import type {
   AvailableUpdate,
   LayoutCell,
   TerminalLayouts,
-  WorkspaceGrid,
   BoardState,
   ColumnId,
   GithubItem,
@@ -222,9 +220,7 @@ export default function HomePage() {
   gridTerminalsRef.current = gridTerminals
   const [focusedGridTerminal, setFocusedGridTerminal] = useState<string | null>(null)
   const [terminalLayouts, setTerminalLayouts] = useState<TerminalLayouts>({ workspace: {} })
-  const [multiCard, setMultiCard] = useState(false)
   const [agentHabitat, setAgentHabitat] = useState(false)
-  const [workspaceGrid, setWorkspaceGridState] = useState<WorkspaceGrid>({ order: [], groups: [] })
   const [terminalFocus, setTerminalFocus] = useState<{ sessionKey: string; nonce: number } | null>(null)
   const [newTaskOpen, setNewTaskOpen] = useState(false)
   /** Set when the sheet was opened from an inbox item. */
@@ -264,9 +260,7 @@ export default function HomePage() {
         setAppearance(resolveAppearanceSettings(state.settings))
         setGridTerminals((prev) => withStoredTerminals(prev, state.terminals ?? []))
         if (state.terminalLayouts) setTerminalLayouts(state.terminalLayouts)
-        setMultiCard(state.settings.experimental?.multiCardWorkspace === true)
-        setAgentHabitat(state.settings.experimental?.agentHabitat === true)
-        if (state.workspaceGrid) setWorkspaceGridState(state.workspaceGrid)
+        setAgentHabitat(state.settings.experimental?.agentHabitat !== false)
       }
       const where = readViewUrl()
       setView(where.view)
@@ -300,9 +294,7 @@ export default function HomePage() {
       setAppearance(resolveAppearanceSettings(state.settings))
       setGridTerminals((prev) => withStoredTerminals(prev, state.terminals ?? []))
       if (state.terminalLayouts) setTerminalLayouts(state.terminalLayouts)
-      setMultiCard(state.settings.experimental?.multiCardWorkspace === true)
-      setAgentHabitat(state.settings.experimental?.agentHabitat === true)
-      if (state.workspaceGrid) setWorkspaceGridState(state.workspaceGrid)
+      setAgentHabitat(state.settings.experimental?.agentHabitat !== false)
     })
   }, [])
 
@@ -321,23 +313,9 @@ export default function HomePage() {
     }))
   }, [])
 
-  const changeMultiCard = useCallback((next: boolean) => {
-    setMultiCard(next)
-    void setSettings({ experimental: { multiCardWorkspace: next } }).catch(() => setMultiCard(!next))
-  }, [])
-
   const changeAgentHabitat = useCallback((next: boolean) => {
     setAgentHabitat(next)
     void setSettings({ experimental: { agentHabitat: next } }).catch(() => setAgentHabitat(!next))
-  }, [])
-
-  const saveWorkspaceGrid = useCallback((grid: WorkspaceGrid) => {
-    setWorkspaceGridState(grid)
-    void setWorkspaceGrid(grid).then((state) => {
-      if (state?.workspaceGrid) setWorkspaceGridState(state.workspaceGrid)
-    }, () => loadState().then((state) => {
-      if (state?.workspaceGrid) setWorkspaceGridState(state.workspaceGrid)
-    }))
   }, [])
 
   // Switched off, the page is left and its scene let go; it is mounted again the next time it is opened.
@@ -439,13 +417,9 @@ export default function HomePage() {
     setView('terminals')
   }
 
-  const runningKey = board.in_progress.map((task) => task.id).join('\n')
-  const activeTerminalSurfaces = React.useMemo<ReadonlySet<TerminalSurface>>(() => {
-    if (view === 'terminals') return new Set(['terminals'])
-    if (view !== 'workspace') return new Set()
-    if (multiCard) return new Set(runningKey ? runningKey.split('\n').map((id) => `workspace:${id}` as const) : [])
-    return new Set(selectedTaskId ? [`workspace:${selectedTaskId}` as const] : [])
-  }, [view, multiCard, runningKey, selectedTaskId])
+  const activeTerminalSurface: TerminalSurface | null = view === 'terminals'
+    ? 'terminals'
+    : view === 'workspace' && selectedTaskId ? `workspace:${selectedTaskId}` : null
   const worktreeKey = [...board.in_progress, ...board.done].map((task) => `${task.id}=${task.worktreePath ?? ''}`).join('\n')
   const taskWorktreePaths = React.useMemo(() => Object.fromEntries([...board.in_progress, ...board.done]
     .filter((task) => task.worktreePath)
@@ -886,7 +860,7 @@ export default function HomePage() {
                 <TerminalHostProvider
                   terminals={gridTerminals}
                   layouts={terminalLayouts}
-                  activeSurfaces={activeTerminalSurfaces}
+                  activeSurface={activeTerminalSurface}
                   taskWorktreePaths={taskWorktreePaths}
                   focusRequest={terminalFocus}
                   onStarted={gridTerminalStarted}
@@ -911,9 +885,6 @@ export default function HomePage() {
                   onShowTaskTerminal={showGridTerminal}
                   progress={progress}
                   selectedTaskId={selectedTaskId}
-                  multiCard={multiCard}
-                  workspaceGrid={workspaceGrid}
-                  onWorkspaceGridChange={saveWorkspaceGrid}
                   view={view}
                   onViewChange={selectView}
                   taskLinks={taskLinks.links}
@@ -1060,8 +1031,6 @@ export default function HomePage() {
               notifications={notificationSettings}
               jiraStoryPointsFields={jiraStoryPointsFields}
               appearance={appearance}
-              multiCardWorkspace={multiCard}
-              onMultiCardWorkspaceChange={changeMultiCard}
               agentHabitat={agentHabitat}
               onAgentHabitatChange={changeAgentHabitat}
               saving={savingSettings}

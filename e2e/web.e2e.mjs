@@ -361,7 +361,7 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
   assert.equal(new URL(page.url()).search, '', 'the token leaves the address bar')
   // No side menu: the tab row switches pages and holds settings and new task.
   await page.getByRole('tab', { name: '看板' }).first().waitFor()
-  assert.ok(!(await moreEntries(page)).some((entry) => entry.startsWith('Agent')), 'a new store opens with the Agent page off')
+  assert.ok(!(await moreEntries(page)).some((entry) => entry.startsWith('Agent') && !entry.startsWith('Agent 棲地')), 'the removed Agent page has no entry')
   assert.equal(await page.locator('aside').filter({ has: page.getByRole('img', { name: 'VibeFlow' }) }).count(), 0)
   await goMore(page, '收件匣')
   assert.equal(await page.getByRole('tab', { name: '收件匣' }).last().getAttribute('aria-selected'), 'true')
@@ -1483,54 +1483,6 @@ test('Web UI: cards reorder within a column and carry tags until Done', { skip: 
   assert.equal(await chips('Charlie').getByText('等待 PL review PR').count(), 0)
   await chips('Bravo').getByText('等待 PL review PR').waitFor()
   assert.equal(core.handlers['vibeflow:getState']().tags.length, 1)
-})
-
-test('Web UI: multi-card workspace groups running cards, moves one to a half and keeps it across a reload', { skip: !hasWeb && 'run npm run build:web first', timeout: 90_000 }, async (t) => {
-  const browser = await launchBrowser()
-  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
-  t.after(() => browser.close())
-  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-multi-card-e2e-'))
-  const { projectPath, cleanup } = await makeRepo({ withRemote: false })
-  setPlatform(createNodePlatform({ userDataDir: tmp }))
-  getStore().set('settings', { autoMode: true, workstationPath: path.join(tmp, 'ws') })
-  const bus = new EventBus()
-  const sessions = {
-    kind: 'pty', start: async () => ({ pid: 1, scrollback: null }), write() {}, resize() {},
-    kill: async () => {}, isAlive: async () => false, scrollback: () => null,
-    list: async () => [], shutdown() {},
-  }
-  const core = createCore({ sessions, bus, version: '9.9.9' })
-  core.handlers['vibeflow:setBoard']({ backlog: [], in_progress: [], done: [] })
-  const tasks = []
-  for (const title of ['Card 1', 'Card 2', 'Card 3', 'Card 4', 'Card 5', 'Card 6']) {
-    tasks.push((await core.handlers['vibeflow:createTask']({ title, projectPath, baseBranch: null })).task)
-  }
-  core.handlers['vibeflow:setBoard']({ backlog: [], in_progress: tasks, done: [] })
-  core.handlers['vibeflow:setSettings']({ experimental: { multiCardWorkspace: true } })
-  const server = await startWebServer({ handlers: core.handlers, bus, staticDir: webDir, token: 'multi-card-e2e' })
-  t.after(async () => { core.shutdown(); await server.close(); await cleanup(); await removeDir(tmp) })
-  const page = await openPage(browser, { viewport: { width: 1440, height: 900 } })
-  await page.goto(boardUrl(server.loginUrl()))
-  const state = () => core.handlers['vibeflow:getState']()
-  const groups = () => page.locator('[data-workspace-group]').allTextContents()
-  const pane = (title) => page.locator('[data-workspace-pane]', { has: page.locator('h1', { hasText: title }) })
-
-  await page.getByRole('tab', { name: '任務詳情', exact: true }).filter({ visible: true }).click()
-  assert.equal(await page.getByRole('radiogroup', { name: '工作區模式' }).count(), 0)
-  await page.locator('[data-workspace-group]').nth(1).waitFor()
-  assert.deepEqual(await groups(), ['第 1 組4 張自動', '第 2 組2 張自動'])
-
-  await pane('Card 3').getByRole('button', { name: '版面', exact: true }).click()
-  await page.getByRole('menuitem', { name: '靠左', exact: true }).click()
-  await page.waitForFunction(() => document.querySelector('[data-workspace-group]')?.textContent.includes('左一右二'))
-  assert.deepEqual(state().workspaceGrid, { order: ['Card 3', 'Card 1', 'Card 2', 'Card 4', 'Card 5', 'Card 6'].map((title) => tasks.find((task) => task.title === title).id), groups: ['l1r2'] })
-  const box = await pane('Card 3').boundingBox()
-  const small = await pane('Card 1').boundingBox()
-  assert.ok(box.height > small.height * 1.8, 'the card moved to the left half spans both rows')
-
-  await page.reload()
-  await page.locator('[data-workspace-group]').nth(1).waitFor()
-  assert.deepEqual(await groups(), ['第 1 組3 張左一右二', '第 2 組3 張自動'])
 })
 
 test('Web UI: the settings footer saves the night shift section, and the tab underline follows 更多 pages', { skip: !hasWeb && 'run npm run build:web first', timeout: 60_000 }, async (t) => {
@@ -2866,7 +2818,7 @@ esac
 
 // The page is driven without its scene: a runner draws WebGL2 in software, seconds a frame, and
 // with no WebGL2 everything but the drawing must work anyway (agent-habitat, acceptance 7).
-test('Web UI: habitat — switched on, an agent wakes and goes on with its conversation, themes, sliders, reload, a designer\'s good and broken file (agent-habitat)', { skip: !hasWeb && 'run npm run build:web first', timeout: 120_000 }, async (t) => {
+test('Web UI: habitat — on by default, switched off and on again, an agent wakes and goes on with its conversation, themes, sliders, reload, a designer\'s good and broken file (agent-habitat)', { skip: !hasWeb && 'run npm run build:web first', timeout: 120_000 }, async (t) => {
   const browser = await launchBrowser()
   if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
   t.after(() => browser.close())
@@ -2911,14 +2863,15 @@ test('Web UI: habitat — switched on, an agent wakes and goes on with its conve
   const scripts = []
   page.on('request', (request) => { if (request.resourceType() === 'script') scripts.push(path.basename(new URL(request.url()).pathname)) })
 
-  // Off: no entry, no page, and three.js is never asked for.
+  // On by default: it is in the menu, and three.js waits until the page is opened.
   const chunks = path.join(webDir, '_next', 'static', 'chunks')
   const three = fs.readdirSync(chunks).filter((name) => name.endsWith('.js') && fs.readFileSync(path.join(chunks, name), 'utf8').includes('WebGLRenderer'))
   assert.ok(three.length > 0, 'the build holds three.js')
-  await page.goto(`http://127.0.0.1:${lock.port}/home/?token=${encodeURIComponent(lock.token)}&view=habitat`)
+  const threeLoaded = () => scripts.filter((name) => three.includes(name))
+  await page.goto(`http://127.0.0.1:${lock.port}/home/?token=${encodeURIComponent(lock.token)}`)
   await page.locator('[data-canvas-page]').waitFor()
-  assert.ok(!(await moreEntries(page)).some((entry) => entry.includes('棲地')))
-  assert.deepEqual(scripts.filter((name) => three.includes(name)), [])
+  assert.ok((await moreEntries(page)).some((entry) => entry.includes('棲地')))
+  assert.deepEqual(threeLoaded(), [])
 
   const toggle = async () => {
     await page.getByRole('button', { name: '設定', exact: true }).filter({ visible: true }).first().click()
@@ -2928,6 +2881,14 @@ test('Web UI: habitat — switched on, an agent wakes and goes on with its conve
     await page.keyboard.press('Escape')
     await dialog.waitFor({ state: 'detached' })
   }
+  // Switched off: no entry, and its address opens the factory, also after a reload.
+  await toggle()
+  const stored = () => JSON.parse(fs.readFileSync(path.join(storeDir, 'vibeflow-state.json'), 'utf8')).settings.experimental?.agentHabitat
+  await eventually(() => stored() === false, 'the off choice is stored')
+  await page.goto(`http://127.0.0.1:${lock.port}/home/?view=habitat`)
+  await page.locator('[data-canvas-page]').waitFor()
+  assert.ok(!(await moreEntries(page)).some((entry) => entry.includes('棲地')))
+  assert.deepEqual(threeLoaded(), [])
   await toggle()
   await goMore(page, 'Agent 棲地')
   await page.getByText('這個瀏覽器沒有 WebGL2').waitFor()

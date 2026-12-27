@@ -298,7 +298,6 @@ export interface OutcomePr {
 export type BoardState = Record<ColumnId, Task[]>
 
 import type { AppearanceSettings } from './appearance-settings'
-import { reconcileGrid, runningOrder, type WorkspaceGrid } from './workspace-grid'
 export {
   BACKGROUND_EXTS,
   DEFAULT_BACKGROUND_VISIBILITY,
@@ -337,15 +336,13 @@ export interface AppSettings {
   claudeFullscreen?: boolean
   /** The person chose 「不再提示」 for the tmux suggestion. Absent = not chosen. Spec: docs/features/tmux-prompt-and-update-sudo/. */
   tmuxPromptDismissed?: boolean
-  /** Features people opt into before they become the default. Absent = all off. */
+  /** Features still on trial; each says what an absent flag means. */
   experimental?: ExperimentalSettings
   /** The experimental Agent page. Spec: docs/features/agent-crew/. */
 }
 
 export interface ExperimentalSettings {
-  /** The workspace shows every running card at once. Spec: docs/features/multi-card-workspace/. */
-  multiCardWorkspace?: boolean
-  /** Persistent agents in a scene. Spec: docs/features/agent-habitat/. */
+  /** Persistent agents in a scene. Absent = on; only a stored `false` turns it off. Spec: docs/features/agent-habitat/. */
   agentHabitat?: boolean
 }
 
@@ -449,8 +446,6 @@ export interface VibeFlowState {
   terminals?: StandaloneTerminalEntry[]
   /** Where each terminal sits on the 終端機 page and in each card's workspace. */
   terminalLayouts?: TerminalLayouts
-  /** The multi-card workspace's card order and group presets. Kept apart from terminalLayouts. */
-  workspaceGrid?: WorkspaceGrid
   /** Every tag the user has made, offered to every card. */
   tags?: TagDef[]
   /** The release switch. */
@@ -695,7 +690,6 @@ function migrateStore(store: JsonStore<VibeFlowState>): void {
   if (!store.has('tags')) store.set('tags', [])
   retireInventory(store)
   retireAgentCrew(store)
-  syncWorkspaceGrid(store)
   if (!store.has('release')) store.set('release', { enabled: false })
   if (!store.has('batches')) store.set('batches', [])
   if (!store.has('reports')) store.set('reports', [])
@@ -730,7 +724,6 @@ export function getState(): VibeFlowState {
     settings: store.get('settings') ?? DEFAULT_SETTINGS,
     terminals: store.get('terminals') ?? [],
     terminalLayouts: getTerminalLayouts(),
-    workspaceGrid: getWorkspaceGrid(),
     tags: store.get('tags') ?? [],
     release: store.get('release') ?? { enabled: false },
     batches: store.get('batches') ?? [],
@@ -846,34 +839,11 @@ export function writeBoard(store: JsonStore<VibeFlowState>, board: BoardState): 
       return rest
     }),
   })
-  syncWorkspaceGrid(store)
 }
 
 export function setBoard(board: BoardState): void {
   writeBoard(getStore(), board)
 }
-
-function reconciledGrid(store: JsonStore<VibeFlowState>): WorkspaceGrid {
-  const running = normalizeBoard(store.get('board')).in_progress
-  return reconcileGrid(store.get('workspaceGrid'), runningOrder(running))
-}
-
-/** Matched to the running cards; written back so a card that joins keeps its place at the end. */
-function syncWorkspaceGrid(store: JsonStore<VibeFlowState>): void {
-  const next = reconciledGrid(store)
-  if (JSON.stringify(store.get('workspaceGrid')) !== JSON.stringify(next)) store.set('workspaceGrid', next)
-}
-
-export function getWorkspaceGrid(): WorkspaceGrid {
-  return reconciledGrid(getStore())
-}
-
-export function setWorkspaceGrid(grid: WorkspaceGrid): void {
-  const store = getStore()
-  store.set('workspaceGrid', grid)
-  syncWorkspaceGrid(store)
-}
-
 
 export function setProjectPath(projectPath: string | null): void {
   getStore().set('projectPath', projectPath)

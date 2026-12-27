@@ -16,13 +16,6 @@ conventions"). Each note pins the decisions behind one feature; its spec under
   order, two to a row (spec: `docs/features/terminal-page-columns/`). The pure functions in
   `terminal-layout.ts` place, move and validate for core and renderer alike; read layouts through
   `getTerminalLayouts()`, which reconciles them with the terminals that exist.
-- **Multi-card workspace** (`workspace-grid.ts`, spec: `docs/features/multi-card-workspace/`):
-  an experimental mode (`settings.experimental.multiCardWorkspace`, Settings › 實驗功能 only) that shows every In Progress card, four to a group.
-  `VibeFlowState.workspaceGrid` (`order` of task ids, `groups` presets) is its own field, never
-  `terminalLayouts`; `writeBoard` keeps it matched to In Progress (cards that leave drop out, new
-  ones join the end). Both modes render the same `WorkspaceSurface` list under one parent and the
-  panel portals its `TaskTerminal` into a container it owns, so switching modes never remounts a
-  terminal — keep it that way when touching `kanban-board.tsx` or `task-workspace-panel.tsx`.
 - **Progress and usage come from the agent's own transcript**, never from the model
   (`progress.ts`, `progress-tracker.ts`; spec: `docs/features/task-progress/`). Claude:
   `~/.claude/projects/<cwd→dashes>/*.jsonl` (+ `<session>/subagents/`); Codex: rollouts

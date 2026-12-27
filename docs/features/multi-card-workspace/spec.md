@@ -1,5 +1,7 @@
 # Spec：多卡工作區
 
+> 狀態備註（2026-12-27）：功能已移除，工作區一次只顯示一張卡；一張卡的主線加分岔四象限（[terminal-quadrants](../terminal-quadrants/spec.md)）不受影響。舊 store 裡的 `workspaceGrid` 與 `settings.experimental.multiCardWorkspace` 留在檔案裡，不再讀寫。本文只保留作為決策紀錄。
+
 - 狀態：已確認
 - Ticket：尚無
 - 需求來源：使用者在對話中提出（2026-12-04）；設計稿 [VibeFlow 多卡終端機工作區設計](https://claude.ai/artifact/LGmbYt8PrUpypzHGLnRHZo)。
