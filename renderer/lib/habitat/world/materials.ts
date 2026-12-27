@@ -1,0 +1,547 @@
+import * as THREE from 'three'
+
+import type { SharedUniforms } from '../contract'
+import { MACRO_LAYER, STRANDS_LAYER } from './surfaces'
+
+/*
+ * Everything is a MeshStandardMaterial with parts of its shader replaced, so
+ * lights, shadows, environment and fog reach it as they do any other material.
+ * What a vertex is made of travels in attributes: hTex (place in the surface
+ * picture, layer), hNor (normal in that space, occlusion), hA (colour,
+ * roughness), hB (second colour, metalness), hFx (subsurface, glow, sway, accent).
+ */
+
+/** Written by setLook; one set for a whole world. */
+export interface LookUniforms {
+  uNoise: { value: number }
+  uNormal: { value: number }
+  uRough: { value: number }
+  uSub: { value: number }
+}
+
+export type Uniforms = Record<string, { value: unknown }>
+type Chunk = [chunk: string, code: string]
+
+interface Recipe {
+  key: string
+  uniforms: Uniforms
+  vertexHead?: string
+  vertex?: Chunk[]
+  fragmentHead?: string
+  fragment?: Chunk[]
+}
+
+function patch<M extends THREE.Material>(material: M, recipe: Recipe): M {
+  material.customProgramCacheKey = () => `habitat-${recipe.key}`
+  material.onBeforeCompile = (shader) => {
+    Object.assign(shader.uniforms, recipe.uniforms)
+    for (const [chunk, code] of recipe.vertex ?? []) shader.vertexShader = shader.vertexShader.replace(`#include <${chunk}>`, code)
+    // The sun in a polished curve is brighter than half a float holds, and infinity spreads through every blur after it.
+    shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight = min(outgoingLight, vec3(400.0));\ntotalSpecular = min(totalSpecular, vec3(400.0));\n#include <opaque_fragment>')
+    for (const [chunk, code] of recipe.fragment ?? []) shader.fragmentShader = shader.fragmentShader.replace(`#include <${chunk}>`, code)
+    shader.vertexShader = (recipe.vertexHead ?? '') + shader.vertexShader
+    shader.fragmentShader = (recipe.fragmentHead ?? '') + shader.fragmentShader
+  }
+  return material
+}
+
+const LOOK_HEAD = /* glsl */ `
+uniform float uNoise;
+uniform float uNormal;
+uniform float uRough;
+uniform float uSub;
+uniform float uTime;
+uniform vec2 uWind;
+uniform vec3 uSunDir;
+uniform vec3 uSunColor;
+uniform highp sampler2DArray uMaps;
+`
+
+/** World wind turned into the space of the mesh, scaled by `amount` metres at wind 1. */
+const WIND = /* glsl */ `
+vec2 habGust(vec2 at) {
+  float roll = sin(uTime * 1.1 - dot(at, uWind) * 0.22 + at.x * 0.11) * 0.5 + sin(uTime * 2.3 + at.y * 0.37 + at.x * 0.23) * 0.22;
+  return uWind * (0.55 + roll);
+}
+`
+
+const STATIC_SWAY = /* glsl */ `
+#ifdef USE_INSTANCING
+if (hFx.z > 0.0) {
+  mat3 im = mat3(instanceMatrix);
+  vec2 gust = habGust(instanceMatrix[3].xz) * hFx.z;
+  vec3 push = vec3(gust.x, -0.25 * length(gust), gust.y);
+  #ifdef HAB_LEAF
+  float f = uTime * 5.5 + dot(position, vec3(9.1, 7.3, 8.7));
+  push += vec3(sin(f), cos(f * 1.31), sin(f * 0.83)) * 0.035 * length(uWind) * min(1.0, hFx.z * 12.0);
+  #endif
+  transformed += (push * im) / dot(im[0], im[0]);
+}
+#endif
+`
+
+const SURFACE_VERTEX_HEAD = /* glsl */ `
+attribute vec4 hTex;
+attribute vec4 hNor;
+attribute vec4 hA;
+attribute vec4 hB;
+attribute vec4 hFx;
+uniform vec3 uAccent;
+varying vec3 vT;
+varying vec4 vTN;
+varying vec4 vA;
+varying vec4 vB;
+varying vec2 vFx;
+varying vec3 vW;
+flat varying float vLayer;
+${LOOK_HEAD}
+${WIND}
+`
+
+const SURFACE_VERTEX = (own: string): Chunk[] => [['begin_vertex', /* glsl */ `
+#include <begin_vertex>
+vT = hTex.xyz;
+vLayer = hTex.w;
+vTN = hNor;
+vA = vec4(pow(hA.rgb, vec3(2.2)), hA.a);
+vB = vec4(pow(hB.rgb, vec3(2.2)), hB.a);
+vA.rgb = mix(vA.rgb, uAccent, hFx.w);
+vB.rgb = mix(vB.rgb, uAccent * 0.62, hFx.w);
+vFx = hFx.xy;
+#ifdef USE_INSTANCING
+vW = (instanceMatrix * vec4(position, 1.0)).xyz;
+float each = fract(sin(dot(instanceMatrix[3].xz, vec2(12.9898, 78.233))) * 43758.5453);
+vec3 tone = 1.0 + (vec3(each, fract(each * 7.31), fract(each * 3.77)) - 0.5) * vec3(0.26, 0.22, 0.26) * uNoise;
+vA.rgb *= tone; vB.rgb *= tone;
+#else
+vW = position * 2.0;
+#endif
+${own}
+`]]
+
+const LIGHT_HEAD = /* glsl */ `
+float habSub = 0.0;
+float habSun = 0.0;
+vec3 habTint = vec3(1.0);
+`
+
+/** Light that enters and leaves elsewhere: a softer terminator from every light, and the sun seen through thin parts. */
+const LIGHT: Chunk[] = [
+  ['lights_physical_pars_fragment', /* glsl */ `
+#include <lights_physical_pars_fragment>
+void RE_Direct_Habitat(const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight) {
+  RE_Direct_Physical(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
+  if (habSub > 0.002) {
+    float nl = dot(geometryNormal, directLight.direction);
+    float wrap = saturate((nl + 0.55) / 1.55);
+    reflectedLight.directDiffuse += directLight.color * habTint * max(0.0, wrap * wrap - saturate(nl)) * habSub * 0.75;
+    if (dot(directLight.direction, normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz)) > 0.999) habSun = max(habSun, saturate(dot(directLight.color, vec3(1.0)) / max(0.001, dot(uSunColor, vec3(1.0)))));
+  }
+}
+#undef RE_Direct
+#define RE_Direct RE_Direct_Habitat
+`],
+  ['lights_fragment_end', /* glsl */ `
+#include <lights_fragment_end>
+if (habSub > 0.002) {
+  vec3 sun = normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz);
+  float through = pow(saturate(dot(geometryViewDir, -normalize(sun + normal * 0.35))), 4.0) * 1.6 + saturate(-dot(normal, sun)) * 0.45;
+  reflectedLight.directDiffuse += uSunColor * habTint * through * habSub * (0.18 + 0.82 * habSun) * HAB_OPEN;
+}
+`],
+]
+
+/** habTint: diffuse colour as light takes it on inside: leaves turn yellow-green, everything else reddens. */
+const SUB = (strength: string) => /* glsl */ `
+habSub = ${strength} * uSub;
+{
+  // Multisampling reads varyings a little outside the triangle, where a dark colour can fall below zero.
+  vec3 c = diffuseColor.rgb = max(diffuseColor.rgb, 0.0);
+  float green = smoothstep(0.0, 0.12, c.g - c.r);
+  habTint = (c * 0.8 + 0.12 * sqrt(c)) * mix(vec3(1.25, 0.62, 0.42), vec3(1.15, 1.25, 0.35), green) * RECIPROCAL_PI * 1.4;
+}
+`
+
+const BUMP = /* glsl */ `
+vec3 habBump(vec3 at, vec3 n, vec2 dH, float strength) {
+  vec3 px = dFdx(at), py = dFdy(at);
+  vec3 r1 = cross(py, n), r2 = cross(n, px);
+  float det = dot(px, r1);
+  vec3 bent = abs(det) * n - strength * sign(det) * (dH.x * r1 + dH.y * r2);
+  float l = dot(bent, bent);
+  return l > 0.0 ? bent * inversesqrt(l) : n;
+}
+vec2 habSlope(vec4 s) {
+  vec2 n = s.xy * 2.0 - 1.0;
+  return -n / sqrt(max(0.04, 1.0 - dot(n, n)));
+}
+`
+
+const SURFACE_FRAGMENT_HEAD = /* glsl */ `
+varying vec3 vT;
+varying vec4 vTN;
+varying vec4 vA;
+varying vec4 vB;
+varying vec2 vFx;
+varying vec3 vW;
+flat varying float vLayer;
+uniform float uScreen;
+#define HAB_OPEN vTN.w
+${LOOK_HEAD}
+${LIGHT_HEAD}
+vec2 habDH;
+vec4 habDetail;
+${BUMP}
+// Projected along up to three axes; a flat side costs one lookup.
+void habSurface(vec3 t, vec3 n, float layer, vec3 at) {
+  vec3 dx = dFdx(t), dy = dFdy(t);
+  vec3 w = n * n; w *= w; w *= w;
+  w /= max(1e-5, w.x + w.y + w.z);
+  w = max(w - 0.03, 0.0);
+  w /= w.x + w.y + w.z;
+  vec3 g = vec3(0.0);
+  vec2 rest = vec2(0.0);
+  if (w.x > 0.0) { vec4 s = textureGrad(uMaps, vec3(t.zy, layer), dx.zy, dy.zy); vec2 k = habSlope(s); g += w.x * vec3(0.0, k.y, k.x); rest += w.x * s.zw; }
+  if (w.y > 0.0) { vec4 s = textureGrad(uMaps, vec3(t.xz, layer), dx.xz, dy.xz); vec2 k = habSlope(s); g += w.y * vec3(k.x, 0.0, k.y); rest += w.y * s.zw; }
+  if (w.z > 0.0) { vec4 s = textureGrad(uMaps, vec3(t.xy, layer), dx.xy, dy.xy); vec2 k = habSlope(s); g += w.z * vec3(k.x, k.y, 0.0); rest += w.z * s.zw; }
+  vec3 px = dFdx(at), py = dFdy(at);
+  float metres = sqrt((dot(px, px) + dot(py, py)) / max(1e-12, dot(dx, dx) + dot(dy, dy)));
+  habDH = vec2(dot(g, dx), dot(g, dy)) * metres;
+  habDetail = vec4(rest, 0.0, 0.0);
+}
+float habAmount() { return 1.0 - (1.0 - uNoise) * (1.0 - uNoise); }
+`
+
+const SURFACE_FRAGMENT: Chunk[] = [
+  ['map_fragment', /* glsl */ `
+bool isScreen = abs(vLayer - uScreen) < 0.5;
+vec4 shown = vec4(0.0);
+if (isScreen) { shown = texture(uMaps, vec3(vTN.z < 0.0 ? 1.0 - vT.x : vT.x, vT.y, vLayer)) * step(0.7, abs(vTN.z)); habDetail = vec4(0.5, 0.0, 0.0, 0.0); habDH = vec2(0.0); }
+else habSurface(vT, normalize(vTN.xyz + 1e-5), vLayer, -vViewPosition);
+{
+  float amount = habAmount();
+  vec4 broad = texture(uMaps, vec3(vW.xz * 0.13 + vW.y * vec2(0.09, 0.07), ${MACRO_LAYER}.0));
+  diffuseColor.rgb = mix(vA.rgb, vB.rgb, saturate(habDetail.y + (broad.r - 0.5) * 0.5) * amount);
+  diffuseColor.rgb *= 1.0 + (broad.g - 0.5) * 0.45 * amount;
+}
+${SUB('vFx.x')}
+`],
+  ['roughnessmap_fragment', 'float roughnessFactor = clamp(vA.a + (habDetail.x - 0.5) * 1.1 * uRough * smoothstep(0.0, 0.25, vA.a + 0.1), 0.03, 1.0);'],
+  ['metalnessmap_fragment', 'float metalnessFactor = vB.a;'],
+  ['normal_fragment_maps', 'normal = habBump(-vViewPosition, normal, habDH, uNormal * 1.25);'],
+  ['emissivemap_fragment', /* glsl */ `
+if (isScreen) totalEmissiveRadiance = (vA.rgb * 0.35 + mix(vB.rgb, shown.rgb * shown.rgb, 0.75) * shown.a) * vFx.y;
+else totalEmissiveRadiance = diffuseColor.rgb * vFx.y;
+`],
+  ['aomap_fragment', 'reflectedLight.indirectDiffuse *= vTN.w; reflectedLight.indirectSpecular *= vTN.w;'],
+  ...LIGHT,
+]
+
+export interface MaterialKit {
+  solid(accent: THREE.Color, skinned?: boolean): THREE.MeshStandardMaterial
+  foliage(accent: THREE.Color, skinned?: boolean): THREE.MeshStandardMaterial
+  glass(accent: THREE.Color, skinned?: boolean): THREE.MeshStandardMaterial
+  fur(accent: THREE.Color): THREE.MeshStandardMaterial
+  ground(own: Uniforms): THREE.MeshStandardMaterial
+  grass(own: Uniforms): THREE.MeshStandardMaterial
+  /** Shadows of what bends in the wind or has holes. */
+  swayDepth(): THREE.MeshDepthMaterial
+  leafDepth(skinned?: boolean): THREE.MeshDepthMaterial
+  dispose(): void
+}
+
+export const FUR_SHELLS = 16
+/** Metres within which every blade of grass is drawn. */
+export const GRASS_NEAR = 6
+
+export function createMaterials(shared: SharedUniforms, look: LookUniforms, maps: THREE.Texture, leaves: THREE.Texture, screenLayer: number): MaterialKit {
+  const made = new Set<THREE.Material>()
+  const common: Uniforms = {
+    uTime: shared.uTime, uSunDir: shared.uSunDir, uSunColor: shared.uSunColor, uWind: shared.uWind,
+    ...look, uMaps: { value: maps }, uScreen: { value: screenLayer },
+  }
+  const keep = <M extends THREE.Material>(material: M): M => {
+    made.add(material)
+    material.addEventListener('dispose', () => made.delete(material))
+    return material
+  }
+  const surface = (accent: THREE.Color) => ({ ...common, uAccent: { value: accent } })
+
+  const depth = (leaf: boolean) => patch(new THREE.MeshDepthMaterial({ side: leaf ? THREE.DoubleSide : THREE.FrontSide }), {
+    key: `depth-${leaf}`,
+    uniforms: { ...common, uLeaves: { value: leaves } },
+    vertexHead: `${leaf ? '#define HAB_LEAF\n' : ''}attribute vec4 hTex;\nattribute vec4 hFx;\nvarying vec2 vCard;\n${LOOK_HEAD}${WIND}`,
+    vertex: [['begin_vertex', `#include <begin_vertex>\nvCard = hTex.xy;\n${STATIC_SWAY}`]],
+    fragmentHead: 'uniform sampler2D uLeaves;\nvarying vec2 vCard;\n',
+    fragment: leaf ? [['map_fragment', 'if (texture2D(uLeaves, vCard).a < 0.5) discard;']] : [],
+  })
+
+  return {
+    solid: (accent, skinned) => keep(patch(new THREE.MeshStandardMaterial(), {
+      key: `solid-${!!skinned}`,
+      uniforms: surface(accent),
+      vertexHead: SURFACE_VERTEX_HEAD,
+      vertex: SURFACE_VERTEX(skinned ? '' : STATIC_SWAY),
+      fragmentHead: SURFACE_FRAGMENT_HEAD,
+      fragment: SURFACE_FRAGMENT,
+    })),
+
+    glass: (accent, skinned) => keep(patch(new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false, premultipliedAlpha: true }), {
+      key: `glass-${!!skinned}`,
+      uniforms: surface(accent),
+      vertexHead: SURFACE_VERTEX_HEAD,
+      vertex: SURFACE_VERTEX(skinned ? '' : STATIC_SWAY),
+      fragmentHead: SURFACE_FRAGMENT_HEAD,
+      fragment: [
+        ...SURFACE_FRAGMENT,
+        // Reflections stay at full strength however clear the pane is.
+        ['opaque_fragment', /* glsl */ `
+float pane = mix(0.1, 0.6, pow(1.0 - saturate(dot(normal, normalize(vViewPosition))), 4.0));
+gl_FragColor = vec4((totalDiffuse + totalEmissiveRadiance) * pane + totalSpecular, pane);
+`],
+        ['premultiplied_alpha_fragment', ''],
+      ],
+    })),
+
+    foliage: (accent, skinned) => keep(patch(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), {
+      key: `foliage-${!!skinned}`,
+      uniforms: { ...surface(accent), uLeaves: { value: leaves } },
+      vertexHead: `#define HAB_LEAF\n${SURFACE_VERTEX_HEAD}`,
+      vertex: SURFACE_VERTEX(skinned ? '' : STATIC_SWAY),
+      fragmentHead: `${SURFACE_FRAGMENT_HEAD}\nuniform sampler2D uLeaves;\n`,
+      fragment: [
+        ['map_fragment', /* glsl */ `
+vec4 card = texture2D(uLeaves, vT.xy);
+{
+  // A card seen from its edge is a streak, not a sprig.
+  float facing = abs(dot(normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))), normalize(vViewPosition)));
+  if (card.a < mix(1.01, 0.5, smoothstep(0.04, 0.3, facing))) discard;
+}
+{
+  float amount = habAmount();
+  vec4 broad = texture(uMaps, vec3(vW.xz * 0.21 + vW.y * vec2(0.17, 0.13), ${MACRO_LAYER}.0));
+  // vT.z: a tone per card, so neighbouring sprigs part from each other.
+  float t = saturate((0.62 - card.b) * 1.5 + (vT.z - 0.5) * 0.8 + (broad.r - 0.5) * 0.9);
+  diffuseColor.rgb = mix(vA.rgb, vB.rgb, t * amount);
+  diffuseColor.rgb *= mix(1.0, 0.62 + card.b * 0.95, 0.35 + 0.65 * amount) * mix(0.35, 1.0, vTN.w);
+}
+${SUB('vFx.x')}
+`],
+        ['roughnessmap_fragment', 'float roughnessFactor = clamp(vA.a + (card.b - 0.5) * uRough, 0.1, 1.0);'],
+        ['metalnessmap_fragment', 'float metalnessFactor = 0.0;'],
+        // The crown's own rounding lights it, whichever side of a card shows.
+        ['normal_fragment_maps', /* glsl */ `
+normal *= faceDirection;
+nonPerturbedNormal = normal;
+{
+  vec3 px = dFdx(-vViewPosition), py = dFdy(-vViewPosition);
+  vec2 ux = dFdx(vT.xy), uy = dFdy(vT.xy);
+  vec3 tu = px * uy.y - py * ux.y, tv = py * ux.x - px * uy.x;
+  vec2 lean = card.xy * 2.0 - 1.0;
+  normal = normalize(normal + (normalize(tu + 1e-9) * lean.x + normalize(tv + 1e-9) * lean.y) * uNormal * 0.9 * (ux.x * uy.y - ux.y * uy.x < 0.0 ? -1.0 : 1.0));
+}
+`],
+        ['emissivemap_fragment', 'totalEmissiveRadiance = diffuseColor.rgb * vFx.y;'],
+        ['aomap_fragment', 'reflectedLight.indirectDiffuse *= vTN.w; reflectedLight.indirectSpecular *= vTN.w * vTN.w; reflectedLight.directSpecular *= 0.6;'],
+        ...LIGHT,
+      ],
+    })),
+
+    // Hairs cut out of FUR_SHELLS copies of the skin, each further out. The order of
+    // the copies spreads evenly for any count, so distance can drop the last ones.
+    fur: (accent) => keep(patch(new THREE.MeshStandardMaterial(), {
+      key: 'fur',
+      uniforms: surface(accent),
+      vertexHead: `${SURFACE_VERTEX_HEAD}
+attribute float hFur;
+varying float vShell;
+`,
+      vertex: SURFACE_VERTEX(/* glsl */ `
+int s = gl_InstanceID;
+vShell = (float((s & 1) * 8 + (s & 2) * 2 + ((s & 4) >> 1) + ((s & 8) >> 3)) + 1.0) / ${FUR_SHELLS}.0;
+if (hFur < 0.0005) vShell = 0.0;
+// Hair lies back and down, more so towards its tip.
+vec3 lie = vec3(0.0, -0.75, -0.55);
+lie -= normal * min(0.0, dot(lie, normal));
+transformed += (normal * vShell + lie * vShell * vShell * 0.75) * hFur;
+`),
+      fragmentHead: `${SURFACE_FRAGMENT_HEAD}\nvarying float vShell;\n`,
+      fragment: [
+        ['map_fragment', /* glsl */ `
+if (vShell <= 0.0) discard;
+{
+  // One projection only: the seam between two hides among the hairs.
+  vec3 q = abs(vTN.xyz);
+  vec3 dx = dFdx(vT), dy = dFdy(vT);
+  vec2 uv = q.z >= q.x && q.z >= q.y ? vT.xy : q.x >= q.y ? vT.zy : vT.xz;
+  vec2 ux = q.z >= q.x && q.z >= q.y ? dx.xy : q.x >= q.y ? dx.zy : dx.xz;
+  vec2 uy = q.z >= q.x && q.z >= q.y ? dy.xy : q.x >= q.y ? dy.zy : dy.xz;
+  vec4 hair = textureGrad(uMaps, vec3(uv, ${STRANDS_LAYER}.0), ux, uy);
+  // Far away a hair is less than a pixel; the coat closes up instead of shimmering.
+  float fine = smoothstep(0.09, 0.03, length(ux) + length(uy));
+  float cut = vShell / max(0.05, mix(0.8, hair.g, fine));
+  if (mix(0.55, hair.r * 1.35, fine) < cut * 0.95) discard;
+  float amount = habAmount();
+  float broad = texture(uMaps, vec3(vW.xz * 0.6 + vW.y * vec2(0.43, 0.31), ${MACRO_LAYER}.0)).r;
+  diffuseColor.rgb = mix(vA.rgb, vB.rgb, saturate(hair.b * 0.5 + (hair.a - 0.5) + (broad - 0.5) * 0.8 + 0.1) * amount);
+  // Light goes on bouncing between pale hairs; dark ones swallow it.
+  float root = mix(0.42, 0.8, smoothstep(0.05, 0.7, dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1))));
+  diffuseColor.rgb *= mix(mix(0.85, root, fine), mix(1.06, 1.16, fine), vShell) * (1.0 + 0.24 * (hair.b - 0.5) * fine);
+  habDetail = vec4(hair.b, 0.0, fine, 0.0);
+}
+${SUB('(vFx.x + 0.15) * (0.4 + vShell)')}
+`],
+        ['roughnessmap_fragment', 'float roughnessFactor = clamp(vA.a + (habDetail.x - 0.5) * 0.5 * uRough, 0.2, 1.0);'],
+        ['metalnessmap_fragment', 'float metalnessFactor = 0.0;'],
+        ['aomap_fragment', 'reflectedLight.indirectDiffuse *= mix(0.55, 1.0, vShell); reflectedLight.indirectSpecular *= vShell * 0.7; reflectedLight.directSpecular *= vShell * habDetail.z;'],
+        ...LIGHT,
+      ],
+    })),
+
+    ground: (own) => keep(patch(new THREE.MeshStandardMaterial(), {
+      key: 'ground',
+      uniforms: { ...common, ...own },
+      vertexHead: 'attribute float hWet;\nvarying vec3 vW;\nvarying float vWet;\n',
+      vertex: [['begin_vertex', '#include <begin_vertex>\nvW = position;\nvWet = hWet;']],
+      fragmentHead: /* glsl */ `
+varying vec3 vW;
+varying float vWet;
+uniform vec4 uGroundA[5];
+uniform vec4 uGroundB[5];
+uniform vec4 uGroundC[5];
+uniform sampler2D uPaths;
+uniform vec2 uPathArea;
+uniform int uPathCount;
+uniform float uGroundBump;
+#define HAB_OPEN 1.0
+${LOOK_HEAD}
+${LIGHT_HEAD}
+${BUMP}
+vec4 habPlane(vec2 at, int m, float blend) {
+  vec2 uv = at * uGroundC[m].y;
+  if (uGroundC[m].z > 1.5) {
+    // Floorboards: each its own stretch of the wood, a groove round it.
+    vec2 size = vec2(0.16, 1.7);
+    float row = floor(at.x / size.x);
+    float along = at.y / size.y + fract(row * 0.6180);
+    vec2 board = vec2(fract(at.x / size.x), fract(along)) * size;
+    float own = fract(sin(row * 12.99 + floor(along) * 78.23) * 43758.5);
+    vec4 a = textureGrad(uMaps, vec3(uv + vec2(own, own * 7.3), uGroundC[m].x), dFdx(uv), dFdy(uv));
+    vec2 edge = min(board, size - board);
+    float wide = max(0.0022, fwidth(at.x) * 0.7);
+    float groove = (1.0 - smoothstep(0.0, wide, min(edge.x, edge.y))) * min(1.0, 0.0035 / wide);
+    a.w = clamp(a.w * 0.75 + own * 0.35 + groove, 0.0, 1.0);
+    a.z = clamp(a.z + (own - 0.5) * 0.25 + groove * 0.5, 0.0, 1.0);
+    a.xy += (1.0 - smoothstep(0.0, 0.004, edge)) * sign(board - size * 0.5) * 0.18;
+    return a;
+  }
+  vec4 a = texture(uMaps, vec3(uv, uGroundC[m].x));
+  // Where the ground is wide the same picture, turned and larger, hides the repeat.
+  if (uGroundC[m].z > 0.5) a = mix(a, texture(uMaps, vec3(mat2(0.8, 0.6, -0.6, 0.8) * uv * 0.79 + 0.31, uGroundC[m].x)), blend);
+  return a;
+}
+`,
+      fragment: [
+        ['map_fragment', /* glsl */ `
+vec4 broad = texture(uMaps, vec3(vW.xz * 0.021, ${MACRO_LAYER}.0));
+vec4 near = texture(uMaps, vec3(vW.xz * 0.16, ${MACRO_LAYER}.0));
+float amount = 1.0 - (1.0 - uNoise) * (1.0 - uNoise);
+vec4 gs = habPlane(vW.xz, 0, smoothstep(0.3, 0.7, near.b));
+float outdoors = abs(uGroundC[0].z - 1.0) < 0.5 ? 1.0 : 0.0;
+vec4 gA = uGroundA[0], gB = uGroundB[0];
+float gSub = uGroundC[0].w;
+vec2 gRest = gs.zw;
+vec2 gSlope = habSlope(gs);
+if (uPathCount > 0) {
+  vec4 far = (texture2D(uPaths, vW.xz / uPathArea + 0.5) - 0.5) * 2.0;
+  float ragged = ((near.a - 0.5) * 0.5 + (near.r - 0.5) * 0.7 + (gs.w - 0.5) * 0.16) * amount;
+  for (int i = 0; i < 4; i++) {
+    if (i >= uPathCount || far[i] < -0.7) continue;
+    float w = smoothstep(-0.05 - 0.05 * amount, 0.05 + 0.05 * amount, far[i] + ragged * 0.55);
+    if (w <= 0.0) continue;
+    vec4 ps = habPlane(vW.xz, i + 1, smoothstep(0.3, 0.7, near.b));
+    gA = mix(gA, uGroundA[i + 1], w); gB = mix(gB, uGroundB[i + 1], w);
+    gSub = mix(gSub, uGroundC[i + 1].w, w);
+    gRest = mix(gRest, ps.zw, w); gSlope = mix(gSlope, habSlope(ps), w);
+  }
+}
+diffuseColor.rgb = mix(gA.rgb, gB.rgb, saturate(gRest.y + ((broad.r - 0.5) * 0.9 + (near.g - 0.5) * 0.55) * outdoors) * amount);
+diffuseColor.rgb *= 1.0 + ((broad.g - 0.5) * 0.6 * outdoors + (near.r - 0.5) * 0.3 * (0.3 + 0.7 * outdoors)) * amount;
+diffuseColor.rgb *= mix(vec3(1.0), vec3(0.42, 0.37, 0.3), vWet);
+${SUB('gSub * 0.2')}
+`],
+        ['roughnessmap_fragment', 'float roughnessFactor = clamp(gA.a + (gRest.x - 0.5) * 1.1 * uRough * smoothstep(0.0, 0.25, gA.a + 0.1) - vWet * 0.45, 0.04, 1.0);'],
+        ['metalnessmap_fragment', 'float metalnessFactor = gB.a;'],
+        ['normal_fragment_maps', 'normal = habBump(-vViewPosition, normal, vec2(dot(gSlope, dFdx(vW.xz)), dot(gSlope, dFdy(vW.xz))), uNormal * uGroundBump);'],
+        ...LIGHT,
+      ],
+    })),
+
+    grass: (own) => keep(patch(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), {
+      key: 'grass',
+      uniforms: { ...common, ...own },
+      vertexHead: /* glsl */ `
+attribute vec4 hSpot;
+attribute vec4 hBlade;
+uniform float uTall;
+#define HAB_NEAR ${GRASS_NEAR}.0
+varying vec4 vG;
+varying vec3 vW;
+${LOOK_HEAD}
+${WIND}
+`,
+      vertex: [
+        ['beginnormal_vertex', /* glsl */ `
+float gc = cos(hBlade.x), gs = sin(hBlade.x);
+mat2 gr = mat2(gc, gs, -gs, gc);
+vec3 objectNormal = normalize(vec3(gr * normal.xz * 0.55, 1.0).xzy);
+`],
+        ['begin_vertex', /* glsl */ `
+vec3 spot = vec3(hSpot.x, hSpot.z + hSpot.w * uNoise, hSpot.y);
+float away = distance(cameraPosition, spot);
+// Fewer and broader blades with distance; each one shrinks away before it is left out.
+float left = pow(clamp(HAB_NEAR / max(1.0, away), 0.0, 1.0), 1.7);
+float grown = smoothstep(0.0, 0.18, left * 1.18 - hBlade.z);
+vec3 blade = position * vec3(1.0 + away * 0.075, 1.0, 1.0 + away * 0.075);
+blade.xz = gr * blade.xz;
+float tall = uTall * hBlade.y * grown;
+vec2 gust = habGust(spot.xz + blade.xz) * position.y * position.y * 0.42;
+vec3 transformed = spot + vec3(blade.x * grown + gust.x * tall, blade.y * tall * (1.0 - 0.3 * min(1.0, dot(gust, gust) * 4.0)), blade.z * grown + gust.y * tall);
+vG = vec4(position.y, hBlade.w, clamp(away / 40.0, 0.0, 1.0), hBlade.y);
+vW = spot;
+`],
+      ],
+      fragmentHead: /* glsl */ `
+varying vec4 vG;
+varying vec3 vW;
+uniform vec4 uGrassA;
+uniform vec4 uGrassB;
+uniform float uGrassSub;
+#define HAB_OPEN (0.3 + 0.7 * vG.x)
+${LOOK_HEAD}
+${LIGHT_HEAD}
+`,
+      fragment: [
+        ['map_fragment', /* glsl */ `
+{
+  vec4 broad = texture(uMaps, vec3(vW.xz * 0.021, ${MACRO_LAYER}.0));
+  vec4 near = texture(uMaps, vec3(vW.xz * 0.16, ${MACRO_LAYER}.0));
+  float amount = 1.0 - (1.0 - uNoise) * (1.0 - uNoise);
+  diffuseColor.rgb = mix(uGrassA.rgb, uGrassB.rgb, saturate(0.35 + (vG.y - 0.5) * 0.9 + (broad.r - 0.5) * 0.9 + (near.g - 0.5) * 0.55) * amount);
+  diffuseColor.rgb *= 1.0 + ((broad.g - 0.5) * 0.6 + (near.r - 0.5) * 0.3) * amount;
+  diffuseColor.rgb *= mix(mix(0.32, 1.25, vG.x), 0.92, vG.z);
+}
+${SUB('uGrassSub * (0.25 + 0.75 * vG.x)')}
+`],
+        ['roughnessmap_fragment', 'float roughnessFactor = clamp(uGrassA.a + (vG.y - 0.5) * 0.5 * uRough, 0.25, 1.0);'],
+        ['normal_fragment_maps', 'normal *= faceDirection;\nnonPerturbedNormal = normal;'],
+        ['aomap_fragment', 'reflectedLight.indirectDiffuse *= mix(0.45, 1.0, vG.x); reflectedLight.indirectSpecular *= vG.x * 0.6; reflectedLight.directSpecular *= vG.x * 0.7;'],
+        ...LIGHT,
+      ],
+    })),
+
+    swayDepth: () => keep(depth(false)),
+    leafDepth: () => keep(depth(true)),
+    dispose() { for (const material of [...made]) material.dispose() },
+  }
+}
