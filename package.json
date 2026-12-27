@@ -2,7 +2,7 @@
   "private": true,
   "name": "vibeflow",
   "description": "意圖驅動的本地開發看板 — 本機 Web UI / TUI + Claude Code CLI + Git Worktree",
-  "version": "5.11.0",
+  "version": "5.12.0",
   "author": "KW-Yeh",
   "type": "module",
   "workspaces": [
@@ -35,6 +35,7 @@
     "@types/node": "^20.11.16",
     "@types/qrcode": "^1.5.6",
     "@types/react": "^19.2.14",
+    "@types/three": "^0.188.0",
     "@types/ws": "^8.18.2",
     "@xterm/addon-fit": "^0.11.0",
     "@xterm/xterm": "^6.0.0",
@@ -61,6 +62,7 @@
     "remark-rehype": "^11.1.2",
     "tailwind-merge": "^3.6.0",
     "tailwindcss": "^4.2.2",
+    "three": "^0.188.0",
     "typescript": "^7.1.2",
     "unified": "^11.0.5"
   },

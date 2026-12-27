@@ -143,3 +143,14 @@ conventions"). Each note pins the decisions behind one feature; its spec under
   and what was shelved for it, `plan-draft.ts` the person's changes to a finished plan. They are module
   stores because the same thing shows in two places at once (a card and the drawer, a tab and the title);
   component state there would let one place send what the other had changed.
+- **The habitat's agents and themes** (`habitat-service.ts`, `habitat-store.ts`, `habitat-prompts.ts`; spec: `docs/features/agent-habitat/`):
+  - An agent and a theme's designer are the same thing to core: a `Resident` with a folder, a session key and a
+    conversation. Only Claude has a conversation to return to; Codex starts over from `MEMORY.md` or `BRIEF.md`.
+  - A conversation that came back still reads as its last session ended. `current()` ignores any activity older
+    than the launch, and the mailbox asks it instead of the tracker; without that, an agent stopped mid-turn
+    would look busy for good.
+  - `theme.json` is untrusted: its designer writes it and only what `checkTheme` lets through is drawn. The last
+    good version lives in `habitat/kept/`, outside the designer's folder, so a broken file survives a restart as
+    a list of problems and never as a blank scene. `revision` rises only when the version to draw changed.
+  - A session is allowed to write its own `MEMORY.md` or `theme.json` without asking even with Auto Mode off;
+    everything else follows the setting.

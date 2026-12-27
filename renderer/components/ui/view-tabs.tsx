@@ -8,7 +8,7 @@ import { MOTION_SPRING } from '@/lib/motion'
 import { useFactoryWaiting } from '@/lib/use-canvas'
 import { cn } from '@/lib/utils'
 
-export type BoardView = 'board' | 'workspace' | 'canvas' | 'github' | 'terminals'
+export type BoardView = 'board' | 'workspace' | 'canvas' | 'github' | 'terminals' | 'habitat'
 
 const TABS: { id: BoardView; label: string; icon: LucideIcon }[] = [
   { id: 'canvas', label: '工廠', icon: Workflow },

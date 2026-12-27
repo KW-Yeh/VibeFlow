@@ -42,6 +42,7 @@ export interface TerminalForkedPayload {
 }
 import type { RemoteStatus, RemoteAuditEntry, RemoteSettingsPatch } from './remote/status'
 import type { SubAgentRun } from './subagents'
+import type { HabitatApi } from './habitat'
 import type { AdjustEffect } from './canvas-adjust'
 import type { AdjustmentRecord, CanvasSettings, CanvasState, CanvasTask, CloudEnvironment, LoopNode, LoopTemplate, NightSettings, PlanGate, PlanningAgent, PlanSchedule, Research, ResearchKind, TaskProposal, TemplateProblems } from './canvas'
 import type { DecideAction, PlanAction } from './canvas-engine'
@@ -121,6 +122,11 @@ export interface BridgeTransport {
   send(channel: string, ...args: unknown[]): void
   /** Subscribe to an event channel; returns the unsubscribe. */
   on(channel: string, callback: (payload: unknown) => void): () => void
+}
+
+/** `attach` joins an agent's or a designer's session for its terminal; null when it is not running. */
+export type HabitatClient = HabitatApi & {
+  attach(input: { sessionKey: string; cols?: number; rows?: number }): Promise<{ pid: number; scrollback: string | null; attached?: boolean } | null>
 }
 
 export function createBridge(t: BridgeTransport) {
@@ -524,6 +530,26 @@ export function createBridge(t: BridgeTransport) {
     /** The CLI inside a research session: its kind, or that it is done. */
     researchReport: (input: { sessionKey: string; kind?: ResearchKind; reason?: string }): Promise<Research | { ok: boolean; problems: string[]; files?: string[] }> => t.invoke('canvas:research:report', input),
   },
+  /** The habitat (docs/features/agent-habitat): persistent agents and the scene they live in. */
+  habitat: {
+    state: () => t.invoke('habitat:state'),
+    onChanged: (callback) => t.on('habitat:changed', (snapshot) => callback(snapshot as never)),
+    saveAgent: (draft) => t.invoke('habitat:agent:save', draft),
+    deleteAgent: (id) => t.invoke('habitat:agent:delete', id),
+    startAgent: (id) => t.invoke('habitat:agent:start', id),
+    stopAgent: (id) => t.invoke('habitat:agent:stop', id),
+    tellAgent: (id, text) => t.invoke('habitat:agent:tell', { id, text }),
+    readMemory: (id) => t.invoke('habitat:memory:read', id),
+    writeMemory: (id, text) => t.invoke('habitat:memory:write', { id, text }),
+    readTheme: (id) => t.invoke('habitat:theme:read', id),
+    selectTheme: (id) => t.invoke('habitat:theme:select', id),
+    createTheme: (input) => t.invoke('habitat:theme:create', input),
+    tellDesigner: (id, text) => t.invoke('habitat:theme:tell', { id, text }),
+    stopDesigner: (id) => t.invoke('habitat:theme:stop', id),
+    deleteTheme: (id) => t.invoke('habitat:theme:delete', id),
+    setLook: (themeId, look) => t.invoke('habitat:look:set', { themeId, look }),
+    attach: (input) => t.invoke('habitat:attach', input),
+  } satisfies HabitatClient as HabitatClient,
   usage: {
     /** The Claude plan limits the user's status line last wrote (docs/features/plan-usage). */
     planSnapshot: (): Promise<PlanUsageSnapshot> => t.invoke('usage:planSnapshot'),

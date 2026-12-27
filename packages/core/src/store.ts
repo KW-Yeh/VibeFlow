@@ -345,6 +345,8 @@ export interface AppSettings {
 export interface ExperimentalSettings {
   /** The workspace shows every running card at once. Spec: docs/features/multi-card-workspace/. */
   multiCardWorkspace?: boolean
+  /** Persistent agents in a scene. Spec: docs/features/agent-habitat/. */
+  agentHabitat?: boolean
 }
 
 
