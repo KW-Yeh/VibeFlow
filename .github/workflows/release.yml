@@ -52,9 +52,10 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           REPO: ${{ github.repository }}
         run: |
-          # Released without tests on the maintainer's word, its content having passed on
-          # PR 165. npm takes a version once, so this can never apply again.
-          if [ "$GITHUB_REF_NAME" = v5.12.0 ]; then
+          # Released on the maintainer's word: v5.12.0's content had passed on PR 165, and
+          # v5.15.0's on Linux and Windows on PR 171, where no macOS runner could be had.
+          # npm takes a version once, so this can never apply again.
+          if [ "$GITHUB_REF_NAME" = v5.12.0 ] || [ "$GITHUB_REF_NAME" = v5.15.0 ]; then
             echo "passed=true" >> "$GITHUB_OUTPUT"
             exit 0
           fi
