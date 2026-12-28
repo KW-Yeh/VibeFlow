@@ -11,7 +11,10 @@ import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
 
-const files = process.argv.slice(2)
+// Options (`--name=value`, one word each) go to node; without a file named, every suite runs.
+const args = process.argv.slice(2)
+const options = args.filter((arg) => arg.startsWith('-'))
+const files = args.filter((arg) => !arg.startsWith('-'))
 // Tests never use the person's git credentials. On Windows runners the credential
 // helper is Git Credential Manager, which writes its own files into TEMP whenever a
 // test's git touches an https remote, and those read as a leak.
@@ -31,6 +34,7 @@ const child = spawn(
     // test file would never exit (see check-node-pty.mjs). Elsewhere a file that
     // does not exit is a real leak and should stay visible.
     ...(process.platform === 'win32' ? ['--test-force-exit'] : []),
+    ...options,
     ...(files.length ? files : ['./test/**/*.test.mjs']),
   ],
   {

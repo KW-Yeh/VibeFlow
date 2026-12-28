@@ -1,9 +1,10 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
+import { HABITAT_LIMITS } from '../packages/core/src/habitat.ts'
 import { FLAT_LOOK, LOOK_KEYS, resolveLook } from '../packages/core/src/habitat-theme.ts'
 import {
-  AGENT_COLORS, EXAMPLES, addStrengths, contrast, freeColor, inkOn, insetOf, labelReach, lookAtRealism, ownLook, placeLabels, readableAccent, realismOf, residentsOf,
+  AGENT_COLORS, EXAMPLES, EXAMPLES_SHOWN, addStrengths, contrast, freeColor, inkOn, insetOf, labelReach, lookAtRealism, ownLook, placeLabels, readableAccent, realismOf, residentsOf, turnPage,
 } from '../renderer/lib/habitat-view.ts'
 
 const look = Object.fromEntries(LOOK_KEYS.map((key, i) => [key, i / 20 + 0.2]))
@@ -91,6 +92,18 @@ test('a draft changes only its own resident, and the examples do not look alike'
   const [a, b] = residentsOf([agent('a'), agent('b')], 'farm', theme, { ...agent('a'), name: ' ', color: '#222222', characters: { farm: 'cow' } })
   assert.deepEqual([a.name, a.color, a.character, a.mood, a.energy], ['a', '#222222', 'cow', 'idle', 0.5])
   assert.deepEqual([b.color, b.character, b.rigor], ['#111111', 'hen', 1])
-  assert.equal(new Set(EXAMPLES.map((e) => e.color)).size, 3)
-  assert.equal(freeColor(EXAMPLES), AGENT_COLORS.find((c) => !EXAMPLES.some((e) => e.color === c)))
+  assert.equal(new Set(EXAMPLES.map((e) => e.color)).size, EXAMPLES.length)
+  assert.equal(freeColor(EXAMPLES.slice(1)), EXAMPLES[0].color)
+})
+
+test('the suggested roles fill whole pages, go round at both ends and are within what core accepts', () => {
+  assert.equal(EXAMPLES.length % EXAMPLES_SHOWN, 0)
+  const pages = EXAMPLES.length / EXAMPLES_SHOWN
+  assert.equal(turnPage(pages - 1, 1, EXAMPLES.length), 0)
+  assert.equal(turnPage(0, -1, EXAMPLES.length), pages - 1)
+  assert.equal(new Set(EXAMPLES.map((e) => e.name)).size, EXAMPLES.length)
+  for (const e of EXAMPLES) {
+    assert.ok(e.name.length <= HABITAT_LIMITS.name && e.instructions.length <= HABITAT_LIMITS.instructions && e.strengths.length <= HABITAT_LIMITS.strengths, e.name)
+    assert.ok(e.strengths.every((word) => word.length <= HABITAT_LIMITS.strength), e.name)
+  }
 })

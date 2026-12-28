@@ -2950,7 +2950,7 @@ esac
 
 // The page is driven without its scene: a runner draws WebGL2 in software, seconds a frame, and
 // with no WebGL2 everything but the drawing must work anyway (agent-habitat, acceptance 7).
-test('Web UI: habitat — on by default, switched off and on again, an agent wakes and goes on with its conversation, themes, sliders, reload, a designer\'s good and broken file (agent-habitat)', { skip: !hasWeb && 'run npm run build:web first', timeout: 120_000 }, async (t) => {
+test('Web UI: habitat — on by default, switched off and on again, an agent wakes and goes on with its conversation, rooms and what they share, themes, reload, a designer\'s good and broken file (agent-habitat)', { skip: !hasWeb && 'run npm run build:web first', timeout: 120_000 }, async (t) => {
   const browser = await launchBrowser()
   if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
   t.after(() => browser.close())
@@ -3027,45 +3027,85 @@ test('Web UI: habitat — on by default, switched off and on again, an agent wak
 
   // An agent, renamed; leaving with unsaved changes asks, and Escape goes back to them.
   const roster = page.getByRole('navigation', { name: '名冊' })
-  await page.getByRole('button', { name: '建立石頭' }).click()
-  await roster.getByRole('button', { name: /石頭/ }).click()
-  const panel = page.getByRole('complementary')
+  // The suggested roles, three at a time, round and round.
+  const shown = page.getByRole('region', { name: '建議的角色' })
+  const offered = () => shown.getByRole('listitem').count()
+  assert.equal(await offered(), 3)
+  await shown.getByRole('button', { name: '上一頁角色' }).click()
+  await shown.getByRole('button', { name: '建立技術寫手' }).waitFor()
+  assert.equal(await shown.getByRole('button', { name: '建立分析師' }).count(), 0)
+  await shown.getByRole('button', { name: '下一頁角色' }).click()
+  await page.getByRole('button', { name: '建立分析師' }).click()
+  await roster.getByRole('button', { name: /分析師/ }).click()
+  const panel = page.locator('[data-habitat-panel]')
   await panel.getByRole('tab', { name: '設定' }).click()
   // Long settings scroll inside the panel; its save button is never pushed off it.
   assert.equal(await panel.evaluate((el) => el.scrollHeight - el.clientHeight), 0)
-  await panel.getByLabel('名字').fill('石頭二號')
+  await panel.getByLabel('名字').fill('首席分析師')
   const leaving = page.getByRole('dialog', { name: '放棄還沒儲存的變更？' })
-  await page.keyboard.press('Escape')
+  await panel.getByRole('tab', { name: '對話' }).click()
   await leaving.waitFor()
   await page.keyboard.press('Escape')
   await leaving.waitFor({ state: 'detached' })
   await panel.getByRole('button', { name: '儲存', exact: true }).click()
-  await roster.getByRole('button', { name: /石頭二號/ }).waitFor()
+  await roster.getByRole('button', { name: /首席分析師/ }).waitFor()
 
   // Stopped and told something, it wakes in the conversation it had.
   await panel.getByRole('tab', { name: '對話' }).click()
   await panel.getByRole('button', { name: '喚醒' }).click()
-  await panel.getByText('這是第 1 則訊息。').waitFor()
+  await roster.getByTitle('這是第 1 則訊息。').waitFor()
   await panel.getByRole('button', { name: '停止' }).click()
   await panel.getByRole('button', { name: '喚醒' }).waitFor()
-  await panel.getByRole('textbox', { name: '傳訊息給石頭二號' }).fill('還記得嗎')
+  await panel.getByRole('textbox', { name: '傳訊息給首席分析師' }).fill('還記得嗎')
   await page.keyboard.press('Enter')
-  await panel.getByText('這是第 2 則訊息。').waitFor()
+  await panel.getByRole('log').getByText('這是第 2 則訊息。').waitFor()
 
   const tool = (name) => page.locator(`[data-habitat-tool="${name}"]`)
+
+  // The lobby is one click away and wakes everyone; a room of one's own only who is in it (agent-habitat, 8).
+  await shown.getByRole('button', { name: '關閉' }).click()
+  await roster.getByRole('button', { name: '新增 agent' }).click()
+  await panel.getByRole('button', { name: '從建議的角色挑選' }).click()
+  await shown.getByRole('button', { name: '下一頁角色' }).click()
+  await shown.getByRole('button', { name: '建立架構師' }).click()
+  await roster.getByRole('button', { name: /架構師/ }).waitFor()
+  await shown.getByRole('button', { name: '關閉' }).click()
+  const roomList = page.getByRole('navigation', { name: '聊天室' })
+  await roomList.getByRole('button', { name: /全體聊天室/ }).click()
+  const log = panel.getByRole('log')
+  await panel.getByRole('textbox', { name: '傳訊息到全體聊天室' }).fill('大家覺得呢')
+  await page.keyboard.press('Enter')
+  await log.getByText('大家覺得呢').waitFor()
+  await log.getByText(/聊天室聽到了/).nth(1).waitFor()
+  await panel.getByRole('button', { name: '停止討論' }).waitFor({ state: 'detached' })
+  assert.equal(await log.getByRole('listitem').count(), 3, 'who has nothing to add says nothing')
+
+  // What is shared there: the log is kept, and a file is added and opened.
+  await panel.getByRole('tab', { name: '資源' }).click()
+  await panel.getByRole('button', { name: /^LOG\.md/ }).click()
+  await panel.getByText('大家覺得呢').waitFor()
+  await panel.getByRole('button', { name: '回資源' }).click()
+  await panel.locator('input[type=file]').setInputFiles({ name: '規格.txt', mimeType: 'text/plain', buffer: Buffer.from('先做離線版') })
+  await panel.getByRole('button', { name: /^規格\.txt/ }).click()
+  await panel.getByText('先做離線版').waitFor()
+
+  await roomList.getByRole('button', { name: '新增聊天室' }).click()
+  await panel.getByLabel('名稱').fill('架構討論')
+  await panel.getByRole('checkbox', { name: /架構師/ }).check()
+  await panel.getByRole('button', { name: '建立', exact: true }).click()
+  await panel.getByRole('textbox', { name: '傳訊息到架構討論' }).fill('只問你')
+  await page.keyboard.press('Enter')
+  await log.getByText(/聊天室聽到了/).waitFor()
+  assert.equal(await log.getByRole('listitem').count(), 2)
   await tool('themes').click()
   await panel.getByRole('button', { name: /辦公室/ }).click()
   await tool('themes').filter({ hasText: '辦公室' }).waitFor()
-  await tool('look').click()
-  await panel.getByRole('slider', { name: /^體積光/ }).press('Home')
   const habitat = () => JSON.parse(fs.readFileSync(path.join(storeDir, 'habitat-state.json'), 'utf8'))
-  await eventually(() => habitat().looks.office?.volumetric === 0, 'the slider is kept')
 
   await page.reload()
   await tool('themes').filter({ hasText: '辦公室' }).waitFor()
-  await roster.getByRole('button', { name: /石頭二號.*這是第 2 則訊息/ }).waitFor()
-  await tool('look').click()
-  assert.equal(await panel.getByRole('slider', { name: /^體積光/ }).inputValue(), '0')
+  await roster.getByRole('button', { name: /首席分析師/ }).waitFor()
+  await log.getByText('大家覺得呢').waitFor()
 
   // Its designer's file: a good one shows at once, a broken one leaves what was there and says why.
   await tool('themes').click()
@@ -3087,6 +3127,6 @@ test('Web UI: habitat — on by default, switched off and on again, an agent wak
   await toggle()
   await page.locator('[data-canvas-page]').waitFor()
   assert.equal(await page.locator('[data-habitat-page]').count(), 0)
-  assert.equal(habitat().agents.length, 1)
+  assert.equal(habitat().agents.length, 2)
   assert.deepEqual(errors, [])
 })

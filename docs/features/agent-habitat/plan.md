@@ -10,12 +10,13 @@ packages/core/src/
   habitat-store.ts      habitat-state.json 與資料夾
   habitat-prompts.ts    agent 與設計者的提示詞、主題說明
   habitat-service.ts    session、handler、主題檔監看
+  habitat-rooms.ts      聊天室：訊息、輪次、誰該聽什麼、共用資料夾
 renderer/lib/habitat/
   contract.ts           World／Stage／Engine 介面                     ← 合約
   world/                地面、物件、角色網格、材質（noise normal roughness subsurface）
   light/                天空、太陽、陰影、鏡面、粒子、後製（其餘 8 個面向）
   engine.ts, camera.ts, residents/   主迴圈、視角、角色行為與動畫、點選、標籤位置
-renderer/components/habitat/   頁面
+renderer/components/habitat/   頁面：sidebar（清單）｜對話欄｜場景
 ```
 
 資料流：`theme.json` → core 檢查 → `habitat:changed`（revision 加一）→ 頁面 `readTheme` → `engine.setTheme`。
@@ -31,6 +32,7 @@ agent 狀態：session + `progress.ts` 的 activity → `HabitatStatus` → `eng
 | [4](stories/4-engine.md) | 引擎、視角、角色行為 | `renderer/lib/habitat/engine.ts`、`camera.ts`、`residents/` | 合約 |
 | [5](stories/5-page.md) | 頁面與入口 | `renderer/components/habitat/`、`home.tsx` 等接線 | 合約 |
 | [6](stories/6-themes.md) | 農場與辦公室 | `packages/core/src/habitat-{farm,office}.ts` | 合約，接著 2、3、4 |
+| [8](stories/8-rooms.md) | 聊天室與建議的角色 | `habitat-rooms.ts`、`components/habitat/{sidebar,room-panel,room-files,welcome}.tsx` | 1、5 |
 | [7](stories/7-qa.md) | 整合與驗收 | `e2e/`、修正 | 1 至 6 |
 
 Story 1 至 6 同時進行：彼此只透過標了「合約」的檔案溝通，檔案不重疊。
@@ -44,7 +46,13 @@ Story 1 至 6 同時進行：彼此只透過標了「合約」的檔案溝通，
 - 驗收時修正：長面板無法捲動、Escape 重開未儲存對話框、辦公室第一人稱起點沒有地板反射、切換主題時記憶體外洩。
 - 預設俯瞰的主畫面三角形數：農場約 47 萬、辦公室約 31 萬。
 
+### 改版（2026-12-28）
+
+聊天室、單獨聊天、共用資料夾、九個建議角色；視角固定、質感調整拿掉。用假的 agent CLI 執行自動測試，並在軟體算圖下看過桌面與 420px 寬的畫面。條件 6 與滑桿、第一人稱有關的舊紀錄已不適用。
+
 ### 已知限制
+
+- 改版前就在執行的 agent，下次喚醒後才有共用資料夾的權限。
 
 - 粗糙度貼圖在農場幾乎看不出差別（1 至 2% 的像素），在辦公室明顯（21%）。池塘的反射偏弱。
 - 只在軟體算圖下看過；真實顯示卡上的幀率、法線細節在鏡頭移動時是否閃爍、觸控手勢未驗證。

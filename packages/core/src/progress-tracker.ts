@@ -318,7 +318,7 @@ export function createProgressTracker(opts: ProgressTrackerOptions): ProgressTra
   function compose(entry: Entry): TaskProgress | null {
     const { target } = entry
     let runUsage = emptyUsage()
-    let primary: { todos: TaskProgress['todos']; contextTokens?: number; activity: Activity; startedAt?: number; background?: number; lastPrompt?: string; lastReply?: string } | null = null
+    let primary: { todos: TaskProgress['todos']; contextTokens?: number; activity: Activity; startedAt?: number; background?: number; lastPrompt?: string; lastReply?: string; replied?: boolean } | null = null
     if (target.agent === 'claude') {
       for (const [file, cursor] of entry.claude) {
         runUsage = addUsage(runUsage, claudeUsageTotal(cursor.state))
@@ -326,7 +326,7 @@ export function createProgressTracker(opts: ProgressTrackerOptions): ProgressTra
         const isExecutor = path.basename(file, '.jsonl') === target.sessionId
         const s = cursor.state
         if (isExecutor || (!target.sessionId && (!primary || (s.startedAt ?? 0) > (primary.startedAt ?? 0)))) {
-          primary = { todos: s.todos, contextTokens: s.contextTokens, activity: s.activity, startedAt: s.startedAt, background: s.background?.length, lastPrompt: s.lastPrompt, lastReply: s.lastReply }
+          primary = { todos: s.todos, contextTokens: s.contextTokens, activity: s.activity, startedAt: s.startedAt, background: s.background?.length, lastPrompt: s.lastPrompt, lastReply: s.lastReply, replied: s.replied }
         }
       }
     } else {
@@ -334,7 +334,7 @@ export function createProgressTracker(opts: ProgressTrackerOptions): ProgressTra
         const s = cursor.state
         runUsage = addUsage(runUsage, s.usage)
         if (!primary || (s.startedAt ?? 0) >= (primary.startedAt ?? 0)) {
-          primary = { todos: s.todos, contextTokens: s.contextTokens, activity: s.activity, startedAt: s.startedAt, lastPrompt: s.lastPrompt, lastReply: s.lastReply }
+          primary = { todos: s.todos, contextTokens: s.contextTokens, activity: s.activity, startedAt: s.startedAt, lastPrompt: s.lastPrompt, lastReply: s.lastReply, replied: s.replied }
         }
       }
     }
@@ -367,6 +367,7 @@ export function createProgressTracker(opts: ProgressTrackerOptions): ProgressTra
       activity,
       ...(primary.lastPrompt ? { lastPrompt: primary.lastPrompt } : {}),
       ...(primary.lastReply ? { lastReply: primary.lastReply } : {}),
+      ...(primary.replied ? { replied: true } : {}),
     }
   }
 

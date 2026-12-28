@@ -2,7 +2,7 @@ import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useReducedMotion } from 'motion/react'
 
 import type { HabitatStatus } from '../../../packages/core/src/habitat'
-import type { CameraMode, HabitatTheme, Look } from '../../../packages/core/src/habitat-theme'
+import type { HabitatTheme, Look } from '../../../packages/core/src/habitat-theme'
 import { Status } from '@/components/habitat/parts'
 import type { HabitatEngine, Inset, LabelSpot, Resident } from '@/lib/habitat/contract'
 import { insetOf, labelReach, placeLabels, STATUS_WORD, type LabelBox } from '@/lib/habitat-view'
@@ -31,15 +31,13 @@ interface LabelNode {
  * everything else reaches it as calls. Names are moved straight in the DOM,
  * every frame, without React.
  */
-export function HabitatScene({ theme, look, residents, camera, selected, active, onPick, onCamera, onTrouble, onFail }: {
+export function HabitatScene({ theme, look, residents, selected, active, onPick, onTrouble, onFail }: {
   theme: HabitatTheme
   look: Look
   residents: Resident[]
-  camera: CameraMode
   selected: string | null
   active: boolean
   onPick: (id: string | null) => void
-  onCamera: (mode: CameraMode) => void
   /** Something went wrong, and what was there is still drawn. */
   onTrouble: (message: string) => void
   /** The scene cannot be drawn. */
@@ -51,8 +49,8 @@ export function HabitatScene({ theme, look, residents, camera, selected, active,
   const [engine, setEngine] = useState<HabitatEngine | null>(null)
   const reducedMotion = useReducedMotion() ?? false
 
-  const now = useRef({ theme, residents, selected, active, onPick, onCamera, onTrouble, onFail })
-  now.current = { theme, residents, selected, active, onPick, onCamera, onTrouble, onFail }
+  const now = useRef({ theme, residents, selected, active, onPick, onTrouble, onFail })
+  now.current = { theme, residents, selected, active, onPick, onTrouble, onFail }
 
   useEffect(() => {
     let live = true
@@ -118,7 +116,8 @@ export function HabitatScene({ theme, look, residents, camera, selected, active,
       made = createEngine(canvas.current, {
         onPick: (id) => now.current.onPick(id),
         onLabels,
-        onCamera: (mode) => now.current.onCamera(mode),
+        // One view for now (camera.ts, TURN_ONLY).
+        onCamera: () => undefined,
         onError,
       })
       setEngine(made)
@@ -145,8 +144,6 @@ export function HabitatScene({ theme, look, residents, camera, selected, active,
   useEffect(() => tell((e) => e.setTheme(theme)), [engine, theme])
   useEffect(() => tell((e) => e.setLook(look)), [engine, look])
   useEffect(() => tell((e) => e.setResidents(residents)), [engine, residents])
-  // The theme is named too: a new one starts from its own view.
-  useEffect(() => tell((e) => e.setCamera(camera)), [engine, camera, theme])
   useEffect(() => tell((e) => e.focus(selected)), [engine, selected])
   useEffect(() => tell((e) => e.setActive(active)), [engine, active])
 
@@ -189,7 +186,7 @@ export function HabitatScene({ theme, look, residents, camera, selected, active,
       }}
       onPointerLeave={() => { pointer.current = null }}
     >
-      <canvas ref={canvas} role="application" aria-label={`${theme.name}：${residents.length} 個 agent。用名冊選取每一個。`} className="absolute inset-0 size-full touch-none outline-none focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-ring/50" />
+      <canvas ref={canvas} role="application" aria-label={`${theme.name}：${residents.length} 個 agent。左右方向鍵旋轉，用名冊選取每一個。`} className="absolute inset-0 size-full touch-none outline-none focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-ring/50" />
       {residents.map((resident) => (
         <SceneLabel key={resident.id} id={resident.id} name={resident.name} color={resident.color} status={resident.mood} selected={resident.id === selected} nodes={nodes.current} onPick={onPick} />
       ))}

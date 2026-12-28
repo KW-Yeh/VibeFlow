@@ -145,5 +145,13 @@ conventions"). Each note pins the decisions behind one feature; its spec under
   - `theme.json` is untrusted: its designer writes it and only what `checkTheme` lets through is drawn. The last
     good version lives in `habitat/kept/`, outside the designer's folder, so a broken file survives a restart as
     a list of problems and never as a blank scene. `revision` rises only when the version to draw changed.
+  - A room (`habitat-rooms.ts`) hands each member what it has not heard and posts the last reply of the turn that
+    began with that text, found by a mark in `lastPrompt` (`TaskProgress.replied` tells an answer from the reply
+    before it). It counts as heard once the transcript shows it, not once it was typed: an agent can answer before
+    the mailbox reports the delivery. Rounds are capped, because agents answering each other never stop by themselves.
+    An agent alone with its person is a room of one (`dm-<agentId>`, one round), so there is one way to talk to it.
+  - `habitat/shared/<roomId>/` is what a room's members and their person share, with `LOG.md` written by core.
+    Every agent's session is let into all of `shared/`, because what a session may touch is fixed at launch and
+    an agent can join a room later; which folder is whose is only told in the prompt.
   - A session is allowed to write its own `MEMORY.md` or `theme.json` without asking even with Auto Mode off;
     everything else follows the setting.

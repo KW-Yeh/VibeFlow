@@ -76,6 +76,8 @@ export interface TaskProgress {
   lastPrompt?: string
   /** The agent's own last reply, clipped. */
   lastReply?: string
+  /** lastReply came after lastPrompt; absent = that prompt has no words in answer yet. */
+  replied?: true
 }
 
 /** Longest lastPrompt / lastReply carried in progress; the rest stays in the transcript. */
@@ -178,6 +180,8 @@ export interface ClaudeState {
   background: string[]
   lastPrompt?: string
   lastReply?: string
+  /** See TaskProgress.replied. */
+  replied?: boolean
 }
 
 export function initialClaudeState(): ClaudeState {
@@ -398,7 +402,10 @@ export function reduceClaudeLine(state: ClaudeState, line: string): ClaudeState 
         .map((b) => (b.text as string).trim())
         .filter(Boolean)
         .join('\n\n')
-      if (reply) next.lastReply = clipReply(reply)
+      if (reply) {
+        next.lastReply = clipReply(reply)
+        next.replied = true
+      }
     }
     if (question) next.activity = { state: 'waiting', waitingFor: 'permission', question, at }
     else if (tool) next.activity = { state: 'working', tool, at }
@@ -428,6 +435,7 @@ export function reduceClaudeLine(state: ClaudeState, line: string): ClaudeState 
     const prompt = isClaudePrompt(entry, message)
     if (prompt) {
       next.turns = state.turns + 1
+      next.replied = false
       const text = promptText(message)
       if (text) next.lastPrompt = clipProgressText(text)
     }
@@ -479,6 +487,8 @@ export interface CodexState {
   activity: Activity
   lastPrompt?: string
   lastReply?: string
+  /** See TaskProgress.replied. */
+  replied?: boolean
 }
 
 export function initialCodexState(): CodexState {
@@ -543,15 +553,15 @@ export function reduceCodexLine(state: CodexState, line: string): CodexState {
       return { ...state, usage: { ...codexUsage(total), turns: state.usage.turns }, contextTokens: last ? num(last.input_tokens) : state.contextTokens }
     }
     if (payload.type === 'task_complete') {
-      const reply = typeof payload.last_agent_message === 'string' && payload.last_agent_message.trim() ? clipReply(payload.last_agent_message) : state.lastReply
-      return { ...state, lastReply: reply, activity: { state: 'waiting', waitingFor: 'input', at } }
+      const said = typeof payload.last_agent_message === 'string' && payload.last_agent_message.trim() ? { lastReply: clipReply(payload.last_agent_message), replied: true } : {}
+      return { ...state, ...said, activity: { state: 'waiting', waitingFor: 'input', at } }
     }
     if (payload.type === 'agent_message' && typeof payload.message === 'string' && payload.message.trim()) {
-      return { ...state, lastReply: clipReply(payload.message) }
+      return { ...state, lastReply: clipReply(payload.message), replied: true }
     }
     if (payload.type === 'user_message') {
       const prompt = typeof payload.message === 'string' && payload.message.trim() ? clipProgressText(payload.message) : state.lastPrompt
-      return { ...state, lastPrompt: prompt, usage: { ...state.usage, turns: (state.usage.turns ?? 0) + 1 }, activity: { state: 'working', at } }
+      return { ...state, lastPrompt: prompt, replied: false, usage: { ...state.usage, turns: (state.usage.turns ?? 0) + 1 }, activity: { state: 'working', at } }
     }
     if (payload.type === 'task_started') {
       return { ...state, activity: { state: 'working', at } }

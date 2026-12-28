@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import type { HabitatSnapshot } from '../../packages/core/src/habitat'
+import type { HabitatRoomEntry, HabitatSnapshot, RoomMessage } from '../../packages/core/src/habitat'
 import type { HabitatTheme } from '../../packages/core/src/habitat-theme'
 import { habitatApi } from '@/lib/api'
 import { errorText } from '@/lib/use-canvas'
@@ -76,6 +76,60 @@ export function useDrawnTheme(state: HabitatSnapshot | null): { drawn: DrawnThem
     return () => { current = false }
   }, [id, revision])
   return { drawn, error }
+}
+
+/** What was said in a room, read again whenever its revision rises; null until loaded. */
+export function useRoomMessages(id: string, revision: number): { messages: RoomMessage[] | null; error: string | null } {
+  const [read, setRead] = useState<{ id: string; messages: RoomMessage[] } | null>(null)
+  const [error, setError] = useState<string | null>(null)
+  useEffect(() => {
+    let current = true
+    void habitatApi()?.readRoom(id).then(
+      (messages) => {
+        if (!current) return
+        setError(null)
+        setRead({ id, messages })
+      },
+      (err: unknown) => { if (current) setError(errorText(err)) }
+    )
+    return () => { current = false }
+  }, [id, revision])
+  return { messages: read?.id === id ? read.messages : null, error }
+}
+
+const SEEN = 'vibeflow:habitat:seen'
+
+/** Rooms with something the person has not looked at, on this browser. `open` is the one on screen now. */
+export function useUnread(rooms: readonly HabitatRoomEntry[], open: string | null): ReadonlySet<string> {
+  const [seen, setSeen] = useState<Record<string, number>>({})
+  useEffect(() => {
+    try {
+      setSeen(JSON.parse(localStorage.getItem(SEEN) ?? '{}') as Record<string, number>)
+    } catch {
+      // Nothing usable was kept: everything is new.
+    }
+  }, [])
+  const revision = rooms.find((r) => r.id === open)?.revision
+  useEffect(() => {
+    if (!open || revision === undefined) return
+    const look = () => {
+      if (document.hidden) return
+      setSeen((prev) => {
+        if (prev[open] === revision) return prev
+        const next = { ...prev, [open]: revision }
+        try {
+          localStorage.setItem(SEEN, JSON.stringify(next))
+        } catch {
+          // Private browsing: it is only remembered until the page closes.
+        }
+        return next
+      })
+    }
+    look()
+    document.addEventListener('visibilitychange', look)
+    return () => document.removeEventListener('visibilitychange', look)
+  }, [open, revision])
+  return new Set(rooms.filter((r) => r.id !== open && r.revision > (seen[r.id] ?? 0)).map((r) => r.id))
 }
 
 /** One thing at a time that core is asked to do, and why it failed. */

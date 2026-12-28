@@ -221,6 +221,7 @@ test('ids never lead out of the folder', async (t) => {
   }
   // Even an id that got into the file by hand.
   mutateHabitat((s) => ({ agents: [...s.agents, { ...DRAFT, id: '../../outside', createdAt: 1, updatedAt: 1 }] }))
+  assert.equal((await call('state')).rooms.length, 1, 'it gets no room')
   await assert.rejects(call('agent:delete', '../../outside'), /invalid habitat id/)
   assert.ok(existsSync(outside))
 })
