@@ -32,6 +32,8 @@ interface Field {
   hy: number
   hz: number
   seam: number
+  /** Taken away from the others. */
+  cut: boolean
   distance(x: number, y: number, z: number): number
 }
 
@@ -118,7 +120,7 @@ function compile(part: ThemePart, cell: number): Field {
     default: distance = ellipsoid
   }
   return {
-    part, m, hx, hy, hz, seam: Math.max(part.blend ?? 0, 1e-4),
+    part, m, hx, hy, hz, cut: !!part.cut, seam: Math.max(part.blend ?? 0, 1e-4),
     distance: (x, y, z) => distance(m[0] * x + m[1] * y + m[2] * z + m[3], m[4] * x + m[5] * y + m[6] * z + m[7], m[8] * x + m[9] * y + m[10] * z + m[11]),
   }
 }
@@ -128,11 +130,12 @@ const join = (a: number, b: number, k: number) => {
   return h <= 0 ? Math.min(a, b) : Math.min(a, b) - (h * h) / (4 * k)
 }
 
-/** Smooth union of the listed fields. */
+/** Smooth union of the listed fields, less those that cut, which come last. */
 function union(fields: Field[], list: ArrayLike<number>, n: number, x: number, y: number, z: number): number {
   let d = 1e9, k = 0
   for (let i = 0; i < n; i++) {
     const f = fields[list[i]], own = f.distance(x, y, z)
+    if (f.cut) { d = -join(-d, own, f.seam); continue }
     if (d > 1e8) { d = own; k = f.seam; continue }
     const seam = (k + f.seam) / 2
     if (own < d) k = f.seam
@@ -144,7 +147,7 @@ function union(fields: Field[], list: ArrayLike<number>, n: number, x: number, y
 /** Rough surface of a set of parts in square metres, to spread a triangle budget. */
 export function meltArea(parts: ThemePart[]): number {
   let sum = 0
-  for (const { size: [w, h, d] } of parts) sum += Math.PI * Math.cbrt(((w * h) ** 1.6 + (w * d) ** 1.6 + (h * d) ** 1.6) / 3) ** (3 / 1.6)
+  for (const { size: [w, h, d], cut } of parts) if (!cut) sum += Math.PI * Math.cbrt(((w * h) ** 1.6 + (w * d) ** 1.6 + (h * d) ** 1.6) / 3) ** (3 / 1.6)
   return sum * 0.7
 }
 
@@ -161,7 +164,7 @@ export function melt(group: MeltGroup, cell: number): Melted {
 }
 
 /** What the surface depends on; a new colour needs no new surface. */
-const shapeOnly = ({ shape, size, at, turn, round, taper, tube, profile, blend }: ThemePart) => [shape, size, at, turn, round, taper, tube, profile, blend]
+const shapeOnly = ({ shape, size, at, turn, round, taper, tube, profile, blend, cut }: ThemePart) => [shape, size, at, turn, round, taper, tube, profile, blend, cut]
 
 function compute(group: MeltGroup, cell: number): Melted {
   const own = group.own.map((part) => compile(part, cell))
@@ -171,6 +174,7 @@ function compute(group: MeltGroup, cell: number): Melted {
   const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]
   let seam = 0
   for (const f of own) {
+    if (f.cut) continue
     const at = f.part.at ?? [0, 0, 0]
     seam = Math.max(seam, f.seam)
     for (let i = 0; i < 3; i++) {
@@ -193,7 +197,9 @@ function compute(group: MeltGroup, cell: number): Melted {
     const r = Math.sqrt((x - pivot[0]) ** 2 + (y - pivot[1]) ** 2 + (z - pivot[2]) ** 2)
     return r <= near ? crease : r >= far ? 0 : (crease * (far - r)) / (far - near)
   }
-  const ownList = Int16Array.from(own, (_, i) => i), parentList = Int16Array.from(parent, (_, i) => own.length + i)
+  const cutsLast = (list: Int16Array) => list.sort((a, b) => Number(fields[a].cut) - Number(fields[b].cut) || a - b)
+  const ownList = cutsLast(Int16Array.from(own, (_, i) => i)), parentList = cutsLast(Int16Array.from(parent, (_, i) => own.length + i))
+  const cuts = fields.flatMap((f, i) => (f.cut ? [i] : []))
   const someOwn = new Int16Array(own.length), someParent = new Int16Array(parent.length)
   let nOwn = 0, nParent = 0
   const sample = (x: number, y: number, z: number): number => {
@@ -213,9 +219,10 @@ function compute(group: MeltGroup, cell: number): Melted {
   const pick = (from: Int16Array, into: Int16Array, x: number, y: number, z: number): number => {
     let least = 1e9
     const d = distances
-    for (let i = 0; i < from.length; i++) { d[i] = fields[from[i]].distance(x, y, z); least = Math.min(least, d[i]) }
+    for (let i = 0; i < from.length; i++) { d[i] = fields[from[i]].distance(x, y, z); if (!fields[from[i]].cut) least = Math.min(least, d[i]) }
     let n = 0
-    for (let i = 0; i < from.length; i++) if (d[i] < least + radius * 2.6 + fields[from[i]].seam) into[n++] = from[i]
+    // A cut counts where it reaches as near to the surface as the parts do.
+    for (let i = 0; i < from.length; i++) if (d[i] < (fields[from[i]].cut ? -least : least) + radius * 2.6 + fields[from[i]].seam) into[n++] = from[i]
     return n
   }
   const distances = new Float64Array(fields.length)
@@ -279,10 +286,16 @@ function compute(group: MeltGroup, cell: number): Melted {
     normal.push(g[0] / len, g[1] / len, g[2] / len)
 
     let least = 1e9
-    for (let i = 0; i < fields.length; i++) { distances[i] = fields[i].distance(wx, wy, wz); least = Math.min(least, distances[i]) }
+    for (let i = 0; i < fields.length; i++) { distances[i] = fields[i].distance(wx, wy, wz); if (!fields[i].cut) least = Math.min(least, distances[i]) }
     let total = 0
-    for (let i = 0; i < fields.length; i++) total += distances[i] = Math.exp((-9 * (distances[i] - least)) / Math.max(fields[i].seam, cell * 0.5))
-    for (let i = 0; i < fields.length; i++) shares.push(distances[i] / total)
+    let left = 1
+    for (const i of cuts) {
+      // How much of the surface here is the wall of the hollow.
+      const t = clamp(0.5 + (0.5 * (-distances[i] - least)) / Math.max(fields[i].seam, cell * 0.5), 0, 1)
+      distances[i] = left * t; left -= distances[i]
+    }
+    for (let i = 0; i < fields.length; i++) if (!fields[i].cut) total += distances[i] = Math.exp((-9 * (distances[i] - least)) / Math.max(fields[i].seam, cell * 0.5))
+    for (let i = 0; i < fields.length; i++) shares.push(fields[i].cut ? distances[i] : (distances[i] / total) * left)
     if (parent.length) {
       const a = union(fields, ownList, own.length, wx, wy, wz), b = union(fields, parentList, parent.length, wx, wy, wz)
       const k = Math.max(creaseAt(wx, wy, wz), cell * 0.25)

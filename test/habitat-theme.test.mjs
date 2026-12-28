@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { checkTheme, GAITS, JOINTS, LOOK_KEYS, PARTICLES, POSES, SHAPES, SURFACES, THEME_LIMITS } from '../packages/core/src/habitat-theme.ts'
+import { checkTheme, GAITS, JOINTS, LOOK_KEYS, PARTICLES, POSES, PUPILS, SHAPES, SURFACES, THEME_LIMITS } from '../packages/core/src/habitat-theme.ts'
 import { FARM_THEME } from '../packages/core/src/habitat-farm.ts'
 import { OFFICE_THEME } from '../packages/core/src/habitat-office.ts'
 import { themeGuide } from '../packages/core/src/habitat-prompts.ts'
@@ -72,5 +72,18 @@ test('names that would reach an object\'s prototype are refused', () => {
 
 test('the designer\'s guide names every choice the format has', () => {
   const guide = themeGuide()
-  for (const name of [...LOOK_KEYS, ...SURFACES, ...SHAPES, ...GAITS, ...JOINTS, ...POSES, ...PARTICLES]) assert.ok(guide.includes(`\`${name}\``), name)
+  for (const name of [...LOOK_KEYS, ...SURFACES, ...SHAPES, ...GAITS, ...JOINTS, ...POSES, ...PUPILS, ...PARTICLES, 'cut', 'hair', 'sleek', 'iris', 'lid', 'detail']) assert.ok(guide.includes(`\`${name}\``), name)
+})
+
+test('a hollow needs a surface to be cut into, and an eye a lid that exists', () => {
+  const part = (more) => ({ shape: 'sphere', size: [0.2, 0.2, 0.2], material: 'accent', joint: 'head', ...more })
+  const add = (...parts) => (t) => { t.characters.dog.parts = [...parts] }
+  assert.deepEqual(refused(add(part({ blend: 0.02 }), part({ blend: 0.01, cut: true }))), [])
+  assert.deepEqual(refused(add(part({ blend: 0.02 }), part({ cut: true }))), ['characters.dog.parts[1].cut'])
+  assert.deepEqual(refused(add(part({}), part({ blend: 0.01, cut: true }))), ['characters.dog.parts[1].cut'])
+  assert.deepEqual(refused(add(part({ blend: 0.02, joint: undefined }), part({ blend: 0.01, cut: true }))), ['characters.dog.parts[1].cut'])
+  const eye = (more) => (t) => { t.characters.dog.eyes = [{ at: [0, 1, 0], size: 0.05, iris: '#805020', ...more }] }
+  assert.deepEqual(refused(eye({ lid: 'accent', pupil: 'slit', turn: 30 })), [])
+  assert.deepEqual(refused(eye({ lid: 'gold' })), ['characters.dog.eyes[0].lid'])
+  assert.deepEqual(refused(eye({ pupil: 'star' })), ['characters.dog.eyes[0].pupil'])
 })

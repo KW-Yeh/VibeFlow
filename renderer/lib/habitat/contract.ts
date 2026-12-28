@@ -98,8 +98,8 @@ export interface CharacterRig {
   root: THREE.Group
   /** Every joint the theme names, plus `body`. A joint's rest position is its pivot. */
   joints: Record<string, THREE.Object3D>
-  /** Scaled flat in y to blink. */
-  eyes: THREE.Object3D[]
+  /** 0 shut, 1 open, a little more when surprised. */
+  blink(open: number): void
   dispose(): void
 }
 

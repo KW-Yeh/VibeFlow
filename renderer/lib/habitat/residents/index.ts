@@ -52,7 +52,6 @@ interface Doll {
   steps: Steps
   joints: Joint[]
   byName: Map<string, Joint>
-  eyeHeights: number[]
   layers: Layer[]
   pose: Float32Array
   /** Where it was drawn last, to know how it really moved. */
@@ -127,7 +126,6 @@ export function createResidents(scene: THREE.Scene): Residents {
     return {
       id: r.id, character, color: r.color, walker, body, rig, joints, size,
       steps: createSteps(body), byName: new Map(joints.map((j, i) => [names[i], j])),
-      eyeHeights: rig.eyes.map((eye) => eye.scale.y),
       layers: [{ name: walker.act, weight: 1, since: 0, seat: walker.seat }], pose: new Float32Array(POSE_SIZE),
       x: walker.x, z: walker.z, heading: walker.heading, y: NaN, slope: 0, tilt: 0, pace: 0, lookX: 0, lookY: 0, clock: seed * 0.37, top: body.height,
     }
@@ -291,8 +289,7 @@ export function createResidents(scene: THREE.Scene): Residents {
     if (head) head.node.position.z += pose[CH.headZ]
     plantLegs(doll)
 
-    const open = clamp(pose[CH.eyes] * (pose[CH.eyes] > 0.5 ? blink(doll.clock) : 1), 0.05, 1.3)
-    rig.eyes.forEach((eye, i) => { eye.scale.y = doll.eyeHeights[i] * open })
+    rig.blink(pose[CH.eyes] * (pose[CH.eyes] > 0.5 ? blink(doll.clock) : 1))
     doll.top = body.height * pose[CH.top] + pose[CH.lift]
   }
 

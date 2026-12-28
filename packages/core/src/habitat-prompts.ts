@@ -4,7 +4,7 @@
  */
 import type { HabitatAgent, Temperament } from './habitat'
 import {
-  GAITS, JOINTS, LOOK_ASPECTS, LOOK_KEYS, PARTICLES, POSES, SHAPES, SURFACES, THEME_LIMITS as L,
+  GAITS, JOINTS, LOOK_ASPECTS, LOOK_KEYS, PARTICLES, POSES, PUPILS, SHAPES, SURFACES, THEME_LIMITS as L,
   type LookKey, type ThemeProblem,
 } from './habitat-theme'
 
@@ -144,6 +144,8 @@ export function themeGuide(): string {
 
 - 必填：\`color\`、\`surface\`。\`surface\` 是 ${code(SURFACES)} 之一。
 - 可省略：\`color2\`（噪聲混入的第二色）、\`roughness\`（0 像鏡子，1 像粉筆）、\`metalness\`（通常只用 0 或 1）、\`subsurface\`（透光程度，用在耳朵、葉片、皮膚）、\`glow\`（自發光 0 到 20，大於 1 會有光暈）、\`grain\`（紋理重複一次的大小，公尺）。
+- 只對 \`fur\` 有用，可省略：\`hair\`（毛長，公尺，0 到 0.3；短絨布偶約 0.012、長毛尾巴約 0.03、真實動物身體約 0.04）、\`sleek\`（0 豎起，1 順貼身體；短絨約 0.25，動物約 0.6）。同一隻動物的臉、身體、尾巴用不同毛長的材質。
+- 想讓角色像真的布偶：頭大腿短、每塊布料是一個材質、鼻子與嘴巴用 \`fabric\` 的細 capsule 當繡線、眼睛不寫 \`lid\`。
 - \`accent\` 是保留的材質名稱：代表那個 agent 的代表色，直接在部件的 \`material\` 使用，不用定義。
 
 ## 物件 \`objects\`
@@ -157,6 +159,7 @@ export function themeGuide(): string {
 - \`round\`（box）：邊緣圓角 0 到 1。\`taper\`（cylinder、box）：頂端寬度除以底部寬度，0 到 3。\`tube\`（torus）：管粗除以環半徑。
 - \`profile\`（lathe 必填）：由下到上 2 到 32 個 [半徑 0-1, 高度 0-1]，繞 y 軸旋轉成形，適合花瓶、燈罩、桶子。
 - \`blend\`：接縫寬度（公尺）。同一個關節下有 \`blend\` 的部件會融合成一個平滑表面，適合身體與四肢。
+- \`cut\`：\`true\` 表示從融合的表面挖掉這個形狀，凹面用這個部件的材質；需要 \`blend\`，且同一個關節下要有其他帶 \`blend\` 的部件。用在眼窩、耳朵內側、布偶的拼片接縫。
 - \`joint\`：只用在角色。
 - capsule 與 cylinder 沿 y 軸直立；torus 平放；foliage 用葉片填滿橢球，適合樹冠與灌木。
 
@@ -173,7 +176,8 @@ export function themeGuide(): string {
 - \`height\`：身高（公尺），名牌放在上面。\`speed\`（可省略）：走路速度，公尺／秒，0.05 到 5。
 - \`parts\`：和物件的部件一樣，座標從腳底的原點算起，臉朝 +z。每個部件用 \`joint\` 說明跟著哪個關節動，省略就是 \`body\`。
 - \`joints\`：\`{ 關節名稱: { "pivot": [x, y, z], "parent"?: 關節名稱 } }\`，最多 32 個。\`pivot\` 是轉動的點，也從腳底的原點算起；\`parent\` 省略就是 \`body\`。\`body\` 不用寫。不能互為父子。
-- \`eyes\`（可省略，最多 8 個）：\`{ "at", "size", "joint"? }\`，會眨眼的深色亮球；放在頭上時 \`joint\` 寫 \`head\`。
+- \`eyes\`（可省略，最多 8 個）：\`{ "at", "size", "joint"? }\`，會眨眼的深色亮球；放在頭上時 \`joint\` 寫 \`head\`。加上 \`iris\`（虹膜顏色）就是有虹膜與瞳孔的眼睛，沒有眼皮時像布偶的塑膠眼珠，另可寫 \`pupil\`（${code(PUPILS)}）、\`turn\`（看的方向，0 朝 +z，左眼（+x）為正）、\`lid\`（眼皮的材質名稱）。眼睛周圍用 \`cut\` 淺淺壓凹會更自然。
+- \`detail\`（可省略，0.25 到 4，預設 1）：近看時融合表面的面數倍率。有接縫與小部件的角色用 3 到 4；愈高載入愈久。
 
 有 \`blend\` 的部件也會和父關節的表面融在一起；想保留清楚的邊界（頭髮、項圈、腰帶），就在中間加一個沒有部件的關節。
 

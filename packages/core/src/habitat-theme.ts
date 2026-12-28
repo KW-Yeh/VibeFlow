@@ -56,6 +56,10 @@ export interface ThemeMaterial {
   glow?: number
   /** Size in metres of one repeat of the surface pattern. */
   grain?: number
+  /** fur only: length of the hair in metres; absent = in proportion to `grain`. */
+  hair?: number
+  /** fur only: 0 stands on end, 1 lies flat along the body. */
+  sleek?: number
 }
 
 export const SHAPES = ['box', 'sphere', 'capsule', 'cylinder', 'cone', 'torus', 'lathe', 'foliage'] as const
@@ -81,6 +85,8 @@ export interface ThemePart {
   profile?: Vec2[]
   /** Parts with a blend under one joint melt into a single smooth surface; the value is the seam width in metres. */
   blend?: number
+  /** With `blend`: taken away from the surface instead of added; the hollow shows this part's material. */
+  cut?: boolean
   /** Characters only: which joint moves this part; absent = `body`. */
   joint?: string
 }
@@ -113,6 +119,21 @@ export const JOINTS = [
   'legL', 'legR', 'shinL', 'shinR', 'legFL', 'legFR', 'legBL', 'legBR', 'wingL', 'wingR',
 ] as const
 
+export const PUPILS = ['round', 'slit'] as const
+
+/** An eye that blinks: a dark glossy ball, or with `iris` one that has an iris and a pupil. */
+export interface ThemeEye {
+  at: Vec3
+  size: number
+  joint?: string
+  /** Which way it looks, about y; 0 is along +z, a left eye turns positive. */
+  turn?: number
+  iris?: Hex
+  pupil?: (typeof PUPILS)[number]
+  /** Material of the lid that closes over it; without one the ball is flattened to blink. */
+  lid?: string
+}
+
 export interface ThemeCharacter {
   /** Shown in the character picker: 「柴犬」、「資深工程師」. */
   label: string
@@ -122,8 +143,9 @@ export interface ThemeCharacter {
   parts: ThemePart[]
   /** Where each joint turns, from the character's origin at its feet. `body` needs no entry; a parent defaults to `body`. */
   joints: Record<string, { pivot: Vec3; parent?: string }>
-  /** Eyes: small dark glossy spheres that blink. */
-  eyes?: { at: Vec3; size: number; joint?: string }[]
+  eyes?: ThemeEye[]
+  /** Triangles spent on the melted surfaces seen close, 1 = the usual number. */
+  detail?: number
   /** Metres a second at a walk. */
   speed?: number
 }
@@ -260,7 +282,7 @@ export interface HabitatTheme {
 
 /** What keeps a theme drawable on an ordinary laptop. */
 export const THEME_LIMITS = {
-  bytes: 512_000, materials: 64, objects: 80, partsPerObject: 80, characters: 16, placements: 400, copies: 6000,
+  bytes: 512_000, materials: 128, objects: 80, partsPerObject: 80, characters: 16, placements: 400, copies: 6000,
   stations: 24, mirrors: 3, lamps: 8, particleSets: 6, particles: 4000, ground: 200,
 } as const
 
@@ -333,6 +355,7 @@ const shape = (required: Fields, optional: Fields = {}): Check => (value, path, 
 
 const L = THEME_LIMITS
 const unit = num(0, 1)
+const flag: Check = (value, path, out) => { if (typeof value !== 'boolean') say(out, path, 'must be true or false') }
 const place = num(-L.ground, L.ground)
 const at3 = tuple(place, place, place)
 const turn = num(-360, 360)
@@ -342,7 +365,7 @@ const rect = tuple(place, place, num(0.1, L.ground), num(0.1, L.ground))
 
 const part = shape(
   { shape: oneOf(SHAPES), size: tuple(num(0.002, L.ground), num(0.002, L.ground), num(0.002, L.ground)), material: key },
-  { at: at3, turn: turn3, round: unit, taper: num(0, 3), tube: num(0.02, 1), profile: list(tuple(unit, unit), 32, 2), blend: num(0, 1), joint: key }
+  { at: at3, turn: turn3, round: unit, taper: num(0, 3), tube: num(0.02, 1), profile: list(tuple(unit, unit), 32, 2), blend: num(0, 1), cut: flag, joint: key }
 )
 const placement = shape({ object: key }, {
   at: at3, turn, scale: num(0.05, 20),
@@ -364,13 +387,13 @@ const themeCheck = shape({
     paths: list(shape({ points: list(tuple(place, place), 32, 2), width: num(0.1, 20), material: key }), 12),
   }),
   materials: named(shape({ color: hex, surface: oneOf(SURFACES) }, {
-    color2: hex, roughness: unit, metalness: unit, subsurface: unit, glow: num(0, 20), grain: num(0.01, 20),
+    color2: hex, roughness: unit, metalness: unit, subsurface: unit, glow: num(0, 20), grain: num(0.01, 20), hair: num(0, 0.3), sleek: unit,
   }), L.materials, 1),
   objects: named(shape({ parts: list(part, L.partsPerObject, 1) }, { solid: num(0, 50), sway: unit }), L.objects),
   characters: named(shape({
     label: text(20, 1), gait: oneOf(GAITS), height: num(0.1, 10), parts: list(part, L.partsPerObject, 1),
     joints: named(shape({ pivot: at3 }, { parent: key }), 32),
-  }, { eyes: list(shape({ at: at3, size: num(0.002, 1) }, { joint: key }), 8), speed: num(0.05, 5) }), L.characters, 1),
+  }, { eyes: list(shape({ at: at3, size: num(0.002, 1) }, { joint: key, turn, iris: hex, pupil: oneOf(PUPILS), lid: key }), 8), speed: num(0.05, 5), detail: num(0.25, 4) }), L.characters, 1),
   placements: list(placement, L.placements),
   stations: list(shape({ at: at3, pose: oneOf(POSES) }, { turn, seat: num(0, 5), activity: text(20), props: list(placement, 24) }), L.stations, 1),
   roam: list(rect, 12, 1),
@@ -395,6 +418,9 @@ function checkNames(theme: HabitatTheme, out: ThemeProblem[]): void {
   const parts = (items: ThemePart[], path: string) => items.forEach((item, i) => {
     material(item.material, `${path}[${i}].material`)
     if (item.shape === 'lathe' && !item.profile) say(out, `${path}[${i}].profile`, 'is missing (a lathe needs one)')
+    if (item.cut && !(item.blend && items.some((p) => p.blend && !p.cut && p.shape !== 'foliage' && (p.joint ?? 'body') === (item.joint ?? 'body')))) {
+      say(out, `${path}[${i}].cut`, 'needs a blend, and a part with a blend under the same joint to cut into')
+    }
   })
   material(theme.ground.material, 'ground.material')
   if (theme.ground.cover) material(theme.ground.cover.material, 'ground.cover.material')
@@ -407,7 +433,10 @@ function checkNames(theme: HabitatTheme, out: ThemeProblem[]): void {
       if (used && used !== 'body' && !Object.hasOwn(item.joints, used)) say(out, path, `no joint is named ${used}`)
     }
     item.parts.forEach((p, i) => joint(p.joint, `${at}.parts[${i}].joint`))
-    item.eyes?.forEach((eye, i) => joint(eye.joint, `${at}.eyes[${i}].joint`))
+    item.eyes?.forEach((eye, i) => {
+      joint(eye.joint, `${at}.eyes[${i}].joint`)
+      if (eye.lid) material(eye.lid, `${at}.eyes[${i}].lid`)
+    })
     for (const [own, value] of Object.entries(item.joints)) {
       joint(value.parent, `${at}.joints.${own}.parent`)
       const seen = new Set([own])

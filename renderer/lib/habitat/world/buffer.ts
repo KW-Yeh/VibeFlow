@@ -15,6 +15,9 @@ export interface Stuff {
   subsurface: number
   glow: number
   accent: number
+  /** Fur: metres of hair, when the theme says; how flat it lies. */
+  hair?: number
+  sleek: number
 }
 
 const bytes = (hex: string): [number, number, number] => {
@@ -39,6 +42,8 @@ export function resolveStuff(theme: HabitatTheme, name: string, maps: SurfaceMap
     subsurface: m.subsurface ?? d.subsurface,
     glow: m.glow ?? (m.surface === 'screen' ? 1.2 : 0),
     accent: name === 'accent' ? 1 : 0,
+    hair: m.hair,
+    sleek: m.sleek ?? 0,
   }
 }
 
@@ -55,6 +60,7 @@ export class MeshBuffer {
   /** Characters only. */
   bones: number[] = []
   weights: number[] = []
+  /** Two numbers a vertex: length of the hair, how flat it lies. */
   fur: number[] = []
 
   get count(): number { return this.position.length / 3 }
@@ -81,7 +87,7 @@ export class MeshBuffer {
     if (this.bones.length) {
       g.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint8Array(this.bones), 4))
       g.setAttribute('skinWeight', new THREE.BufferAttribute(new Float32Array(this.weights), 4))
-      g.setAttribute('hFur', new THREE.BufferAttribute(new Float32Array(this.fur), 1))
+      g.setAttribute('hFur', new THREE.BufferAttribute(new Float32Array(this.fur), 2))
     }
     g.setIndex(this.count > 65535 ? new THREE.BufferAttribute(new Uint32Array(this.index), 1) : new THREE.BufferAttribute(new Uint16Array(this.index), 1))
     return g

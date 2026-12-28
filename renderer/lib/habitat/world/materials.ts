@@ -368,17 +368,18 @@ nonPerturbedNormal = normal;
       key: 'fur',
       uniforms: surface(accent),
       vertexHead: `${SURFACE_VERTEX_HEAD}
-attribute float hFur;
+attribute vec2 hFur;
 varying float vShell;
 `,
       vertex: SURFACE_VERTEX(/* glsl */ `
 int s = gl_InstanceID;
 vShell = (float((s & 1) * 8 + (s & 2) * 2 + ((s & 4) >> 1) + ((s & 8) >> 3)) + 1.0) / ${FUR_SHELLS}.0;
-if (hFur < 0.0005) vShell = 0.0;
+if (hFur.x < 0.0005) vShell = 0.0;
 // Hair lies back and down, more so towards its tip.
 vec3 lie = vec3(0.0, -0.75, -0.55);
 lie -= normal * min(0.0, dot(lie, normal));
-transformed += (normal * vShell + lie * vShell * vShell * 0.75) * hFur;
+// Sleek hair leaves the skin at a slant; the rest only bends over at its tip.
+transformed += (normal * vShell * (1.0 - 0.6 * hFur.y) + lie * vShell * mix(vShell * 0.75, 1.0, hFur.y)) * hFur.x;
 `),
       fragmentHead: `${SURFACE_FRAGMENT_HEAD}\nvarying float vShell;\n`,
       fragment: [

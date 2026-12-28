@@ -13,7 +13,7 @@ mat4 boneBefore(float i) {
 }
 #endif
 // How long a character's hair stands off its skin; 0 where a mesh has none.
-attribute float hFur;
+attribute vec2 hFur;
 uniform mat4 uBefore;
 uniform mat4 uViewBefore;
 uniform float uShutter;
@@ -21,7 +21,7 @@ varying vec4 vNow;
 varying vec4 vThen;
 varying float vZ;
 void main() {
-  vec4 at0 = vec4(position + normal * hFur, 1.0);
+  vec4 at0 = vec4(position + normal * hFur.x, 1.0);
 #ifdef USE_SKINNING
   // Bones hold world matrices, so the skinned point is already in the world.
   #include <skinbase_vertex>
