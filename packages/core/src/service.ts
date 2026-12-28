@@ -136,7 +136,7 @@ import { extractCriteria, isCanvasKey, MAX_SIGNALS, NO_REMOTE, parseCanvasKey, p
 import { buildLaunchCommand, type LaunchSpec } from './launch'
 import { isHabitatKey } from './habitat'
 import { createHabitat } from './habitat-service'
-import { parseRoles } from './canvas-roles'
+import { OPTIONAL_ROLES, parseRoles, ROLE_IDS, type RoleId } from './canvas-roles'
 import { roleDocs, roleText } from './roles'
 import { FARM_THEME } from './habitat-farm'
 import { OFFICE_THEME } from './habitat-office'
@@ -1384,6 +1384,16 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     const effort = p.effort === undefined || p.effort === null || p.effort === '' ? undefined : str(p.effort, 'effort')
     if (effort && !['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(effort)) invalid('invalid effort')
     return { agent, model, effort: effort as Task['effort'] }
+  }
+
+  function planRole(value: unknown): RoleId {
+    if (!ROLE_IDS.includes(value as RoleId)) invalid(`role must be one of ${ROLE_IDS.join(', ')}`)
+    return value as RoleId
+  }
+
+  function roleList(value: unknown): RoleId[] {
+    if (!Array.isArray(value) || value.length > ROLE_IDS.length) return invalid('with must be a list of roles')
+    return value.map((v) => (OPTIONAL_ROLES.includes(v as RoleId) ? (v as RoleId) : invalid(`with takes ${OPTIONAL_ROLES.join(', ')}`)))
   }
 
   function researchRoute(value: unknown): ResearchRoute {
@@ -2982,10 +2992,10 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return canvas.setResearchRoute(str(p.researchId, 'researchId'), researchRoute(p.route))
     },
     'canvas:research:continue': (payload) => {
-      const p = obj<{ researchId: unknown; text?: unknown }>(payload, 'payload')
+      const p = obj<{ researchId: unknown; text?: unknown; role?: unknown }>(payload, 'payload')
       const text = p.text === undefined ? undefined : str(p.text, 'text')
       if (text && text.length > MAX_MESSAGE_LENGTH) invalid(`text must be at most ${MAX_MESSAGE_LENGTH} characters`)
-      return canvas.continueResearch(str(p.researchId, 'researchId'), text)
+      return canvas.continueResearch(str(p.researchId, 'researchId'), text, p.role === undefined ? undefined : planRole(p.role))
     },
     'canvas:research:recheck': (researchId) => canvas.recheckResearch(str(researchId, 'researchId')),
     'canvas:research:decide': (payload) => {
@@ -3014,6 +3024,9 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         plan: readText(path.join(dir, 'plan.md')),
         tasks: readText(path.join(dir, 'tasks.json')),
         conclusion: readText(path.join(dir, 'conclusion.md')),
+        brief: readText(path.join(dir, 'brief.md')),
+        ux: readText(path.join(dir, 'ux.md')),
+        architecture: readText(path.join(dir, 'architecture.md')),
         criteria: extractCriteria(spec),
       }
     },
@@ -3176,11 +3189,13 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       })
     },
     'canvas:research:report': (payload) => {
-      const p = obj<{ sessionKey: unknown; route?: unknown; kind?: unknown; reason?: unknown; done?: unknown }>(payload, 'payload')
+      const p = obj<{ sessionKey: unknown; route?: unknown; kind?: unknown; with?: unknown; back?: unknown; reason?: unknown; done?: unknown }>(payload, 'payload')
       const parsed = parseCanvasKey(str(p.sessionKey, 'sessionKey'))
       if (!parsed || parsed.kind !== 'research') throw new CanvasError('NOT_A_RESEARCH', '這不是工廠研究的 session')
+      if (!canvas.knowsKey(p.sessionKey as string)) throw new CanvasError('STAGE_OVER', '這一段規劃已經交給下一個角色了，不用再回報')
       const reason = p.reason === undefined ? undefined : str(p.reason, 'reason')
-      if (p.route !== undefined) return canvas.reportRoute(parsed.id, researchRoute(p.route), { ...(p.kind === undefined ? {} : { kind: researchKind(p.kind) }), reason })
+      if (p.route !== undefined) return canvas.reportRoute(parsed.id, researchRoute(p.route), { ...(p.kind === undefined ? {} : { kind: researchKind(p.kind) }), ...(p.with === undefined ? {} : { with: roleList(p.with) }), reason })
+      if (p.back !== undefined) return canvas.reportBack(parsed.id, planRole(p.back), reason ?? '')
       if (p.kind !== undefined) return canvas.reportKind(parsed.id, researchKind(p.kind), reason)
       return canvas.researchDone(parsed.id)
     },
@@ -3273,7 +3288,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       const dir = item.kind === 'plan' ? researchDir(item.id) : taskDir(item.id)
       if (what === 'report') return item.kind === 'task' && Number.isInteger(seq) ? readText(path.join(dir, 'runs', `${seq}.md`)) : null
       const found = readText(path.join(dir, `${what}.md`))
-      return found === null && item.kind === 'plan' && what === 'spec' ? readText(path.join(dir, 'conclusion.md')) : found
+      return found === null && item.kind === 'plan' && what === 'spec' ? readText(path.join(dir, 'conclusion.md')) ?? readText(path.join(dir, 'brief.md')) : found
     },
     conversation(key) {
       if (!progress.isTracking(key)) return []

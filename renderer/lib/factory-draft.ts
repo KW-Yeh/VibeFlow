@@ -24,7 +24,7 @@ export type FactoryFocus = 'composer' | 'search'
 
 const KEY = 'vibeflow:factory-draft'
 const KINDS: readonly string[] = ['feature', 'bug', 'refactor', 'investigation']
-const ROUTES: readonly string[] = ['quick', 'standard']
+const ROUTES: readonly string[] = ['quick', 'standard', 'large', 'clarify']
 const BLANK: FactoryDraft = { text: '', projectPath: null, kind: '', route: '', files: [] }
 const EMPTY: Box = { ...BLANK, shelved: [] }
 

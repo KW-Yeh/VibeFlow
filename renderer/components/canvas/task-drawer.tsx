@@ -1,6 +1,7 @@
 import { ExternalLink, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 
+import { planUsages, STAGE_LABELS, stageOf } from '../../../packages/core/src/canvas-stages'
 import { SCOPE_LABELS, SESSIONLESS, adjustSessionKey, currentNode, currentRun, inCloud, nodeSessionKey, researchSessionKey } from '../../../packages/core/src/canvas'
 import { currentVersion } from '../../../packages/core/src/canvas-adjust'
 import { AttentionFailureLine } from '@/components/attention-failure-line'
@@ -366,8 +367,8 @@ function terminalOf(item: FactoryItem, tasks: readonly CanvasTask[], assessor: b
   if (item.kind === 'plan') {
     const { plan } = item
     return {
-      entry: plan.sessionClosed ? null : { key: researchSessionKey(plan.id), ownerId: plan.id },
-      note: `目前步驟：${plan.kind === 'investigation' ? '調查' : '規劃'}。只能讀專案，不會改程式碼。`,
+      entry: plan.sessionClosed ? null : { key: researchSessionKey(plan), ownerId: plan.id },
+      note: `目前步驟：${stageOf(plan) !== 'intake' ? STAGE_LABELS[stageOf(plan)] : plan.kind === 'investigation' ? '調查' : '規劃'}。只能讀專案，不會改程式碼。`,
       empty: '規格確認後，對話已關閉。在「概覽」按「追問」，可以接回原本的對話。',
       readOnly: false,
     }
@@ -399,7 +400,7 @@ function Facts({ item, state, progress, now }: { item: FactoryItem; state: Canva
   const task = item.kind === 'task' ? item.task : null
   // A session's usage joins its step or plan once that is over.
   const live = progress && (task ? currentRun(task) : !plan?.usage) ? progress.runUsage : null
-  const cost = spent([plan?.usage, ...(task?.runs.map((r) => r.usage) ?? []), live])
+  const cost = spent([...(plan ? planUsages(plan) : []), ...(task?.runs.map((r) => r.usage) ?? []), live])
   const tokens = cost ? usageTotal(cost) : 0
   const facts = [
     `${new Date(task?.createdAt ?? plan!.createdAt).toLocaleString('zh-TW', { month: 'numeric', day: 'numeric', hour: '2-digit', minute: '2-digit', hour12: false })} 交辦`,
@@ -485,7 +486,7 @@ export function TaskDrawer({ state, now, selected, tab: asked, visible, decision
 
   const live = useMemo(() => {
     const keys = new Set<string>()
-    for (const r of state.researches) if (!r.sessionClosed) keys.add(researchSessionKey(r.id))
+    for (const r of state.researches) if (!r.sessionClosed) keys.add(researchSessionKey(r))
     for (const t of state.tasks) {
       const run = t.runs[t.runs.length - 1]
       if (run && !run.endedAt) keys.add(nodeSessionKey(t.id, run.seq))

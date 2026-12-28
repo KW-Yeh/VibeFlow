@@ -2,6 +2,7 @@ import { Check, ExternalLink, Loader2 } from 'lucide-react'
 import { useState } from 'react'
 
 import { inCloud } from '../../../packages/core/src/canvas'
+import { planUsages } from '../../../packages/core/src/canvas-stages'
 import { ProgressBar, formatTokens, usageTotal } from '@/components/task-progress'
 import { Button } from '@/components/ui/button'
 import { canvasApi, openExternal } from '@/lib/api'
@@ -153,7 +154,8 @@ export function TaskRow({ item, state, now, selected, onOpen, run, connected }: 
 export function DoneRow({ item, state, selected, onOpen }: { item: FactoryItem; state: CanvasState; selected: boolean; onOpen: OpenItem }) {
   const at = finishedAt(item)
   const task = item.kind === 'task' ? item.task : null
-  const cost = task && spent([...task.runs.map((r) => r.usage), state.researches.find((r) => r.id === task.researchId)?.usage])
+  const planned = task && state.researches.find((r) => r.id === task.researchId)
+  const cost = task && spent([...task.runs.map((r) => r.usage), ...(planned ? planUsages(planned) : [])])
   const facts = [
     typeLabel(item, state.templates),
     item.projectName,

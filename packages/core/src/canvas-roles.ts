@@ -98,7 +98,7 @@ export function stepMethods(node: Pick<LoopNode, 'kind' | 'role'>, kind: Researc
 
 /** Whose method one planning session follows when it writes the whole plan by itself. */
 export function plannerOf(route: ResearchRoute, kind: ResearchKind): { role: RoleId; methods: MethodId[] } | null {
-  if (kind === 'investigation') return null
+  if (kind === 'investigation' || route === 'large' || route === 'clarify') return null
   const own: MethodId[] = kind === 'bug' ? ['debug'] : kind === 'refactor' ? ['refactor'] : []
   if (route === 'quick') return { role: 'dev', methods: ['quick-spec', ...own] }
   return { role: kind === 'feature' ? 'pm' : 'dev', methods: [...own, 'slicing'] }

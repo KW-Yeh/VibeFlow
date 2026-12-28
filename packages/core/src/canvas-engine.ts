@@ -42,6 +42,7 @@ import {
   parseScope,
   repeatedFailure,
   repeatedKeys,
+  section,
   quickProblems,
   researchProblems,
   adjustSessionKey,
@@ -88,6 +89,7 @@ import {
   deliverableFormat,
   planChangedMessage,
   planGuide,
+  stageGuide,
   GUIDE_FILE,
   nodeBrief,
   planReminder,
@@ -105,7 +107,8 @@ import { WAIT_ACTIONS, planActions, type DecideAction, type PlanAction } from '.
 import { createAdjusting } from './canvas-adjusting'
 import { QUIT_AT_ONCE, nightOpenings } from './canvas-night'
 import type { PreflightResult } from './canvas-preflight'
-import { plannerOf, readsCold, stepMethods, withRoleAgents, type MethodId, type RoleId, type RolesSettings } from './canvas-roles'
+import { givenFiles, MAX_SEND_BACKS, nextRole, planOrder, rolesBefore, sizeOf, STAGE_FILES, STAGE_LABELS, stageOf, stageProblems, type StageFiles, type StageRole } from './canvas-stages'
+import { plannerOf, readsCold, roleAgent, stepMethods, withRoleAgents, type MethodId, type RoleId, type RolesSettings } from './canvas-roles'
 import { createShift } from './canvas-shift'
 import { scopeViolations, taskChanges } from './canvas-scope'
 import type { AgentCliId } from './agents'
@@ -266,7 +269,7 @@ const AT_ONCE = `的 agent ${QUIT_AT_ONCE}了，可能沒有安裝、沒有登�
 const SILENT = 'agent 一直沒有動靜，可能停在信任資料夾或登入的畫面'
 /** The person acted: what VibeFlow tried by itself starts over. */
 const FRESH = { fixes: undefined, reminded: undefined, firstReply: undefined, reopened: undefined }
-const PLAN_FRESH = { reminded: undefined, firstReply: undefined, reopened: undefined }
+const PLAN_FRESH = { handoff: undefined, reminded: undefined, firstReply: undefined, reopened: undefined }
 /** At work again without the page: maybe the person in the terminal, maybe the agent by itself, so the limits stay. */
 const TALKED = { firstReply: undefined }
 /** Waits that end by themselves when the agent is seen at work again. */
@@ -327,6 +330,11 @@ export function createCanvasEngine(deps: CanvasDeps) {
   function requireResearch(id: string): Research {
     return findResearch(id) ?? fail('UNKNOWN_RESEARCH', `找不到研究 ${id}`)
   }
+
+  /** The session at work on the plan now: a role that took over has one of its own. */
+  const planKey = (id: string) => researchSessionKey(findResearch(id) ?? { id })
+  /** A session of a role that has handed over is history. */
+  const isCurrent = (key: string, id: string) => planKey(id) === key
 
   function patchTask(id: string, fn: (t: CanvasTask) => CanvasTask): CanvasTask | undefined {
     let out: CanvasTask | undefined
@@ -429,7 +437,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const parsed = parseCanvasKey(key)!
     if (parsed.kind === 'research') {
       const r = findResearch(parsed.id)
-      return r ? planTarget(r) : null
+      return r && isCurrent(key, r.id) ? planTarget(r) : null
     }
     const task = findTask(parsed.taskId)
     if (parsed.kind === 'adjust') return task?.adjustment ? adjusting.target(task) : null
@@ -493,14 +501,17 @@ export function createCanvasEngine(deps: CanvasDeps) {
     if (plan) deps.notify('waiting', plan)
   }
 
-  function researchFiles(id: string) {
+  function researchFiles(id: string): StageFiles & { scope: string | null } {
     const dir = deps.researchDir(id)
     const read = (name: string) => deps.readText(path.join(dir, name))
-    return { spec: read('spec.md'), plan: read('plan.md'), tasks: read('tasks.json'), conclusion: read('conclusion.md'), scope: read('scope.json') }
+    return { spec: read('spec.md'), plan: read('plan.md'), tasks: read('tasks.json'), conclusion: read('conclusion.md'), scope: read('scope.json'), brief: read('brief.md'), ux: read('ux.md'), architecture: read('architecture.md') }
   }
 
   /** What the plan still lacks for its size and kind, in the agent's words. */
   function planProblems(r: Research, files = researchFiles(r.id)): string[] {
+    const role = stageOf(r)
+    if (role !== 'intake') return [...takenOver(r, role), ...stageProblems(role, r.kind, files)]
+    if (sizeOf(r) === 'large') return ['還沒回報這次需要哪些角色：VF canvas research route large --kind <類型> --with <角色> --reason "<理由>"']
     if (r.route !== 'quick' || !r.kind || r.kind === 'investigation') return researchProblems(r.kind, { ...files, scope: r.asksScope ? files.scope : undefined })
     const { problems, tooBig } = quickProblems(files)
     if (!tooBig) return problems
@@ -509,12 +520,29 @@ export function createCanvasEngine(deps: CanvasDeps) {
       : `範圍已經超過「小改動」：改報 VF canvas research route standard --reason "<理由>"，再依更新後的 ${GUIDE_FILE} 補齊規格`]
   }
 
-  /** Null while the kind is still open. */
+  const given = (id: string, file = '') => path.join(deps.researchDir(id), 'given', file)
+
+  /** Files of an earlier role that were changed since this one began. */
+  function takenOver(r: Research, role: StageRole): string[] {
+    return givenFiles(r, role).flatMap(({ file, owner }) => {
+      const before = deps.readText(given(r.id, file))
+      if (before === null || before === deps.readText(path.join(deps.researchDir(r.id), file))) return []
+      return [`${file} 由${STAGE_LABELS[owner]}負責，不能改。用 given/${file} 蓋回去${owner === 'analyst' ? '' : `；真的有缺口就用 VF canvas research back ${owner} --reason "<理由>" 退回`}`]
+    })
+  }
+
+  /** Null while the kind is still open, or when the roles take over. */
   function guideOf(r: Research): string | null {
-    if (!r.kind) return null
-    const route = r.route ?? 'standard'
+    const role = stageOf(r)
+    const { templates, settings } = state()
+    if (role !== 'intake') {
+      const methods: MethodId[] = role === 'po' ? ['slicing', 'readiness'] : role === 'pm' && r.kind === 'bug' ? ['debug'] : role === 'pm' && r.kind === 'refactor' ? ['refactor'] : []
+      return stageGuide({ role, text: deps.roleText(role, methods, settings.roles?.[role]?.extra), kind: r.kind, roles: r.roles ?? [], templates })
+    }
+    const route = sizeOf(r) ?? 'standard'
+    if (!r.kind || route === 'large' || route === 'clarify') return null
     const by = plannerOf(route, r.kind)
-    return planGuide({ route, kind: r.kind, role: by ? deps.roleText(by.role, by.methods, state().settings.roles?.[by.role]?.extra) : '', templates: state().templates })
+    return planGuide({ route, kind: r.kind, role: by ? deps.roleText(by.role, by.methods, settings.roles?.[by.role]?.extra) : '', templates })
   }
 
   function writeGuide(id: string): void {
@@ -525,7 +553,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   }
 
   function planTarget(r: Research): ProgressTarget {
-    return { taskId: researchSessionKey(r.id), agent: r.agent, worktreePath: deps.researchDir(r.id), sessionId: r.agent === 'claude' ? r.sessionId : undefined, since: r.createdAt }
+    return { taskId: researchSessionKey(r), agent: r.agent, worktreePath: deps.researchDir(r.id), sessionId: r.agent === 'claude' ? r.sessionId : undefined, since: r.stages?.at(-1)?.startedAt ?? r.createdAt }
   }
 
   /** Start planning, or with `back` go on in its own conversation where there is one; `say` is the next thing it is told. */
@@ -533,7 +561,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const r = findResearch(id)
     // Deleted while this waited its turn.
     if (!r) return
-    const key = researchSessionKey(r.id)
+    const key = researchSessionKey(r)
     const cwd = deps.researchDir(r.id)
     fs.mkdirSync(cwd, { recursive: true })
     const target = planTarget(r)
@@ -544,11 +572,20 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const told = resume ? owed || (r.status === 'confirmed' ? '' : PLAN_GO_ON) : ''
     const canWrite = await deps.canWrite()
     // Nothing is left for the agent to judge.
-    const guided = canWrite && Boolean(r.kindByUser && (r.routeByUser || r.kind === 'investigation'))
-    if (guided) writeGuide(id)
+    const role = stageOf(r)
+    const guided = canWrite && role === 'intake' && Boolean(r.kindByUser && (r.routeByUser || r.kind === 'investigation')) && sizeOf(r) !== 'large'
+    if (guided || role !== 'intake') writeGuide(id)
+    const own = role === 'intake' ? [] : STAGE_FILES[role] ?? []
     const brief = {
       title: r.title, background: r.background, projectPath: r.projectPath, kind: r.kindByUser ? r.kind : undefined, route: r.routeByUser ? r.route : undefined, guided, templates: state().templates,
       attachments: r.attachments?.map((name) => path.join(cwd, ATTACHMENTS, name)), canWrite,
+      briefed: r.stages?.some((x) => x.role === 'analyst'),
+      ...(role === 'intake' ? {} : {
+        stage: {
+          role, given: givenFiles(r, role).filter((g) => deps.readText(path.join(cwd, g.file)) !== null), back: rolesBefore(r, role), note: r.stages!.at(-1)!.note,
+          again: own.some((file) => deps.readText(path.join(cwd, file)) !== null),
+        },
+      }),
     }
     const command = await deps.command({
       key,
@@ -588,6 +625,10 @@ export function createCanvasEngine(deps: CanvasDeps) {
     seed?.(deps.researchDir(id))
     const attachments = keepAttachments(deps.researchDir(id), input.attachments)
     const planSha = (await deps.git(input.projectPath, ['rev-parse', 'HEAD']).catch(() => '')).trim()
+    const route = input.kind === 'investigation' ? undefined : input.route
+    const planner: PlanningAgent = { agent: input.agent, ...(input.model ? { model: input.model } : {}), ...(input.effort ? { effort: input.effort } : {}) }
+    const analyst = roleAgent(state().settings.roles, 'analyst', planner)
+    const sessionId = randomUUID()
     const research: Research = {
       id,
       title: input.title.trim(),
@@ -599,10 +640,11 @@ export function createCanvasEngine(deps: CanvasDeps) {
       ...(input.effort ? { effort: input.effort } : {}),
       status: 'researching',
       createdAt: deps.now(),
-      sessionId: randomUUID(),
+      sessionId,
       asksScope: true,
       ...(input.kind ? { kind: input.kind, kindByUser: true, kindHistory: [{ kind: input.kind, by: 'user' as const, at: deps.now() }] } : {}),
-      ...(input.route ? { route: input.route, routeByUser: true, routeHistory: [{ route: input.route, by: 'user' as const, at: deps.now() }] } : {}),
+      ...(route ? { route, routeByUser: true, routeHistory: [{ route, by: 'user' as const, at: deps.now() }] } : {}),
+      ...(route === 'clarify' ? { planner, ...analyst, stages: [{ n: 1, role: 'analyst' as const, ...analyst, startedAt: deps.now(), sessionId }] } : {}),
       ...(attachments.length ? { attachments } : {}),
       ...(input.schedule === 'night' ? { schedule: 'night' as const } : {}),
       ...(input.cloud ? { cloud: input.cloud } : {}),
@@ -626,7 +668,9 @@ export function createCanvasEngine(deps: CanvasDeps) {
   function reportKind(id: string, kind: ResearchKind, reason?: string): Research {
     if (!RESEARCH_KINDS.includes(kind)) fail('INVALID_KIND', `未知的研究類型 ${kind}`)
     const r = requireResearch(id)
-    if (!r.kindByUser) patchResearch(id, (q) => ({ ...q, kind, kindHistory: withKind(q, kind, 'agent', reason) }))
+    requireIntake(r)
+    if (r.route === 'large' && kind !== 'investigation') fail('ROLES_MISSING', '這份規劃是大型，連同需要的角色一起回報：VF canvas research route large --kind <類型> --with <角色> --reason "<理由>"')
+    if (!r.kindByUser) patchResearch(id, (q) => ({ ...q, kind, kindHistory: withKind(q, kind, 'agent', reason), handoff: undefined, roles: undefined, rolesReason: undefined }))
     writeGuide(id)
     deps.changed()
     return requireResearch(id)
@@ -638,11 +682,18 @@ export function createCanvasEngine(deps: CanvasDeps) {
   }
 
   /** `vibeflow canvas research route`: how big the order is, unless the person said so. */
-  function reportRoute(id: string, route: ResearchRoute, opts: { kind?: ResearchKind; reason?: string } = {}): Research {
+  function reportRoute(id: string, route: ResearchRoute, opts: { kind?: ResearchKind; with?: RoleId[]; reason?: string } = {}): Research {
     if (!RESEARCH_ROUTES.includes(route)) fail('INVALID_ROUTE', `未知的規模 ${route}`)
     const r = requireResearch(id)
     if (r.status === 'confirmed') fail('RESEARCH_CONFIRMED', '這個規劃已經確認，不能改規模')
+    requireIntake(r)
     if (r.routeByUser && route !== r.route) fail('ROUTE_CHOSEN', `使用者指定了「${ROUTE_LABELS[r.route!]}」，不能改。覺得不適合時，把原因寫在最後的回覆停下來問使用者`)
+    if (route === 'clarify') {
+      if (r.stages) fail('ALREADY_CLEAR', '這件事已經釐清過，結論在 brief.md。選小改動、一般或大型')
+      patchResearch(id, (q) => ({ ...q, route, ...(q.routeByUser ? {} : { routeHistory: withRoute(q, route, 'agent', opts.reason) }), handoff: { role: 'analyst' } }))
+      deps.changed()
+      return requireResearch(id)
+    }
     const kind = r.kindByUser ? r.kind : opts.kind ?? r.kind
     if (!kind) fail('MISSING_KIND', '還沒有判斷類型，加上 --kind feature、bug 或 refactor')
     if (kind === 'investigation') fail('NO_ROUTE', '調查不分規模，用 VF canvas research kind investigation 回報')
@@ -651,14 +702,107 @@ export function createCanvasEngine(deps: CanvasDeps) {
       route,
       ...(q.routeByUser ? {} : { routeHistory: withRoute(q, route, 'agent', opts.reason) }),
       ...(q.kind === kind ? {} : { kind, kindHistory: withKind(q, kind, 'agent', opts.reason) }),
+      ...(route === 'large'
+        ? { roles: planOrder(opts.with ?? [], state().settings.roles), rolesReason: opts.reason?.trim().slice(0, REASON_MAX) || undefined, handoff: { role: 'pm' as const } }
+        : { roles: undefined, rolesReason: undefined, handoff: undefined }),
     }))
-    writeGuide(id)
+    if (route !== 'large') writeGuide(id)
     deps.changed()
     return requireResearch(id)
   }
 
+  function requireIntake(r: Research): void {
+    if (stageOf(r) !== 'intake') fail('NOT_YOUR_PART', '規模已經決定了。照 guide.md 做完你負責的部分，再執行 VF canvas research done')
+  }
+
+  /** `vibeflow canvas research back`: an earlier role's part does not hold up. */
+  function reportBack(id: string, to: RoleId, reason: string): Research {
+    const r = requireResearch(id)
+    const role = stageOf(r)
+    const allowed = rolesBefore(r, role)
+    if (!allowed.includes(to)) fail('INVALID_ROLE', allowed.length ? `只能退回給 ${allowed.join('、')}` : '前面沒有可以退回的角色')
+    if (!reason.trim()) fail('MISSING_REASON', '寫出缺什麼、為什麼擋住：--reason')
+    const why = `${STAGE_LABELS[role]}退回：${reason.trim().slice(0, REASON_MAX)}`
+    if ((r.sendBacks ?? 0) >= MAX_SEND_BACKS) {
+      planWait(id, { kind: 'sent_back', role: to, reason: `${STAGE_LABELS[role]}要把規劃退回給${STAGE_LABELS[to]}，已經退回 ${r.sendBacks} 次：${reason.trim().slice(0, REASON_MAX)}` })
+      return requireResearch(id)
+    }
+    patchResearch(id, (q) => ({ ...q, sendBacks: (q.sendBacks ?? 0) + 1, handoff: { role: to, note: why } }))
+    deps.changed()
+    return requireResearch(id)
+  }
+
+  /**
+   * The next role begins, in a session of its own, with the files of those
+   * before it set aside to compare with. In the plan's turn.
+   */
+  async function beginStage(id: string, role: StageRole, note?: string): Promise<void> {
+    const r = findResearch(id)
+    if (!r || r.status === 'confirmed') return
+    const key = researchSessionKey(r)
+    const usage = deps.usage(key)
+    try {
+      await deps.killSession(key)
+    } catch (err) {
+      // 重試 hands over again, with the same words.
+      patchResearch(id, (q) => ({ ...q, handoff: { role, ...(note ? { note } : {}) } }))
+      return planWait(id, { kind: 'launch_failed', reason: `前一個角色的 session 沒能結束：${(err as Error).message.slice(0, REASON_MAX)}` })
+    }
+    deps.untrack(key)
+    if (!findResearch(id)) return
+    const at = deps.now()
+    const planner = r.planner ?? { agent: r.agent, model: r.model, effort: r.effort }
+    const past = r.stages ?? [{ n: 1, role: 'intake' as const, ...planner, startedAt: r.createdAt, sessionId: r.sessionId }]
+    const last = past.at(-1)!
+    const set = role === 'intake' ? planner : roleAgent(state().settings.roles, role, planner)
+    const sessionId = randomUUID()
+    const next = { ...r, stages: [...past.slice(0, -1), { ...last, endedAt: at, ...(usage ? { usage } : {}) }, { n: last.n + 1, role, ...set, startedAt: at, sessionId, ...(note ? { note } : {}) }] }
+    for (const { file } of givenFiles(next, role)) {
+      const text = deps.readText(path.join(deps.researchDir(id), file))
+      if (text === null) continue
+      fs.mkdirSync(given(id), { recursive: true })
+      fs.writeFileSync(given(id, file), text)
+    }
+    patchResearch(id, (q) => ({
+      ...q,
+      ...PLAN_FRESH,
+      agent: set.agent,
+      model: set.model,
+      effort: set.effort,
+      planner,
+      sessionId,
+      stages: next.stages,
+      status: 'researching',
+      waiting: undefined,
+      autoPass: undefined,
+      askedAt: at,
+      telling: undefined,
+      quotaWait: undefined,
+      usage: undefined,
+      reportedAt: undefined,
+      settledAt: undefined,
+      problems: undefined,
+      sessionClosed: undefined,
+    }))
+    deps.changed()
+    deps.quotaChanged()
+    try {
+      await launchResearch(id)
+    } catch (err) {
+      planWait(id, { kind: 'launch_failed', reason: `${STAGE_LABELS[role]}沒能啟動：${(err as Error).message.slice(0, REASON_MAX)}` })
+    }
+  }
+
+  /** Its turn is over, so whoever it handed over to begins. In the plan's turn. */
+  async function takeOver(id: string): Promise<boolean> {
+    const next = findResearch(id)?.handoff
+    if (!next) return false
+    await beginStage(id, next.role, next.note)
+    return true
+  }
+
   /** `vibeflow canvas research done`: checked at once, so the agent reads what is missing. */
-  async function researchDone(id: string, opts: { settledAt?: number; when?: (r: Research) => boolean } = {}): Promise<{ ok: boolean; problems: string[]; files?: string[] }> {
+  async function researchDone(id: string, opts: { settledAt?: number; when?: (r: Research) => boolean } = {}): Promise<{ ok: boolean; problems: string[]; files?: string[]; next?: string }> {
     const result = await guarded(id, async () => {
       const before = requireResearch(id)
       const changed = await researchChanges(before.projectPath, before.baseline)
@@ -672,11 +816,23 @@ export function createCanvasEngine(deps: CanvasDeps) {
         return { ok: false, problems: ['規劃期間專案資料夾有變動；已停下等使用者處理'], files: changed }
       }
       const files = researchFiles(id)
-      const problems = planProblems(r, files)
+      const problems = r.handoff ? [] : planProblems(r, files)
       if (problems.length) {
         patchResearch(id, (q) => ({ ...q, status: 'researching', problems, waiting: undefined }))
         deps.changed()
         return { ok: false, problems }
+      }
+      const role = stageOf(r)
+      const after = r.handoff?.role ?? nextRole(r)
+      if (after) {
+        patchResearch(id, (q) => ({ ...q, status: 'researching', waiting: undefined, problems: undefined, handoff: q.handoff ?? { role: after } }))
+        deps.changed()
+        if (opts.settledAt) await takeOver(id)
+        return { ok: true, problems: [], next: `接下來由${STAGE_LABELS[after]}接手，直接結束這一回合。` }
+      }
+      if (role === 'analyst') {
+        planWait(id, { kind: 'brief', reason: section(files.brief!, /建議/)?.slice(0, REASON_MAX) || '釐清好了' })
+        return { ok: true, problems: [] }
       }
       const parsed = files.tasks && r.kind !== 'investigation' ? parseProposals(files.tasks) : null
       const suggested = r.kind ? LOOP_FOR_KIND[r.kind] : null
@@ -689,7 +845,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
       const read = files.scope && r.kind !== 'investigation' ? parseScope(files.scope) : null
       const scope = read && 'scope' in read ? read.scope : undefined
       const gates = proposals?.map((p) => gateOf(p.loop)) ?? []
-      const autoPass = gatePass(gates, scopeSize(scope, gates.length), scope) ?? undefined
+      // A large order commits to a direction, so its first plan is always the person's to confirm.
+      const autoPass = r.roles ? undefined : gatePass(gates, scopeSize(scope, gates.length), scope) ?? undefined
       const ready = patchResearch(id, (q) => ({
         ...q,
         ...PLAN_FRESH,
@@ -731,7 +888,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
 
   /** 重新檢查: the person asks for the check the agent did not report for. */
   async function recheckResearch(id: string): Promise<{ ok: boolean; problems: string[]; files?: string[] }> {
-    const working = deps.activity(researchSessionKey(id))?.state === 'working'
+    const working = deps.activity(planKey(id))?.state === 'working'
     const r = requireResearch(id)
     if (r.waiting?.kind === 'permission') fail('TARGET_BLOCKED', 'agent 正在等你處理請求，先回答再檢查')
     const result = await researchDone(id, working ? {} : { settledAt: deps.now() })
@@ -768,8 +925,33 @@ export function createCanvasEngine(deps: CanvasDeps) {
   }
 
   async function changePlan(id: string, what: string, change: (r: Research) => Partial<Research>): Promise<Research> {
+    const now = requireResearch(id)
+    const wanted = { ...now, ...change(now) }
+    const staged = stageOf(now) !== 'intake'
+    // Finding out what it is about goes on whatever kind it turns out to be.
+    if (staged && wanted.route === 'clarify' && wanted.kind !== 'investigation' && now.route === 'clarify' && now.status !== 'concluded') {
+      const next = patchResearch(id, (q) => ({ ...q, ...change(q) }))!
+      deps.changed()
+      return next
+    }
+    const to = sizeOf(wanted)
+    if (now.status !== 'confirmed' && (staged || (to === 'clarify' && now.route !== 'clarify'))) {
+      // Another role's session cannot be told to be somebody else.
+      const role = to === 'clarify' && now.route !== 'clarify' ? 'analyst' : to === 'large' && now.roles && now.kind ? 'pm' : 'intake'
+      return guarded(id, async () => {
+        patchResearch(id, (q) => ({
+          ...q,
+          ...change(q),
+          proposals: undefined,
+          ...(role === 'pm' ? {} : { roles: undefined, rolesReason: undefined }),
+          ...(role === 'intake' && to === 'clarify' ? { route: undefined, routeByUser: undefined } : {}),
+        }))
+        await beginStage(id, role, `使用者把這份規劃改成${what}。`)
+        return requireResearch(id)
+      })
+    }
     return telling(id, async () => {
-      const key = researchSessionKey(id)
+      const key = planKey(id)
       await requireReady(key)
       const alive = await deps.sessionAlive(key)
       const r = requireResearch(id)
@@ -779,7 +961,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       const held = r.status === 'waiting' && !PLAN_TALKS.includes(r.waiting?.kind)
       const canWrite = await deps.canWrite()
       const guide = guideOf({ ...r, ...change(r) })
-      const say = planChangedMessage(what, canWrite, guide)
+      const say = planChangedMessage(what, canWrite, guide, sizeOf({ ...r, ...change(r) }) === 'large')
       const next = patchResearch(id, (q) => ({
         ...q,
         ...PLAN_FRESH,
@@ -793,6 +975,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
         reopenedAt: undefined,
         problems: undefined,
         proposals: undefined,
+        roles: undefined,
+        rolesReason: undefined,
       }))!
       if (canWrite) writeGuide(id)
       deps.changed()
@@ -812,12 +996,19 @@ export function createCanvasEngine(deps: CanvasDeps) {
   }
 
   /** 繼續研究, or a follow-up from a task (回到研究追問): the session comes back if it ended. */
-  async function continueResearch(id: string, text?: string): Promise<Research> {
-    const key = researchSessionKey(id)
+  async function continueResearch(id: string, text?: string, role?: RoleId): Promise<Research> {
     const said = text?.trim() ? frameMessage('person', text.trim()) : undefined
     return telling(id, async () => {
-      await requireReady(key)
       const before = requireResearch(id)
+      if (role && !(before.status === 'awaiting_confirm' && before.roles?.includes(role))) fail('INVALID_ROLE', '只有等你確認的大型規劃可以指定由誰處理')
+      // What the person wants changed goes to whoever answers for it; the roles after that look again.
+      const to = said && before.roles && before.status === 'awaiting_confirm' ? role ?? 'pm' : stageOf(before)
+      if (to !== stageOf(before) || (!said && before.handoff)) {
+        await guarded<unknown>(id, () => (to === stageOf(before) ? takeOver(id) : beginStage(id, to, said)))
+        return requireResearch(id)
+      }
+      const key = planKey(id)
+      await requireReady(key)
       if (before.waiting?.files?.length) {
         // The person looked at the changes and goes on with them.
         const baseline = await workingFiles(before.projectPath)
@@ -869,7 +1060,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     switch (action) {
       case 'allow':
       case 'deny':
-        return answerDialog(id, researchSessionKey(id), action, w.request, opts, () => {
+        return answerDialog(id, planKey(id), action, w.request, opts, () => {
           patchResearch(id, (q) => ({ ...q, ...PLAN_FRESH, status: 'researching', waiting: undefined, askedAt: deps.now() }))
           deps.changed()
         })
@@ -882,6 +1073,25 @@ export function createCanvasEngine(deps: CanvasDeps) {
         return
       case 'recheck':
         await recheckResearch(id)
+        return
+      case 'plan_it':
+        await guarded(id, async () => {
+          if (requireResearch(id).waiting?.kind !== 'brief') return
+          patchResearch(id, (q) => ({ ...q, route: undefined, routeByUser: undefined }))
+          await beginStage(id, 'intake')
+        })
+        return
+      case 'close':
+        patchResearch(id, (q) => ({ ...q, ...PLAN_FRESH, status: 'concluded', waiting: undefined, reportedAt: deps.now() }))
+        deps.changed()
+        return
+      case 'send_back':
+        await guarded(id, async () => {
+          const now = requireResearch(id).waiting
+          if (now?.kind !== 'sent_back' || !now.role) return
+          patchResearch(id, (q) => ({ ...q, sendBacks: (q.sendBacks ?? 0) + 1 }))
+          await beginStage(id, now.role, now.reason)
+        })
     }
   }
 
@@ -899,7 +1109,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     await guarded(id, async () => {
       const r = findResearch(id)
       if (r?.status !== 'confirmed' || r.agent !== 'claude' || r.sessionClosed) return
-      const key = researchSessionKey(id)
+      const key = planKey(id)
       const usage = deps.usage(key)
       try {
         await deps.killSession(key)
@@ -912,10 +1122,16 @@ export function createCanvasEngine(deps: CanvasDeps) {
     })
   }
 
+  /** Tasks are given a spec and a plan, so what else was decided goes with the plan. */
+  function sharedPlan({ plan, ux, architecture }: StageFiles): string | null {
+    const shared = [ux && `# 畫面（ux.md）\n\n${ux}`, architecture && `# 共用決策（architecture.md）\n\n${architecture}`].filter(Boolean)
+    return shared.length ? [plan, ...shared].filter(Boolean).join('\n\n') : plan
+  }
+
   /** 確認，產出 N 張任務 (AC-2). */
   async function confirmResearch(id: string, proposals: TaskProposal[], opts: { start?: boolean; auto?: string; schedule?: PlanSchedule } = {}): Promise<CanvasTask[]> {
     // Before anything is looked at: reading it can bring news of this very plan.
-    const usage = deps.usage(researchSessionKey(id))
+    const usage = deps.usage(planKey(id))
     const r = requireResearch(id)
     if (r.status !== 'awaiting_confirm') fail('NOT_AWAITING', '研究還沒到「等你確認」')
     if (!proposals.length) fail('NO_TASKS', '至少要產出一張任務')
@@ -960,7 +1176,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
       const dir = deps.taskDir(task.id)
       fs.mkdirSync(dir, { recursive: true })
       if (files.spec !== null) fs.writeFileSync(path.join(dir, 'spec.md'), files.spec)
-      if (files.plan !== null) fs.writeFileSync(path.join(dir, 'plan.md'), files.plan)
+      const plan = sharedPlan(files)
+      if (plan !== null) fs.writeFileSync(path.join(dir, 'plan.md'), plan)
       // A copy of its own: the plan can be deleted while the task goes on.
       const attached = path.join(deps.researchDir(id), ATTACHMENTS)
       if (r.attachments?.length && fs.existsSync(attached)) fs.cpSync(attached, path.join(dir, ATTACHMENTS), { recursive: true })
@@ -980,7 +1197,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     // In its turn: a session that is still starting would outlive the plan.
     await atOnce(id, async () => {
       requireResearch(id)
-      const key = researchSessionKey(id)
+      const key = planKey(id)
       deps.untrack(key)
       await deps.killSession(key)
       deps.mutate((s) => ({ ...s, researches: s.researches.filter((r) => r.id !== id) }))
@@ -1053,7 +1270,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   function onResearchActivity(id: string, activity: Activity): void {
     const r = findResearch(id)
     if (!r) return
-    if (noteQuota(researchSessionKey(id), activity)) return
+    if (noteQuota(planKey(id), activity)) return
     const at = activity.at ?? 0
     const stopped = activity.state === 'waiting' && activity.waitingFor === 'input'
     if (r.status === 'researching' || r.status === 'waiting') {
@@ -1097,9 +1314,10 @@ export function createCanvasEngine(deps: CanvasDeps) {
    */
   async function planTurnEnded(id: string, askedAt: number | undefined, at: number, background: boolean): Promise<void> {
     const same = (q: Research) => q.status === 'researching' && q.askedAt === askedAt
-    const key = researchSessionKey(id)
+    const key = planKey(id)
     const complete = await guarded(id, async (): Promise<boolean> => {
       if (!findResearch(id) || !same(requireResearch(id))) return false
+      if (await takeOver(id)) return false
       const reply = await replyAt(key)
       const r = findResearch(id)
       if (!r || !same(r) || deps.activity(key)?.state === 'working') return false
@@ -1140,7 +1358,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   function quotaWaitOf(key: string): QuotaWait | undefined {
     const parsed = parseCanvasKey(key)
     if (!parsed) return undefined
-    if (parsed.kind === 'research') return findResearch(parsed.id)?.quotaWait
+    if (parsed.kind === 'research') return isCurrent(key, parsed.id) ? findResearch(parsed.id)?.quotaWait : undefined
     if (parsed.kind === 'adjust') return findTask(parsed.taskId)?.adjustment?.n === parsed.n ? findTask(parsed.taskId)!.adjustment!.quotaWait : undefined
     const task = findTask(parsed.taskId)
     return task && currentRun(task)?.seq === parsed.seq ? task.quotaWait : undefined
@@ -1179,7 +1397,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   function quotaWaits(): { taskId: string; wait: QuotaWait }[] {
     const s = state()
     return [
-      ...s.researches.flatMap((r) => (r.quotaWait ? [{ taskId: researchSessionKey(r.id), wait: r.quotaWait }] : [])),
+      ...s.researches.flatMap((r) => (r.quotaWait ? [{ taskId: researchSessionKey(r), wait: r.quotaWait }] : [])),
       ...s.tasks.flatMap((t) => {
         const run = currentRun(t)
         return [
@@ -2474,7 +2692,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   function onActivity(key: string, activity: Activity): void {
     const parsed = parseCanvasKey(key)
     if (!parsed) return
-    if (parsed.kind === 'research') return onResearchActivity(parsed.id, activity)
+    if (parsed.kind === 'research') return isCurrent(key, parsed.id) ? onResearchActivity(parsed.id, activity) : undefined
     if (parsed.kind === 'adjust') {
       if (findTask(parsed.taskId)?.adjustment?.n === parsed.n && !noteQuota(key, activity)) adjusting.onActivity(parsed.taskId, parsed.n, activity)
       return
@@ -2579,8 +2797,9 @@ export function createCanvasEngine(deps: CanvasDeps) {
       if (parsed.kind === 'adjust') return adjusting.sessionEnded(id, parsed.n)
       if (parsed.kind === 'research') {
         const r = findResearch(id)
-        if (!r || r.quotaWait) return
+        if (!r || r.quotaWait || !isCurrent(key, id)) return
         if (r.status !== 'researching' && r.waiting?.kind !== 'permission') return
+        if (await takeOver(id)) return
         const message = said(r.firstReply, deps.lastReply(key)?.trim())
         return planWait(id, { kind: 'session_lost', reason: deps.activity(key) ? '規劃的 session 結束了，規格還沒寫完' : `規劃${AT_ONCE}`, ...(message ? { message } : {}) })
       }
@@ -2606,7 +2825,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const s = state()
     const asks = (x: CanvasTask | Research) => x.status === 'waiting' && x.waiting?.kind === 'permission'
     return [
-      ...s.researches.filter((r) => (r.status === 'researching' || asks(r)) && !r.quotaWait).map((r) => ({ key: researchSessionKey(r.id), id: r.id, asks: asks(r) })),
+      ...s.researches.filter((r) => (r.status === 'researching' || asks(r)) && !r.quotaWait).map((r) => ({ key: researchSessionKey(r), id: r.id, asks: asks(r) })),
       ...s.tasks.flatMap((t) => {
         const a = t.adjustment
         if (a) return a.status === 'assessing' && !a.quotaWait ? [{ key: adjustSessionKey(t.id, a.n), id: t.id, asks: false }] : []
@@ -2718,7 +2937,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
   /** The host ended while it was planning. Planning only reads the project, so without a conversation it can simply begin again. */
   async function bringPlanBack(id: string): Promise<void> {
     const r = requireResearch(id)
-    if (await deps.sessionAlive(researchSessionKey(id))) return
+    if (await deps.sessionAlive(planKey(id))) return
+    if (await takeOver(id)) return
     const times = r.reopened ?? 0
     if (times >= MAX_REOPENS) return planWait(id, { kind: 'session_lost', reason: '規劃的 session 已經結束（VibeFlow 重新啟動過）' })
     patchResearch(id, (q) => ({ ...q, status: 'researching', waiting: undefined, reopened: times + 1 }))
@@ -2847,7 +3067,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   async function resumePlan(id: string): Promise<void> {
     const r = findResearch(id)
     if (!r) return
-    const key = researchSessionKey(id)
+    const key = planKey(id)
     const alive = await deps.sessionAlive(key)
     if (alive) follow(planTarget(r))
     const doing = deps.activity(key)
@@ -2899,7 +3119,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   function knowsKey(key: string): boolean {
     const parsed = parseCanvasKey(key)
     if (!parsed) return false
-    if (parsed.kind === 'research') return Boolean(findResearch(parsed.id))
+    if (parsed.kind === 'research') return Boolean(findResearch(parsed.id)) && isCurrent(key, parsed.id)
     const task = findTask(parsed.taskId)
     if (parsed.kind === 'adjust') return task?.adjustment?.n === parsed.n
     return Boolean(task?.runs.some((r) => r.seq === parsed.seq))
@@ -2955,6 +3175,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     createResearch,
     reportKind,
     reportRoute,
+    reportBack,
     setResearchRoute,
     researchDone: (id: string) => researchDone(id),
     recheckResearch,

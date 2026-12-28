@@ -1,6 +1,8 @@
 import fs from 'node:fs'
 import { parseArgs } from 'node:util'
 import { RESEARCH_KINDS, RESEARCH_ROUTES, type ResearchKind, type ResearchRoute } from '../../core/src/canvas'
+import { ROLE_IDS, type RoleId } from '../../core/src/canvas-roles'
+import { STAGE_LABELS, type StageRole } from '../../core/src/canvas-stages'
 import { GUIDE_FILE } from '../../core/src/canvas-brief'
 import { ADJUST_EFFECTS, type AdjustEffect } from '../../core/src/canvas-adjust'
 import { liveHost } from '../../core/src/lock'
@@ -11,9 +13,12 @@ export const CANVAS_USAGE = `
 VibeFlow canvas — what a research or node session reports
 
 Usage:
-  vibeflow canvas research route <quick|standard> [--kind <kind>] [--reason <text>]
+  vibeflow canvas research route <quick|standard|large|clarify> [--kind <kind>] [--with ux,architect] [--reason <text>]
                                     How big the order is (refused when the person chose another),
-                                    and its kind; writes guide.md, which says what to hand in
+                                    and its kind; writes guide.md, which says what to hand in.
+                                    large and clarify hand over to the planning roles
+  vibeflow canvas research back <pm|ux|architect> --reason <text>
+                                    A role of a large order sends an earlier part back
   vibeflow canvas research kind <feature|bug|refactor|investigation> [--reason <text>]
                                     The research's kind (ignored once the person chose one)
   vibeflow canvas research done     The research's outputs are written; prints what is missing
@@ -34,6 +39,7 @@ Options:
 `.trim()
 
 const REPORT_MAX = 64 * 1024
+const handedOver = (role: StageRole) => `接下來由${STAGE_LABELS[role]}接手。你的工作到這裡結束，不用寫檔案，直接結束這一回合。`
 const NEXT = `讀工作目錄的 ${GUIDE_FILE}，依它寫出產出。`
 
 export async function runCanvasCommand(argv: string[], stdin: () => string = () => fs.readFileSync(0, 'utf8')): Promise<number> {
@@ -63,6 +69,7 @@ async function canvasCommand(argv: string[], stdin: () => string): Promise<Recor
         reason: { type: 'string' },
         effect: { type: 'string' },
         kind: { type: 'string' },
+        with: { type: 'string' },
         key: { type: 'string' },
         'store-path': { type: 'string' },
         profile: { type: 'string' },
@@ -78,8 +85,8 @@ async function canvasCommand(argv: string[], stdin: () => string): Promise<Recor
   const [scope, action, arg] = positionals
   if (values.help || !scope) return null
   const command = `${scope} ${action ?? ''}`.trim()
-  if (!['research route', 'research kind', 'research done', 'node done', 'adjust done'].includes(command)) {
-    fail('UNKNOWN_COMMAND', `Unknown command: "canvas ${command}". Use: canvas research route | canvas research kind | canvas research done | canvas node done | canvas adjust done`)
+  if (!['research route', 'research kind', 'research back', 'research done', 'node done', 'adjust done'].includes(command)) {
+    fail('UNKNOWN_COMMAND', `Unknown command: "canvas ${command}". Use: canvas research route | canvas research kind | canvas research back | canvas research done | canvas node done | canvas adjust done`)
   }
   const sessionKey = values.key ?? process.env.VIBEFLOW_CANVAS_KEY
   if (!sessionKey) fail('MISSING_ARGUMENT', 'No canvas session: run this inside a canvas session or pass --key')
@@ -89,6 +96,8 @@ async function canvasCommand(argv: string[], stdin: () => string): Promise<Recor
   if (command === 'research route' && !RESEARCH_ROUTES.includes(arg as ResearchRoute)) {
     fail('INVALID_ARGUMENT', `route must be one of ${RESEARCH_ROUTES.join(' | ')}`)
   }
+  if (command === 'research back' && !ROLE_IDS.includes(arg as RoleId)) fail('INVALID_ARGUMENT', 'role must be pm | ux | architect')
+  if (command === 'research back' && !values.reason?.trim()) fail('MISSING_ARGUMENT', '--reason is required')
   if (values.verdict !== undefined && values.verdict !== 'pass' && values.verdict !== 'fail') {
     fail('INVALID_ARGUMENT', '--verdict must be pass or fail')
   }
@@ -125,8 +134,12 @@ async function canvasCommand(argv: string[], stdin: () => string): Promise<Recor
       return { kind: 'kind' in r ? r.kind ?? null : null, next: NEXT }
     }
     if (command === 'research route') {
-      const r = await remote.api.canvas.researchReport({ sessionKey, route: arg as ResearchRoute, ...(values.kind ? { kind: values.kind as ResearchKind } : {}), ...(values.reason ? { reason: values.reason } : {}) })
-      return 'route' in r ? { route: r.route ?? null, kind: r.kind ?? null, next: NEXT } : { ...r }
+      const r = await remote.api.canvas.researchReport({ sessionKey, route: arg as ResearchRoute, ...(values.kind ? { kind: values.kind as ResearchKind } : {}), ...(values.with ? { with: values.with.split(/[,\s]+/).filter(Boolean) as RoleId[] } : {}), ...(values.reason ? { reason: values.reason } : {}) })
+      return 'route' in r ? { route: r.route ?? null, kind: r.kind ?? null, next: r.handoff ? handedOver(r.handoff.role) : NEXT } : { ...r }
+    }
+    if (command === 'research back') {
+      const r = await remote.api.canvas.researchReport({ sessionKey, back: arg as RoleId, reason: values.reason })
+      return { next: 'handoff' in r && r.handoff ? handedOver(r.handoff.role) : '已經退回太多次，先停下來等使用者決定。直接結束這一回合。' }
     }
     const r = await remote.api.canvas.researchReport({ sessionKey })
     return r as Record<string, unknown>

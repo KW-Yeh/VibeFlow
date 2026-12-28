@@ -2,6 +2,7 @@ import { X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 
 import { RESEARCH_KINDS, RESEARCH_KIND_LABELS, RESEARCH_ROUTES, ROUTE_LABELS, SCOPE_LABELS, criteriaIds, scopeSize, unassignedCriteria } from '../../../packages/core/src/canvas'
+import { ROLE_LABELS, type RoleId } from '../../../packages/core/src/canvas-roles'
 import { AdjustForm } from '@/components/canvas/adjust-panel'
 import { CloudSelect } from '@/components/canvas/cloud-select'
 import { PlanQuestions } from '@/components/canvas/plan-questions'
@@ -13,7 +14,7 @@ import { HoldButton } from '@/components/ui/hold-button'
 import { IconButton } from '@/components/ui/icon-button'
 import { Select } from '@/components/ui/select'
 import { canvasApi } from '@/lib/api'
-import { confirmChoices, confirmLabel, quotaLine, stepsOf, typeLabel } from '@/lib/canvas-view'
+import { confirmChoices, confirmLabel, quotaLine, stepsOf, typeLabel, type StepView } from '@/lib/canvas-view'
 import { usePlanDraft } from '@/lib/plan-draft'
 import type { CanvasResearchFiles, CanvasState, PlanScope, Research, ResearchKind, ResearchRoute, TaskProposal } from '@/lib/types'
 import { errorText } from '@/lib/use-canvas'
@@ -134,6 +135,7 @@ function ScopeSummary({ scope, tasks }: { scope: PlanScope; tasks: number }) {
 export function PlanPane({ plan, state, now, open, onOpen, onClose }: { plan: Research; state: CanvasState; now: number; open: boolean; onOpen: OpenItem; onClose: () => void }) {
   const [files, setFiles] = useState<CanvasResearchFiles | null>(null)
   const [convertTo, setConvertTo] = useState<ResearchKind>('feature')
+  const [redo, setRedo] = useState<RoleId>('pm')
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)
   const draft = usePlanDraft(plan)
@@ -141,6 +143,7 @@ export function PlanPane({ plan, state, now, open, onOpen, onClose }: { plan: Re
 
   const { id, status } = plan
   const reportedAt = plan.reportedAt ?? 0
+  const stage = plan.stages?.length ?? 1
   useEffect(() => {
     const api = canvasApi()
     if (!api || !open) return
@@ -149,7 +152,7 @@ export function PlanPane({ plan, state, now, open, onOpen, onClose }: { plan: Re
     return () => {
       active = false
     }
-  }, [id, open, reportedAt, status])
+  }, [id, open, reportedAt, stage, status])
 
   const act = (run: () => Promise<unknown> | undefined) => {
     setBusy(true)
@@ -167,6 +170,11 @@ export function PlanPane({ plan, state, now, open, onOpen, onClose }: { plan: Re
   const docs = investigation
     ? [{ title: '結論', body: files?.conclusion }]
     : [{ title: 'spec.md', body: files?.spec }, ...(plan.route === 'quick' ? [] : [{ title: 'plan.md', body: files?.plan }]), { title: '驗收條件', body: files?.criteria }]
+  const docsOf = (step: StepView) => {
+    if (step.role === 'intake') return plan.roles ? [] : docs
+    if (step.role === 'po') return [{ title: 'plan.md', body: files?.plan }, { title: '驗收條件', body: files?.criteria }]
+    return [step.role === 'analyst' ? { title: 'brief.md', body: files?.brief } : step.role === 'ux' ? { title: 'ux.md', body: files?.ux } : step.role === 'architect' ? { title: 'architecture.md', body: files?.architecture } : { title: 'spec.md', body: files?.spec }]
+  }
   const tasks = plan.taskIds?.flatMap((tid) => state.tasks.find((t) => t.id === tid) ?? []) ?? []
 
   return (
@@ -198,6 +206,7 @@ export function PlanPane({ plan, state, now, open, onOpen, onClose }: { plan: Re
           )}
         </div>
         {sized && !investigation && (sized.reason || sized.by === 'user') && <p><span className="text-muted-foreground">為什麼是「{ROUTE_LABELS[sized.route]}」：</span>{sized.by === 'user' ? '你選的。' : sized.reason}</p>}
+        {plan.rolesReason && plan.rolesReason !== sized?.reason && <p><span className="text-muted-foreground">參與的角色：</span>{plan.rolesReason}</p>}
         {plan.kind && (last?.reason || plan.kindByUser) && <p data-canvas-kind-reason><span className="text-muted-foreground">為什麼選這個：</span>{plan.kindByUser ? '你選的。' : last?.reason}</p>}
         <p className="text-xs text-muted-foreground">{status === 'confirmed' ? '規格已經確認，規模與類型不能再改。' : '還沒動到程式碼，可以改規模或類型。'}</p>
       </section>
@@ -249,7 +258,7 @@ export function PlanPane({ plan, state, now, open, onOpen, onClose }: { plan: Re
       )}
       {status === 'concluded' && (
         <section aria-label="轉成任務" className="flex flex-wrap items-center gap-3 text-sm">
-          <span className="min-w-0 flex-[1_1_240px] text-muted-foreground">調查以結論收尾。結論需要改東西時，轉成任務，會接著補齊規格。</span>
+          <span className="min-w-0 flex-[1_1_240px] text-muted-foreground">{investigation ? '調查以結論收尾。' : '這件事已經結案。'}需要改東西時，轉成任務，會接著補齊規格。</span>
           <Select
             aria-label="轉成的類型"
             value={convertTo}
@@ -271,16 +280,25 @@ export function PlanPane({ plan, state, now, open, onOpen, onClose }: { plan: Re
           <Button size="sm" variant="outline" disabled={busy} onClick={() => act(async () => { await canvasApi()?.continueResearch({ researchId: id }); onOpen(id, 'terminal') })}>追問</Button>
         </section>
       ) : (
+        <>
+        {status === 'awaiting_confirm' && plan.roles && (
+          <label className="flex flex-wrap items-center gap-2 text-sm">
+            <span className="text-muted-foreground">由誰處理下面的調整</span>
+            <Select aria-label="由誰處理" value={redo} onChange={(role) => setRedo(role as RoleId)} className={cn(ROW_INPUT, 'w-36')} options={plan.roles.map((role) => ({ value: role, label: ROLE_LABELS[role] }))} />
+            <span className="text-xs text-muted-foreground">後面的角色會接著重新檢查。</span>
+          </label>
+        )}
         <AdjustForm
           key={id}
           label="追加或調整"
           placeholder="例如：匯出時也要包含訂單備註"
           hint="會送進規劃的對話，更新規格後再請你確認。"
           submitLabel="送出調整"
-          send={(text) => canvasApi()?.continueResearch({ researchId: id, text })}
+          send={(text) => canvasApi()?.continueResearch({ researchId: id, text, ...(status === 'awaiting_confirm' && plan.roles ? { role: plan.roles.includes(redo) ? redo : 'pm' } : {}) })}
         />
+        </>
       )}
-      <StepList now={now} steps={stepsOf({ kind: 'plan', id, title: plan.title, projectName: plan.projectName, projectPath: plan.projectPath, plan }, state.templates)} planDocs={docs} />
+      <StepList now={now} steps={stepsOf({ kind: 'plan', id, title: plan.title, projectName: plan.projectName, projectPath: plan.projectPath, plan }, state.templates)} plan={plan} planDocs={plan.stages || plan.roles ? docsOf : docs} />
       <div className="flex flex-wrap items-center gap-3 border-t border-border pt-3">
         <span className="min-w-0 flex-1 text-xs text-muted-foreground">{[plan.agent === 'codex' ? 'Codex' : 'Claude', plan.model, plan.effort].filter(Boolean).join(' · ')}</span>
         <HoldButton

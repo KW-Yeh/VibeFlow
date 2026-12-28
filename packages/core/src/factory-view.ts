@@ -3,6 +3,7 @@
  * steps, what a waiting one asks and which answers it takes. The Web UI and the
  * phone show the same words, so they are made here. Renderer-safe.
  */
+import { sizeOf, STAGE_LABELS, stageOf, type StageRole } from './canvas-stages'
 import { adjustActions, type AdjustAction } from './canvas-adjust'
 import {
   FILES_KEPT, LOOP_FOR_KIND, NO_REMOTE, RESEARCH_KIND_LABELS, ROUTE_LABELS, SCOPE_LABELS, SESSIONLESS, adjustSessionKey, builtinTemplateId, canGoOn, cloudNodes, currentNode, currentRun, inCloud, nodeSessionKey, pendingDeps, researchSessionKey, scopeSize,
@@ -16,7 +17,7 @@ export type DecideAction =
   | AdjustAction
 
 /** What the person can answer a plan that stopped. */
-export type PlanAction = 'allow' | 'deny' | 'reply' | 'go_on' | 'recheck'
+export type PlanAction = 'allow' | 'deny' | 'reply' | 'go_on' | 'recheck' | 'plan_it' | 'close' | 'send_back'
 
 export type TokenTone = 'run' | 'wait' | 'idle' | 'retry' | 'fresh' | 'done'
 
@@ -284,6 +285,8 @@ const PLAN_WAITS: Record<PlanWaitKind, PlanWait> = {
   session_lost: { short: 'session 中斷', ask: '規劃的 session 中斷了，要接著做嗎？', actions: ['go_on'] },
   launch_failed: { short: '啟動失敗', ask: '規劃沒能啟動，要重試嗎？', actions: ['go_on'] },
   files_changed: { short: '專案有變動', ask: '規劃期間專案資料夾有變動，要以現在的內容繼續嗎？', actions: ['go_on'] },
+  brief: { short: '釐清好了，等你決定', ask: '釐清好了，要照這個方向規劃嗎？', actions: ['plan_it', 'reply', 'close'] },
+  sent_back: { short: '退回太多次', ask: '前面的規劃又被退回，要怎麼處理？', actions: ['send_back', 'reply'] },
 }
 
 /** One stopped before the reason was kept. */
@@ -294,7 +297,7 @@ const planWaitOf = (plan: Research): PlanWait => (plan.waiting?.kind ? PLAN_WAIT
 /** The actions a stopped plan takes; the engine refuses anything else. */
 export const planActions = (plan: Research): readonly PlanAction[] => (plan.status === 'waiting' ? planWaitOf(plan).actions : [])
 
-const PLAN_LABELS: Record<PlanAction, string> = { allow: '允許一次', deny: '拒絕並說明…', reply: '回覆…', go_on: '繼續規劃', recheck: '重新檢查' }
+const PLAN_LABELS: Record<PlanAction, string> = { allow: '允許一次', deny: '拒絕並說明…', reply: '回覆…', go_on: '繼續規劃', recheck: '重新檢查', plan_it: '照這個方向規劃', close: '不做，結案', send_back: '再退回一次' }
 
 /** What a plan that stopped asks the person, in the same shape as a task's. */
 export function planStop(plan: Research): Ask<PlanAction> | null {
@@ -305,7 +308,7 @@ export function planStop(plan: Research): Ask<PlanAction> | null {
   return {
     title: w.kind === 'permission' && !canAllow(w) ? inTerminal(w) : ask,
     // Its question says more than 「停下來等你回覆」 would.
-    evidence: [...(w.kind === 'question' && w.message ? [] : [w.reason]), ...requestLine(w), ...filesLine(w.files)],
+    evidence: [...(stageOf(plan) === 'intake' || w.kind === 'brief' || w.kind === 'sent_back' ? [] : [`目前是${STAGE_LABELS[stageOf(plan)]}`]), ...(w.kind === 'question' && w.message ? [] : [w.reason]), ...requestLine(w), ...filesLine(w.files)],
     offers: shown.map((id) => ({
       id,
       label: w.kind === 'launch_failed' && id === 'go_on' ? '重試' : PLAN_LABELS[id],
@@ -336,9 +339,9 @@ export function planAsk(plan: Research): PlanAsk {
   const reason = plan.kindHistory?.at(-1)?.reason
   const size = plan.route && plan.kind !== 'investigation' ? `規模：${ROUTE_LABELS[plan.route]}${plan.routeByUser ? '（你指定的）' : ''}` : null
   return {
-    title: questions.length ? `規格好了，有 ${questions.length} 個假設要你確認` : '規格好了，請你確認',
+    title: plan.roles ? `大型規劃好了，請你確認方向${questions.length ? `，有 ${questions.length} 個假設` : ''}` : questions.length ? `規格好了，有 ${questions.length} 個假設要你確認` : '規格好了，請你確認',
     questions,
-    summary: [size, plan.scope ? `範圍${SCOPE_LABELS[scopeSize(plan.scope, plan.proposals?.length ?? 0)]}，預計改 ${plan.scope.files?.length ?? '？'} 個檔案` : null, reason ? `選這個流程的理由：${reason}` : null].filter(Boolean).join(' · '),
+    summary: [size, plan.scope ? `範圍${SCOPE_LABELS[scopeSize(plan.scope, plan.proposals?.length ?? 0)]}，預計改 ${plan.scope.files?.length ?? '？'} 個檔案` : null, reason ? `選這個流程的理由：${reason}` : null, plan.roles && plan.roles.length < 4 ? `略過${(['ux', 'architect'] as const).filter((id) => !plan.roles!.includes(id)).map((id) => STAGE_LABELS[id]).join('、')}${plan.rolesReason ? `：${plan.rolesReason}` : ''}` : null].filter(Boolean).join(' · '),
   }
 }
 
@@ -392,7 +395,7 @@ export function waitedFor(item: FactoryItem, now: number): string {
 
 /** The session that is at work on an item, or was last; null when it has none. */
 export function sessionOf(item: FactoryItem): string | null {
-  if (item.kind === 'plan') return researchSessionKey(item.id)
+  if (item.kind === 'plan') return researchSessionKey(item.plan)
   if (item.task.adjustment) return adjustSessionKey(item.id, item.task.adjustment.n)
   const run = currentRun(item.task)
   return run ? nodeSessionKey(item.id, run.seq) : null
@@ -485,6 +488,8 @@ export function statusLine(item: FactoryItem, tasks: readonly CanvasTask[], now:
   if (plan.status === 'awaiting_confirm') return '規格等你確認'
   if (plan.status === 'concluded') return '有結論，沒有轉成任務'
   if (plan.status === 'confirmed') return '規格已確認，產出的任務已刪除'
+  const role = stageOf(plan)
+  if (role !== 'intake') return `${STAGE_LABELS[role]}${role === 'analyst' ? '釐清' : '規劃'}中 · ${duration(now - (plan.stages!.at(-1)!.startedAt))}`
   return `${plan.reopenedAt ? '正在更新規格' : plan.kind === 'investigation' ? '調查中' : '規劃中'} · ${duration(now - (plan.reopenedAt ?? plan.createdAt))}`
 }
 
@@ -493,11 +498,42 @@ export interface StepView {
   id: string
   label: string
   state: StepState
-  /** Absent on the planning step. */
+  /** Absent on a planning step. */
   node?: LoopNode
+  /** Who does a planning step. */
+  role?: StageRole
 }
 
 export const STEP_STATE_LABELS: Record<StepState, string> = { done: '完成', now: '進行中', wait: '等你', todo: '', skipped: '略過' }
+
+/** One step while one session plans it all, one for each role otherwise. */
+function planSteps(plan: Research, state: StepState): StepView[] {
+  const current = stageOf(plan)
+  const order: StageRole[] = [
+    ...(plan.stages?.some((s) => s.role === 'analyst') || plan.route === 'clarify' ? ['analyst' as const] : []),
+    'intake',
+    ...(plan.roles ?? []),
+  ]
+  const at = order.indexOf(current)
+  return order.map((role, i) => ({
+    id: role === 'intake' ? 'plan' : `role:${role}`,
+    label: role !== 'intake' ? STAGE_LABELS[role] : plan.roles || sizeOf(plan) === 'large' ? STAGE_LABELS.intake : plan.kind === 'investigation' ? '調查' : '規劃',
+    state: plan.status === 'concluded' && i > at ? 'skipped' : i < at ? 'done' : i === at ? state : 'todo',
+    role,
+  }))
+}
+
+/** What the roles of a plan took: each step's sessions together. */
+export function stageCost(plan: Research, role: StageRole, now: number): { ms: number; usage: TokenUsage | null } | null {
+  const stages = plan.stages?.filter((s) => s.role === role) ?? []
+  if (!stages.length) return null
+  const current = plan.stages!.at(-1)!
+  const over = plan.reportedAt ?? plan.waiting?.at ?? now
+  return {
+    ms: stages.reduce((sum, s) => sum + (s.endedAt ?? over) - s.startedAt, 0),
+    usage: spent([...stages.map((s) => s.usage), current.role === role ? plan.usage : undefined]),
+  }
+}
 
 /** Every step of a flow with where the item stands; 收工 is VibeFlow's own and not shown. */
 export function stepsOf(item: FactoryItem, templates: readonly LoopTemplate[]): StepView[] {
@@ -507,7 +543,7 @@ export function stepsOf(item: FactoryItem, templates: readonly LoopTemplate[]): 
     const state: StepState = plan.status === 'concluded' || plan.status === 'confirmed' ? 'done' : planWaits(plan) ? 'wait' : 'now'
     const loop = !plan.kind ? null : plan.route === 'quick' && plan.kind !== 'investigation' ? builtinTemplateId('quick') : LOOP_FOR_KIND[plan.kind]
     return [
-      { id: 'plan', label: plan.kind === 'investigation' ? '調查' : '規劃', state },
+      ...planSteps(plan, state),
       ...shown(templates.find((t) => t.id === loop)?.nodes ?? []).map((node): StepView => ({ id: node.id, label: node.name, state: 'todo', node })),
     ]
   }

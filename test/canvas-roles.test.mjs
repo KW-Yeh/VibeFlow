@@ -3,13 +3,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 import test from 'node:test'
 
-import { builtinNodes, defaultCanvasState, makeNode, parseNodes, refreshBuiltins } from '../packages/core/src/canvas.ts'
+import { builtinNodes, defaultCanvasState, makeNode, parseNodes, refreshBuiltins, researchSessionKey } from '../packages/core/src/canvas.ts'
 import { nodeBrief } from '../packages/core/src/canvas-brief.ts'
-import { MAX_ROLE_EXTRA, parseRoles, ROLE_IDS, ROLE_METHODS, stepMethods, withRoleAgents } from '../packages/core/src/canvas-roles.ts'
+import { MAX_ROLE_EXTRA, parseRoles, ROLE_IDS, ROLE_LABELS, ROLE_METHODS, stepMethods, withRoleAgents } from '../packages/core/src/canvas-roles.ts'
+import { ARCHITECTURE_SECTIONS, BRIEF_SECTIONS, planUsages, stageOf, UX_SECTIONS } from '../packages/core/src/canvas-stages.ts'
 import { createNodePlatform } from '../packages/core/src/platform.ts'
 import { roleDocs, roleText } from '../packages/core/src/roles.ts'
 import { adjustProblems } from '../packages/core/src/canvas-adjust.ts'
-import { taskAsk } from '../packages/core/src/factory-view.ts'
+import { planAsk, planStop, stageCost, stepsOf, taskAsk } from '../packages/core/src/factory-view.ts'
 import { commitIn, FEATURE_SPEC, harness, loop, SMALL } from './support/canvas.mjs'
 
 const DIR = path.resolve('packages/core/builtin-roles')
@@ -217,4 +218,227 @@ test('changing a small change on the way keeps it small, or says how to grow it'
   const before = { spec: QUICK_SPEC, plan: null }
   assert.deepEqual(adjustProblems('spec', 'feature', before, files(SMALL), plan, true), [])
   assert.match(adjustProblems('spec', 'feature', before, files({ ...SMALL, deps: true }), plan, true).join(), /--effect flow --kind feature/)
+})
+
+// ----------------------------------------------------- one role after another
+
+const keyOf = (h, id) => researchSessionKey(plan(h, id))
+const specOf = (h) => JSON.parse(lastStart(h).slice('agent '.length))
+const doc = (names, extra = '') => names.map((n) => `## ${n}\n內容 ${extra}\n`).join('')
+const PARTS = {
+  analyst: { 'brief.md': doc(BRIEF_SECTIONS) },
+  pm: { 'spec.md': FEATURE_SPEC },
+  ux: { 'ux.md': doc(UX_SECTIONS, 'AC-1') },
+  architect: { 'architecture.md': doc(ARCHITECTURE_SECTIONS) },
+  po: { 'plan.md': '# plan', 'tasks.json': { tasks: [{ key: 'a', title: '匯出', criteria: ['AC-1'] }] }, 'scope.json': SMALL },
+}
+/** The current role writes its part, reports and ends its turn. */
+async function play(h, id, role = stageOf(plan(h, id))) {
+  write(h, id, PARTS[role])
+  const key = keyOf(h, id)
+  const r = await h.engine.researchDone(id)
+  assert.deepEqual(r.problems, [], role)
+  await h.turnEnds(key)
+}
+async function large(h, withRoles = ['ux', 'architect'], extra = {}) {
+  const r = await order(h, extra)
+  h.engine.reportRoute(r.id, 'large', { kind: 'feature', with: withRoles, reason: '兩個能力' })
+  await h.turnEnds(keyOf(h, r.id))
+  return r.id
+}
+
+test('a large order goes from role to role, each in a new session told only the order and what came before (factory-roles AC-5)', async (t) => {
+  const h = await harness(t)
+  const r = await order(h, { background: '要能匯出月報' })
+  const first = keyOf(h, r.id)
+  h.engine.reportRoute(r.id, 'large', { kind: 'feature', with: ['ux', 'architect'], reason: '兩個能力' })
+  assert.equal(h.log.starts.length, 1, 'the turn is not cut off')
+  await h.turnEnds(first)
+  const seen = []
+  const sessions = new Set([first])
+  for (const role of ['pm', 'ux', 'architect', 'po']) {
+    const spec = specOf(h)
+    assert.equal(stageOf(plan(h, r.id)), role)
+    assert.equal(spec.resume, false)
+    assert.match(spec.prompt, /要能匯出月報/)
+    assert.ok(!sessions.has(spec.key))
+    sessions.add(spec.key)
+    for (const file of ['spec.md', 'ux.md', 'architecture.md']) assert.equal(spec.prompt.includes(`- ${file}`), seen.includes(file), `${role} ${file}`)
+    assert.match(guide(h, r.id), new RegExp(`你的角色：${ROLE_LABELS[role]}`))
+    await play(h, r.id)
+    seen.push(...Object.keys(PARTS[role]))
+  }
+  assert.equal(plan(h, r.id).status, 'awaiting_confirm')
+  assert.equal(h.log.killed.length, 4)
+  assert.deepEqual([...h.alive], [keyOf(h, r.id)])
+})
+
+test('an order without screens skips the UX designer and says why; a role switched off never comes (factory-roles AC-6)', async (t) => {
+  const h = await harness(t)
+  h.engine.setRoles({ architect: { off: true } })
+  const id = await large(h, ['architect'], { })
+  assert.deepEqual(plan(h, id).roles, ['pm', 'po'])
+  assert.match(guide(h, id), /沒有 UX 設計師[\s\S]*沒有架構師/)
+  await play(h, id)
+  await play(h, id)
+  assert.match(planAsk(plan(h, id)).summary, /略過UX 設計師、架構師：兩個能力/)
+  assert.deepEqual(stepsOf({ kind: 'plan', id, plan: plan(h, id) }, []).map((s) => s.label), ['接單判斷', '產品經理', '產品負責人'])
+})
+
+test('a plan sent back is redone from that role on, and the third time the person decides (factory-roles AC-7)', async (t) => {
+  const h = await harness(t)
+  const id = await large(h, ['architect'])
+  await play(h, id)
+  await play(h, id)
+  for (let round = 1; round <= 2; round += 1) {
+    assert.equal(stageOf(plan(h, id)), 'po')
+    assert.throws(() => h.engine.reportBack(id, 'ux', '缺畫面'), /只能退回給 pm、architect/)
+    h.engine.reportBack(id, 'pm', '沒有寫失敗情境')
+    await h.turnEnds(keyOf(h, id))
+    assert.equal(stageOf(plan(h, id)), 'pm')
+    assert.match(specOf(h).prompt, /產品負責人退回：沒有寫失敗情境[\s\S]*已經寫過一版/)
+    await play(h, id)
+    assert.equal(stageOf(plan(h, id)), 'architect')
+    await play(h, id)
+  }
+  const starts = h.log.starts.length
+  h.engine.reportBack(id, 'pm', '還是沒有')
+  await h.turnEnds(keyOf(h, id))
+  assert.equal(h.log.starts.length, starts)
+  assert.equal(plan(h, id).waiting.kind, 'sent_back')
+  assert.deepEqual(planStop(plan(h, id)).offers.map((o) => o.id), ['send_back', 'reply'])
+  await h.engine.decideResearch(id, 'send_back')
+  assert.equal(stageOf(plan(h, id)), 'pm')
+  assert.match(specOf(h).prompt, /還是沒有/)
+})
+
+test('a role cannot pass with a file of an earlier role changed (factory-roles AC-8)', async (t) => {
+  const h = await harness(t)
+  const id = await large(h, [])
+  await play(h, id)
+  write(h, id, { ...PARTS.po, 'spec.md': FEATURE_SPEC.replace('AC-1 csv', 'AC-1 xlsx') })
+  const { ok, problems } = await h.engine.researchDone(id)
+  assert.equal(ok, false)
+  assert.match(problems.join(), /spec\.md 由產品經理負責.*given\/spec\.md.*research back pm/)
+  fs.copyFileSync(path.join(h.deps.researchDir(id), 'given', 'spec.md'), path.join(h.deps.researchDir(id), 'spec.md'))
+  assert.equal((await h.engine.researchDone(id)).ok, true)
+})
+
+test('a large plan waits for the person whatever the gate, and what they want changed goes to the role they pick (factory-roles AC-9)', async (t) => {
+  const h = await harness(t)
+  h.engine.setGate('builtin:feature', 'auto')
+  const id = await large(h, ['ux'])
+  for (let i = 0; i < 3; i += 1) await play(h, id)
+  assert.equal(plan(h, id).status, 'awaiting_confirm')
+  assert.equal(plan(h, id).autoPass, undefined)
+  assert.equal(h.state().tasks.length, 0)
+  await assert.rejects(h.engine.continueResearch(id, '換個說法', 'architect'), /指定由誰處理/)
+  await h.engine.continueResearch(id, '按鈕放上面', 'ux')
+  assert.equal(stageOf(plan(h, id)), 'ux')
+  assert.match(specOf(h).prompt, /按鈕放上面/)
+  await play(h, id)
+  assert.equal(stageOf(plan(h, id)), 'po')
+  await play(h, id)
+  await h.engine.continueResearch(id, '也要 xlsx')
+  assert.equal(stageOf(plan(h, id)), 'pm', 'a question about what it does is the product manager\'s')
+})
+
+test('what the designer and the architect decided goes with every task (factory-roles AC-11)', async (t) => {
+  const h = await harness(t)
+  const id = await large(h)
+  for (let i = 0; i < 4; i += 1) await play(h, id)
+  const [task] = await h.engine.confirmResearch(id, plan(h, id).proposals)
+  const text = fs.readFileSync(path.join(h.deps.taskDir(task.id), 'plan.md'), 'utf8')
+  assert.match(text, /# plan[\s\S]*畫面與流程[\s\S]*共用決策/)
+})
+
+test('an unclear order stops at the analyst\'s conclusion; planning goes on in its direction, or it is closed (factory-roles AC-13)', async (t) => {
+  const h = await harness(t)
+  const r = await order(h)
+  h.engine.reportRoute(r.id, 'clarify', { reason: '不知道給誰用' })
+  await h.turnEnds(keyOf(h, r.id))
+  assert.equal(stageOf(plan(h, r.id)), 'analyst')
+  await play(h, r.id)
+  assert.equal(plan(h, r.id).waiting.kind, 'brief')
+  assert.deepEqual(planStop(plan(h, r.id)).offers.map((o) => o.label), ['照這個方向規劃', '回覆…', '不做，結案'])
+  await h.engine.decideResearch(r.id, 'plan_it')
+  assert.equal(stageOf(plan(h, r.id)), 'intake')
+  assert.match(specOf(h).prompt, /brief\.md/)
+  assert.doesNotMatch(specOf(h).prompt, /先釐清（clarify）/)
+  assert.throws(() => h.engine.reportRoute(r.id, 'clarify'), /已經釐清過/)
+  h.engine.reportRoute(r.id, 'standard', { kind: 'feature' })
+  assert.match(guide(h, r.id), /tasks\.json 的格式/)
+
+  const other = await order(h, { route: 'clarify' })
+  assert.equal(stageOf(plan(h, other.id)), 'analyst', 'the person asked for it, so nobody judges first')
+  await play(h, other.id)
+  await h.engine.decideResearch(other.id, 'close')
+  assert.equal(plan(h, other.id).status, 'concluded')
+  // 轉成任務 later on.
+  await h.engine.setResearchKind(other.id, 'feature')
+  assert.equal(stageOf(plan(h, other.id)), 'intake')
+  assert.equal(plan(h, other.id).status, 'researching')
+})
+
+test('a role\'s session comes back as the same role after a restart, and one that had handed over does not (factory-roles AC-15)', async (t) => {
+  const h = await harness(t)
+  const id = await large(h, [])
+  const key = keyOf(h, id)
+  h.alive.clear()
+  await h.engine.resume()
+  assert.deepEqual([specOf(h).key, specOf(h).resume], [key, true])
+  write(h, id, PARTS.pm)
+  await h.engine.researchDone(id)
+  h.alive.clear()
+  await h.engine.resume()
+  assert.equal(stageOf(plan(h, id)), 'po')
+})
+
+test('news from a session that has handed over changes nothing', async (t) => {
+  const h = await harness(t)
+  const r = await order(h)
+  const old = keyOf(h, r.id)
+  h.engine.reportRoute(r.id, 'large', { kind: 'feature' })
+  await h.turnEnds(old)
+  const before = JSON.stringify(plan(h, r.id))
+  h.engine.onActivity(old, { state: 'waiting', waitingFor: 'quota', at: 1e9 })
+  await h.engine.sessionEnded(old)
+  assert.equal(JSON.stringify(plan(h, r.id)), before)
+  assert.equal(h.engine.knowsKey(old), false)
+})
+
+test('each planning role uses its own CLI and model, and what it took is kept (factory-roles AC-16, AC-17)', async (t) => {
+  const h = await harness(t)
+  h.engine.setRoles({ pm: { agent: 'claude', model: 'opus' }, po: { agent: 'codex' } })
+  const r = await order(h, { model: 'haiku' })
+  h.usage.set(keyOf(h, r.id), { input: 1, output: 2, cacheRead: 0, cacheWrite: 0 })
+  h.engine.reportRoute(r.id, 'large', { kind: 'feature', with: ['ux'] })
+  await h.turnEnds(keyOf(h, r.id))
+  assert.deepEqual([specOf(h).agent, specOf(h).model], ['claude', 'opus'])
+  h.usage.set(keyOf(h, r.id), { input: 10, output: 20, cacheRead: 0, cacheWrite: 0 })
+  await play(h, r.id)
+  assert.deepEqual([specOf(h).agent, specOf(h).model], ['claude', 'haiku'], 'one without a setting takes what the order was given')
+  await play(h, r.id)
+  assert.equal(specOf(h).agent, 'codex')
+  assert.equal(planUsages(plan(h, r.id)).reduce((n, u) => n + u.input, 0), 11)
+  const pm = stageCost(plan(h, r.id), 'pm', h.deps.now())
+  assert.ok(pm.ms > 0)
+  assert.equal(pm.usage.output, 20)
+})
+
+test('the person can make a running plan large, or take one back from its roles', async (t) => {
+  const h = await harness(t)
+  const r = await order(h)
+  h.engine.reportKind(r.id, 'feature')
+  await h.engine.setResearchRoute(r.id, 'large')
+  assert.match(h.log.delivered.at(-1).text, /research route large --kind[\s\S]*architect/)
+  assert.match((await h.engine.researchDone(r.id)).problems.join(), /需要哪些角色/)
+  h.engine.reportRoute(r.id, 'large', { kind: 'feature', with: [] })
+  await h.turnEnds(keyOf(h, r.id))
+  assert.equal(stageOf(plan(h, r.id)), 'pm')
+  assert.throws(() => h.engine.reportRoute(r.id, 'large', { kind: 'feature' }), /規模已經決定/)
+  await h.engine.setResearchRoute(r.id, 'standard')
+  assert.equal(stageOf(plan(h, r.id)), 'intake')
+  assert.equal(plan(h, r.id).roles, undefined)
+  assert.match(specOf(h).prompt, /規模：一般（使用者指定/)
 })

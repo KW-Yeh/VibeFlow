@@ -45,7 +45,7 @@ import type { HabitatApi } from './habitat'
 import type { AdjustEffect } from './canvas-adjust'
 import type { AdjustmentRecord, CanvasSettings, CanvasState, CanvasTask, CloudEnvironment, LoopNode, LoopTemplate, NightSettings, PlanGate, PlanningAgent, PlanSchedule, Research, ResearchKind, ResearchRoute, TaskProposal, TemplateProblems } from './canvas'
 import type { DecideAction, PlanAction } from './canvas-engine'
-import type { RolesSettings } from './canvas-roles'
+import type { RoleId, RolesSettings } from './canvas-roles'
 import type { RoleDoc } from './roles'
 import type { CloudPickEvent } from './cloud-session'
 import type { DeliveryVia } from './mailbox'
@@ -465,7 +465,8 @@ export function createBridge(t: BridgeTransport) {
     submit: (input: { text: string; projectPath: string; agent?: AgentCliId; model?: string; effort?: AgentEffort; schedule?: PlanSchedule; kind?: ResearchKind; route?: ResearchRoute; attachments?: AttachmentInput[]; cloud?: CloudChoice | null }): Promise<{ id: string }> => t.invoke('canvas:submit', input),
     setResearchKind: (input: { researchId: string; kind: ResearchKind }): Promise<Research> => t.invoke('canvas:research:kind', input),
     setResearchRoute: (input: { researchId: string; route: ResearchRoute }): Promise<Research> => t.invoke('canvas:research:route', input),
-    continueResearch: (input: { researchId: string; text?: string }): Promise<Research> => t.invoke('canvas:research:continue', input),
+    /** `role`: who of a large plan that waits for its confirmation is to redo their part. */
+    continueResearch: (input: { researchId: string; text?: string; role?: RoleId }): Promise<Research> => t.invoke('canvas:research:continue', input),
     /** The person's answer to a plan that stopped. */
     decideResearch: (input: { researchId: string; action: PlanAction; note?: string; requestId?: string }): Promise<void> => t.invoke('canvas:research:decide', input),
     recheckResearch: (researchId: string): Promise<{ ok: boolean; problems: string[]; files?: string[] }> => t.invoke('canvas:research:recheck', researchId),
@@ -532,7 +533,7 @@ export function createBridge(t: BridgeTransport) {
     /** The CLI inside a node session. */
     report: (input: { sessionKey: string; verdict?: 'pass' | 'fail'; report?: string }): Promise<{ taskId: string; node: string }> => t.invoke('canvas:report', input),
     /** The CLI inside a research session: its size, its kind, or that it is done. */
-    researchReport: (input: { sessionKey: string; route?: ResearchRoute; kind?: ResearchKind; reason?: string }): Promise<Research | { ok: boolean; problems: string[]; files?: string[] }> => t.invoke('canvas:research:report', input),
+    researchReport: (input: { sessionKey: string; route?: ResearchRoute; kind?: ResearchKind; with?: RoleId[]; back?: RoleId; reason?: string }): Promise<Research | { ok: boolean; problems: string[]; files?: string[]; next?: string }> => t.invoke('canvas:research:report', input),
   },
   /** The habitat (docs/features/agent-habitat): persistent agents and the scene they live in. */
   habitat: {
@@ -719,6 +720,10 @@ export interface CanvasResearchFiles {
   plan: string | null
   tasks: string | null
   conclusion: string | null
+  /** What the roles of a large order wrote, and the analyst's. */
+  brief: string | null
+  ux: string | null
+  architecture: string | null
   criteria: string
 }
 
