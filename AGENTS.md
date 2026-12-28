@@ -299,7 +299,7 @@ docs/                      everything that is not code (index: docs/README.md)
   the target project's `.gitignore`.
 - **Dark theme**: the app wraps content in `<div className="dark">`; style with the
   shadcn token classes (`bg-background`, `text-muted-foreground`, etc.), not raw colors.
-- **Progress & usage, model lists, Issues & PRs, diff by commit, Markdown/mermaid**: see [architecture notes](docs/architecture-notes.md). Progress comes from the agent's transcript, model lists from the signed-in CLIs (never an API key), GitHub from the user's `gh`; mermaid stays dynamically imported with `securityLevel: 'strict'`.
+- **Progress & usage, model lists, Issues & PRs, diff by commit, Markdown/mermaid**: see [architecture notes](docs/architecture-notes.md). Progress comes from the agent's transcript, plan usage from the CLIs' own no-token queries (`claude-usage.ts`, `codex-usage.ts`), model lists from the signed-in CLIs (never an API key), GitHub from the user's `gh`; mermaid stays dynamically imported with `securityLevel: 'strict'`.
 ## Definition of Done
 
 A change is done only when, on the affected scope:

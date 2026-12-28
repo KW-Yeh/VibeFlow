@@ -186,11 +186,11 @@ are.
 
 ## Plan usage (plan-usage)
 
-The Agent page that drew these is gone (agent-canvas); the channels stay for the canvas.
+Drawn by the header's usage button (docs/features/header-usage).
 
 | Channel | Where | `VibeFlowApi` | Path in | Notes |
 |---|---|---|---|---|
-| `usage:planSnapshot` | core | `usage.planSnapshot()` | | Reads `~/.claude/usage-snapshot.json` (written by the user's status line): `missing` / `invalid` / `ok` with 5h and 7d windows; no arguments |
+| `usage:planSnapshot` | core | `usage.planSnapshot()` | | The newer of Claude Code's `get_usage` control answer (no model turn; asked at most every 5 minutes, backing off to 30 on failure) and `~/.claude/usage-snapshot.json` (written by the user's status line). No arguments. Returns `ok` with 5h and 7d windows, or `unavailable` |
 | `usage:codexSnapshot` | core | `usage.codexSnapshot()` | | Codex App Server rate limits, cached for 30 seconds. No arguments. Returns `ok` or `unavailable`. |
 
 ## Taste loop (taste-loop)

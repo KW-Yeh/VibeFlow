@@ -30,17 +30,16 @@ function seconds(value: unknown): number | null {
   return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value * 1000 : null
 }
 
+export function planWindow(usedPercent: unknown, resetsAt: number | null, now: number): PlanUsageWindow | null {
+  if (typeof usedPercent !== 'number' || !Number.isFinite(usedPercent)) return null
+  const reset = resetsAt !== null && now >= resetsAt
+  return { usedPercent: reset ? 0 : Math.min(100, Math.max(0, usedPercent)), resetsAt, reset }
+}
+
 function readWindow(value: unknown, now: number): PlanUsageWindow | null {
   if (!value || typeof value !== 'object') return null
   const { used_percentage, resets_at } = value as Record<string, unknown>
-  if (typeof used_percentage !== 'number' || !Number.isFinite(used_percentage)) return null
-  const resetsAt = seconds(resets_at)
-  const reset = resetsAt !== null && now >= resetsAt
-  return {
-    usedPercent: reset ? 0 : Math.min(100, Math.max(0, used_percentage)),
-    resetsAt,
-    reset,
-  }
+  return planWindow(used_percentage, seconds(resets_at), now)
 }
 
 export function readPlanUsage(file = planUsagePath(), now = Date.now()): PlanUsageSnapshot {

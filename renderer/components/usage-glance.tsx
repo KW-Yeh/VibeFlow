@@ -2,13 +2,13 @@ import { useEffect, useRef, useState, useSyncExternalStore } from 'react'
 
 import { getCodexUsage, getPlanUsage } from '@/lib/api'
 import { ago } from '@/lib/card-state'
-import type { CodexUsageSnapshot, PlanUsageSnapshot, PlanUsageWindow } from '@/lib/types'
+import type { ClaudeUsageSnapshot, CodexUsageSnapshot, PlanUsageWindow } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 const POLL_MS = 60_000
 const LOW_REMAINING = 10
 
-type Usage = PlanUsageSnapshot | CodexUsageSnapshot
+type Usage = ClaudeUsageSnapshot | CodexUsageSnapshot
 interface UsageState {
   claude: Usage | null
   codex: Usage | null
@@ -231,19 +231,11 @@ function UsageDetails({ name, tone, snapshot }: { name: string; tone: Tone; snap
   if (snapshot?.status === 'unavailable') {
     return (
       <p className="text-sm text-muted-foreground">
-        暫時無法取得用量。{name === 'Codex' ? '請確認已安裝 Codex CLI 並以 ChatGPT 帳號登入。' : '請稍後再試。'}
+        暫時無法取得用量。{name === 'Codex' ? '請確認已安裝 Codex CLI 並以 ChatGPT 帳號登入。' : '請確認已安裝 Claude Code 並以訂閱帳號登入。'}
       </p>
     )
   }
   if (!snapshot) return <p className="text-sm text-muted-foreground">讀取中…</p>
-  if (snapshot.status !== 'ok') {
-    return (
-      <p className="text-sm text-muted-foreground">
-        {snapshot.status === 'missing' ? '還沒有用量快照。在 Claude Code 的 status line 腳本把 rate_limits 寫到 ' : '用量快照的格式不正確：'}
-        <code className="break-all text-xs">{snapshot.path}</code>
-      </p>
-    )
-  }
   return (
     <div className="space-y-3">
       <UsageBar label="5 小時" tone={tone} window={snapshot.fiveHour} />

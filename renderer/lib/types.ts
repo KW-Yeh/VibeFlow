@@ -114,7 +114,8 @@ export type {
 } from '../../packages/core/src/agent-models'
 export type { TerminalFileResult, TerminalFileOpenResult } from '../../packages/core/src/terminal-files'
 export type { TaskRole } from '../../packages/core/src/store'
-export type { PlanUsageSnapshot, PlanUsageWindow } from '../../packages/core/src/plan-usage'
+export type { PlanUsageWindow } from '../../packages/core/src/plan-usage'
+export type { ClaudeUsageSnapshot } from '../../packages/core/src/claude-usage'
 export type { CodexUsageSnapshot } from '../../packages/core/src/codex-usage'
 export type {
   CanvasLock,

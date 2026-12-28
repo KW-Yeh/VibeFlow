@@ -155,7 +155,7 @@ import type { PickFolderResult } from './folder-dialog'
 import { createHeartbeat, type HeartbeatClock, type ResumeResult } from './heartbeat'
 import { runAgentPrint } from './agent-print'
 import { probeAgent } from './quota-probe'
-import { readPlanUsage } from './plan-usage'
+import { createClaudeUsageReader } from './claude-usage'
 import { createCodexUsageReader } from './codex-usage'
 import { taskStatus, type StatusKey } from './status-keys'
 import { resolveAppearanceSettings, resolveAutonomousSettings, type QuotaWait } from './store'
@@ -466,6 +466,7 @@ export interface Core {
 export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAuthStatus, acliRunner, jiraAuthStatus, modelCatalog, jevRouter, titleTranslator, prStatus = lookUpPr, quotaProbe = probeAgent, heartbeatClock, resumeSettleMs = 5000, agentRunner = runAgentPrint, cloudSessions = { open: openCloudSession, tell: tellCloudSession } }: CoreOptions): Core {
   const sink = bus.sink()
   const models = modelCatalog ?? createModelCatalog({ version })
+  const readClaudeUsage = createClaudeUsageReader()
   const readCodexUsage = createCodexUsageReader(version)
   const router = jevRouter ?? createJevRouter({ getApiKey: readJevApiKey })
   const routing = new Map<string, Promise<Task['jevRoute']>>()
@@ -3174,7 +3175,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
 
     // --- plan usage ---
 
-    'usage:planSnapshot': () => readPlanUsage(),
+    'usage:planSnapshot': () => readClaudeUsage(),
     'usage:codexSnapshot': () => readCodexUsage(),
   }
 

@@ -53,7 +53,7 @@ import type {
   LayoutCell,
   ForkResult,
   TerminalForkedPayload,
-  PlanUsageSnapshot,
+  ClaudeUsageSnapshot,
   CodexUsageSnapshot,
 } from '@/lib/types'
 
@@ -807,7 +807,7 @@ export async function openTerminalFile(sessionKey: string, path: string) {
   return b ? b.term.openFile(sessionKey, path) : null
 }
 
-export async function getPlanUsage(): Promise<PlanUsageSnapshot | null> {
+export async function getPlanUsage(): Promise<ClaudeUsageSnapshot | null> {
   const b = bridge()
   return b ? b.usage.planSnapshot() : null
 }

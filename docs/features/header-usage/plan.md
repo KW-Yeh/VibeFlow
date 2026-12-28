@@ -93,3 +93,17 @@
 - 實機（暫存 store，port 47831，1280×800）：頁首顯示「Claude ◯ | Codex ●」兩格；當時 Claude 快照只有 `seven_day`、沒有 `five_hour`，Claude 圓餅只剩底色圈，提示寫「Claude Code 沒有進行中的 5 小時區間 · 每週剩 26%」；Codex 提示「Codex 5 小時剩 100% · 每週剩 72%」，圓餅全滿；點開面板文字與先前相同，Esc 關閉。
 - 追加識別色後重跑：兩個 tsc 通過、`npm test` 992 項通過、`npm run test:e2e` 11 項通過。實機面板 Claude Code 區是橘色左條與淡橘底、Codex 區是青綠色左條與淡青綠底，額度條與標題圓點同色；頁首 Codex 圓餅為青綠色。
 - 未驗證：識別色沒有加進 e2e 斷言（只是 class）；部分填滿（例如剩 64%）與警示色沒在實機看到，當時的真實資料沒有這種值；375／768 寬度沒有截圖。
+
+## 2026-12-28 修訂：Claude 用量改為主動查詢
+
+- 對應 Spec 修訂：spec.md 2026-12-28 確認紀錄，AC-4、AC-8。
+- Codex 原本就是每 60 秒經 App Server 即時查詢，不用改。延遲只在 Claude：它只讀 status line 寫的快照。
+- 做法：新增 `packages/core/src/claude-usage.ts`，對 `claude -p`（stream-json）送 `get_usage` 控制請求。啟動時帶 `disableAllHooks`、`--strict-mcp-config`、`--no-session-persistence`，因為它會定時執行，不能每次都跑使用者的 hooks 與 MCP server。
+- 不直接打 `/api/oauth/usage`：那需要讀使用者的 OAuth token；交給 CLI 處理登入與更新 token。
+
+### 實作與驗證紀錄（2026-12-28）
+
+- 兩個 tsc 通過；`npm test` 1434 項，1433 通過、1 略過；`npm run build:web` 成功。
+- 實機（暫存 store 與 HOME、沒有快照檔、用假的 `claude` 回答 `get_usage`）：面板顯示 5 小時剩 64%、每週剩 28% 與「剛剛更新」；CLI 收到的只有控制請求，暫存目錄有清掉。
+- 用真的 Claude Code 2.1.358 確認：這組參數不觸發 SessionStart／SessionEnd hooks 與 MCP server；回應的 `total_cost_usd` 為 0、`model_usage` 為空。
+- 未驗證：沒有訂閱帳號可用，真實帳號的 `rate_limits` 內容只對照 Agent SDK 0.3.358 的型別。

@@ -67,7 +67,7 @@ import type { JiraAuthEvent, JiraAuthStatus } from './jira-auth'
 import type { LaunchIntent, TaskSummary } from './service'
 import type { JevKeyStatus } from './jev-credentials'
 import type { ScrollState, StartResult } from './session-backend'
-import type { PlanUsageSnapshot } from './plan-usage'
+import type { ClaudeUsageSnapshot } from './claude-usage'
 import type { CodexUsageSnapshot } from './codex-usage'
 import type { TaskTasteVerify } from './store'
 import type { TasteLedgerView } from './taste-service'
@@ -550,8 +550,8 @@ export function createBridge(t: BridgeTransport) {
     attach: (input) => t.invoke('habitat:attach', input),
   } satisfies HabitatClient as HabitatClient,
   usage: {
-    /** The Claude plan limits the user's status line last wrote (docs/features/plan-usage). */
-    planSnapshot: (): Promise<PlanUsageSnapshot> => t.invoke('usage:planSnapshot'),
+    /** The Claude plan limits: the CLI's own answer or the status line's snapshot, whichever is newer (docs/features/header-usage). */
+    planSnapshot: (): Promise<ClaudeUsageSnapshot> => t.invoke('usage:planSnapshot'),
     codexSnapshot: (): Promise<CodexUsageSnapshot> => t.invoke('usage:codexSnapshot'),
   },
 

@@ -32,6 +32,7 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 | Suite | Target | What it checks |
 |---|---|---|
 | `plan-usage.test.mjs` | `packages/core/src/plan-usage.ts` | reading the status line's usage snapshot: seconds → ms, a window past its reset reads as 0%, clamping, missing / broken / unusable files |
+| `claude-usage.test.mjs` | `packages/core/src/claude-usage.ts` | Claude Code's `get_usage` answer: parsing, RPC lifecycle, interval and backoff, newer-of with the status line's snapshot |
 | `codex-usage.test.mjs` | `packages/core/src/codex-usage.ts` | Codex rate limit buckets, window duration, cache and RPC lifecycle |
 | `terminal-files.test.mjs` | core `terminal-files.ts`, renderer `terminal-file-links.ts` | terminal path candidates, safe local resolution, bounded previews and error handling |
 | `headless-answer.test.mjs` | `packages/core/src/headless-answer.ts` | transcript turns (Claude and Codex, never tool output or meta lines), newest turns kept, headless CLI flags and reading the answer and its cost |
