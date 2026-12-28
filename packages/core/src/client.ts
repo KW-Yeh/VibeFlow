@@ -43,8 +43,10 @@ import type { RemoteStatus, RemoteAuditEntry, RemoteSettingsPatch } from './remo
 import type { SubAgentRun } from './subagents'
 import type { HabitatApi } from './habitat'
 import type { AdjustEffect } from './canvas-adjust'
-import type { AdjustmentRecord, CanvasSettings, CanvasState, CanvasTask, CloudEnvironment, LoopNode, LoopTemplate, NightSettings, PlanGate, PlanningAgent, PlanSchedule, Research, ResearchKind, TaskProposal, TemplateProblems } from './canvas'
+import type { AdjustmentRecord, CanvasSettings, CanvasState, CanvasTask, CloudEnvironment, LoopNode, LoopTemplate, NightSettings, PlanGate, PlanningAgent, PlanSchedule, Research, ResearchKind, ResearchRoute, TaskProposal, TemplateProblems } from './canvas'
 import type { DecideAction, PlanAction } from './canvas-engine'
+import type { RoleId, RolesSettings } from './canvas-roles'
+import type { RoleDoc } from './roles'
 import type { CloudPickEvent } from './cloud-session'
 import type { DeliveryVia } from './mailbox'
 import type { ProgressNotification, TaskProgress } from './progress'
@@ -460,9 +462,13 @@ export function createBridge(t: BridgeTransport) {
     onNotify: (callback: (payload: CanvasNotifyPayload) => void): (() => void) => t.on('canvas:notify', (p) => callback(p as CanvasNotifyPayload)),
     createResearch: (input: { title: string; background?: string; projectPath: string; agent?: AgentCliId; model?: string; effort?: AgentEffort }): Promise<Research> => t.invoke('canvas:research:create', input),
     /** One text: a link to the person's own PR goes to PR 照護, anything else is planned first. Answers the id of what it made. */
-    submit: (input: { text: string; projectPath: string; agent?: AgentCliId; model?: string; effort?: AgentEffort; schedule?: PlanSchedule; kind?: ResearchKind; attachments?: AttachmentInput[]; cloud?: CloudChoice | null }): Promise<{ id: string }> => t.invoke('canvas:submit', input),
+    submit: (input: { text: string; projectPath: string; agent?: AgentCliId; model?: string; effort?: AgentEffort; schedule?: PlanSchedule; kind?: ResearchKind; route?: ResearchRoute; attachments?: AttachmentInput[]; cloud?: CloudChoice | null }): Promise<{ id: string }> => t.invoke('canvas:submit', input),
     setResearchKind: (input: { researchId: string; kind: ResearchKind }): Promise<Research> => t.invoke('canvas:research:kind', input),
-    continueResearch: (input: { researchId: string; text?: string }): Promise<Research> => t.invoke('canvas:research:continue', input),
+    setResearchRoute: (input: { researchId: string; route: ResearchRoute }): Promise<Research> => t.invoke('canvas:research:route', input),
+    /** One batch of a large order: leave it out, or split it now instead of waiting. */
+    setBatch: (input: { researchId: string; key: string; action: 'cancel' | 'start' }): Promise<void> => t.invoke('canvas:research:batch', input),
+    /** `role`: who of a large plan that waits for its confirmation is to redo their part. */
+    continueResearch: (input: { researchId: string; text?: string; role?: RoleId }): Promise<Research> => t.invoke('canvas:research:continue', input),
     /** The person's answer to a plan that stopped. */
     decideResearch: (input: { researchId: string; action: PlanAction; note?: string; requestId?: string }): Promise<void> => t.invoke('canvas:research:decide', input),
     recheckResearch: (researchId: string): Promise<{ ok: boolean; problems: string[]; files?: string[] }> => t.invoke('canvas:research:recheck', researchId),
@@ -513,7 +519,9 @@ export function createBridge(t: BridgeTransport) {
     restoreTemplate: (templateId: string): Promise<LoopTemplate> => t.invoke('canvas:template:restore', templateId),
     createTemplate: (input: { name?: string }): Promise<LoopTemplate> => t.invoke('canvas:template:create', input),
     deleteTemplate: (templateId: string): Promise<void> => t.invoke('canvas:template:delete', templateId),
-    saveSettings: (input: { maxRunning?: number | null; planning?: PlanningAgent; cloudEnvironments?: CloudEnvironment[] }): Promise<CanvasSettings> => t.invoke('canvas:settings:save', input),
+    saveSettings: (input: { maxRunning?: number | null; planning?: PlanningAgent; cloudEnvironments?: CloudEnvironment[]; roles?: RolesSettings }): Promise<CanvasSettings> => t.invoke('canvas:settings:save', input),
+    /** What VibeFlow ships for each role, and where it comes from. */
+    roles: (): Promise<{ roles: RoleDoc[]; sources: string }> => t.invoke('canvas:roles'),
     /** The environment `claude --cloud` uses by default; null = none is set. */
     cloudDefault: (): Promise<string | null> => t.invoke('canvas:cloud:default'),
     /** Open Claude Code's own environment picker; what comes of it is told by `onCloudPick`. */
@@ -526,8 +534,8 @@ export function createBridge(t: BridgeTransport) {
     progress: (sessionKey: string): Promise<TaskProgress | null> => t.invoke('canvas:progress', sessionKey),
     /** The CLI inside a node session. */
     report: (input: { sessionKey: string; verdict?: 'pass' | 'fail'; report?: string }): Promise<{ taskId: string; node: string }> => t.invoke('canvas:report', input),
-    /** The CLI inside a research session: its kind, or that it is done. */
-    researchReport: (input: { sessionKey: string; kind?: ResearchKind; reason?: string }): Promise<Research | { ok: boolean; problems: string[]; files?: string[] }> => t.invoke('canvas:research:report', input),
+    /** The CLI inside a research session: its size, its kind, or that it is done. */
+    researchReport: (input: { sessionKey: string; route?: ResearchRoute; kind?: ResearchKind; with?: RoleId[]; back?: RoleId; reason?: string }): Promise<Research | { ok: boolean; problems: string[]; files?: string[]; next?: string }> => t.invoke('canvas:research:report', input),
   },
   /** The habitat (docs/features/agent-habitat): persistent agents and the scene they live in. */
   habitat: {
@@ -714,6 +722,10 @@ export interface CanvasResearchFiles {
   plan: string | null
   tasks: string | null
   conclusion: string | null
+  /** What the roles of a large order wrote, and the analyst's. */
+  brief: string | null
+  ux: string | null
+  architecture: string | null
   criteria: string
 }
 

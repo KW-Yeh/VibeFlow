@@ -6,6 +6,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { CanvasState } from '../canvas'
+import { orderOpen } from '../canvas-stages'
 import { nightTasks, shiftOpen } from '../canvas-night'
 import { cardState } from '../card-state'
 import {
@@ -284,21 +285,23 @@ function factoryComposer(item: FactoryItem): RemoteComposer | undefined {
 
 function factoryItem(item: FactoryItem, source: SnapshotSource, hide: (t: string) => string, projects: ProjectNames): RemoteItem {
   const ask = factoryAsk(item, source, hide)
-  const done = item.kind === 'task' ? item.task.status === 'done' : ['confirmed', 'concluded'].includes(item.plan.status)
+  // A large order goes on after it is confirmed, without a session of its own.
+  const order = item.kind === 'plan' && orderOpen(item.plan, source.canvas)
+  const done = item.kind === 'task' ? item.task.status === 'done' : !order && ['confirmed', 'concluded'].includes(item.plan.status)
   const idle = item.kind === 'task' && (item.task.status === 'confirmed' || item.task.status === 'queued')
   const composer = factoryComposer(item)
   const session = sessionKeyOf(item)
-  const doing = !done && !ask && !idle && session ? doingNow(source.progress(session)) : null
+  const doing = !done && !ask && !idle && !order && session ? doingNow(source.progress(session)) : null
   const pr = item.kind === 'task' ? item.task.pr : undefined
   const at = item.kind === 'task' ? item.task.doneAt : undefined
   return {
     key: itemKey(item.kind, item.id), kind: item.kind, title: item.title, project: projects(item.projectPath, item.projectName),
     state: done ? 'done' : ask ? 'waiting' : idle ? 'idle' : 'working',
-    line: hide(done ? [leftWork(item) && LEFT_WORK, outcomeLine(item)].filter(Boolean).join(' · ') : [statusLine(item, source.canvas.tasks, source.now), doing?.text].filter(Boolean).join(' · ')),
+    line: hide(done ? [leftWork(item) && LEFT_WORK, outcomeLine(item)].filter(Boolean).join(' · ') : [statusLine(item, source.canvas.tasks, source.now, source.canvas.researches), doing?.text].filter(Boolean).join(' · ')),
     ...(at ? { at } : {}),
     ...(doing?.total ? { todos: { done: doing.done, total: doing.total } } : {}),
     type: typeLabel(item, source.canvas.templates),
-    steps: stepsOf(item, source.canvas.templates).map(stepState),
+    steps: stepsOf(item, source.canvas.templates, source.canvas).map(stepState),
     ...(pr ? { pr: { number: pr.number, url: pr.url } } : {}),
     ...(ask ? { ask } : {}),
     ...(composer ? { composer } : {}),
@@ -360,7 +363,7 @@ export function buildDetail(source: SnapshotSource, target: { kind: 'card'; id: 
   return {
     item: itemKey(target.kind, target.id),
     ...(description ? { description: hide(description) } : {}),
-    steps: stepsOf(target, source.canvas.templates).map((s) => ({ label: s.state === 'skipped' ? `${s.label}（略過）` : s.label, state: stepState(s) })),
+    steps: stepsOf(target, source.canvas.templates, source.canvas).map((s) => ({ label: s.state === 'skipped' ? `${s.label}（略過）` : s.label, state: stepState(s) })),
     turns: said,
     ...(reports.length ? { reports } : {}),
   }

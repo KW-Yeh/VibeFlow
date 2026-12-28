@@ -20,9 +20,11 @@ import {
   signalsOf,
   validateTemplate,
 } from '../../../packages/core/src/canvas'
+import { ROLE_IDS, ROLE_LABELS } from '../../../packages/core/src/canvas-roles'
 import { resolveNightSettings } from '../../../packages/core/src/canvas-night'
 import { CLOUD_SETTINGS_ID, CloudSettings } from '@/components/canvas/cloud-settings'
 import { NightSettingsForm } from '@/components/canvas/night-section'
+import { RoleSettingsPanel } from '@/components/canvas/role-settings'
 import { useAgentModels, useModelEfforts } from '@/components/task-form-layout'
 import { TaskEffortSelect } from '@/components/task-effort-slider'
 import { Button } from '@/components/ui/button'
@@ -31,7 +33,7 @@ import { HoldButton } from '@/components/ui/hold-button'
 import { IconButton } from '@/components/ui/icon-button'
 import { Select } from '@/components/ui/select'
 import { canvasApi } from '@/lib/api'
-import type { AgentCliId, AgentEffort, CanvasState, LoopNode, LoopTemplate, NodeKind, PlanGate, PlanningAgent, WriteAccess } from '@/lib/types'
+import type { AgentCliId, AgentEffort, CanvasState, LoopNode, LoopTemplate, NodeKind, PlanGate, PlanningAgent, RoleId, WriteAccess } from '@/lib/types'
 import { errorText } from '@/lib/use-canvas'
 import { cn } from '@/lib/utils'
 
@@ -157,6 +159,10 @@ function NodeForm({ node, nodes, shipped, onChange, onRemove }: { node: LoopNode
           </label>
           {!sessionless && (
             <>
+              <label className="flex flex-col gap-1">
+                <span className={FIELD_LABEL}>角色 · 決定這一步附上哪些職責與方法，內容在「角色」</span>
+                <Select aria-label="角色" value={node.role ?? ''} onChange={(role) => onChange({ role: (role || undefined) as RoleId | undefined })} className={ROW_INPUT} options={[{ value: '', label: '不套用角色' }, ...ROLE_IDS.map((id) => ({ value: id, label: ROLE_LABELS[id] }))]} />
+              </label>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-3">
                 <label className="flex flex-col gap-1">
                   <span className={FIELD_LABEL}>CLI</span>
@@ -520,6 +526,7 @@ function GeneralSettings({ state }: { state: CanvasState }) {
 }
 
 const GENERAL = 'general'
+const ROLES = 'roles'
 
 /** 流程設定: the flows on the left, the picked one on the right. An opened flow keeps its unsaved edits. */
 export function FlowSettings({ state, connected, toCloud = 0, onBack }: { state: CanvasState; connected: boolean; toCloud?: number; onBack: () => void }) {
@@ -538,7 +545,7 @@ export function FlowSettings({ state, connected, toCloud = 0, onBack }: { state:
   useEffect(() => {
     if (toCloud && picked === GENERAL) document.getElementById(CLOUD_SETTINGS_ID)?.scrollIntoView({ block: 'nearest' })
   }, [toCloud, picked])
-  const current = picked === GENERAL || state.templates.some((t) => t.id === picked) ? picked : first
+  const current = picked === GENERAL || picked === ROLES || state.templates.some((t) => t.id === picked) ? picked : first
   const create = () => {
     setError(null)
     canvasApi()?.createTemplate({ name: '新的流程' }).then((t) => pick(t.id), (err: unknown) => setError(errorText(err)))
@@ -562,7 +569,11 @@ export function FlowSettings({ state, connected, toCloud = 0, onBack }: { state:
             <p className="px-3 py-2 text-xs text-muted-foreground">兩類都像時，依序選：調查、Bug 修正、重構、新功能。調查只寫結論，沒有後續步驟。</p>
             <Button size="sm" variant="outline" className="mx-3 self-start text-sm" onClick={create}><Plus className="size-4" />新增流程</Button>
             {error && <p role="alert" className="px-3 text-xs text-destructive">{error}</p>}
-            <button type="button" aria-current={current === GENERAL ? 'page' : undefined} onClick={() => pick(GENERAL)} className={cn(row, 'mt-3 focus-visible:ring-[3px] focus-visible:ring-ring/50', current === GENERAL ? 'bg-accent' : 'hover:bg-accent/60')}>
+            <button type="button" aria-current={current === ROLES ? 'page' : undefined} onClick={() => pick(ROLES)} className={cn(row, 'mt-3 focus-visible:ring-[3px] focus-visible:ring-ring/50', current === ROLES ? 'bg-accent' : 'hover:bg-accent/60')}>
+              <span className="text-sm font-semibold">角色</span>
+              <span className="text-xs text-muted-foreground">每個角色的職責、方法與使用的 CLI</span>
+            </button>
+            <button type="button" aria-current={current === GENERAL ? 'page' : undefined} onClick={() => pick(GENERAL)} className={cn(row, 'focus-visible:ring-[3px] focus-visible:ring-ring/50', current === GENERAL ? 'bg-accent' : 'hover:bg-accent/60')}>
               <span className="text-sm font-semibold">共用設定</span>
               <span className="text-xs text-muted-foreground">規劃用的 agent、同時執行上限、雲端環境、夜班</span>
             </button>
@@ -571,6 +582,7 @@ export function FlowSettings({ state, connected, toCloud = 0, onBack }: { state:
             {state.templates.filter((t) => opened.includes(t.id) || t.id === current).map((t) => (
               <FlowEditor key={t.id} template={t} state={state} hidden={t.id !== current} onDeleted={() => pick(first)} />
             ))}
+            {current === ROLES && <RoleSettingsPanel state={state} />}
             {current === GENERAL && <GeneralSettings state={state} />}
           </div>
         </div>

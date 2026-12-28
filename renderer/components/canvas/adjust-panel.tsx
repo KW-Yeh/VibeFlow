@@ -172,20 +172,21 @@ export function FlowPicker({ task, blocker }: { task: CanvasTask; blocker: strin
         <span className="shrink-0 text-muted-foreground">改用其他流程</span>
         <Select
           aria-label="改用其他流程"
-          value={kind}
+          value={task.quick ? '' : kind}
           disabled={busy}
           onChange={(next) => {
+            if (!next) return
             setBusy(true)
             setError(null)
-            canvasApi()?.changeFlow({ taskId: task.id, kind: next })
+            canvasApi()?.changeFlow({ taskId: task.id, kind: next as ResearchKind })
               .catch((err: unknown) => setError(errorText(err)))
               .finally(() => setBusy(false))
           }}
           className="h-8 w-32 px-2 py-1 text-sm"
-          options={FLOWS.map((k) => ({ value: k, label: RESEARCH_KIND_LABELS[k] }))}
+          options={[...(task.quick ? [{ value: '', label: '小改動' }] : []), ...FLOWS.map((k) => ({ value: k, label: RESEARCH_KIND_LABELS[k] }))]}
         />
       </div>
-      <p className="text-xs text-muted-foreground">分支上還沒有任何變動，可以改。規格會補上新流程需要的段落，再照關卡確認。</p>
+      <p className="text-xs text-muted-foreground">{task.quick ? '已經 commit 的內容會保留，接著從實作做。' : '分支上還沒有任何變動，可以改。'}規格會補上新流程需要的段落，再照關卡確認。</p>
       {error && <p role="alert" className="text-xs text-destructive">{error}</p>}
     </div>
   )

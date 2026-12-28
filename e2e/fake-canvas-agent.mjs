@@ -15,6 +15,8 @@
 // criterion to the spec and reports it.
 // Titles that try what goes wrong: 規劃先問 plans only once its question is
 // answered and leaves one assumption, whose changed answer goes into scope.json;
+// 小改 is sized as a quick order and 大型 as a large one, which the roles then plan
+// into two batches (with 先問 the product manager asks first); the second batch's own plan has one task.
 // 規劃中斷 exits in the middle of planning and 做到一半 never ends its first
 // step's turn, both until their conversation is resumed.
 import { execFileSync, spawnSync } from 'node:child_process'
@@ -59,8 +61,49 @@ function vf(cliArgs, input) {
   console.log(`vf ${cliArgs.join(' ')} → ${result.status}${result.stderr ? ` ${result.stderr.trim()}` : ''}`)
 }
 
+const sections = (...names) => names.map((n) => `## ${n}\n\n無\n`).join('\n')
+const PLAIN = { files: ['src/export.ts'], contract: false, data: false, deps: false, reversible: true, checks: [], questions: [] }
+const SPEC = (...criteria) => `# 匯出\n\n## 行為\n\n| 情境 | 預期 |\n|---|---|\n| 按匯出 | 下載檔案 |\n\n## 範圍\n\n包含：匯出。不包含：PDF。\n\n${sections('不能改變的行為')}\n## 驗收條件\n\n${criteria.map((c) => `- ${c}`).join('\n')}\n`
+const json = (file, value) => fs.writeFileSync(file, JSON.stringify(value))
+
+/** One role's part of a large order, or the plan of one of its later batches. */
+function largeOrder(r) {
+  const role = r.stages?.at(-1)?.role
+  if (role === 'pm' && r.title.includes('先問') && turn === 1) {
+    asking = true
+    reply = '要先做哪一種格式？\n1. csv\n2. xlsx'
+    return
+  }
+  reply = 'done'
+  if (r.parentId) {
+    for (const f of ['order-spec.md', 'architecture.md', 'previous.md']) if (!fs.existsSync(f)) throw new Error(`${f} was not given`)
+    fs.writeFileSync('spec.md', SPEC('AC-2：匯出 xlsx'))
+    fs.writeFileSync('plan.md', '# Plan\n')
+    json('tasks.json', { tasks: [{ key: 'xlsx', title: '匯出 xlsx', criteria: ['AC-2'] }] })
+    json('scope.json', PLAIN)
+  } else if (!role) {
+    return vf(['canvas', 'research', 'route', 'large', '--kind', 'feature', '--with', 'architect', '--reason', '兩種格式可以分開上線'])
+  } else if (role === 'pm') fs.writeFileSync('spec.md', SPEC('AC-1：匯出 csv', 'AC-2：匯出 xlsx'))
+  else if (role === 'architect') fs.writeFileSync('architecture.md', sections('可以沿用的', '共用決策', '會留存的資料'))
+  else {
+    fs.writeFileSync('plan.md', '# Plan\n')
+    json('batches.json', { batches: [{ key: 'csv', title: 'csv 格式', goal: '能匯出 csv', criteria: ['AC-1'] }, { key: 'xlsx', title: 'xlsx 格式', after: ['csv'], criteria: ['AC-2'] }] })
+    json('tasks.json', { tasks: [{ key: 'csv', title: '匯出 csv', criteria: ['AC-1'] }] })
+    json('scope.json', PLAIN)
+  }
+  vf(['canvas', 'research', 'done'])
+}
+
 function research() {
-  const title = store().researches.find((r) => `canvas_r_${r.id}` === key)?.title ?? ''
+  const mine = store().researches.find((r) => key === `canvas_r_${r.id}` || key.startsWith(`canvas_r_${r.id}_`))
+  const title = mine?.title ?? ''
+  if (title.includes('大型')) return largeOrder(mine)
+  if (title.includes('小改')) {
+    vf(['canvas', 'research', 'route', 'quick', '--kind', 'feature', '--reason', '只改一句文案'])
+    fs.writeFileSync('spec.md', SPEC('AC-1：按鈕寫「下載」') + '\n## 要改什麼\n\n文案\n\n## 怎麼驗證\n\n看畫面\n')
+    json('scope.json', PLAIN)
+    return vf(['canvas', 'research', 'done'])
+  }
   if (title.includes('規劃中斷') && !resumed) process.exit(1)
   if (title.includes('規劃先問') && turn === 1) {
     asking = true
@@ -119,11 +162,12 @@ function node() {
   if (current.judge) {
     const earlier = task.runs.filter((r) => r.nodeId === run.nodeId && r.seq < run.seq).length
     const verdict = earlier === 0 ? 'fail' : 'pass'
-    vf(['canvas', 'node', 'done', '--verdict', verdict, '--report', '-'], `# 驗收\n\nAC-1: ${verdict}｜按匯出後檢查下載的檔案\n\n${filled}`)
+    vf(['canvas', 'node', 'done', '--verdict', verdict, '--report', '-'], `# 驗收\n\n${task.criteria?.[0] ?? 'AC-1'}: ${verdict}｜按匯出後檢查下載的檔案\n\n${filled}`)
     return
   }
   if (current.write !== 'none') {
-    fs.writeFileSync(`canvas-work-${seq}.txt`, `round ${seq}\n`)
+    // A small order stays in one file, or the check before its PR would stop it.
+    fs.writeFileSync(task.title.includes('小改') ? 'canvas-work.txt' : `canvas-work-${seq}.txt`, `round ${seq}\n`)
     execFileSync('git', ['add', '-A'], { stdio: 'ignore' })
     execFileSync('git', ['-c', 'user.name=fake', '-c', 'user.email=fake@example.com', 'commit', '-m', `canvas round ${seq}`], { stdio: 'ignore' })
   }

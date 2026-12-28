@@ -36,7 +36,7 @@ export async function taskChanges(git: Git, worktree: string, baseSha: string, b
 }
 
 /** Changes the plan did not allow for; empty = the PR may open. */
-export function scopeViolations(task: Pick<CanvasTask, 'scope' | 'approval' | 'scopeAccepted'>, changed: readonly string[]): { reasons: string[]; files: string[] } {
+export function scopeViolations(task: Pick<CanvasTask, 'scope' | 'approval' | 'scopeAccepted' | 'quick'>, changed: readonly string[]): { reasons: string[]; files: string[] } {
   const { scope, approval } = task
   if (!scope) return { reasons: [], files: [] }
   const accepted = new Set(task.scopeAccepted ?? [])
@@ -45,8 +45,9 @@ export function scopeViolations(task: Pick<CanvasTask, 'scope' | 'approval' | 's
   const reasons: string[] = []
   const files = new Set<string>()
   const code = changed.filter((f) => !isTestFile(f))
-  if (approval?.by === 'auto' && approval.size === 'small' && code.length > 1 && code.some((f) => !accepted.has(f))) {
-    reasons.push(`規格以範圍「小」自動通過，但實際改了 ${code.length} 個非測試檔案`)
+  const passed = approval?.by === 'auto' && approval.size === 'small'
+  if ((passed || task.quick) && code.length > 1 && code.some((f) => !accepted.has(f))) {
+    reasons.push(`${task.quick ? '這張是「小改動」' : '規格以範圍「小」自動通過'}，但實際改了 ${code.length} 個非測試檔案`)
     code.forEach((f) => files.add(f))
   }
   const locks = open.filter((f) => isLockFile(f) && scope.deps !== true && !planned(f))

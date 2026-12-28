@@ -2205,7 +2205,7 @@ test('Web UI: canvas — plan, confirm, a custom flow with a send-back and a con
   // AC-6: a flow of our own — 執行 → 驗收 (back to 執行) → 等我確認 → 收工.
   await page.getByRole('button', { name: '流程設定' }).click()
   const settings = page.getByRole('main', { name: '流程設定' })
-  assert.equal(await settings.getByRole('navigation', { name: '流程' }).locator('button[aria-current], button:has(span + span)').count(), 5, 'four built-in flows and the shared settings')
+  assert.equal(await settings.getByRole('navigation', { name: '流程' }).locator('button[aria-current], button:has(span + span)').count(), 7, 'five built-in flows, the roles and the shared settings')
   await settings.getByRole('button', { name: '新增流程' }).click()
   const editor = settings.locator('[data-canvas-editor^="loop-"]')
   await editor.waitFor()
@@ -2642,6 +2642,138 @@ test('Web UI: factory — planning asks on the page, work survives the host endi
   await eventually(() => second()?.waiting?.kind === 'session_lost', `the exit is noticed\n${hostLog.slice(-2000)}`, 30_000)
   await page.locator(`[data-canvas-decision="${second().id}"]`).getByRole('button', { name: '繼續規劃' }).click()
   await eventually(() => second().status === 'awaiting_confirm', `planning goes on\n${hostLog.slice(-2000)}`, 30_000)
+})
+
+test('Web UI: factory — a small order skips the split, a large one goes from role to role and batch to batch (factory-roles)', { skip: !hasWeb && 'run npm run build:web first', timeout: 180_000 }, async (t) => {
+  const browser = await launchBrowser()
+  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
+  t.after(() => browser.close())
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-roles-e2e-'))
+  const storeDir = path.join(tmp, 'store')
+  const fakeBin = path.join(tmp, 'bin')
+  const home = path.join(tmp, 'home')
+  for (const d of [storeDir, fakeBin, home]) fs.mkdirSync(d, { recursive: true })
+  installFakeAgents(fakeBin)
+  const { projectPath, cleanup } = await makeRepo({ withRemote: false })
+  fs.writeFileSync(
+    path.join(storeDir, 'vibeflow-state.json'),
+    JSON.stringify({
+      version: 7,
+      board: { backlog: [], in_progress: [], done: [] },
+      settings: { autoMode: true, workstationPath: path.join(tmp, 'ws') },
+      recentProjects: [{ path: projectPath, name: path.basename(projectPath), lastUsedAt: Date.now() }],
+    })
+  )
+  const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') ?? 'PATH'
+  let hostLog = ''
+  const startHost = () => {
+    const child = spawn(
+      process.execPath,
+      [
+        '--experimental-strip-types', '--no-warnings',
+        '--import', pathToFileURL(path.join(root, 'test', 'support', 'register.mjs')).href,
+        path.join(root, 'packages', 'cli', 'src', 'bin.ts'),
+        '--store-path', storeDir, '--backend', 'pty', '--no-open',
+      ],
+      {
+        env: { ...process.env, [pathKey]: `${fakeBin}${path.delimiter}${process.env[pathKey]}`, HOME: home, USERPROFILE: home, VIBEFLOW_WEB_DIR: webDir },
+        stdio: ['ignore', 'pipe', 'pipe'],
+      }
+    )
+    child.stdout.on('data', (d) => (hostLog += d))
+    child.stderr.on('data', (d) => (hostLog += d))
+    return child
+  }
+  const host = startHost()
+  t.after(async () => {
+    host.kill()
+    await cleanup()
+    await removeDir(tmp)
+  })
+  const canvas = () => JSON.parse(fs.readFileSync(path.join(storeDir, 'canvas-state.json'), 'utf8'))
+
+  const page = await openPage(browser, { viewport: { width: 1440, height: 900 } })
+  const open = async () => {
+    const lock = await waitForLock(storeDir)
+    await page.goto(`http://127.0.0.1:${lock.port}/home/?token=${encodeURIComponent(lock.token)}`)
+    await page.locator('[data-canvas-page]').waitFor()
+  }
+  await open()
+  const log = () => `\n${JSON.stringify({ r: canvas().researches.map((r) => [r.title, r.status, r.waiting]), t: canvas().tasks.map((x) => [x.title, x.status, x.waiting]) })}\n${hostLog.slice(-1500)}`
+  const order = async (text, size) => {
+    await page.getByRole('textbox', { name: '要完成什麼？' }).fill(text)
+    if (size) await page.getByLabel('規模').selectOption({ label: size })
+    await page.getByRole('button', { name: '開始規劃' }).click()
+    await eventually(() => canvas().researches.some((r) => r.title === text), 'the order is taken')
+  }
+  const plan = (title) => canvas().researches.find((r) => r.title === title)
+  const drawer = page.locator('[data-canvas-drawer]')
+  const openPlan = async (id) => {
+    await page.locator(`[data-canvas-open="${id}"]`).first().click()
+    await drawer.getByRole('tab', { name: '概覽' }).click()
+  }
+  /** Everything a task does by itself, then the end the person gives it: there is no remote. */
+  const finish = async (title) => {
+    const task = () => canvas().tasks.find((x) => x.title === title)
+    await eventually(() => task()?.waiting?.kind === 'pr_blocked', () => `${title} is done${log()}`, 90_000)
+    await page.locator(`[data-canvas-decision="${task().id}"]`).getByRole('button', { name: '不開 PR，直接收工' }).click()
+    await eventually(() => task().status === 'done', () => `${title} is put away${log()}`, 60_000)
+    return task()
+  }
+
+  // A small order: one short plan, no split, two steps (AC-1, AC-2).
+  await order('小改：按鈕文案')
+  await eventually(() => plan('小改：按鈕文案').status === 'awaiting_confirm', () => `the small order is planned${log()}`, 30_000)
+  assert.equal(plan('小改：按鈕文案').route, 'quick')
+  await openPlan(plan('小改：按鈕文案').id)
+  await drawer.getByText('小改動').first().waitFor()
+  await assertFactoryFits(page)
+  await drawer.getByRole('region', { name: '確認規格' }).getByRole('button', { name: /^確認並開始/ }).click()
+  await finish('小改：按鈕文案')
+  assert.equal(canvas().tasks[0].placement.templateName, '小改動')
+  await page.keyboard.press('Escape')
+
+  // A large one: every role in a session of its own, then a confirm that lists the batches (AC-5, AC-10).
+  await order('大型：匯出報表')
+  const large = () => plan('大型：匯出報表')
+  await eventually(() => large().status === 'awaiting_confirm', () => `the roles plan it${log()}`, 40_000)
+  assert.deepEqual(large().stages.map((x) => x.role), ['intake', 'pm', 'architect', 'po'])
+  await openPlan(large().id)
+  const batches = drawer.getByRole('region', { name: '批次' })
+  await batches.getByText('第 2 批：xlsx 格式').waitFor()
+  for (const role of ['產品經理', '架構師', '產品負責人']) await drawer.getByText(role).filter({ visible: true }).first().waitFor()
+  await assertFactoryFits(page)
+  if (process.env.VF_SHOTS) await page.screenshot({ path: path.join(process.env.VF_SHOTS, 'large-confirm.png') })
+  await drawer.getByRole('region', { name: '確認規格' }).getByRole('button', { name: /^確認並開始/ }).click()
+  await batches.getByText('在等「csv 格式」').waitFor()
+  await page.locator(`[data-canvas-row="${large().id}"]`).getByText('第 1／2 批進行中').waitFor()
+  await assertFactoryFits(page)
+  if (process.env.VF_SHOTS) await page.screenshot({ path: path.join(process.env.VF_SHOTS, 'batches.png') })
+
+  // The first batch ends, and the next is split by itself; its task is its own branch.
+  const first = await finish('匯出 csv')
+  await eventually(() => plan('大型：匯出報表：xlsx 格式')?.status === 'awaiting_confirm', () => `the second batch is split${log()}`, 60_000)
+  const child = plan('大型：匯出報表：xlsx 格式')
+  await openPlan(child.id)
+  await drawer.getByText('屬於大型訂單：').waitFor()
+  await assertFactoryFits(page)
+  await drawer.getByRole('region', { name: '確認規格' }).getByRole('button', { name: /^確認並開始/ }).click()
+  const second = await finish('匯出 xlsx')
+  assert.ok(first.branch && second.branch && first.branch !== second.branch)
+  await page.locator(`[data-canvas-row="${large().id}"]`).waitFor({ state: 'detached' })
+
+  // Who does what is set in one place.
+  await page.keyboard.press('Escape')
+  await page.getByRole('button', { name: '流程設定' }).click()
+  const settings = page.getByRole('main', { name: '流程設定' })
+  await settings.getByRole('navigation', { name: '流程' }).getByRole('button', { name: /^角色/ }).click()
+  await settings.getByText('產品負責人').first().waitFor()
+  await assertFactoryFits(page)
+  if (process.env.VF_SHOTS) {
+    await page.setViewportSize({ width: 375, height: 900 })
+    await page.screenshot({ path: path.join(process.env.VF_SHOTS, 'roles-375.png') })
+  }
 })
 
 test('Web UI: a factory task in the cloud — add an environment by picking it and by its id, choose it, follow the session, take its PR over', { skip: (!hasWeb && 'run npm run build:web first') || (!canFakeGh && 'the stand-ins for gh and git are shell scripts'), timeout: 180_000 }, async (t) => {

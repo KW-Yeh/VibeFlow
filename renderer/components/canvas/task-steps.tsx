@@ -1,9 +1,10 @@
 import { CHECK_LABELS, READ_LABELS, SESSIONLESS, WRITE_LABELS } from '../../../packages/core/src/canvas'
+import { STAGE_FILES } from '../../../packages/core/src/canvas-stages'
 import { STEP_CLASS } from '@/components/canvas/task-row'
 import { MarkdownContent } from '@/components/markdown-content'
 import { formatTokens, usageTotal } from '@/components/task-progress'
-import { STEP_STATE_LABELS, duration, spent, workedFor, type StepView } from '@/lib/canvas-view'
-import type { CanvasTask, CanvasTaskFiles, LoopNode, NodeRun, RunResult } from '@/lib/types'
+import { STEP_STATE_LABELS, duration, spent, stageCost, workedFor, type StepView } from '@/lib/canvas-view'
+import type { CanvasTask, CanvasTaskFiles, LoopNode, NodeRun, Research, RunResult } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
 const RESULT_LABELS: Record<RunResult, string> = {
@@ -52,9 +53,11 @@ function NodeFacts({ node, nodes, rounds = 0 }: { node: LoopNode; nodes: readonl
 }
 
 /** 步驟與交付物: every step in order; opening one reads what it handed over. */
-export function StepList({ steps, planDocs, task, files, now }: { steps: readonly StepView[]; planDocs: StepDoc[]; task?: CanvasTask; files?: CanvasTaskFiles | null; now: number }) {
+export function StepList({ steps, planDocs, plan, task, files, now }: { steps: readonly StepView[]; planDocs: StepDoc[] | ((step: StepView) => StepDoc[]); plan?: Research; task?: CanvasTask; files?: CanvasTaskFiles | null; now: number }) {
   /** What a step took so far, all its runs together. */
   const cost = (step: StepView): string => {
+    const planned = plan && step.role ? stageCost(plan, step.role, now) : null
+    if (planned) return [duration(planned.ms), planned.usage ? `${formatTokens(usageTotal(planned.usage))} tok` : ''].filter(Boolean).join(' · ')
     if (!task?.runs.some((r) => r.nodeId === step.id)) return ''
     const used = spent(task.runs.filter((r) => r.nodeId === step.id).map((r) => r.usage))
     return [step.node?.kind === 'watch_pr' ? '' : duration(workedFor(task, now, step.id)), used ? `${formatTokens(usageTotal(used))} tok` : ''].filter(Boolean).join(' · ')
@@ -72,8 +75,8 @@ export function StepList({ steps, planDocs, task, files, now }: { steps: readonl
     <section aria-label="步驟與交付物" className="flex flex-col">
       <h3 className="mb-1.5 text-sm font-semibold">步驟與交付物</h3>
       {steps.map((step) => {
-        const docs = step.node ? reports(step) : planDocs
-        const name = step.node ? step.node.deliverable?.name ?? (step.node.checks.includes('report') ? '報告' : '') : '規格與計畫'
+        const docs = step.node ? reports(step) : typeof planDocs === 'function' ? planDocs(step) : planDocs
+        const name = step.node ? step.node.deliverable?.name ?? (step.node.checks.includes('report') ? '報告' : '') : step.role && step.role !== 'intake' ? STAGE_FILES[step.role]!.filter((f) => f.endsWith('.md')).join('、') : step.label === '接單判斷' ? '' : '規格與計畫'
         return (
           <details key={step.id} data-canvas-step={step.id} className="border-t border-border">
             <summary className="flex cursor-pointer select-none flex-wrap items-center gap-x-3 gap-y-1 rounded-sm py-2.5 text-sm outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">

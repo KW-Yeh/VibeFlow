@@ -5,6 +5,7 @@
 import {
   RESEARCH_KIND_LABELS,
   criteriaIds,
+  quickProblems,
   researchProblems,
   type CanvasPlacement,
   type CanvasTask,
@@ -88,13 +89,17 @@ export function parseAdjustPlan(text: string | null): { plan: AdjustPlan } | { e
 }
 
 /** What an assessment still owes, in its agent's words; empty = it can be acted on. */
-export function adjustProblems(effect: AdjustEffect, kind: ResearchKind | undefined, before: Pick<ResearchFiles, 'spec' | 'plan'>, after: ResearchFiles, plan: { plan: AdjustPlan } | { error: string }): string[] {
+export function adjustProblems(effect: AdjustEffect, kind: ResearchKind | undefined, before: Pick<ResearchFiles, 'spec' | 'plan'>, after: ResearchFiles, plan: { plan: AdjustPlan } | { error: string }, quick = false): string[] {
   if (effect === 'none') return []
   if ('error' in plan) return [plan.error]
   if (effect === 'separate') return plan.plan.separate ? [] : ['adjust.json 的 separate 要寫出另開任務要做什麼']
   const out: string[] = []
   if (!plan.plan.changes.length) out.push('adjust.json 的 changes 要列出規格差異')
   if (after.spec === before.spec && after.plan === before.plan) out.push('spec.md 和 plan.md 都沒有改；沒有改到規格時用 --effect none')
+  if (quick && effect === 'spec') {
+    const { problems, tooBig } = quickProblems(after)
+    return [...out, ...problems, ...(tooBig ? [`調整後已經不是小改動；補齊規格與 plan.md，改用 --effect flow --kind ${kind && kind !== 'investigation' ? kind : 'feature'} 回報`] : [])]
+  }
   if (!kind || kind === 'investigation') return out
   const ids = criteriaIds(after.spec)
   const tasks = JSON.stringify({ tasks: [{ title: 'x', ...(ids.length ? { criteria: ids } : {}) }] })

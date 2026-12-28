@@ -2,6 +2,7 @@ import { Check, ExternalLink, Loader2 } from 'lucide-react'
 import { useState } from 'react'
 
 import { inCloud } from '../../../packages/core/src/canvas'
+import { batchViews, orderOf, planUsages } from '../../../packages/core/src/canvas-stages'
 import { ProgressBar, formatTokens, usageTotal } from '@/components/task-progress'
 import { Button } from '@/components/ui/button'
 import { canvasApi, openExternal } from '@/lib/api'
@@ -82,7 +83,10 @@ export function TaskRow({ item, state, now, selected, onOpen, run, connected }: 
 }) {
   const [busy, setBusy] = useState(false)
   const task = item.kind === 'task' ? item.task : null
-  const tone = task ? tokenView(task, state.tasks, now).tone : planTone((item as Extract<FactoryItem, { kind: 'plan' }>).plan)
+  const order = orderOf(item.kind === 'task' ? item.task.researchId : item.id, state.researches)
+  const tone = item.kind === 'task' ? tokenView(item.task, state.tasks, now).tone
+    // A confirmed order has no session: it is as busy as its batches.
+    : item.plan.status === 'confirmed' ? (batchViews(item.plan, state).some((v) => v.state === 'running' || v.state === 'planning') ? 'run' : 'idle') : planTone(item.plan)
   const progress = useSessionProgress(tone === 'run' || tone === 'retry' ? sessionOf(item) : null)
   const doing = doingNow(progress)
   const tokens = progress ? usageTotal(progress.runUsage) : 0
@@ -108,7 +112,7 @@ export function TaskRow({ item, state, now, selected, onOpen, run, connected }: 
           <span className="flex min-w-0 flex-1 flex-col gap-0.5">
             <span className="break-words text-[15px] font-semibold">{item.title}</span>
             <span className="text-xs text-muted-foreground">
-              {typeLabel(item, state.templates)} · {item.projectName} · <span data-canvas-status>{statusLine(item, state.tasks, now)}</span>
+              {typeLabel(item, state.templates)} · {item.projectName}{order && order.id !== item.id ? ` · 屬於「${order.title}」` : ''} · <span data-canvas-status>{statusLine(item, state.tasks, now, state.researches)}</span>
               {tokens > 0 && ` · ${formatTokens(tokens)} tok`}
               {task?.night?.afterStep ? ' · 做完這一步後排進夜班' : ''}
             </span>
@@ -125,7 +129,7 @@ export function TaskRow({ item, state, now, selected, onOpen, run, connected }: 
             )}
           </span>
         </span>
-        <StepTrack steps={stepsOf(item, state.templates)} className="flex-[1_1_300px]" />
+        <StepTrack steps={stepsOf(item, state.templates, state)} className="flex-[1_1_300px]" />
       </button>
       <span className="flex items-center gap-2 px-3 pb-3 @min-[560px]/list:pb-0">
         {task?.pr && <PrLink pr={task.pr} />}
@@ -153,7 +157,8 @@ export function TaskRow({ item, state, now, selected, onOpen, run, connected }: 
 export function DoneRow({ item, state, selected, onOpen }: { item: FactoryItem; state: CanvasState; selected: boolean; onOpen: OpenItem }) {
   const at = finishedAt(item)
   const task = item.kind === 'task' ? item.task : null
-  const cost = task && spent([...task.runs.map((r) => r.usage), state.researches.find((r) => r.id === task.researchId)?.usage])
+  const planned = task && state.researches.find((r) => r.id === task.researchId)
+  const cost = task && spent([...task.runs.map((r) => r.usage), ...(planned ? planUsages(planned) : [])])
   const facts = [
     typeLabel(item, state.templates),
     item.projectName,

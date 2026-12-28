@@ -29,6 +29,8 @@ export interface PlatformServices {
    * Absent or null = this install carries none.
    */
   builtinSkillsDir?(): string | null
+  /** The factory's role texts (`roles.ts`). Absent or null = this install carries none. */
+  builtinRolesDir?(): string | null
   /** Open a URL in the default browser. */
   openExternal(url: string): Promise<void>
   /** Open a local path with the OS; resolves to an error string, empty on success. */
@@ -97,23 +99,24 @@ export interface NodePlatformOptions {
   cliEntry?: string | null
   /** Overrides the location derived from `cliEntry` / `sourceRoot`. */
   builtinSkillsDir?: string | null
+  builtinRolesDir?: string | null
 }
 
 /** Services for a plain Node host. */
 export function createNodePlatform(options: NodePlatformOptions = {}): PlatformServices {
   const userData = options.userDataDir ?? defaultUserDataDir()
   const root = options.sourceRoot ?? null
+  const shipped = (name: string): string | null => {
+    // npm build: dist/vibeflow.mjs with the folder beside it.
+    if (options.cliEntry) return path.join(path.dirname(options.cliEntry), name)
+    return root ? path.join(root, 'packages', 'core', name) : null
+  }
   return {
     userDataDir: () => userData,
     sourceRoot: () => root,
     cliEntry: () => options.cliEntry ?? null,
-    builtinSkillsDir: () => {
-      if (options.builtinSkillsDir !== undefined) return options.builtinSkillsDir
-      // npm build: dist/vibeflow.mjs with dist/builtin-skills beside it.
-      if (options.cliEntry) return path.join(path.dirname(options.cliEntry), 'builtin-skills')
-      if (root) return path.join(root, 'packages', 'core', 'builtin-skills')
-      return null
-    },
+    builtinSkillsDir: () => (options.builtinSkillsDir !== undefined ? options.builtinSkillsDir : shipped('builtin-skills')),
+    builtinRolesDir: () => (options.builtinRolesDir !== undefined ? options.builtinRolesDir : shipped('builtin-roles')),
     openExternal: async (url) => {
       const err = await openWithOs(url)
       if (err) throw new Error(err)

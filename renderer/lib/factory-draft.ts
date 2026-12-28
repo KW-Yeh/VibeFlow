@@ -1,6 +1,6 @@
 import { useSyncExternalStore } from 'react'
 
-import type { AttachmentInput, ResearchKind } from '@/lib/types'
+import type { AttachmentInput, ResearchKind, ResearchRoute } from '@/lib/types'
 
 /** What is written in the factory's box and not sent yet. */
 export interface FactoryDraft {
@@ -9,6 +9,8 @@ export interface FactoryDraft {
   projectPath: string | null
   /** '' = the planning agent decides. */
   kind: ResearchKind | ''
+  /** '' = the planning agent sizes it. */
+  route: ResearchRoute | ''
   /** Kept until the page is reloaded. */
   files: AttachmentInput[]
 }
@@ -22,7 +24,8 @@ export type FactoryFocus = 'composer' | 'search'
 
 const KEY = 'vibeflow:factory-draft'
 const KINDS: readonly string[] = ['feature', 'bug', 'refactor', 'investigation']
-const BLANK: FactoryDraft = { text: '', projectPath: null, kind: '', files: [] }
+const ROUTES: readonly string[] = ['quick', 'standard', 'large', 'clarify']
+const BLANK: FactoryDraft = { text: '', projectPath: null, kind: '', route: '', files: [] }
 const EMPTY: Box = { ...BLANK, shelved: [] }
 
 function parse(value: unknown): FactoryDraft {
@@ -31,6 +34,7 @@ function parse(value: unknown): FactoryDraft {
     text: typeof raw.text === 'string' ? raw.text : '',
     projectPath: typeof raw.projectPath === 'string' ? raw.projectPath : null,
     kind: KINDS.includes(raw.kind as string) ? (raw.kind as ResearchKind) : '',
+    route: ROUTES.includes(raw.route as string) ? (raw.route as ResearchRoute) : '',
     files: [],
   }
 }
@@ -61,7 +65,7 @@ function subscribe(listener: () => void): () => void {
 
 function put(next: Box): void {
   box = next
-  const bare = ({ text, projectPath, kind }: FactoryDraft) => ({ text, projectPath, kind })
+  const bare = ({ text, projectPath, kind, route }: FactoryDraft) => ({ text, projectPath, kind, route })
   try {
     window.localStorage.setItem(KEY, JSON.stringify({ ...bare(next), shelved: next.shelved.map(bare) }))
   } catch {

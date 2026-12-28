@@ -298,6 +298,32 @@ describe('手機遠端', { concurrency: true }, () => {
       await phone.getByRole('main').filter({ visible: true }).waitFor()
       await assertFits(phone, tab)
     }
+
+    // A large order: a role's question is answered here, and its plan confirmed with its batches in sight (factory-roles AC-20).
+    const next = await create('工廠任務')
+    await next.getByLabel('要完成什麼？').fill('大型、先問：匯出報表')
+    await next.getByRole('button', { name: '開始規劃' }).click()
+    await phone.getByText('要先做哪一種格式？').filter({ visible: true }).first().waitFor({ timeout: 60_000 })
+    await phone.getByText(/產品經理/).filter({ visible: true }).first().waitFor()
+    await assertFits(phone, 'a role\'s question')
+    await phone.waitForTimeout(800)
+    await phone.getByRole('button', { name: /^回覆/ }).filter({ visible: true }).first().click()
+    await phone.getByRole('textbox').filter({ visible: true }).first().fill('先做 csv')
+    await phone.waitForTimeout(1000) // a press right after the card moved is not taken
+    await phone.getByRole('button', { name: '送出' }).filter({ visible: true }).first().click()
+    await phone.getByRole('button', { name: /確認並開始/ }).waitFor({ timeout: 60_000 })
+    await assertFits(phone, 'a large plan')
+    await phone.waitForTimeout(800)
+    await phone.getByRole('button', { name: /確認並開始/ }).click()
+    await until(() => tasks().some((task) => task.title === '匯出 csv'), 'the first batch\'s task')
+    for (let i = 0; i < 4 && !(await tabs.isVisible()); i += 1) {
+      await phone.goBack()
+      await phone.waitForTimeout(300)
+    }
+    await tabs.getByRole('button', { name: /^工廠/ }).click()
+    await phone.getByText(/第 1／2 批進行中/).filter({ visible: true }).first().waitFor()
+    await assertFits(phone, 'an order in batches')
+
     await phone.getByRole('button', { name: '設定' }).click()
     await assertFits(phone, 'the phone\'s settings')
     await phone.goBack()

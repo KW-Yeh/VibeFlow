@@ -5,6 +5,7 @@ import os from 'node:os'
 import path from 'node:path'
 import { createCanvasEngine } from '../../packages/core/src/canvas-engine.ts'
 import { currentNode, defaultCanvasState, nodeSessionKey, parseCanvasKey } from '../../packages/core/src/canvas.ts'
+import { roleText } from '../../packages/core/src/roles.ts'
 import { deleteBranch, provisionExistingBranch, provisionWorktree, removeWorktree, runGit } from '../../packages/core/src/git.ts'
 import { git, makeRepo, writeFile } from './repo.mjs'
 
@@ -77,6 +78,7 @@ export async function harness(t, { templates, withRemote = false } = {}) {
       return log.cloudPrs.find((pr) => ('number' in find ? pr.number === find.number : pr.mark === find.mark)) ?? null
     },
     quotaChanged() {},
+    roleText: (role, methods, extra) => roleText(role, methods, extra, path.resolve('packages/core/builtin-roles')),
     pushProblem: async () => log.pushProblem,
     preflight: async (task, commands) => {
       log.preflights.push({ id: task.id, commands })

@@ -121,9 +121,11 @@ packages/                  npm workspaces (see packages/core/IPC_API_MAP.md)
 │   ├── release.ts / report.ts  release slots and order; batch reports (table, narrative, retention)
 │   ├── progress-tracker.ts finds and tails each running card's transcripts + hook events
 │   ├── canvas.ts / canvas-engine.ts / canvas-store.ts  the factory (工廠): types and rules, the step engine, its own state file
+│   ├── canvas-roles.ts / roles.ts / canvas-stages.ts  who does what in the factory: role settings, their texts, a large order's roles and batches
 │   ├── cloud-session.ts   opens and tells Claude / Codex cloud sessions, picks an environment, finds the PR
 │   ├── remote/            手機遠端, the computer's side: gateway.ts (the only commands a phone has), snapshot.ts (the only fields it sees), session / relay-client / store; phone.ts and protocol.ts are the phone's side and renderer-safe
 │   └── artifacts.ts, decisions.ts, recent-projects.ts, library.ts, subagents.ts, …
+├── core/builtin-roles/    role and method texts of the factory, adapted from an MIT project (LICENSE-BMAD, SOURCES.md)
 ├── core/builtin-skills/   skills VibeFlow ships (copied to dist/builtin-skills by build:npm)
 ├── cli/src/               `vibeflow` command: main.ts (dispatch), host.ts (lock+core+server),
 │                          remote.ts (client of a running host), doctor.ts, task-command.ts
@@ -270,12 +272,18 @@ docs/                      everything that is not code (index: docs/README.md)
   `<userData>/canvas-state.json` + `<userData>/canvas/` (`canvas-store.ts`), driven by
   `canvas-engine.ts`; the board's store never reads it, and canvas tasks never appear on the
   board, in the workspace or in the board's attention list (the renderer builds the canvas's
-  decision bar itself in `lib/canvas-view.ts`). Sessions are keyed `canvas_r_<id>` /
+  decision bar itself in `lib/canvas-view.ts`). Sessions are keyed `canvas_r_<id>` (`_<n>` for
+  a large order's later roles: ask `researchSessionKey(research)`, never build it) /
   `canvas_n_<taskId>_<seq>` and started by core; the renderer only attaches
   (`TaskTerminal attach`), and must never `pty:kill` them. One `TaskDrawer` serves plans and tasks and stays mounted, so
   closing it, switching tabs or widening it never remounts a terminal. `canvas.ts`,
   `canvas-adjust.ts` and `canvas-night.ts` are renderer-safe. Changing `builtinNodes` needs a
   higher `BUILTIN_REVISION`.
+- **Factory orders are sized first** (`Research.route`; none = standard): `quick`, `standard`,
+  `large`, `clarify`. A large order is planned role by role, each in a new session, then split
+  into batches; a story is one task, one branch, one Draft PR. Roles are job titles with working
+  rules, no personas, and the name of the method they come from stays out of the UI and commands
+  ([spec](docs/features/factory-roles/spec.md)). A role text change keeps `SOURCES.md` true.
 - **The habitat (Agent 棲地, experimental) is neither**: agents and sessions of its own; three.js loads only through the dynamic import in `habitat-scene.tsx` ([spec](docs/features/agent-habitat/spec.md)).
 - **Terminal layouts**: see [architecture notes](docs/architecture-notes.md). Moving a pane must never remount a terminal.
 - **Each Task carries its own `projectPath`/`projectName`.** Anything touching a

@@ -6,7 +6,9 @@ import {
   CHECK_LABELS,
   NODE_KIND_LABELS,
   OTHER_RESULT,
+  QUICK_CRITERIA_MAX,
   RESEARCH_KIND_LABELS,
+  ROUTE_LABELS,
   builtinTemplateId,
   signalsOf,
   type CanvasLock,
@@ -14,9 +16,12 @@ import {
   type LoopNode,
   type LoopTemplate,
   type NodeRun,
+  type ResearchRoute,
   type ResearchKind,
   type ScopeQuestion,
 } from './canvas'
+import { readsCold, ROLE_LABELS, type RoleId } from './canvas-roles'
+import { ARCHITECTURE_SECTIONS, BRIEF_SECTIONS, MAX_STORIES, STAGE_FILES, UX_SECTIONS, type StageRole } from './canvas-stages'
 import { BOARD_CLI_SETUP } from './launch'
 import { CATCH_MOMENTS } from './taste/types'
 
@@ -74,14 +79,16 @@ function kindSignals(templates: readonly LoopTemplate[]): string[] {
   ]
 }
 
-/** The person's own loops that say when to use them. */
+/** The person's own loops that say when to use them, one line each. */
+const ownFlows = (templates: readonly LoopTemplate[]): string[] => templates.filter((t) => !t.builtin && signalsOf(t).trim()).map((t) => `- ${t.id}（${t.name}）：${signalsOf(t).trim()}`)
+
 function customFlows(templates: readonly LoopTemplate[]): string[] {
-  const own = templates.filter((t) => !t.builtin && signalsOf(t).trim())
+  const own = ownFlows(templates)
   if (!own.length) return []
   return [
     '',
     '使用者另外設定了這些流程。任務符合其中一個的訊號時，類型仍照上面回報並寫出該類型的產出，但 tasks.json 的 loop 改寫成它的代號：',
-    ...own.map((t) => `- ${t.id}（${t.name}）：${signalsOf(t).trim()}`),
+    ...own,
   ]
 }
 
@@ -97,11 +104,137 @@ const SCOPE_FORMAT = [
   '- 不確定的那一項不要寫，不要猜。沒有要使用者決定的事時，questions 寫 []。',
 ]
 
+const QUICK_FORMAT = [
+  '- spec.md：只有四個段落，每段一到幾行。',
+  '  - 「## 要改什麼」：現在怎樣、改成怎樣、改哪裡（附 `檔案:行號`）。是 bug 時寫出重現方式與根因。',
+  '  - 「## 不能改變的行為」：沒有就寫「無」。',
+  `  - 「## 驗收條件」：每條一行「- AC-1：<可以驗證的結果>」，最多 ${QUICK_CRITERIA_MAX} 條。`,
+  '  - 「## 怎麼驗證」：要跑的測試或指令，以及要看哪個畫面。',
+  '- scope.json（格式見下）。',
+  '- 不寫 plan.md 與 tasks.json，VibeFlow 會產生一張任務。',
+  '- 這個規模只允許一個非測試檔案，而且不動對外介面、留存資料與相依套件。',
+]
+
+const LARGE_ROLES = [
+  '報大型時，用 --with 列出需要的角色，可以是 ux、architect、兩個都要（ux,architect），都不需要就不寫：',
+  '- ux：會新增或改變畫面。',
+  '- architect：有幾個部分會分開做，介面、資料或做法不先說好就會不相容。',
+  '沒有列進去的角色，在 --reason 寫出為什麼不需要。',
+]
+
+const SIZING = [
+  '判斷規模要先看過會改到的程式碼，不要只看需求的字數。兩種都像時選小的那個，理由寫出另一個可能：',
+  '- 先釐清（clarify）：目標、對象或值不值得做還不清楚，問使用者一兩個問題也補不起來。由分析師先釐清，不用 --kind。',
+  '- 小改動（quick）：一處行為，照專案現有的做法就能完成，不動對外介面、留存資料與相依套件，非測試檔案只改一個。',
+  '- 一般（standard）：一個可以單獨驗收的能力，拆成一張或幾張任務。',
+  '- 大型（large）：兩個以上可以單獨驗收的能力，或跨模組的契約、資料、架構改動。由產品經理、UX 設計師、架構師、產品負責人依序規劃。',
+  '',
+  ...LARGE_ROLES,
+]
+
+const BATCHES_FORMAT = [
+  'batches.json 的格式：',
+  '{ "batches": [ { "key": "a", "title": "<短標題>", "goal": "<做完之後什麼會成立>", "after": ["<要先完成的批次 key>"], "criteria": ["AC-1"] } ] }',
+  `- 一批是一塊可以單獨上線的能力，由 1 到 ${MAX_STORIES} 個 story 組成。第一個就是 tasks.json 拆的那一批，不能等別批。`,
+  '- spec.md 的每一條驗收條件剛好屬於一批。',
+  '- after 只寫真正的前提：沒有先後關係的批次可以同時進行。',
+]
+
+/** Which file one role of a large order writes and what goes into it. */
+function stageFormat(role: RoleId, kind: ResearchKind | undefined, roles: readonly RoleId[], templates: readonly LoopTemplate[]): string[] {
+  const list = (names: readonly string[]) => names.map((n) => `「## ${n}」`).join('')
+  switch (role) {
+    case 'analyst':
+      return [
+        `- brief.md：段落${list(BRIEF_SECTIONS)}。沒有內容的段落寫「無」。`,
+        '- 「建議」第一行寫「做」「不做」或「先驗證」，再寫理由。需要驗證時寫出怎麼驗證、看到什麼就算成立。',
+        '- 還需要使用者決定的事先問，問完再寫。',
+      ]
+    case 'pm':
+      return [
+        ...researchOutputs(kind ?? 'feature').slice(0, 1),
+        '- spec.md 另外加上「## 待確認事項」：你替使用者選了預設值的事，每條附上你的建議。沒有就寫「無」。',
+        ...(roles.includes('ux') ? [] : ['- 這次沒有 UX 設計師：有畫面會改變時，畫面、狀態與文案也由你寫進 spec.md。']),
+        ...(roles.includes('architect') ? [] : ['- 這次沒有架構師：分開做會不相容的介面或資料，由你寫進 spec.md 的「## 共用決策」。']),
+        '',
+        TASKS_FORMAT[0],
+      ]
+    case 'ux':
+      return [`- ux.md：段落${list(UX_SECTIONS)}。沒有內容的段落寫「無」。每個畫面標出對應的驗收條件編號（AC-1）。`]
+    case 'architect':
+      return [`- architecture.md：段落${list(ARCHITECTURE_SECTIONS)}。沒有內容的段落寫「無」。「共用決策」每一條寫出規定、適用在哪裡、防止什麼問題。`]
+    default:
+      return [
+        '- batches.json：把整張訂單切成批次（格式見下）。整張一次做得完時不用寫。',
+        ...researchOutputs(kind ?? 'feature').slice(1).map((l) => (l.startsWith('- tasks.json') ? '- tasks.json：第一批的 story（格式見下）。其他批等前一批合併後才細拆，現在不用拆。' : l)),
+        '',
+        ...BATCHES_FORMAT,
+        '',
+        ...TASKS_FORMAT.slice(2), ...customFlows(templates), '', ...SCOPE_FORMAT, '- files 等欄位只算第一批；questions 要收進 spec.md「待確認事項」的每一條。',
+      ]
+  }
+}
+
+/** One role's part of a large order. `role` is its duty and method. */
+export function stageGuide(input: { role: RoleId; text: string; kind?: ResearchKind; roles: readonly RoleId[]; templates: readonly LoopTemplate[] }): string {
+  return [
+    ...(input.text ? [input.text, ''] : []),
+    '專案資料夾唯讀。現在只規劃，不修改程式。',
+    '',
+    '## 要寫的檔案',
+    '',
+    ...stageFormat(input.role, input.kind, input.roles, input.templates),
+  ].join('\n')
+}
+
+/** What a planning session writes and how, once the size and the kind are known. `role` is its duty and method. */
+export function planGuide(input: { route: ResearchRoute; kind: ResearchKind; role: string; batch?: boolean; templates: readonly LoopTemplate[] }): string {
+  const { route, kind, role, templates } = input
+  const head = role ? [role, ''] : []
+  if (kind === 'investigation') return [...head, '## 要寫的檔案', '', ...researchOutputs(kind)].join('\n')
+  return [
+    ...head,
+    ...(kind === 'feature' ? [] : ['專案資料夾唯讀：重現或盤點用的腳本寫在目前的工作目錄。現在只規劃，不修改程式。', '']),
+    ...(input.batch ? [
+      '## 這一批的規格',
+      '',
+      '- 只規劃這一批。spec.md 只放這一批負責的驗收條件，沿用 order-spec.md 的編號，不要重新編號。',
+      `- 拆成 1 到 ${MAX_STORIES} 個 story。`,
+      '- 先讀前面批次實際合併的程式碼，以它為準，不要只看當初的計畫。',
+      '- architecture.md 的共用決策不成立時，停下來寫出矛盾問使用者。使用者決定後，把結果寫進 spec.md 的「## 共用決策的變更」，之後的批次會照它做。沒有就不用寫這一段。',
+      '',
+    ] : []),
+    '## 要寫的檔案',
+    '',
+    ...(route === 'quick' ? [...QUICK_FORMAT, '', ...SCOPE_FORMAT] : [...researchOutputs(kind), '', ...TASKS_FORMAT, ...customFlows(templates), '', ...SCOPE_FORMAT]),
+  ].join('\n')
+}
+
+/** The size or the kind changed while planning; what is written so far is still there. */
+export function planChangedMessage(what: string, guided: boolean, guide: string | null, large = false): string {
+  if (large) return [`使用者把這份規劃指定成${what}，不能改。用 VF canvas research route large --kind <類型> --with <需要的角色> --reason "<理由>" 回報，之後由各角色接手，你不用寫檔案。`, ...LARGE_ROLES].join('\n')
+  if (guide === null) return `使用者把這份規劃指定成${what}，不能改。${guided ? `判斷類型後用 VF canvas research kind 回報，再讀 ${GUIDE_FILE}。` : '依這個規模寫出產出。'}`
+  return [`使用者把這份規劃改成${what}。工作目錄裡已經寫好、還用得到的檔案沿用；用不到的刪掉。`, guided ? `先讀 ${GUIDE_FILE}（已經更新），依它補齊產出，再執行 VF canvas research done。` : guide].join('\n\n')
+}
+
+/** In the planning folder: how to write what is owed. */
+export const GUIDE_FILE = 'guide.md'
+
 export interface ResearchBriefInput {
   title: string
   background: string
   projectPath: string
   kind?: ResearchKind
+  /** The person chose the size. */
+  route?: ResearchRoute
+  /** The guide is written already: nothing is left to judge. */
+  guided?: boolean
+  /** A role that takes over, with what it is given and who may be asked to redo their part. */
+  stage?: { role: RoleId; given: readonly { file: string; owner: StageRole }[]; back: readonly RoleId[]; note?: string; again: boolean }
+  /** One batch of a large order that was confirmed before. */
+  batch?: { order: string; title: string; goal?: string; criteria: readonly string[]; files: readonly string[] }
+  /** The order was cleared up first: what came out is in brief.md. */
+  briefed?: boolean
   templates?: readonly LoopTemplate[]
   /** Paths the agent can read. */
   attachments?: string[]
@@ -124,15 +257,30 @@ export function researchSystemPrompt(input: ResearchBriefInput): string {
     '- 替使用者選的預設值標成假設，寫進 scope.json 的 questions。',
     '- 調查時，事實和推論分開寫，並列出能推翻結論的證據。',
   ]
+  if (input.stage?.given.length) lines.push(`- ${input.stage.given.map((g) => g.file).join('、')} 是前面的角色定案的檔案，只能讀，不能改。`)
   if (!input.canWrite) {
     lines.push('', '這次啟動無法使用 VibeFlow CLI；寫完產出後告訴使用者，由使用者在工廠上處理。')
+    return lines.join('\n')
+  }
+  if (input.stage) {
+    const { back } = input.stage
+    lines.push(
+      '',
+      ...BOARD_CLI_SETUP,
+      '',
+      `寫完你負責的檔案：VF canvas research done ${VF_NOTE}`,
+      '檢查沒過時 VibeFlow 會告訴你缺什麼，補齊後再回報一次。通過後直接結束這一回合，VibeFlow 會換下一個角色。',
+      ...(back.length ? [`前面的檔案有缺口，擋住你的工作：VF canvas research back <${back.join('|')}> --reason "<缺什麼、為什麼擋住>"，然後結束這一回合。只有真的擋住時才退回。`] : [])
+    )
     return lines.join('\n')
   }
   lines.push(
     '',
     ...BOARD_CLI_SETUP,
     '',
-    '回報研究類型：VF canvas research kind <feature|bug|refactor|investigation> --reason "<判斷的理由>"',
+    '回報規模與類型：VF canvas research route <quick|standard|large|clarify> --kind <feature|bug|refactor> --reason "<判斷的理由>"',
+    '只回報類型（調查，或使用者已經指定規模）：VF canvas research kind <feature|bug|refactor|investigation> --reason "<判斷的理由>"',
+    `回報後 VibeFlow 會把要寫的檔案、格式與方法放進工作目錄的 ${GUIDE_FILE}，讀過再寫產出。報大型或先釐清時改由其他角色接手，你不用寫檔案，直接結束這一回合。`,
     `寫完產出：VF canvas research done ${VF_NOTE}`,
     '檢查沒過時 VibeFlow 會告訴你缺什麼，補齊後再回報一次。',
     '回報之後使用者又提問或要你修改時，研究會回到「研究中」。回答或改完檔案後，一定要再執行一次 VF canvas research done，不要因為之前回報過就略過。'
@@ -145,22 +293,60 @@ export function researchPrompt(input: ResearchBriefInput): string {
   if (input.background.trim()) lines.push('', '背景與限制：', input.background.trim())
   lines.push(...attachmentLines(input.attachments))
   lines.push('', `專案：${input.projectPath}`, '')
-  if (input.kind) {
-    lines.push(`類型：${RESEARCH_KIND_LABELS[input.kind]}（使用者指定）。先用自己的話重述任務，再開始研究。`)
-  } else {
+  if (input.stage) {
+    const { role, given, note, again } = input.stage
+    return [
+      ...lines,
+      `這份規劃由幾個角色依序完成，現在輪到${ROLE_LABELS[role]}。`,
+      ...(given.length ? ['', '前面定案的檔案，先讀過：', ...given.map((g) => `- ${g.file}`)] : []),
+      ...(note ? ['', note] : []),
+      ...(again ? ['', `你負責的 ${STAGE_FILES[role]!.join('、')} 已經寫過一版。對照前面檔案現在的內容，只改受影響的部分；沒有影響就不用改。`] : []),
+      '',
+      `讀工作目錄的 ${GUIDE_FILE}，依它做完你負責的部分並回報完成。`,
+    ].join('\n')
+  }
+  if (input.briefed) lines.push('這件事已經先釐清過，結論在工作目錄的 brief.md，先讀過，依它的方向規劃。', '')
+  if (input.batch) {
+    const { order, title, goal, criteria, files } = input.batch
     lines.push(
-      '1. 先用自己的話重述任務，判斷它是哪一類：新功能（feature）、Bug 修正（bug）、重構（refactor）、調查（investigation），並回報類型。',
-      '2. 研究專案、需要時發問，然後依類型寫出產出：'
+      `這是大型訂單「${order}」的一批：${title}。${goal ?? ''}`,
+      `負責的驗收條件：${criteria.join('、')}`,
+      '',
+      '整張訂單已經定案的檔案，先讀過，不要改：',
+      ...files.map((f) => `- ${f}`),
+      '前面批次的 PR 已經合併，但專案資料夾可能還沒更新：用 git log、git show 看遠端的 base branch（例如 origin/main）。',
+      ''
     )
+    if (input.guided) return [...lines, `讀工作目錄的 ${GUIDE_FILE}，依它寫出這一批的產出並回報完成。`].join('\n')
   }
-  if (!input.kind) lines.push('', ...kindSignals(input.templates ?? []))
-  lines.push(...customFlows(input.templates ?? []))
-  lines.push('', '各類型要寫出的檔案：')
-  for (const kind of ['feature', 'bug', 'refactor', 'investigation'] as const) {
-    lines.push(`${RESEARCH_KIND_LABELS[kind]}（${kind}）：`, ...researchOutputs(kind))
+  const { kind, route } = input
+  const chosen = [route && `規模：${ROUTE_LABELS[route]}（使用者指定，不能改）`, kind && `類型：${RESEARCH_KIND_LABELS[kind]}（使用者指定，不能改）`].filter(Boolean)
+  if (chosen.length) lines.push(...chosen as string[], '')
+  if (!input.canWrite) return [...lines, ...inlinePlan(input)].join('\n')
+  if (input.guided) {
+    return [...lines, `先用自己的話重述任務，再讀工作目錄的 ${GUIDE_FILE}，依它研究專案、需要時發問，寫出產出並回報完成。`].join('\n')
   }
-  lines.push('', ...TASKS_FORMAT, '', ...SCOPE_FORMAT)
+  lines.push(
+    '1. 先用自己的話重述任務，看過專案裡會改到的地方。',
+    route === 'large' ? `2. 判斷需要的角色${kind ? '' : '與類型'}並回報（VF canvas research route large），然後結束這一回合。` : route ? '2. 判斷類型並回報（VF canvas research kind）。' : kind ? `2. 判斷規模並回報（VF canvas research route，不用 --kind）。` : '2. 判斷規模與類型並回報（VF canvas research route）。只要答案的調查不分規模，只回報類型。',
+    `3. 讀 ${GUIDE_FILE}，依它研究專案、需要時發問，寫出產出並回報完成。途中發現判斷錯了，就重新回報，再讀一次更新後的 ${GUIDE_FILE}。`
+  )
+  if (route === 'large') lines.push('', ...LARGE_ROLES)
+  if (!route) {
+    const own = ownFlows(input.templates ?? [])
+    lines.push('', ...(input.briefed ? SIZING.filter((l) => !l.includes('（clarify）')) : SIZING), ...(own.length ? ['', '使用者自己設定的流程。任務符合其中一個的訊號時，規模不要選小改動：', ...own] : []))
+  }
+  if (!kind) lines.push('', ...kindSignals(input.templates ?? []))
   return lines.join('\n')
+}
+
+/** Without the CLI nothing can be handed over later: the agent gets every format at once. */
+function inlinePlan({ kind, route, templates = [] }: ResearchBriefInput): string[] {
+  if (route === 'quick' && kind !== 'investigation') return ['研究專案、需要時發問，然後寫出：', ...QUICK_FORMAT, '', ...SCOPE_FORMAT]
+  const lines = kind ? ['先用自己的話重述任務，再研究專案，然後寫出：'] : ['先用自己的話重述任務，判斷它是哪一類，再研究專案，然後依類型寫出產出：', '', ...kindSignals(templates)]
+  lines.push(...customFlows(templates), '', '各類型要寫出的檔案：')
+  for (const k of kind ? [kind] : (['feature', 'bug', 'refactor', 'investigation'] as const)) lines.push(`${RESEARCH_KIND_LABELS[k]}（${k}）：`, ...researchOutputs(k))
+  return [...lines, '', ...TASKS_FORMAT, '', ...SCOPE_FORMAT]
 }
 
 /** Planning was cut off, or the person says to carry on. */
@@ -227,6 +413,8 @@ export interface AdjustBriefInput {
   stage?: string
   ownCriteria?: string[]
   note?: string
+  /** A small change: its spec is short and has no plan. */
+  quick?: boolean
   siblings: string[]
   canWrite: boolean
 }
@@ -274,15 +462,11 @@ export function adjustPrompt(input: AdjustBriefInput): string {
     '{ "changes": ["<規格差異，一條一句>"], "keeps": ["<已完成而且可以保留的部分>"], "tests": false, "affects": ["<也要跟著改的其他任務的標題>"], "separate": "<另開任務時要做什麼>" }',
     '- tests：已經寫好的測試需要跟著改時寫 true。',
     '- 驗收條件沿用原本的編號；新增的接著編，刪掉的編號不要再用。',
+    ...(input.quick ? ['', '這張是「小改動」，沒有 plan.md。調整後還是小改動時（--effect spec），規格維持：', ...QUICK_FORMAT, '', '超過這個範圍就用 --effect flow 改成一般流程，spec.md 改寫成完整的規格，並新增 plan.md。'] : []),
     ...(kind && kind !== 'investigation' ? ['', `${RESEARCH_KIND_LABELS[kind]}的規格要包含：`, ...researchOutputs(kind)] : []),
     '',
     ...SCOPE_FORMAT,
   ].join('\n')
-}
-
-/** Sent into a running research when the person changes its kind. */
-export function kindChangedMessage(kind: ResearchKind): string {
-  return [`使用者把這個研究的類型改成「${RESEARCH_KIND_LABELS[kind]}」。依這個類型補齊產出：`, ...researchOutputs(kind), ...(kind === 'investigation' ? [] : ['', ...TASKS_FORMAT, '', ...SCOPE_FORMAT])].join('\n')
 }
 
 export interface PriorReport {
@@ -296,6 +480,10 @@ export interface PriorReport {
 
 export interface NodeBriefInput {
   taskTitle: string
+  /** The duty and method of the step's role. */
+  role?: string
+  /** Where spec.md is, for a step that opens it itself. */
+  specFile?: string
   /** The task's share of the research. */
   note?: string
   /** The other tasks split from the same research. */
@@ -404,9 +592,12 @@ export function nodeBrief(input: NodeBriefInput): string {
     `任務：${input.taskTitle}`,
     `你在 VibeFlow 工廠「${input.loopName}」閉環的第 ${input.position}/${input.total} 個節點「${node.name}」（${NODE_KIND_LABELS[node.kind]}）。這是一個新的 session，只做這個節點的事。`,
   ]
+  // The step's own words come after the role's, and win.
+  if (input.role) lines.push('', input.role, '', '以上和下面的內容不一致時，以下面的為準。')
   if (node.prompt.trim()) lines.push('', '## 基本限制', node.prompt.trim())
   if (node.principles?.length) lines.push('', '## 判斷準則', ...node.principles.map((p) => `- ${p}`))
-  lines.push(...scopeLines(input))
+  const cold = Boolean(input.specFile) && readsCold(node)
+  if (!cold) lines.push(...scopeLines(input))
   lines.push('', writeRule(node))
   if (input.unattended) {
     lines.push(
@@ -433,7 +624,8 @@ export function nodeBrief(input: NodeBriefInput): string {
   if (input.prEvent) lines.push('', '## PR 狀況', input.prEvent)
   if (input.pr) lines.push('', `PR：#${input.pr.number} ${input.pr.url}`)
   if (input.pr && node.kind === 'open_pr') lines.push('這個 branch 已經有 PR：push 新的 commit 並更新 PR 內文，不要另開一個。')
-  if (node.reads.includes('spec') && input.spec?.trim()) lines.push('', `## spec.md（規格 v${input.specVersion ?? 1}）`, clip(input.spec.trim()), '', '規格的內容互相衝突，或要做的事和規格衝突時，把衝突寫在最後的回覆停下來問使用者，不要自己選一邊，也不要回報完成。使用者在對話裡要求的內容和規格衝突時，指出衝突，請使用者改用工廠的「追加或調整」。')
+  if (!cold && node.reads.includes('spec') && input.spec?.trim()) lines.push('', `## spec.md（規格 v${input.specVersion ?? 1}）`, clip(input.spec.trim()), '', '規格的內容互相衝突，或要做的事和規格衝突時，把衝突寫在最後的回覆停下來問使用者，不要自己選一邊，也不要回報完成。使用者在對話裡要求的內容和規格衝突時，指出衝突，請使用者改用工廠的「追加或調整」。')
+  if (cold) lines.push('', '## 第二段才讀', '看完 diff、記下第一段的發現之後，才打開規格：', input.specFile!, ...scopeLines(input))
   if (input.hints?.length && !node.judge) lines.push('', '## 使用者的補充（規格沒有改變）', ...input.hints.map((h) => `- ${h}`))
   if (input.attachments?.length && node.reads.includes('spec')) lines.push('', '## 使用者附上的檔案', ...input.attachments.map((f) => `- ${f}`))
   if (input.assumptions?.length && (node.reads.includes('spec') || node.reads.includes('plan'))) {

@@ -159,7 +159,7 @@ test('a stopped task says where it stands, and the session of an item is the one
   assert.deepEqual(stepsOf(parked, templates).slice(0, 3).map((s) => s.state), ['done', 'todo', 'todo'], 'what it finished still shows')
   assert.equal(statusLine({ kind: 'plan', plan: plan('p', 'researching', { createdAt: 0 }) }, [], 5 * 60_000), '規劃中 · 5 分')
   assert.equal(statusLine({ kind: 'plan', plan: plan('p', 'waiting', { waiting: { kind: 'question', reason: 'x', at: 1 } }) }, [], 0), '等你回覆')
-  assert.equal(sessionOf({ kind: 'plan', id: 'p' }), 'canvas_r_p')
+  assert.equal(sessionOf({ kind: 'plan', id: 'p', plan: { id: 'p' } }), 'canvas_r_p')
   assert.equal(sessionOf({ kind: 'task', id: 't', task: task('t', 'running', { runs: [{ seq: 1, endedAt: 2 }, { seq: 2 }] }) }), 'canvas_n_t_2')
   assert.equal(sessionOf({ kind: 'task', id: 't', task: task('t', 'done') }), null)
 })

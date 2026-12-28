@@ -11,8 +11,10 @@ import type { PermissionRequest } from './permission-request'
 import type { QuotaWait } from './store'
 import type { AdjustEffect, AdjustPlan } from './canvas-adjust'
 import type { PrWatchEvent } from './pr-watcher'
+import type { PlanBatch, PlanStage, StageRole } from './canvas-stages'
+import { ROLE_FOR_KIND, ROLE_IDS, type RoleId, type RolesSettings } from './canvas-roles'
 
-export const CANVAS_STATE_VERSION = 2
+export const CANVAS_STATE_VERSION = 3
 
 export type ResearchKind = 'feature' | 'bug' | 'refactor' | 'investigation'
 export const RESEARCH_KINDS: readonly ResearchKind[] = ['feature', 'bug', 'refactor', 'investigation']
@@ -77,6 +79,18 @@ export interface ScopeQuestion {
   suggestion: string
 }
 
+/** How much planning an order gets; its kind is a separate question. */
+export type ResearchRoute = 'quick' | 'standard' | 'large' | 'clarify'
+export const RESEARCH_ROUTES: readonly ResearchRoute[] = ['quick', 'standard', 'large', 'clarify']
+export const ROUTE_LABELS: Record<ResearchRoute, string> = { quick: '小改動', standard: '一般', large: '大型', clarify: '先釐清' }
+
+export interface RouteChoice {
+  route: ResearchRoute
+  by: 'agent' | 'user'
+  reason?: string
+  at: number
+}
+
 export type ScopeSize = 'small' | 'medium' | 'large'
 export const SCOPE_LABELS: Record<ScopeSize, string> = { small: '小', medium: '中', large: '大' }
 
@@ -94,11 +108,13 @@ export interface PlanApproval {
 }
 
 /** Why a plan stopped for the person; absent on one stopped before the reason was kept. */
-export type PlanWaitKind = 'question' | 'no_report' | 'permission' | 'session_lost' | 'launch_failed' | 'files_changed'
+export type PlanWaitKind = 'question' | 'no_report' | 'permission' | 'session_lost' | 'launch_failed' | 'files_changed' | 'brief' | 'sent_back'
 
 export interface PlanWaiting {
   kind?: PlanWaitKind
   reason: string
+  /** sent_back: who would have to redo their part. */
+  role?: RoleId
   files?: string[]
   /** What the agent said when it stopped. */
   message?: string
@@ -122,6 +138,26 @@ export interface Research {
   kindByUser?: boolean
   /** Every kind it was given, latest last. */
   kindHistory?: KindChoice[]
+  /** Absent = not sized yet, or from before there were sizes: planned as `standard`. */
+  route?: ResearchRoute
+  /** The person chose the size; the agent cannot change it. */
+  routeByUser?: boolean
+  routeHistory?: RouteChoice[]
+  /** A large order: who plans it, in order (canvas-stages.ts), and why one was left out. */
+  roles?: RoleId[]
+  rolesReason?: string
+  /** Every planning session so far, the current one last; absent = only the first. */
+  stages?: PlanStage[]
+  /** Who takes over once the current turn ends. */
+  handoff?: { role: StageRole; note?: string }
+  sendBacks?: number
+  /** A large order's parts, in order; the first is what its own tasks do. */
+  batches?: PlanBatch[]
+  /** This plans one batch of that order. */
+  parentId?: string
+  batchKey?: string
+  /** What it was started with; `agent`, `model` and `effort` are the current role's. */
+  planner?: PlanningAgent
   /** Its instructions asked for scope.json; researches from before that are not held to it. */
   asksScope?: boolean
   scope?: PlanScope
@@ -213,6 +249,8 @@ export interface LoopNode {
   id: string
   kind: NodeKind
   name: string
+  /** Whose duty and method the step's session is given; absent = none, as in a flow someone changed before there were roles. */
+  role?: RoleId
   agent: AgentCliId
   model?: string
   effort?: EffortLevel
@@ -420,6 +458,8 @@ export interface CanvasTask {
   scope?: PlanScope
   approval?: PlanApproval
   kind?: ResearchKind
+  /** Planned as a small change: a short spec and no plan, held to one file. */
+  quick?: boolean
   adjustment?: CanvasAdjustment
   /** How many adjustments were started: names the next one's folder and session. */
   adjusted?: number
@@ -520,6 +560,7 @@ export interface CanvasSettings {
   /** Read through resolveNightSettings. */
   night?: NightSettings
   cloudEnvironments?: CloudEnvironment[]
+  roles?: RolesSettings
 }
 
 export interface NightSettings {
@@ -680,12 +721,13 @@ const NODE_DEFAULTS: Record<NodeKind, NodeDefaults> = {
   finish: { prompt: '', write: 'none', reads: [], checks: [] },
 }
 
-export type BuiltinLoopId = 'feature' | 'bug' | 'refactor' | 'pr'
-export const BUILTIN_LOOP_IDS: readonly BuiltinLoopId[] = ['feature', 'bug', 'refactor', 'pr']
+export type BuiltinLoopId = 'feature' | 'bug' | 'refactor' | 'quick' | 'pr'
+export const BUILTIN_LOOP_IDS: readonly BuiltinLoopId[] = ['feature', 'bug', 'refactor', 'quick', 'pr']
 export const BUILTIN_LOOP_NAMES: Record<BuiltinLoopId, string> = {
   feature: '新功能',
   bug: 'Bug 修正',
   refactor: '重構',
+  quick: '小改動',
   pr: 'PR 照護',
 }
 
@@ -707,6 +749,7 @@ export function makeNode(kind: NodeKind, id: string, agent: AgentCliId = 'claude
     id,
     kind,
     name: NODE_KIND_LABELS[kind],
+    ...(ROLE_FOR_KIND[kind] ? { role: ROLE_FOR_KIND[kind] } : {}),
     agent,
     ...structuredClone(d),
     ...overrides,
@@ -757,6 +800,14 @@ export function builtinNodes(id: BuiltinLoopId): LoopNode[] {
         ['watch_pr'],
         ['finish'],
       ])
+    case 'quick':
+      return chain('q', [
+        ['implement', { prompt: '照規格做這個小改動，並補上或更新對應的測試。需要改到規格以外的行為，或不只一個非測試檔案時，停下來說明，不要自己擴大範圍。commit 你的改動。' }],
+        ['verify', { sendBack: { to: 'q-1', max: 2 } }],
+        ['open_pr'],
+        ['watch_pr'],
+        ['finish'],
+      ])
     case 'pr':
       return chain('p', [['watch_pr'], ['finish']])
   }
@@ -768,13 +819,14 @@ export const BUILTIN_SIGNALS: Record<BuiltinLoopId, string> = {
   feature: '要新增或改變使用者看得到的行為。',
   bug: '現在的行為和應有的行為有落差。',
   refactor: '要改結構，外部行為不變。',
+  quick: '一處行為、照專案現有做法就能完成，不動對外介面、留存資料與相依套件。',
   pr: '貼上的是自己開的 PR 連結。',
 }
 
 export const signalsOf = (t: Pick<LoopTemplate, 'builtin' | 'signals'>): string => t.signals ?? (t.builtin ? BUILTIN_SIGNALS[t.builtin] : '')
 
 /** Raise it whenever `builtinNodes` changes: loops nobody edited then take the new content. */
-export const BUILTIN_REVISION = 2
+export const BUILTIN_REVISION = 3
 
 /** Built-in loops missing from a file come back, and unedited ones follow what this version ships; null = nothing to do. */
 export function refreshBuiltins(templates: readonly LoopTemplate[], now: number, revision = BUILTIN_REVISION): LoopTemplate[] | null {
@@ -1037,8 +1089,10 @@ export function startable(state: Pick<CanvasState, 'tasks' | 'settings' | 'resea
 
 const KEY_PREFIX = 'canvas_'
 
-export function researchSessionKey(researchId: string): string {
-  return `${KEY_PREFIX}r_${researchId}`
+/** The first planning session has the plan's own key, each later role's one of its own. */
+export function researchSessionKey({ id, stages }: Pick<Research, 'id' | 'stages'>): string {
+  const n = stages?.at(-1)?.n ?? 1
+  return `${KEY_PREFIX}r_${id}${n > 1 ? `_${n}` : ''}`
 }
 
 export function nodeSessionKey(taskId: string, seq: number): string {
@@ -1050,13 +1104,13 @@ export function adjustSessionKey(taskId: string, n: number): string {
 }
 
 export function isCanvasKey(key: string): boolean {
-  return /^canvas_(r_[A-Za-z0-9-]+|[na]_[A-Za-z0-9-]+_\d+)$/.test(key)
+  return /^canvas_(r_[A-Za-z0-9-]+(_\d+)?|[na]_[A-Za-z0-9-]+_\d+)$/.test(key)
 }
 
-export function parseCanvasKey(key: string): { kind: 'research'; id: string } | { kind: 'node'; taskId: string; seq: number } | { kind: 'adjust'; taskId: string; n: number } | null {
+export function parseCanvasKey(key: string): { kind: 'research'; id: string; n: number } | { kind: 'node'; taskId: string; seq: number } | { kind: 'adjust'; taskId: string; n: number } | null {
   if (!isCanvasKey(key)) return null
-  const research = /^canvas_r_(.+)$/.exec(key)
-  if (research) return { kind: 'research', id: research[1] }
+  const research = /^canvas_r_([^_]+)(?:_(\d+))?$/.exec(key)
+  if (research) return { kind: 'research', id: research[1], n: Number(research[2] ?? 1) }
   const adjust = /^canvas_a_(.+)_(\d+)$/.exec(key)
   if (adjust) return { kind: 'adjust', taskId: adjust[1], n: Number(adjust[2]) }
   const node = /^canvas_n_(.+)_(\d+)$/.exec(key)!
@@ -1157,7 +1211,7 @@ export function gatePass(gates: readonly (PlanGate | undefined)[], size: ScopeSi
 // Only from where a path begins: tried from every letter, one long unbroken word takes minutes.
 const FILE_LINE = /(?<![\w./-])[\w./-]+\.[A-Za-z0-9]+:\d+/
 
-function section(text: string, heading: RegExp): string | null {
+export function section(text: string, heading: RegExp): string | null {
   const lines = text.split('\n')
   const start = lines.findIndex((l) => /^#{1,6}\s/.test(l) && heading.test(l))
   if (start === -1) return null
@@ -1203,7 +1257,7 @@ export function unassignedCriteria(ids: readonly string[], tasks: readonly Pick<
   return ids.filter((id) => !tasks.some((t) => t.criteria!.includes(id)))
 }
 
-function criteriaProblems(spec: string): string[] {
+export function criteriaProblems(spec: string): string[] {
   const defined = definedCriteria(spec)
   if (!defined.length) return ['spec.md 的驗收條件沒有編號（每條一行，寫成「- AC-1：…」）']
   const repeated = [...new Set(defined.filter((id, i) => defined.indexOf(id) !== i))]
@@ -1295,8 +1349,55 @@ export interface ResearchFiles {
   scope?: string | null
 }
 
-/** What the research's outputs still lack for its kind; empty = ready to confirm. */
-export function researchProblems(kind: ResearchKind | undefined, files: ResearchFiles): string[] {
+export const QUICK_SECTIONS = ['要改什麼', '不能改變的行為', '怎麼驗證'] as const
+export const QUICK_CRITERIA_MAX = 5
+
+function scopeProblem(scope: string | null): string | null {
+  if (scope === null) return '缺少 scope.json（這次改動的範圍）'
+  const parsed = parseScope(scope)
+  return 'error' in parsed ? parsed.error : null
+}
+
+/** What a small change still lacks; `too_big` = its scope says it is none. */
+export function quickProblems(files: Pick<ResearchFiles, 'spec' | 'scope'>): { problems: string[]; tooBig: boolean } {
+  const { spec, scope = null } = files
+  const problems: string[] = []
+  if (spec === null) problems.push('缺少 spec.md')
+  else {
+    problems.push(...criteriaProblems(spec))
+    const count = criteriaIds(spec).length
+    if (count > QUICK_CRITERIA_MAX) problems.push(`小改動的驗收條件最多 ${QUICK_CRITERIA_MAX} 條，現在有 ${count} 條`)
+    for (const name of QUICK_SECTIONS) if (!section(spec, new RegExp(name))) problems.push(`spec.md 缺少「${name}」段落${name === '不能改變的行為' ? '，沒有就寫「無」' : ''}`)
+  }
+  const wrong = scopeProblem(scope)
+  if (wrong) return { problems: [...problems, wrong], tooBig: false }
+  const parsed = parseScope(scope!) as { scope: PlanScope }
+  return { problems, tooBig: scopeSize(parsed.scope, 1) !== 'small' }
+}
+
+/** What a spec of this kind has to say, besides its acceptance criteria. */
+export function specProblems(kind: ResearchKind | undefined, spec: string, plan: string | null = null, asksKeeps = true): string[] {
+  const out: string[] = []
+  if (kind === 'feature') {
+    if (!/\|.*\|/.test(spec)) out.push('spec.md 缺少行為表')
+    if (!/不包含/.test(spec) || !/包含/.test(spec.replace(/不包含/g, ''))) out.push('spec.md 缺少「包含／不包含」範圍')
+  }
+  if (kind === 'bug') {
+    if (!section(spec, /重現/)) out.push('spec.md 缺少重現步驟')
+    if (!/實際/.test(spec) || !/預期/.test(spec)) out.push('spec.md 缺少實際行為與預期行為')
+    const cause = section(spec, /根因/)
+    if (!cause) out.push('spec.md 缺少根因')
+    else if (!FILE_LINE.test(cause)) out.push('根因要附上 `檔案:行號` 與觸發條件')
+  }
+  if (kind === 'refactor') {
+    if (!/既有行為不變/.test(spec)) out.push('spec.md 要寫明「所有既有行為不變」')
+    if (!/覆蓋/.test(spec + (plan ?? ''))) out.push('缺少受影響範圍的測試覆蓋盤點')
+  } else if (asksKeeps && !section(spec, /不能改變的行為/)) out.push('spec.md 缺少「不能改變的行為」段落，沒有就寫「無」')
+  return out
+}
+
+/** What the research's outputs still lack for its kind; empty = ready to confirm. `own`: the criteria its tasks have to cover, when that is not all of them. */
+export function researchProblems(kind: ResearchKind | undefined, files: ResearchFiles, own?: readonly string[]): string[] {
   if (!kind) return ['還沒有判斷研究類型（vibeflow canvas research kind <類型>）']
   const out: string[] = []
   if (kind === 'investigation') {
@@ -1313,25 +1414,7 @@ export function researchProblems(kind: ResearchKind | undefined, files: Research
   const spec = files.spec
   if (spec === null) out.push('缺少 spec.md')
   if (files.plan === null) out.push('缺少 plan.md')
-  if (spec !== null) {
-    out.push(...criteriaProblems(spec))
-    if (kind === 'feature') {
-      if (!/\|.*\|/.test(spec)) out.push('spec.md 缺少行為表')
-      if (!/不包含/.test(spec) || !/包含/.test(spec.replace(/不包含/g, ''))) out.push('spec.md 缺少「包含／不包含」範圍')
-    }
-    if (kind === 'bug') {
-      if (!section(spec, /重現/)) out.push('spec.md 缺少重現步驟')
-      if (!/實際/.test(spec) || !/預期/.test(spec)) out.push('spec.md 缺少實際行為與預期行為')
-      const cause = section(spec, /根因/)
-      if (!cause) out.push('spec.md 缺少根因')
-      else if (!FILE_LINE.test(cause)) out.push('根因要附上 `檔案:行號` 與觸發條件')
-    }
-    if (kind === 'refactor') {
-      if (!/既有行為不變/.test(spec)) out.push('spec.md 要寫明「所有既有行為不變」')
-      if (!/覆蓋/.test(spec + (files.plan ?? ''))) out.push('缺少受影響範圍的測試覆蓋盤點')
-    }
-  }
-  if (spec !== null && kind !== 'refactor' && files.scope !== undefined && !section(spec, /不能改變的行為/)) out.push('spec.md 缺少「不能改變的行為」段落，沒有就寫「無」')
+  if (spec !== null) out.push(...criteriaProblems(spec), ...specProblems(kind, spec, files.plan, files.scope !== undefined))
   if (files.plan !== null && kind === 'refactor' && !/呼叫端/.test(files.plan)) out.push('plan.md 要列出所有呼叫端')
   if (files.tasks === null) out.push('缺少 tasks.json（建議拆分的任務）')
   else {
@@ -1342,13 +1425,12 @@ export function researchProblems(kind: ResearchKind | undefined, files: Research
       if (twice.length) out.push(`tasks.json 的 key 重複：${twice.join('、')}`)
       const ring = waitingRing(parsed.proposals)
       if (ring.length) out.push(`tasks.json 的 after 讓這些任務互相等待，沒有一張能開始：${ring.map((key) => `「${parsed.proposals.find((p) => p.key === key)!.title}」`).join('、')}`)
-      out.push(...assignmentProblems(criteriaIds(spec), parsed.proposals))
+      out.push(...assignmentProblems(own ?? criteriaIds(spec), parsed.proposals))
     }
   }
-  if (files.scope === null) out.push('缺少 scope.json（這次改動的範圍）')
-  else if (files.scope !== undefined) {
-    const parsed = parseScope(files.scope)
-    if ('error' in parsed) out.push(parsed.error)
+  if (files.scope !== undefined) {
+    const wrong = scopeProblem(files.scope)
+    if (wrong) out.push(wrong)
   }
   return out
 }
@@ -1388,6 +1470,7 @@ export function parseNodes(value: unknown): LoopNode[] {
     if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error(`node ${i + 1}: invalid id`)
     const agent = o.agent === 'codex' ? 'codex' : o.agent === 'claude' ? 'claude' : null
     if (!agent) throw new Error(`node ${i + 1}: agent must be claude or codex`)
+    if (o.role !== undefined && !ROLE_IDS.includes(o.role as RoleId)) throw new Error(`node ${i + 1}: unknown role`)
     const write = o.write as WriteAccess
     if (!['code', 'tests', 'none'].includes(write)) throw new Error(`node ${i + 1}: invalid write access`)
     const reads = asStringList(o.reads, 'reads').filter((r): r is NodeRead => (NODE_READS as readonly string[]).includes(r))
@@ -1417,6 +1500,7 @@ export function parseNodes(value: unknown): LoopNode[] {
       id,
       kind,
       name: str(o.name, 'name', 60).trim(),
+      ...(o.role ? { role: o.role as RoleId } : {}),
       agent,
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),

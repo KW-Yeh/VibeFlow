@@ -73,7 +73,7 @@ test('what is handed over never mixes with an unsent draft, which comes back onc
   setFactoryDraft({ text: '匯出月報', projectPath: '/a', kind: 'feature', files: [file('mine.png')] })
   handToFactory({ text: 'https://github.com/o/r/pull/7', projectPath: '' })
   assert.deepEqual([box().text, box().projectPath, box().kind], ['https://github.com/o/r/pull/7', '', ''], 'the link opens the text; the project is asked for')
-  assert.deepEqual(box().shelved, [{ text: '匯出月報', projectPath: '/a', kind: 'feature' }])
+  assert.deepEqual(box().shelved, [{ text: '匯出月報', projectPath: '/a', kind: 'feature', route: '' }])
 
   // Handed over twice is still one shelf; typed meanwhile is not what was sent.
   handToFactory({ text: 'https://github.com/o/r/pull/7', projectPath: '' })
