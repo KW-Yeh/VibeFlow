@@ -152,6 +152,7 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 | `web-server.test.mjs` | `packages/core/src/web-server.ts`, `ws-transport.ts` | loopback only, token → cookie, Host / Origin checks |
 | `windows-portability.test.mjs` | `test/`, `scripts/`, `e2e/`, `packages/` | static guards for Windows — a file URL becomes a path through `fileURLToPath`, never `URL.pathname`; no top-level `await` after a test file's first `test()` |
 | `run-tests-guard.test.mjs` | `scripts/run-tests.mjs` | the temp-folder check: a run that leaves a directory fails and names it (also when a test fails), a clean run passes, and the run's temp folder is always removed |
+| `version-only-commit.test.mjs` | `scripts/version-only-commit.mjs` | which commits may go by the tests of the one before them: a version raised and nothing else; every other change is tested |
 
 `test/support/` holds the harness: the resolve hook, its registrar,
 `repo.mjs` (creates isolated throwaway git repos with deterministic identity so

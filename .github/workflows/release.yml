@@ -1,6 +1,6 @@
 name: CI & Release
 
-# Test on macOS and Windows, then publish the npm package (`@kw-yeh/vibeflow`, with
+# Test on Linux, macOS and Windows, then publish the npm package (`@kw-yeh/vibeflow`, with
 # provenance) from Linux.
 # Trigger: push a tag like `v0.1.0` (must match the version in package.json),
 # or run manually from the Actions tab (workflow_dispatch tests and builds but
@@ -29,8 +29,9 @@ permissions:
 
 jobs:
   # `passed` is true when the tagged commit came from a pull request whose head holds
-  # exactly the same files and whose run of this workflow succeeded. Anything else,
-  # an error here included, leaves it unset and the tests run.
+  # exactly the same files and whose run of this workflow succeeded, or when it only
+  # changes the version on top of such a commit. Anything else, an error here included,
+  # leaves it unset and the tests run.
   already-tested:
     if: github.ref_type == 'tag' && github.event_name == 'push'
     runs-on: ubuntu-latest
@@ -41,6 +42,11 @@ jobs:
     outputs:
       passed: ${{ steps.look.outputs.passed }}
     steps:
+      # The commit and the one before it.
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 2
+
       - id: look
         env:
           GH_TOKEN: ${{ github.token }}
@@ -54,25 +60,41 @@ jobs:
           fi
           # An annotated tag names a tag object; this answers the commit for both kinds.
           commit=$(gh api "repos/$REPO/commits/$GITHUB_REF_NAME" --jq .sha)
-          tree=$(gh api "repos/$REPO/git/commits/$commit" --jq .tree.sha)
-          for head in $(gh api "repos/$REPO/commits/$commit/pulls" --jq '.[] | select(.merged_at) | .head.sha'); do
-            [ "$(gh api "repos/$REPO/git/commits/$head" --jq .tree.sha)" = "$tree" ] || continue
-            runs=$(gh api "repos/$REPO/actions/workflows/release.yml/runs?head_sha=$head&event=pull_request&status=success" --jq .total_count)
-            if [ "$runs" -gt 0 ]; then
-              echo "Same files as $head, which passed on its pull request." | tee -a "$GITHUB_STEP_SUMMARY"
-              echo "passed=true" >> "$GITHUB_OUTPUT"
-              exit 0
-            fi
+          # Empty unless the commit changes nothing but the version.
+          parent=$(node scripts/version-only-commit.mjs) || parent=
+          for candidate in $commit $parent; do
+            tree=$(gh api "repos/$REPO/git/commits/$candidate" --jq .tree.sha)
+            for head in $(gh api "repos/$REPO/commits/$candidate/pulls" --jq '.[] | select(.merged_at) | .head.sha'); do
+              [ "$(gh api "repos/$REPO/git/commits/$head" --jq .tree.sha)" = "$tree" ] || continue
+              runs=$(gh api "repos/$REPO/actions/workflows/release.yml/runs?head_sha=$head&event=pull_request&status=success" --jq .total_count)
+              if [ "$runs" -gt 0 ]; then
+                echo "$candidate has the same files as $head, which passed on its pull request." | tee -a "$GITHUB_STEP_SUMMARY"
+                echo "passed=true" >> "$GITHUB_OUTPUT"
+                exit 0
+              fi
+            done
           done
           echo "No passed pull request holds these files; running the tests." | tee -a "$GITHUB_STEP_SUMMARY"
 
+  # Every entry is a job of its own, side by side; the package waits for all of them.
+  # macOS stays one job: its runners are few, and each more is another wait for one.
   test:
+    name: test (${{ matrix.name }})
     needs: already-tested
     if: ${{ !cancelled() && needs.already-tested.outputs.passed != 'true' }}
     strategy:
       fail-fast: false
       matrix:
-        os: [macos-latest, windows-latest]
+        include:
+          # The same answer on every platform, so asked once.
+          - { name: linux-typecheck, os: ubuntu-latest, typecheck: true }
+          - { name: linux-unit, os: ubuntu-latest, unit: true }
+          - { name: linux-e2e, os: ubuntu-latest, e2e: true }
+          - { name: windows-unit-1, os: windows-latest, unit: true, shard: 1/3 }
+          - { name: windows-unit-2, os: windows-latest, unit: true, shard: 2/3 }
+          - { name: windows-unit-3, os: windows-latest, unit: true, shard: 3/3 }
+          - { name: windows-e2e, os: windows-latest, e2e: true }
+          - { name: macos, os: macos-latest, unit: true, e2e: true }
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v5
@@ -90,43 +112,48 @@ jobs:
 
       # So TmuxBackend's real-tmux test runs instead of skipping.
       - name: Install tmux
-        if: runner.os == 'macOS'
-        run: brew install tmux
+        if: matrix.unit && runner.os != 'Windows'
+        run: |
+          if [ "$RUNNER_OS" = macOS ]; then brew install tmux; else sudo apt-get update && sudo apt-get install -y tmux; fi
 
       - name: Install dependencies
         run: npm ci
 
       - name: Typecheck
+        if: matrix.typecheck
         run: |
           npx tsc --noEmit -p tsconfig.json
           npx tsc --noEmit -p renderer/tsconfig.json
 
-      # Around 7 minutes on Windows, where the factory's suites start git the most;
-      # without a limit a hung test file holds the job for the runner's 6 hours.
+      # Without a limit a hung test file holds the job for the runner's 6 hours.
       - name: Unit, integration and security tests
+        if: matrix.unit
         timeout-minutes: 15
         shell: bash
-        run: npm test 2>&1 | tee test-output.log
+        run: npm test -- ${{ matrix.shard && format('--test-shard={0}', matrix.shard) }} 2>&1 | tee test-output.log
 
       # Runners have no Turbopack-friendly IPC; build with webpack.
       - name: Build the Web UI
+        if: matrix.e2e
         run: npm run build:web -- --webpack
 
       # Playwright drives the runner's preinstalled Chrome / Edge.
       - name: End-to-end (Web UI + fake agent)
+        if: matrix.e2e
         timeout-minutes: 10
         shell: bash
         run: npm run test:e2e 2>&1 | tee e2e-output.log
 
       # No claude/codex on the runner.
       - name: vibeflow doctor
+        if: matrix.e2e
         run: npm run doctor -- --skip agents
 
       - name: Upload test output
         if: failure()
         uses: actions/upload-artifact@v4
         with:
-          name: test-output-${{ matrix.os }}
+          name: test-output-${{ matrix.name }}
           path: |
             test-output.log
             e2e-output.log
