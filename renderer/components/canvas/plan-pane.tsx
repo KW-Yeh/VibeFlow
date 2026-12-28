@@ -132,7 +132,7 @@ function ScopeSummary({ scope, tasks }: { scope: PlanScope; tasks: number }) {
   )
 }
 
-const LINK = 'rounded-sm text-left text-primary outline-none hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50'
+const LINK = 'rounded-sm text-left text-primary outline-none hover:underline'
 const BATCH_LABELS: Record<BatchState, string> = { waiting: '還沒細拆', planning: '細拆中', running: '進行中', done: '完成', cancelled: '已取消', lost: '規劃或任務已刪除' }
 
 /** A large order's parts: where each stands, and what can be done about one that waits. */
@@ -162,8 +162,8 @@ function Batches({ plan, state, busy, act, onOpen }: { plan: Research; state: Ca
               </p>
               {(child || tasks.length > 0) && (
                 <p className="flex flex-wrap gap-x-3 gap-y-1">
-                  {child && <button type="button" onClick={() => onOpen(child.id)} className={LINK}>這一批的規劃</button>}
-                  {tasks.map((t) => <button key={t.id} type="button" onClick={() => onOpen(t.id)} className={LINK}>{t.title}</button>)}
+                  {child && <button type="button" onClick={() => onOpen(child.id)} className={cn(LINK, 'focus-visible:ring-[3px] focus-visible:ring-ring/50')}>這一批的規劃</button>}
+                  {tasks.map((t) => <button key={t.id} type="button" onClick={() => onOpen(t.id)} className={cn(LINK, 'focus-visible:ring-[3px] focus-visible:ring-ring/50')}>{t.title}</button>)}
                 </p>
               )}
             </li>
@@ -253,7 +253,7 @@ export function PlanPane({ plan, state, now, open, onOpen, onClose }: { plan: Re
         {sized && !investigation && (sized.reason || sized.by === 'user') && <p><span className="text-muted-foreground">為什麼是「{ROUTE_LABELS[sized.route]}」：</span>{sized.by === 'user' ? '你選的。' : sized.reason}</p>}
         {plan.rolesReason && plan.rolesReason !== sized?.reason && <p><span className="text-muted-foreground">參與的角色：</span>{plan.rolesReason}</p>}
         {plan.kind && (last?.reason || plan.kindByUser) && <p data-canvas-kind-reason><span className="text-muted-foreground">為什麼選這個：</span>{plan.kindByUser ? '你選的。' : last?.reason}</p>}
-        {order && <p><span className="text-muted-foreground">屬於大型訂單：</span><button type="button" onClick={() => onOpen(order.id)} className={LINK}>{order.title}</button></p>}
+        {order && <p><span className="text-muted-foreground">屬於大型訂單：</span><button type="button" onClick={() => onOpen(order.id)} className={cn(LINK, 'focus-visible:ring-[3px] focus-visible:ring-ring/50')}>{order.title}</button></p>}
         <p className="text-xs text-muted-foreground">{plan.parentId ? '類型與規模跟著訂單。' : status === 'confirmed' ? '規格已經確認，規模與類型不能再改。' : '還沒動到程式碼，可以改規模或類型。'}</p>
       </section>
 
@@ -321,7 +321,7 @@ export function PlanPane({ plan, state, now, open, onOpen, onClose }: { plan: Re
           <span className="text-muted-foreground">產出的任務：</span>
           {tasks.length === 0 && <span className="text-muted-foreground">都已刪除</span>}
           {tasks.map((t) => (
-            <button key={t.id} type="button" onClick={() => onOpen(t.id)} className={LINK}>{t.title}</button>
+            <button key={t.id} type="button" onClick={() => onOpen(t.id)} className={cn(LINK, 'focus-visible:ring-[3px] focus-visible:ring-ring/50')}>{t.title}</button>
           ))}
           <span className="flex-1" />
           <Button size="sm" variant="outline" disabled={busy} onClick={() => act(async () => { await canvasApi()?.continueResearch({ researchId: id }); onOpen(id, 'terminal') })}>追問</Button>
