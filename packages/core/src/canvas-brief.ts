@@ -17,6 +17,7 @@ import {
   type ResearchKind,
   type ScopeQuestion,
 } from './canvas'
+import { readsCold } from './canvas-roles'
 import { BOARD_CLI_SETUP } from './launch'
 import { CATCH_MOMENTS } from './taste/types'
 
@@ -296,6 +297,10 @@ export interface PriorReport {
 
 export interface NodeBriefInput {
   taskTitle: string
+  /** The duty and method of the step's role. */
+  role?: string
+  /** Where spec.md is, for a step that opens it itself. */
+  specFile?: string
   /** The task's share of the research. */
   note?: string
   /** The other tasks split from the same research. */
@@ -404,9 +409,12 @@ export function nodeBrief(input: NodeBriefInput): string {
     `任務：${input.taskTitle}`,
     `你在 VibeFlow 工廠「${input.loopName}」閉環的第 ${input.position}/${input.total} 個節點「${node.name}」（${NODE_KIND_LABELS[node.kind]}）。這是一個新的 session，只做這個節點的事。`,
   ]
+  // The step's own words come after the role's, and win.
+  if (input.role) lines.push('', input.role, '', '以上和下面的內容不一致時，以下面的為準。')
   if (node.prompt.trim()) lines.push('', '## 基本限制', node.prompt.trim())
   if (node.principles?.length) lines.push('', '## 判斷準則', ...node.principles.map((p) => `- ${p}`))
-  lines.push(...scopeLines(input))
+  const cold = Boolean(input.specFile) && readsCold(node)
+  if (!cold) lines.push(...scopeLines(input))
   lines.push('', writeRule(node))
   if (input.unattended) {
     lines.push(
@@ -433,7 +441,8 @@ export function nodeBrief(input: NodeBriefInput): string {
   if (input.prEvent) lines.push('', '## PR 狀況', input.prEvent)
   if (input.pr) lines.push('', `PR：#${input.pr.number} ${input.pr.url}`)
   if (input.pr && node.kind === 'open_pr') lines.push('這個 branch 已經有 PR：push 新的 commit 並更新 PR 內文，不要另開一個。')
-  if (node.reads.includes('spec') && input.spec?.trim()) lines.push('', `## spec.md（規格 v${input.specVersion ?? 1}）`, clip(input.spec.trim()), '', '規格的內容互相衝突，或要做的事和規格衝突時，把衝突寫在最後的回覆停下來問使用者，不要自己選一邊，也不要回報完成。使用者在對話裡要求的內容和規格衝突時，指出衝突，請使用者改用工廠的「追加或調整」。')
+  if (!cold && node.reads.includes('spec') && input.spec?.trim()) lines.push('', `## spec.md（規格 v${input.specVersion ?? 1}）`, clip(input.spec.trim()), '', '規格的內容互相衝突，或要做的事和規格衝突時，把衝突寫在最後的回覆停下來問使用者，不要自己選一邊，也不要回報完成。使用者在對話裡要求的內容和規格衝突時，指出衝突，請使用者改用工廠的「追加或調整」。')
+  if (cold) lines.push('', '## 第二段才讀', '看完 diff、記下第一段的發現之後，才打開規格：', input.specFile!, ...scopeLines(input))
   if (input.hints?.length && !node.judge) lines.push('', '## 使用者的補充（規格沒有改變）', ...input.hints.map((h) => `- ${h}`))
   if (input.attachments?.length && node.reads.includes('spec')) lines.push('', '## 使用者附上的檔案', ...input.attachments.map((f) => `- ${f}`))
   if (input.assumptions?.length && (node.reads.includes('spec') || node.reads.includes('plan'))) {

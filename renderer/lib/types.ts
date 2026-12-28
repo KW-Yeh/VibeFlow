@@ -148,6 +148,8 @@ export type {
   WaitKind,
   WriteAccess,
 } from '../../packages/core/src/canvas'
+export type { RoleId, RoleSettings, RolesSettings } from '../../packages/core/src/canvas-roles'
+export type { RoleDoc } from '../../packages/core/src/roles'
 export type {
   RemoteAuditEntry,
   RemoteDeviceInfo,

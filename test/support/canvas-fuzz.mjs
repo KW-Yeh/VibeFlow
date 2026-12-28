@@ -386,6 +386,7 @@ export class World {
       researchDir: (id) => `${STORE}\\research\\${id}`,
       taskDir: (id) => `${STORE}\\tasks\\${id}`,
       readText: (file) => d().files.get(norm(file)) ?? null,
+      roleText: () => '',
       command: (spec) => {
         if (spec.resume && d().conversations[spec.sessionId] !== norm(spec.cwd)) this.violation(`resumes-nothing (${/調整|補充/.test(spec.resumePrompt) ? 'after an adjustment' : /額度/.test(spec.resumePrompt) ? 'after a usage limit' : /PR/.test(spec.resumePrompt) ? 'PR event' : 'going on'})`, { key: spec.key, agent: spec.agent, sessionId: spec.sessionId })
         return this.io('command', () => JSON.stringify(spec))

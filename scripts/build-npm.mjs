@@ -69,6 +69,8 @@ fs.cpSync(path.join(root, 'packages', 'core', 'builtin-skills'), path.join(out, 
   recursive: true,
   filter: (src) => path.basename(src) !== '__pycache__',
 })
+console.log('==> Copying the factory roles')
+fs.cpSync(path.join(root, 'packages', 'core', 'builtin-roles'), path.join(out, 'dist', 'builtin-roles'), { recursive: true })
 
 const pkg = {
   name: values.name,

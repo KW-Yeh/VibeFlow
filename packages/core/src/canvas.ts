@@ -11,8 +11,9 @@ import type { PermissionRequest } from './permission-request'
 import type { QuotaWait } from './store'
 import type { AdjustEffect, AdjustPlan } from './canvas-adjust'
 import type { PrWatchEvent } from './pr-watcher'
+import { ROLE_FOR_KIND, ROLE_IDS, type RoleId, type RolesSettings } from './canvas-roles'
 
-export const CANVAS_STATE_VERSION = 2
+export const CANVAS_STATE_VERSION = 3
 
 export type ResearchKind = 'feature' | 'bug' | 'refactor' | 'investigation'
 export const RESEARCH_KINDS: readonly ResearchKind[] = ['feature', 'bug', 'refactor', 'investigation']
@@ -213,6 +214,8 @@ export interface LoopNode {
   id: string
   kind: NodeKind
   name: string
+  /** Whose duty and method the step's session is given; absent = none, as in a flow someone changed before there were roles. */
+  role?: RoleId
   agent: AgentCliId
   model?: string
   effort?: EffortLevel
@@ -520,6 +523,7 @@ export interface CanvasSettings {
   /** Read through resolveNightSettings. */
   night?: NightSettings
   cloudEnvironments?: CloudEnvironment[]
+  roles?: RolesSettings
 }
 
 export interface NightSettings {
@@ -707,6 +711,7 @@ export function makeNode(kind: NodeKind, id: string, agent: AgentCliId = 'claude
     id,
     kind,
     name: NODE_KIND_LABELS[kind],
+    ...(ROLE_FOR_KIND[kind] ? { role: ROLE_FOR_KIND[kind] } : {}),
     agent,
     ...structuredClone(d),
     ...overrides,
@@ -774,7 +779,7 @@ export const BUILTIN_SIGNALS: Record<BuiltinLoopId, string> = {
 export const signalsOf = (t: Pick<LoopTemplate, 'builtin' | 'signals'>): string => t.signals ?? (t.builtin ? BUILTIN_SIGNALS[t.builtin] : '')
 
 /** Raise it whenever `builtinNodes` changes: loops nobody edited then take the new content. */
-export const BUILTIN_REVISION = 2
+export const BUILTIN_REVISION = 3
 
 /** Built-in loops missing from a file come back, and unedited ones follow what this version ships; null = nothing to do. */
 export function refreshBuiltins(templates: readonly LoopTemplate[], now: number, revision = BUILTIN_REVISION): LoopTemplate[] | null {
@@ -1388,6 +1393,7 @@ export function parseNodes(value: unknown): LoopNode[] {
     if (!/^[A-Za-z0-9_-]+$/.test(id)) throw new Error(`node ${i + 1}: invalid id`)
     const agent = o.agent === 'codex' ? 'codex' : o.agent === 'claude' ? 'claude' : null
     if (!agent) throw new Error(`node ${i + 1}: agent must be claude or codex`)
+    if (o.role !== undefined && !ROLE_IDS.includes(o.role as RoleId)) throw new Error(`node ${i + 1}: unknown role`)
     const write = o.write as WriteAccess
     if (!['code', 'tests', 'none'].includes(write)) throw new Error(`node ${i + 1}: invalid write access`)
     const reads = asStringList(o.reads, 'reads').filter((r): r is NodeRead => (NODE_READS as readonly string[]).includes(r))
@@ -1417,6 +1423,7 @@ export function parseNodes(value: unknown): LoopNode[] {
       id,
       kind,
       name: str(o.name, 'name', 60).trim(),
+      ...(o.role ? { role: o.role as RoleId } : {}),
       agent,
       ...(model ? { model } : {}),
       ...(effort ? { effort } : {}),

@@ -136,6 +136,8 @@ import { extractCriteria, isCanvasKey, MAX_SIGNALS, NO_REMOTE, parseCanvasKey, p
 import { buildLaunchCommand, type LaunchSpec } from './launch'
 import { isHabitatKey } from './habitat'
 import { createHabitat } from './habitat-service'
+import { parseRoles } from './canvas-roles'
+import { roleDocs, roleText } from './roles'
 import { FARM_THEME } from './habitat-farm'
 import { OFFICE_THEME } from './habitat-office'
 import { runPreflight } from './canvas-preflight'
@@ -1141,6 +1143,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     researchDir,
     taskDir,
     readText,
+    roleText,
     command: async ({ key, projectPath, ...spec }) => {
       const board = await boardCliLaunchInfo()
       return sessionCommand(key, {
@@ -3123,7 +3126,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       })
     },
     'canvas:settings:save': (payload) => {
-      const p = obj<{ maxRunning?: unknown; planning?: unknown; cloudEnvironments?: unknown }>(payload, 'payload')
+      const p = obj<{ maxRunning?: unknown; planning?: unknown; cloudEnvironments?: unknown; roles?: unknown }>(payload, 'payload')
       if (p.maxRunning !== undefined && p.maxRunning !== null && typeof p.maxRunning !== 'number') invalid('maxRunning must be a number or null')
       const planning = p.planning === undefined ? null : obj<{ agent: unknown; model?: unknown; effort?: unknown }>(p.planning, 'planning')
       if (planning) canvas.setPlanning(planningAgent({ ...planning, agent: str(planning.agent, 'planning.agent') }))
@@ -3134,9 +3137,11 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         if (list.some((e, i) => list.findIndex((x) => sameCloud(x, e)) !== i)) invalid('同一個環境已經在清單裡')
         canvas.setCloudEnvironments(list)
       }
+      if (p.roles !== undefined) canvas.setRoles(checked(() => parseRoles(p.roles)))
       if (p.maxRunning !== undefined) canvas.setMaxRunning(p.maxRunning as number | null)
       return readCanvas().settings
     },
+    'canvas:roles': () => roleDocs(),
     // Claude's own `/remote-env`, for reading which environment the person picks in it.
     'canvas:cloud:default': () => readClaudeDefault(claudeSettingsFile(home)),
     'canvas:cloud:pick': () => cloudPicker.start(),

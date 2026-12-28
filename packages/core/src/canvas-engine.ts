@@ -97,6 +97,7 @@ import { WAIT_ACTIONS, planActions, type DecideAction, type PlanAction } from '.
 import { createAdjusting } from './canvas-adjusting'
 import { QUIT_AT_ONCE, nightOpenings } from './canvas-night'
 import type { PreflightResult } from './canvas-preflight'
+import { readsCold, stepMethods, withRoleAgents, type MethodId, type RoleId, type RolesSettings } from './canvas-roles'
 import { createShift } from './canvas-shift'
 import { scopeViolations, taskChanges } from './canvas-scope'
 import type { AgentCliId } from './agents'
@@ -142,6 +143,8 @@ export interface CanvasDeps {
   researchDir(id: string): string
   taskDir(id: string): string
   readText(file: string): string | null
+  /** The shipped duty and method of a role, with what the person added to it. */
+  roleText(role: RoleId, methods: readonly MethodId[], extra?: string): string
 
   /** A launch command for the spec, with the library, Auto Mode and CLI environment added. */
   command(spec: Omit<LaunchSpec, 'library' | 'autoMode' | 'claudeFullscreen'> & { key: string; projectPath: string }): Promise<string>
@@ -1179,7 +1182,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
           templateName: template.name,
           version: template.version,
           // One that has a PR is past what the cloud does.
-          nodes: t.cloud && !t.pr && !t.adoptedBranch ? cloudNodes(template.nodes, t.cloud) : structuredClone(template.nodes),
+          nodes: t.cloud && !t.pr && !t.adoptedBranch ? cloudNodes(template.nodes, t.cloud) : withRoleAgents(structuredClone(template.nodes), state().settings.roles),
           index: 0,
           placedAt: deps.now(),
           queued: tonight ? 'night' : 'deps',
@@ -1439,7 +1442,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       cwd: task.worktreePath!,
       allowedTools: node.tools,
       disallowedTools: node.write === 'none' ? ['Edit', 'Write', 'NotebookEdit'] : undefined,
-      readDirs: node.agent === 'claude' ? [artifacts, ...(task.attachments?.length ? [path.join(dir, ATTACHMENTS)] : [])] : [],
+      readDirs: node.agent === 'claude' ? [artifacts, ...(readsCold(node) ? [dir] : []), ...(task.attachments?.length ? [path.join(dir, ATTACHMENTS)] : [])] : [],
       env: { VIBEFLOW_ARTIFACTS_DIR: shellPath(artifacts), VIBEFLOW_SCRATCH_DIR: `${shellPath(artifacts)}/${SCRATCH_DIR_NAME}` },
     }
   }
@@ -1474,6 +1477,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const found = settled ? await foundFiles(task.worktreePath, p.theirs) : { others: [], unfinished: [] }
     const brief = nodeBrief({
       taskTitle: task.title,
+      role: node.role && deps.roleText(node.role, stepMethods(node, task.kind), state().settings.roles?.[node.role]?.extra),
+      specFile: spec === null ? undefined : shellPath(path.join(dir, 'spec.md')),
       note: task.note,
       siblings: siblingsOf(task).map((t) => ({ title: t.title, note: t.note, criteria: t.criteria })),
       ownCriteria: task.criteria,
@@ -2705,6 +2710,11 @@ export function createCanvasEngine(deps: CanvasDeps) {
     deps.changed()
   }
 
+  function setRoles(roles: RolesSettings): void {
+    deps.mutate((s) => ({ ...s, settings: { ...s.settings, roles } }))
+    deps.changed()
+  }
+
   function setMaxRunning(max: number | null): void {
     if (max !== null && (!Number.isInteger(max) || max < 1 || max > 50)) fail('INVALID_LIMIT', '同時執行上限要是 1 到 50，或不限')
     deps.mutate((s) => ({ ...s, settings: { ...s.settings, maxRunning: max } }))
@@ -2883,6 +2893,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     saveTemplate,
     setGate,
     setPlanning,
+    setRoles,
     restoreTemplate,
     createTemplate,
     deleteTemplate,

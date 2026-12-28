@@ -45,6 +45,8 @@ import type { HabitatApi } from './habitat'
 import type { AdjustEffect } from './canvas-adjust'
 import type { AdjustmentRecord, CanvasSettings, CanvasState, CanvasTask, CloudEnvironment, LoopNode, LoopTemplate, NightSettings, PlanGate, PlanningAgent, PlanSchedule, Research, ResearchKind, TaskProposal, TemplateProblems } from './canvas'
 import type { DecideAction, PlanAction } from './canvas-engine'
+import type { RolesSettings } from './canvas-roles'
+import type { RoleDoc } from './roles'
 import type { CloudPickEvent } from './cloud-session'
 import type { DeliveryVia } from './mailbox'
 import type { ProgressNotification, TaskProgress } from './progress'
@@ -513,7 +515,9 @@ export function createBridge(t: BridgeTransport) {
     restoreTemplate: (templateId: string): Promise<LoopTemplate> => t.invoke('canvas:template:restore', templateId),
     createTemplate: (input: { name?: string }): Promise<LoopTemplate> => t.invoke('canvas:template:create', input),
     deleteTemplate: (templateId: string): Promise<void> => t.invoke('canvas:template:delete', templateId),
-    saveSettings: (input: { maxRunning?: number | null; planning?: PlanningAgent; cloudEnvironments?: CloudEnvironment[] }): Promise<CanvasSettings> => t.invoke('canvas:settings:save', input),
+    saveSettings: (input: { maxRunning?: number | null; planning?: PlanningAgent; cloudEnvironments?: CloudEnvironment[]; roles?: RolesSettings }): Promise<CanvasSettings> => t.invoke('canvas:settings:save', input),
+    /** What VibeFlow ships for each role, and where it comes from. */
+    roles: (): Promise<{ roles: RoleDoc[]; sources: string }> => t.invoke('canvas:roles'),
     /** The environment `claude --cloud` uses by default; null = none is set. */
     cloudDefault: (): Promise<string | null> => t.invoke('canvas:cloud:default'),
     /** Open Claude Code's own environment picker; what comes of it is told by `onCloudPick`. */
