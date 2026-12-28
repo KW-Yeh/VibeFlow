@@ -1,6 +1,6 @@
 # Plan：工廠分工
 
-- 狀態：[spec.md](spec.md) 已確認，實作中。全部放在同一個 PR，分多個 commit
+- 狀態：[spec.md](spec.md) 已確認，四個階段都已實作。全部放在同一個 PR，分多個 commit
 - 更新日期：2026-12-28
 
 ## 現有程式碼調查
@@ -31,7 +31,7 @@ BMad 的調查：`skills/method` 約 0.5 MB 的方法內容，依賴 `_bmad/scri
 LICENSE-BMAD          原始 MIT 全文
 SOURCES.md            參考的 commit，每個檔案的原始來源
 analyst.md  pm.md  ux.md  architect.md  po.md  dev.md  reviewer.md
-methods/              sizing、quick-spec、slicing、readiness、debug、refactor、simplify、review、retro
+methods/              quick-spec、slicing、readiness、debug、refactor、implement、verify、review、retro
 ```
 
 - 用繁體中文改寫，和現有的 prompt 一致。每個檔案不超過 6 KB，拿掉人設、選單、ticket 指令、專案設定與互動分支。
@@ -140,4 +140,19 @@ methods/              sizing、quick-spec、slicing、readiness、debug、refact
 
 ## 實作與驗證紀錄
 
-進行中。
+四個階段各一個 commit，都已完成。和原本計畫不同的地方：
+
+- 規模的判斷規則直接寫在 `canvas-brief.ts`（`SIZING`），沒有另外的 `sizing.md`。
+- 角色與批次的規則放在 `canvas-stages.ts`，畫面、手機與引擎共用同一份。
+- 做任務時發現共用決策不成立，寫在步驟報告的「共用決策的變更」；細拆時發現的寫在那一批的規格。兩者都收進下一批的 `previous.md`。
+- 批次的規劃或任務被刪除後不會自動重來，側邊欄顯示原因並提供「直接開始」。
+
+驗證方式：
+
+- `test/canvas-roles.test.mjs` 對應驗收條件；`test/support/canvas-fuzz.mjs` 加入規模、角色、退回與批次。
+- 端對端測試以假 agent 走過小改動、大型分兩批與第二批自動細拆，並檢查 375、768、1440 px 沒有水平捲動；手機回答產品經理的提問並確認大型規劃。
+- 打包後安裝 tarball，`vibeflow doctor` 正常，套件內含角色與授權檔。
+
+還沒做：用真的 Claude 各跑一張小改動、一般與大型，和原本的流程比較時間、用量與停下次數。這需要使用者的帳號與額度。
+
+模糊測試另外遇到四個很少發生、在本案之前的程式碼也會重現的問題（種子 10002、20062、50242、60051），不在這個 PR 處理。

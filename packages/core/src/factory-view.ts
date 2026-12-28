@@ -341,7 +341,7 @@ export function planAsk(plan: Research): PlanAsk {
   return {
     title: plan.roles ? `大型規劃好了，請你確認方向${questions.length ? `，有 ${questions.length} 個假設` : ''}` : questions.length ? `規格好了，有 ${questions.length} 個假設要你確認` : '規格好了，請你確認',
     questions,
-    summary: [size, plan.scope ? `範圍${SCOPE_LABELS[scopeSize(plan.scope, plan.proposals?.length ?? 0)]}，預計改 ${plan.scope.files?.length ?? '？'} 個檔案` : null, reason ? `選這個流程的理由：${reason}` : null, plan.roles && plan.roles.length < 4 ? `略過${(['ux', 'architect'] as const).filter((id) => !plan.roles!.includes(id)).map((id) => STAGE_LABELS[id]).join('、')}${plan.rolesReason ? `：${plan.rolesReason}` : ''}` : null].filter(Boolean).join(' · '),
+    summary: [size, plan.scope ? `${plan.batches ? '第一批' : ''}範圍${SCOPE_LABELS[scopeSize(plan.scope, plan.proposals?.length ?? 0)]}，預計改 ${plan.scope.files?.length ?? '？'} 個檔案` : null, reason ? `選這個流程的理由：${reason}` : null, plan.roles && plan.roles.length < 4 ? `略過${(['ux', 'architect'] as const).filter((id) => !plan.roles!.includes(id)).map((id) => STAGE_LABELS[id]).join('、')}${plan.rolesReason ? `：${plan.rolesReason}` : ''}` : null].filter(Boolean).join(' · '),
   }
 }
 

@@ -6,6 +6,7 @@
  */
 import { createHash } from 'node:crypto'
 import type { CanvasState } from '../canvas'
+import { orderOpen } from '../canvas-stages'
 import { nightTasks, shiftOpen } from '../canvas-night'
 import { cardState } from '../card-state'
 import {
@@ -284,11 +285,13 @@ function factoryComposer(item: FactoryItem): RemoteComposer | undefined {
 
 function factoryItem(item: FactoryItem, source: SnapshotSource, hide: (t: string) => string, projects: ProjectNames): RemoteItem {
   const ask = factoryAsk(item, source, hide)
-  const done = item.kind === 'task' ? item.task.status === 'done' : ['confirmed', 'concluded'].includes(item.plan.status)
+  // A large order goes on after it is confirmed, without a session of its own.
+  const order = item.kind === 'plan' && orderOpen(item.plan, source.canvas)
+  const done = item.kind === 'task' ? item.task.status === 'done' : !order && ['confirmed', 'concluded'].includes(item.plan.status)
   const idle = item.kind === 'task' && (item.task.status === 'confirmed' || item.task.status === 'queued')
   const composer = factoryComposer(item)
   const session = sessionKeyOf(item)
-  const doing = !done && !ask && !idle && session ? doingNow(source.progress(session)) : null
+  const doing = !done && !ask && !idle && !order && session ? doingNow(source.progress(session)) : null
   const pr = item.kind === 'task' ? item.task.pr : undefined
   const at = item.kind === 'task' ? item.task.doneAt : undefined
   return {

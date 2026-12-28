@@ -227,7 +227,7 @@ export function PlanPane({ plan, state, now, open, onOpen, onClose }: { plan: Re
       <section aria-label="流程" className="flex flex-col gap-2 rounded-lg bg-card px-4 py-3 text-sm">
         <div className="flex flex-wrap items-center gap-3">
           <strong className="text-base">{typeLabel({ kind: 'plan', id, title: plan.title, projectName: plan.projectName, projectPath: plan.projectPath, plan }, state.templates)}</strong>
-          {plan.scope && <span className="text-muted-foreground">範圍{SCOPE_LABELS[scopeSize(plan.scope, proposals.length)]}</span>}
+          {plan.scope && <span className="text-muted-foreground">{plan.batches && '第一批'}範圍{SCOPE_LABELS[scopeSize(plan.scope, proposals.length)]}</span>}
           <span className="flex-1" />
           {status !== 'confirmed' && status !== 'concluded' && !investigation && !plan.parentId && (
             <Select
@@ -345,7 +345,7 @@ export function PlanPane({ plan, state, now, open, onOpen, onClose }: { plan: Re
         />
         </>
       )}
-      <StepList now={now} steps={stepsOf({ kind: 'plan', id, title: plan.title, projectName: plan.projectName, projectPath: plan.projectPath, plan }, state.templates).filter((s) => !s.id.startsWith('batch:'))} plan={plan} planDocs={plan.stages || plan.roles ? docsOf : docs} />
+      <StepList now={now} steps={stepsOf({ kind: 'plan', id, title: plan.title, projectName: plan.projectName, projectPath: plan.projectPath, plan }, state.templates, state).filter((s) => !s.id.startsWith('batch:'))} plan={plan} planDocs={plan.stages || plan.roles ? docsOf : docs} />
       <div className="flex flex-wrap items-center gap-3 border-t border-border pt-3">
         <span className="min-w-0 flex-1 text-xs text-muted-foreground">{[plan.agent === 'codex' ? 'Codex' : 'Claude', plan.model, plan.effort].filter(Boolean).join(' · ')}</span>
         <HoldButton

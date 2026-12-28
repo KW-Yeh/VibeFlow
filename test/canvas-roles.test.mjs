@@ -10,6 +10,7 @@ import { ARCHITECTURE_SECTIONS, batchViews, BRIEF_SECTIONS, orderOf, planUsages,
 import { createNodePlatform } from '../packages/core/src/platform.ts'
 import { roleDocs, roleText } from '../packages/core/src/roles.ts'
 import { adjustProblems } from '../packages/core/src/canvas-adjust.ts'
+import { buildState } from '../packages/core/src/remote/snapshot.ts'
 import { factoryLists, findItem, planAsk, planStop, stageCost, statusLine, stepsOf, taskAsk } from '../packages/core/src/factory-view.ts'
 import { commitIn, FEATURE_SPEC, harness, loop, SMALL } from './support/canvas.mjs'
 
@@ -495,6 +496,10 @@ test('the first batch becomes tasks, the rest say what they wait for, and the ne
   const item = findItem(h.state(), id)
   assert.ok(factoryLists(h.state()).running.some((x) => x.id === id))
   assert.equal(statusLine(item, h.state().tasks, 0, h.state().researches), '第 1／3 批進行中')
+  // The phone lists it the same way.
+  const phone = buildState({ board: { backlog: [], in_progress: [], done: [] }, canvas: h.state(), progress: () => null, alive: new Set(), projects: [], home: '', tasteOf: () => null, now: 0 })
+  assert.ok(phone.lists.factory.running.includes(`plan:${id}`))
+  assert.deepEqual([phone.items[`plan:${id}`].state, phone.items[`plan:${id}`].line], ['working', '第 1／3 批進行中'])
 
   fs.mkdirSync(path.join(h.deps.taskDir(tasks[0].id), 'runs'), { recursive: true })
   await merged(h, tasks[0].id)
