@@ -1255,11 +1255,13 @@ export function createCanvasEngine(deps: CanvasDeps) {
   /** Split the next batch, now that what it builds on is there. */
   async function openBatch(orderId: string, key: string): Promise<void> {
     const name = `${orderId}:${key}`
-    const order = requireResearch(orderId)
-    const batch = order.batches?.find((b) => b.key === key)
-    if (!batch || openingBatches.has(name)) return
+    if (openingBatches.has(name)) return
     openingBatches.add(name)
-    try {
+    // In the order's turn: one that is deleted meanwhile must not leave a plan that knows nothing of it.
+    await guarded(orderId, async () => {
+      const order = findResearch(orderId)
+      const batch = order?.batches?.find((b) => b.key === key)
+      if (!order || !batch) return
       const planner = order.planner ?? { agent: order.agent, model: order.model, effort: order.effort }
       const files = researchFiles(orderId)
       const past = pastBatches(order)
@@ -1277,9 +1279,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
         const give = { 'order-spec.md': files.spec, 'ux.md': files.ux, 'architecture.md': files.architecture, 'previous.md': past }
         for (const [file, text] of Object.entries(give)) if (text) fs.writeFileSync(path.join(dir, file), text)
       })
-    } finally {
-      openingBatches.delete(name)
-    }
+    }).finally(() => openingBatches.delete(name))
   }
 
   /** Batches whose turn it is. */

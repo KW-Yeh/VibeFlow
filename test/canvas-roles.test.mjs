@@ -558,3 +558,21 @@ test('a batch\'s plan that was deleted is not made again by itself, and the orde
   assert.deepEqual(views(h, id).map((v) => v.state), ['done', 'lost', 'lost'])
   assert.ok(!factoryLists(h.state()).running.some((x) => x.id === id))
 })
+
+test('splitting a batch takes its turn with what is done to the order, however slow the machine', async (t) => {
+  const h = await harness(t)
+  const { id, tasks } = await batchedOrder(h)
+  const { git } = h.deps
+  h.deps.git = async (...args) => { await new Promise((resolve) => setTimeout(resolve, 150)); return git(...args) }
+  await merged(h, tasks[0].id)
+  assert.equal(views(h, id)[1].state, 'planning', 'work on it is waited for')
+
+  // An order deleted meanwhile: its batch was still told what it is part of.
+  const other = await batchedOrder(h)
+  const { tasks: all } = h.state()
+  h.setState({ ...h.state(), tasks: all.map((x) => (x.id === other.tasks[0].id ? { ...x, status: 'done' } : x)) })
+  h.engine.pump()
+  await h.engine.deleteResearch(other.id)
+  await h.settle()
+  assert.match(lastStart(h), /大型訂單「改按鈕文案」的一批：xlsx/)
+})
