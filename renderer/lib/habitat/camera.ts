@@ -31,6 +31,15 @@ export interface CameraHooks {
   crowd(): readonly Circle[]
 }
 
+/**
+ * For now the scene is seen from one place above it and only turns (agent-habitat, D13):
+ * no first person, zoom, panning or following. `false` brings all of them back.
+ */
+const TURN_ONLY: boolean = true
+const FROM_ABOVE = 48 * Math.PI / 180
+/** What an arrow key turns the scene by. */
+const KEY_TURN = Math.PI / 12
+
 const EYE = 1.6
 const WALK = 2.3
 const RUN = 4.4
@@ -91,6 +100,7 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
     if (!theme) return
     const { orbit, first } = theme.camera
     Object.assign(goal, orbitFrom(orbit.from, orbit.to))
+    if (TURN_ONLY) goal.lift = FROM_ABOVE
     farthest = Math.max(goal.far * 1.8, 6)
     limit()
     Object.assign(now, goal)
@@ -132,7 +142,7 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
   }
 
   const change = (next: CameraMode) => {
-    if (next === mode) return
+    if (next === mode || (TURN_ONLY && next !== 'orbit')) return
     mode = next
     if (next === 'first') target = null
     push = 0
@@ -163,12 +173,12 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
     letGo()
     haste = 14
     goal.turn -= (dx / height) * Math.PI * 1.2
-    goal.lift += (dy / height) * Math.PI * 0.9
+    if (!TURN_ONLY) goal.lift += (dy / height) * Math.PI * 0.9
     limit()
   }
 
   const panBy = (dx: number, dy: number) => {
-    if (mode === 'first') return turnBy(dx, dy)
+    if (mode === 'first' || TURN_ONLY) return turnBy(dx, dy)
     letGo()
     haste = 14
     const metres = (2 * goal.far * Math.tan((camera.fov * RAD) / 2)) / height
@@ -180,6 +190,7 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
   }
 
   const zoomBy = (amount: number) => {
+    if (TURN_ONLY) return
     if (mode === 'first') { push = clamp(push - amount * 1.6, -4, 4); return }
     letGo()
     haste = 12
@@ -251,6 +262,12 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
   }
 
   const onKeyDown = (e: KeyboardEvent) => {
+    if (TURN_ONLY && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault()
+      haste = 8
+      goal.turn += e.key === 'ArrowLeft' ? -KEY_TURN : KEY_TURN
+      return
+    }
     if (mode !== 'first' || e.ctrlKey || e.metaKey || e.altKey || !Object.hasOwn(KEYS, e.code)) return
     e.preventDefault()
     keys.add(e.code)
@@ -338,7 +355,7 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
   return {
     setTheme(next, built) {
       const same = theme?.name === next.name && JSON.stringify(theme.camera) === JSON.stringify(next.camera)
-      const start = !theme || theme.name !== next.name ? next.camera.start : mode
+      const start = !theme || theme.name !== next.name ? (TURN_ONLY ? 'orbit' : next.camera.start) : mode
       theme = next
       world = built
       const [x, z] = next.camera.bounds
@@ -358,6 +375,7 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
     },
     setMode: change,
     follow(next) {
+      if (TURN_ONLY) return
       if (!next) return letGo()
       if (!next(spot)) return
       if (mode === 'first') {

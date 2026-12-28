@@ -6,6 +6,9 @@ commit `2047f07bc848a1f92fa28790237092cf3d260427`（2026-12-22），以 MIT 授�
 
 內容是改寫，不是複製：拿掉了人設、選單、ticket 指令與專案設定，換手與檢查改用工廠的機制。
 
+Agent 棲地的建議 agent（`renderer/lib/habitat-view.ts` 的 `EXAMPLES`）沿用同一套角色分工，固定指示是這裡的角色檔再精簡；
+個性是另外寫的。這裡沒有檔案的 Scrum Master 與技術寫手，只取角色名稱與職責。
+
 | 檔案 | 改寫自（`skills/method/` 之下） |
 |---|---|
 | `analyst.md` | `bmad-agent-analyst`、`bmod-method/doc-templates/template-brief.md` |

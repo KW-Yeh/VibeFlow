@@ -59,11 +59,55 @@ export interface HabitatThemeEntry {
   designer?: { agentCli: HabitatCli; model?: string; effort?: string; status: HabitatStatus }
 }
 
+/** Where agents talk with each other and their person. The lobby is always there and holds everyone. */
+export interface HabitatRoom {
+  id: string
+  name: string
+  /** Agent ids. */
+  members: string[]
+  createdAt: number
+}
+
+export interface RoomMessage {
+  /** Rises by one in each room. */
+  seq: number
+  at: number
+  /** note = VibeFlow itself: who could not take part, and why. */
+  from: 'person' | 'agent' | 'note'
+  agentId?: string
+  /** The agent's name when it spoke: it may be renamed or deleted since. */
+  name?: string
+  text: string
+}
+
+export interface HabitatRoomEntry {
+  id: string
+  name: string
+  /** lobby = everyone, direct = one agent and its person; only a group can be changed or deleted. */
+  kind: 'lobby' | 'group' | 'direct'
+  members: string[]
+  /** Rises with every message, so the page knows to read the room again. */
+  revision: number
+  /** Whose answer is still to come. */
+  talking: string[]
+  /** The discussion under way; absent = nobody will be handed anything until a person speaks. */
+  talk?: { round: number; rounds: number }
+}
+
+/** In the folder a room's members share with their person. */
+export interface RoomFile {
+  name: string
+  size: number
+  modifiedAt: number
+}
+
 /** Kept in `<store>/habitat-state.json`. */
 export interface HabitatState {
   version: 1
   agents: HabitatAgent[]
   themes: { id: string; createdAt: number; agentCli: HabitatCli; model?: string; effort?: string; sessionId?: string; startedAt?: number }[]
+  /** The person's own rooms; the lobby is not among them. What was said is in files of their own. */
+  rooms: HabitatRoom[]
   activeTheme: string
   /** The person's own strengths over a theme's look, by theme id. */
   looks: Record<string, Partial<Look>>
@@ -73,6 +117,8 @@ export interface HabitatState {
 export interface HabitatSnapshot {
   agents: (HabitatAgent & { status: HabitatStatus; /** What it asks, or last said, in one line. */ line?: string })[]
   themes: HabitatThemeEntry[]
+  /** The lobby first, then the person's own, then one for each agent alone. */
+  rooms: HabitatRoomEntry[]
   activeTheme: string
   looks: Record<string, Partial<Look>>
 }
@@ -91,6 +137,22 @@ export interface HabitatApi {
   tellAgent(id: string, text: string): Promise<void>
   readMemory(id: string): Promise<string>
   writeMemory(id: string, text: string): Promise<void>
+  /** Create without an id, change with one. Answers the room's id. */
+  saveRoom(input: { id?: string; name: string; members: string[] }): Promise<{ id: string }>
+  /** What was said and shared there goes with it; its agents stay. */
+  deleteRoom(id: string): Promise<void>
+  readRoom(id: string): Promise<RoomMessage[]>
+  /** Wakes everyone in the room and hands them the message; then they answer each other, `rounds` times at most. */
+  postRoom(id: string, text: string, rounds: number): Promise<void>
+  /** The shared folder, its log first, and where it is. */
+  listRoomFiles(id: string): Promise<{ dir: string; files: RoomFile[] }>
+  /** Base64. */
+  readRoomFile(id: string, name: string): Promise<string>
+  /** Answers the name it got: one already there is kept. */
+  addRoomFile(id: string, file: { name: string; dataBase64: string }): Promise<{ name: string }>
+  deleteRoomFile(id: string, name: string): Promise<void>
+  /** No further round; who is already answering still finishes. */
+  stopRoom(id: string): Promise<void>
   /** The theme to draw: the last version of it that passed the check. */
   readTheme(id: string): Promise<{ theme: HabitatTheme; revision: number } | null>
   selectTheme(id: string): Promise<void>
@@ -106,9 +168,16 @@ export interface HabitatApi {
 }
 
 export const BUILTIN_THEMES = ['farm', 'office'] as const
-export const HABITAT_LIMITS = { agents: 24, themes: 24, name: 24, personality: 2000, instructions: 4000, strengths: 8, strength: 16, memory: 64_000, brief: 4000 } as const
+export const HABITAT_LIMITS = { agents: 24, themes: 24, name: 24, personality: 2000, instructions: 4000, strengths: 8, strength: 16, memory: 64_000, brief: 4000, rooms: 24, rounds: 6, roomFiles: 200, roomFile: 10 * 1024 * 1024 } as const
 
 export const DEFAULT_TEMPERAMENT: Temperament = { energy: 50, warmth: 50, rigor: 50 }
+
+/** The room everyone is in. */
+export const LOBBY = 'all'
+/** The room of one agent and its person. */
+export const directRoomId = (agentId: string): string => `dm-${agentId}`
+/** What was said, kept by core in every shared folder for the agents to read. */
+export const ROOM_LOG = 'LOG.md'
 
 /** Session keys: also what the page attaches a terminal to. */
 export const habitatAgentKey = (id: string): string => `habitat_a_${id}`

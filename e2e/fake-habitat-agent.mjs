@@ -20,7 +20,8 @@ function write(type, message) {
 function turn(text) {
   write('user', { role: 'user', content: text })
   const count = entries().filter((e) => e.type === 'user').length
-  const reply = text.includes('問我') ? '要現在開始嗎？' : `這是第 ${count} 則訊息。`
+  // In a room it answers its person, and has nothing to add to what another agent says.
+  const reply = text.includes('from="room-') ? (text.includes('【agent') ? '略過' : `聊天室聽到了，這是第 ${count} 則。`) : text.includes('問我') ? '要現在開始嗎？' : `這是第 ${count} 則訊息。`
   write('assistant', { id: `m${count}`, role: 'assistant', content: [{ type: 'text', text: reply }], stop_reason: 'end_turn', usage: { input_tokens: 10, output_tokens: 5 } })
   console.log(reply)
 }
@@ -28,7 +29,13 @@ function turn(text) {
 console.log(`fake-habitat-agent ${flag('--resume') ? 'resumed' : 'new'}`)
 // What follows `--` is the first message; one that only came back has none.
 if (args.includes('--')) turn(args.at(-1))
-// A message comes in as <vibeflow from="person">, its text, </vibeflow>, one line each.
+// A message comes in as <vibeflow from="…">, its text, </vibeflow>, on lines of their own.
+let message = null
 readline.createInterface({ input: process.stdin }).on('line', (line) => {
-  if (line.trim() && !line.includes('vibeflow')) turn(line)
+  if (line.includes('<vibeflow ')) message = []
+  message?.push(line)
+  if (!line.includes('</vibeflow>') || !message) return
+  const text = message.join('\n')
+  message = null
+  turn(text)
 })

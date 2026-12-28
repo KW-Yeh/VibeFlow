@@ -154,7 +154,7 @@ renderer/                  Next.js app (Pages Router)
 │   ├── resume-summary.tsx        one line above a running card's terminal: its state and the reason behind it
 │   ├── backlog-task-pane.tsx     a Backlog card picked in the workspace: its content, 編輯 and 開始
 │   ├── canvas/                   the factory page: task box, lists, the one task drawer, flow settings
-│   ├── habitat/                  the Agent 棲地 page (experimental): scene, roster, one panel
+│   ├── habitat/                  the Agent 棲地 page (experimental): rooms and agents, the open conversation, the scene
 │   └── ui/button.tsx      shadcn button
 ├── lib/
 │   ├── types.ts           re-exports domain types FROM core (single source of truth)
@@ -284,7 +284,7 @@ docs/                      everything that is not code (index: docs/README.md)
   into batches; a story is one task, one branch, one Draft PR. Roles are job titles with working
   rules, no personas, and the name of the method they come from stays out of the UI and commands
   ([spec](docs/features/factory-roles/spec.md)). A role text change keeps `SOURCES.md` true.
-- **The habitat (Agent 棲地, experimental) is neither**: agents and sessions of its own; three.js loads only through the dynamic import in `habitat-scene.tsx` ([spec](docs/features/agent-habitat/spec.md)).
+- **The habitat (Agent 棲地, experimental) is neither**: agents and sessions of its own; in a room they only discuss, in capped rounds; three.js loads only through the dynamic import in `habitat-scene.tsx` ([spec](docs/features/agent-habitat/spec.md)).
 - **Terminal layouts**: see [architecture notes](docs/architecture-notes.md). Moving a pane must never remount a terminal.
 - **Each Task carries its own `projectPath`/`projectName`.** Anything touching a
   worktree (cleanup, delete, diff, terminal cwd) resolves it from the task, not a global.
