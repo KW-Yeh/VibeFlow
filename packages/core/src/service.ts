@@ -132,7 +132,7 @@ import { claudeSettingsFile, createCloudPicker, findCloudPr, openCloudSession, r
 import { createCanvasEngine, CanvasError, type DecideAction, type PlanAction } from './canvas-engine'
 import { mutateCanvas, readCanvas, readText, researchDir, taskDir } from './canvas-store'
 import { ADJUST_EFFECTS, type AdjustEffect } from './canvas-adjust'
-import { extractCriteria, isCanvasKey, MAX_SIGNALS, NO_REMOTE, parseCanvasKey, parseCloudChoice, parseCloudEnvironment, parseNodes, parseProposalInput, sameCloud, PLAN_GATES, RESEARCH_KINDS, validateTemplate, type CanvasTask, type CloudEnvironment, type TaskProposal, type PlanGate, type PlanSchedule, type ResearchKind } from './canvas'
+import { extractCriteria, isCanvasKey, MAX_SIGNALS, NO_REMOTE, parseCanvasKey, parseCloudChoice, parseCloudEnvironment, parseNodes, parseProposalInput, sameCloud, PLAN_GATES, RESEARCH_KINDS, RESEARCH_ROUTES, validateTemplate, type CanvasTask, type CloudEnvironment, type TaskProposal, type PlanGate, type PlanSchedule, type ResearchKind, type ResearchRoute } from './canvas'
 import { buildLaunchCommand, type LaunchSpec } from './launch'
 import { isHabitatKey } from './habitat'
 import { createHabitat } from './habitat-service'
@@ -1384,6 +1384,12 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     const effort = p.effort === undefined || p.effort === null || p.effort === '' ? undefined : str(p.effort, 'effort')
     if (effort && !['auto', 'low', 'medium', 'high', 'xhigh', 'max', 'ultra'].includes(effort)) invalid('invalid effort')
     return { agent, model, effort: effort as Task['effort'] }
+  }
+
+  function researchRoute(value: unknown): ResearchRoute {
+    const route = str(value, 'route') as ResearchRoute
+    if (!RESEARCH_ROUTES.includes(route)) invalid(`route must be one of ${RESEARCH_ROUTES.join(', ')}`)
+    return route
   }
 
   function researchKind(value: unknown): ResearchKind {
@@ -2958,18 +2964,22 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return canvas.createResearch({ title, background, projectPath, ...chosen })
     },
     'canvas:submit': (payload) => {
-      const p = obj<{ text: unknown; projectPath: unknown; agent?: unknown; model?: unknown; effort?: unknown; schedule?: unknown; kind?: unknown; attachments?: unknown; cloud?: unknown }>(payload, 'payload')
+      const p = obj<{ text: unknown; projectPath: unknown; agent?: unknown; model?: unknown; effort?: unknown; schedule?: unknown; kind?: unknown; route?: unknown; attachments?: unknown; cloud?: unknown }>(payload, 'payload')
       const cloud = cloudTarget(p.cloud)
       const text = str(p.text, 'text').trim()
       if (!text || text.length > 20000) invalid('text must be 1 to 20000 characters')
       const projectPath = canvasProject(p.projectPath)
       const attachments = canvasAttachments(p.attachments)
       recordRecentProject(getStore(), projectPath)
-      return canvas.submit({ text, projectPath, ...planningAgent(p), schedule: planSchedule(p.schedule), ...(p.kind === undefined ? {} : { kind: researchKind(p.kind) }), attachments, ...(cloud ? { cloud } : {}) })
+      return canvas.submit({ text, projectPath, ...planningAgent(p), schedule: planSchedule(p.schedule), ...(p.kind === undefined ? {} : { kind: researchKind(p.kind) }), ...(p.route === undefined ? {} : { route: researchRoute(p.route) }), attachments, ...(cloud ? { cloud } : {}) })
     },
     'canvas:research:kind': (payload) => {
       const p = obj<{ researchId: unknown; kind: unknown }>(payload, 'payload')
       return canvas.setResearchKind(str(p.researchId, 'researchId'), researchKind(p.kind))
+    },
+    'canvas:research:route': (payload) => {
+      const p = obj<{ researchId: unknown; route: unknown }>(payload, 'payload')
+      return canvas.setResearchRoute(str(p.researchId, 'researchId'), researchRoute(p.route))
     },
     'canvas:research:continue': (payload) => {
       const p = obj<{ researchId: unknown; text?: unknown }>(payload, 'payload')
@@ -3166,10 +3176,12 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       })
     },
     'canvas:research:report': (payload) => {
-      const p = obj<{ sessionKey: unknown; kind?: unknown; reason?: unknown; done?: unknown }>(payload, 'payload')
+      const p = obj<{ sessionKey: unknown; route?: unknown; kind?: unknown; reason?: unknown; done?: unknown }>(payload, 'payload')
       const parsed = parseCanvasKey(str(p.sessionKey, 'sessionKey'))
       if (!parsed || parsed.kind !== 'research') throw new CanvasError('NOT_A_RESEARCH', '這不是工廠研究的 session')
-      if (p.kind !== undefined) return canvas.reportKind(parsed.id, researchKind(p.kind), p.reason === undefined ? undefined : str(p.reason, 'reason'))
+      const reason = p.reason === undefined ? undefined : str(p.reason, 'reason')
+      if (p.route !== undefined) return canvas.reportRoute(parsed.id, researchRoute(p.route), { ...(p.kind === undefined ? {} : { kind: researchKind(p.kind) }), reason })
+      if (p.kind !== undefined) return canvas.reportKind(parsed.id, researchKind(p.kind), reason)
       return canvas.researchDone(parsed.id)
     },
 

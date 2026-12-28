@@ -12,6 +12,9 @@ import path from 'node:path'
 import {
   LOOP_FOR_KIND,
   RESEARCH_KINDS,
+  RESEARCH_KIND_LABELS,
+  RESEARCH_ROUTES,
+  ROUTE_LABELS,
   SESSIONLESS,
   builtinNodes,
   builtinTemplateId,
@@ -39,6 +42,7 @@ import {
   parseScope,
   repeatedFailure,
   repeatedKeys,
+  quickProblems,
   researchProblems,
   adjustSessionKey,
   researchSessionKey,
@@ -69,6 +73,8 @@ import {
   type PlanWaiting,
   type Research,
   type ResearchKind,
+  type ResearchRoute,
+  type RouteChoice,
   type RunResult,
   type WorktreeMark,
   type TaskProposal,
@@ -80,7 +86,9 @@ import {
   cloudBrief,
   criteriaReportFormat,
   deliverableFormat,
-  kindChangedMessage,
+  planChangedMessage,
+  planGuide,
+  GUIDE_FILE,
   nodeBrief,
   planReminder,
   prEventMessage,
@@ -97,7 +105,7 @@ import { WAIT_ACTIONS, planActions, type DecideAction, type PlanAction } from '.
 import { createAdjusting } from './canvas-adjusting'
 import { QUIT_AT_ONCE, nightOpenings } from './canvas-night'
 import type { PreflightResult } from './canvas-preflight'
-import { readsCold, stepMethods, withRoleAgents, type MethodId, type RoleId, type RolesSettings } from './canvas-roles'
+import { plannerOf, readsCold, stepMethods, withRoleAgents, type MethodId, type RoleId, type RolesSettings } from './canvas-roles'
 import { createShift } from './canvas-shift'
 import { scopeViolations, taskChanges } from './canvas-scope'
 import type { AgentCliId } from './agents'
@@ -218,6 +226,8 @@ export interface CreateResearchInput {
   schedule?: PlanSchedule
   /** The person said what kind of work it is; the agent does not judge it. */
   kind?: ResearchKind
+  /** The person said how big it is. */
+  route?: ResearchRoute
   attachments?: AttachmentInput[]
   /** Where its tasks run once the plan is confirmed. */
   cloud?: CloudEnvironment
@@ -489,6 +499,31 @@ export function createCanvasEngine(deps: CanvasDeps) {
     return { spec: read('spec.md'), plan: read('plan.md'), tasks: read('tasks.json'), conclusion: read('conclusion.md'), scope: read('scope.json') }
   }
 
+  /** What the plan still lacks for its size and kind, in the agent's words. */
+  function planProblems(r: Research, files = researchFiles(r.id)): string[] {
+    if (r.route !== 'quick' || !r.kind || r.kind === 'investigation') return researchProblems(r.kind, { ...files, scope: r.asksScope ? files.scope : undefined })
+    const { problems, tooBig } = quickProblems(files)
+    if (!tooBig) return problems
+    return [...problems, r.routeByUser
+      ? '範圍已經超過「小改動」，但這個規模是使用者指定的，不要自己改。把超出的部分寫在最後的回覆停下來問使用者'
+      : `範圍已經超過「小改動」：改報 VF canvas research route standard --reason "<理由>"，再依更新後的 ${GUIDE_FILE} 補齊規格`]
+  }
+
+  /** Null while the kind is still open. */
+  function guideOf(r: Research): string | null {
+    if (!r.kind) return null
+    const route = r.route ?? 'standard'
+    const by = plannerOf(route, r.kind)
+    return planGuide({ route, kind: r.kind, role: by ? deps.roleText(by.role, by.methods, state().settings.roles?.[by.role]?.extra) : '', templates: state().templates })
+  }
+
+  function writeGuide(id: string): void {
+    const text = guideOf(requireResearch(id))
+    if (text === null) return
+    fs.mkdirSync(deps.researchDir(id), { recursive: true })
+    fs.writeFileSync(path.join(deps.researchDir(id), GUIDE_FILE), text)
+  }
+
   function planTarget(r: Research): ProgressTarget {
     return { taskId: researchSessionKey(r.id), agent: r.agent, worktreePath: deps.researchDir(r.id), sessionId: r.agent === 'claude' ? r.sessionId : undefined, since: r.createdAt }
   }
@@ -507,9 +542,13 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const owed = [r.telling === say ? undefined : r.telling, say].filter(Boolean).join('\n\n')
     // A confirmed plan is only opened for the person to ask it things.
     const told = resume ? owed || (r.status === 'confirmed' ? '' : PLAN_GO_ON) : ''
+    const canWrite = await deps.canWrite()
+    // Nothing is left for the agent to judge.
+    const guided = canWrite && Boolean(r.kindByUser && (r.routeByUser || r.kind === 'investigation'))
+    if (guided) writeGuide(id)
     const brief = {
-      title: r.title, background: r.background, projectPath: r.projectPath, kind: r.kindByUser ? r.kind : undefined, templates: state().templates,
-      attachments: r.attachments?.map((name) => path.join(cwd, ATTACHMENTS, name)), canWrite: await deps.canWrite(),
+      title: r.title, background: r.background, projectPath: r.projectPath, kind: r.kindByUser ? r.kind : undefined, route: r.routeByUser ? r.route : undefined, guided, templates: state().templates,
+      attachments: r.attachments?.map((name) => path.join(cwd, ATTACHMENTS, name)), canWrite,
     }
     const command = await deps.command({
       key,
@@ -563,6 +602,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       sessionId: randomUUID(),
       asksScope: true,
       ...(input.kind ? { kind: input.kind, kindByUser: true, kindHistory: [{ kind: input.kind, by: 'user' as const, at: deps.now() }] } : {}),
+      ...(input.route ? { route: input.route, routeByUser: true, routeHistory: [{ route: input.route, by: 'user' as const, at: deps.now() }] } : {}),
       ...(attachments.length ? { attachments } : {}),
       ...(input.schedule === 'night' ? { schedule: 'night' as const } : {}),
       ...(input.cloud ? { cloud: input.cloud } : {}),
@@ -586,10 +626,35 @@ export function createCanvasEngine(deps: CanvasDeps) {
   function reportKind(id: string, kind: ResearchKind, reason?: string): Research {
     if (!RESEARCH_KINDS.includes(kind)) fail('INVALID_KIND', `未知的研究類型 ${kind}`)
     const r = requireResearch(id)
-    if (r.kindByUser) return r
-    const next = patchResearch(id, (q) => ({ ...q, kind, kindHistory: withKind(q, kind, 'agent', reason) }))!
+    if (!r.kindByUser) patchResearch(id, (q) => ({ ...q, kind, kindHistory: withKind(q, kind, 'agent', reason) }))
+    writeGuide(id)
     deps.changed()
-    return next
+    return requireResearch(id)
+  }
+
+  function withRoute(r: Research, route: ResearchRoute, by: RouteChoice['by'], reason?: string): RouteChoice[] {
+    const text = reason?.trim().slice(0, REASON_MAX)
+    return [...(r.routeHistory ?? []), { route, by, at: deps.now(), ...(text ? { reason: text } : {}) }].slice(-20)
+  }
+
+  /** `vibeflow canvas research route`: how big the order is, unless the person said so. */
+  function reportRoute(id: string, route: ResearchRoute, opts: { kind?: ResearchKind; reason?: string } = {}): Research {
+    if (!RESEARCH_ROUTES.includes(route)) fail('INVALID_ROUTE', `未知的規模 ${route}`)
+    const r = requireResearch(id)
+    if (r.status === 'confirmed') fail('RESEARCH_CONFIRMED', '這個規劃已經確認，不能改規模')
+    if (r.routeByUser && route !== r.route) fail('ROUTE_CHOSEN', `使用者指定了「${ROUTE_LABELS[r.route!]}」，不能改。覺得不適合時，把原因寫在最後的回覆停下來問使用者`)
+    const kind = r.kindByUser ? r.kind : opts.kind ?? r.kind
+    if (!kind) fail('MISSING_KIND', '還沒有判斷類型，加上 --kind feature、bug 或 refactor')
+    if (kind === 'investigation') fail('NO_ROUTE', '調查不分規模，用 VF canvas research kind investigation 回報')
+    patchResearch(id, (q) => ({
+      ...q,
+      route,
+      ...(q.routeByUser ? {} : { routeHistory: withRoute(q, route, 'agent', opts.reason) }),
+      ...(q.kind === kind ? {} : { kind, kindHistory: withKind(q, kind, 'agent', opts.reason) }),
+    }))
+    writeGuide(id)
+    deps.changed()
+    return requireResearch(id)
   }
 
   /** `vibeflow canvas research done`: checked at once, so the agent reads what is missing. */
@@ -607,7 +672,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
         return { ok: false, problems: ['規劃期間專案資料夾有變動；已停下等使用者處理'], files: changed }
       }
       const files = researchFiles(id)
-      const problems = researchProblems(r.kind, { ...files, scope: r.asksScope ? files.scope : undefined })
+      const problems = planProblems(r, files)
       if (problems.length) {
         patchResearch(id, (q) => ({ ...q, status: 'researching', problems, waiting: undefined }))
         deps.changed()
@@ -616,7 +681,9 @@ export function createCanvasEngine(deps: CanvasDeps) {
       const parsed = files.tasks && r.kind !== 'investigation' ? parseProposals(files.tasks) : null
       const suggested = r.kind ? LOOP_FOR_KIND[r.kind] : null
       const known = (loop: string | undefined) => state().templates.some((t) => t.id === loop)
-      const proposals = parsed && 'proposals' in parsed
+      const proposals = r.route === 'quick' && r.kind !== 'investigation'
+        ? [{ key: 'a', title: r.title, after: [], loop: builtinTemplateId('quick'), ...(r.cloud ? { cloud: r.cloud } : {}) }]
+        : parsed && 'proposals' in parsed
         ? parsed.proposals.map((p) => ({ ...p, ...(known(p.loop) || !suggested ? {} : { loop: suggested }), ...(r.cloud ? { cloud: r.cloud } : {}) }))
         : undefined
       const read = files.scope && r.kind !== 'investigation' ? parseScope(files.scope) : null
@@ -690,22 +757,33 @@ export function createCanvasEngine(deps: CanvasDeps) {
   /** The person changes the kind: the outputs it needs change with it (AC-15). */
   async function setResearchKind(id: string, kind: ResearchKind): Promise<Research> {
     if (!RESEARCH_KINDS.includes(kind)) fail('INVALID_KIND', `未知的研究類型 ${kind}`)
+    return changePlan(id, `「${RESEARCH_KIND_LABELS[kind]}」類型`, (q) => ({ kind, kindByUser: true, kindHistory: withKind(q, kind, 'user') }))
+  }
+
+  /** The person changes the size, before the plan is confirmed. */
+  async function setResearchRoute(id: string, route: ResearchRoute): Promise<Research> {
+    if (!RESEARCH_ROUTES.includes(route)) fail('INVALID_ROUTE', `未知的規模 ${route}`)
+    if (requireResearch(id).kind === 'investigation') fail('NO_ROUTE', '調查不分規模')
+    return changePlan(id, `「${ROUTE_LABELS[route]}」規模`, (q) => ({ route, routeByUser: true, routeHistory: withRoute(q, route, 'user') }))
+  }
+
+  async function changePlan(id: string, what: string, change: (r: Research) => Partial<Research>): Promise<Research> {
     return telling(id, async () => {
       const key = researchSessionKey(id)
       await requireReady(key)
       const alive = await deps.sessionAlive(key)
       const r = requireResearch(id)
-      if (r.status === 'confirmed') fail('RESEARCH_CONFIRMED', '研究已經確認，不能改類型')
+      if (r.status === 'confirmed') fail('RESEARCH_CONFIRMED', '規劃已經確認，不能改類型或規模')
       // It could not be told over an open dialog, and would go on with the kind it had.
       if (r.waiting?.kind === 'permission') fail('TARGET_BLOCKED', 'agent 正在等你處理請求，先回答再改流程')
       const held = r.status === 'waiting' && !PLAN_TALKS.includes(r.waiting?.kind)
-      const say = kindChangedMessage(kind)
+      const canWrite = await deps.canWrite()
+      const guide = guideOf({ ...r, ...change(r) })
+      const say = planChangedMessage(what, canWrite, guide)
       const next = patchResearch(id, (q) => ({
         ...q,
         ...PLAN_FRESH,
-        kind,
-        kindByUser: true,
-        kindHistory: withKind(q, kind, 'user'),
+        ...change(q),
         autoPass: undefined,
         ...(held ? {} : { status: 'researching' as const, waiting: undefined }),
         askedAt: deps.now(),
@@ -716,6 +794,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
         problems: undefined,
         proposals: undefined,
       }))!
+      if (canWrite) writeGuide(id)
       deps.changed()
       if (alive) {
         await deliver(id, key, say).catch((err: unknown) => {
@@ -868,6 +947,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       ...(p.cloud ? { cloud: p.cloud } : {}),
       ...(kindReason ? { kindReason } : {}),
       ...(r.kind ? { kind: r.kind } : {}),
+      ...(r.route === 'quick' && p.loop === builtinTemplateId('quick') ? { quick: true } : {}),
       ...(r.scope ? { scope: r.scope } : {}),
       ...(r.planSha ? { planSha: r.planSha } : {}),
       ...(r.attachments?.length ? { attachments: r.attachments } : {}),
@@ -1025,8 +1105,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       if (!r || !same(r) || deps.activity(key)?.state === 'working') return false
       const question = Boolean(reply && endsOnQuestion(reply))
       if (background && !question) return false
-      const files = researchFiles(id)
-      const missing = researchProblems(r.kind, { ...files, scope: r.asksScope ? files.scope : undefined })
+      const missing = planProblems(r)
       if (!missing.length && !question) return true
       const asks = question || Boolean(reply && asksPerson(reply))
       if (!asks && !r.reminded) {
@@ -1176,6 +1255,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
         launchError: undefined,
         waiting: undefined,
         parked: undefined,
+        // In another flow it is an ordinary task.
+        ...(t.quick && template.id !== builtinTemplateId('quick') ? { quick: undefined } : {}),
         ...(tonight ? { night: { at: deps.now() } } : {}),
         placement: {
           templateId: template.id,
@@ -2197,6 +2278,11 @@ export function createCanvasEngine(deps: CanvasDeps) {
 
   async function decide(taskId: string, action: DecideAction, opts: { note?: string; nodeId?: string; requestId?: string } = {}): Promise<void> {
     // It takes as long as the CLI does, so not in the task's turn.
+    if (action === 'upgrade') {
+      const task = requireTask(taskId)
+      if (task.waiting?.kind !== 'scope_exceeded' || !task.quick) fail('INVALID_ACTION', '只有超出範圍的「小改動」可以改成一般流程')
+      return void (await adjusting.upgrade(taskId))
+    }
     if (action === 'reply' && findTask(taskId)?.waiting?.kind === 'cloud_quiet') return sayToCloud(taskId, opts.note ?? '')
     return guarded(taskId, async () => {
       const task = requireTask(taskId)
@@ -2868,6 +2954,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
     submit,
     createResearch,
     reportKind,
+    reportRoute,
+    setResearchRoute,
     researchDone: (id: string) => researchDone(id),
     recheckResearch,
     setResearchKind,

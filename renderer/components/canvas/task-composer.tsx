@@ -1,7 +1,7 @@
 import { FileText, Image as ImageIcon, Paperclip, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
-import { RESEARCH_KINDS, RESEARCH_KIND_LABELS, sameCloud } from '../../../packages/core/src/canvas'
+import { RESEARCH_KINDS, RESEARCH_KIND_LABELS, RESEARCH_ROUTES, ROUTE_LABELS, sameCloud } from '../../../packages/core/src/canvas'
 import { AGENT_LABELS, CloudSelect } from '@/components/canvas/cloud-select'
 import { ProjectNotice, ProjectSelect } from '@/components/canvas/project-select'
 import type { OpenItem } from '@/components/canvas/task-row'
@@ -12,7 +12,7 @@ import { canvasApi, detectAgents, listRecentProjects } from '@/lib/api'
 import { readCloud, readSchedule, writeCloud, writeSchedule } from '@/lib/canvas-view'
 import { addFactoryFiles, factorySent, setFactoryDraft, unshelve, useFactoryDraft } from '@/lib/factory-draft'
 import { filesToAttachmentInputs } from '@/lib/file-attachments'
-import type { AgentCliId, CanvasState, CloudEnvironment, PlanSchedule, RecentProjectEntry, ResearchKind } from '@/lib/types'
+import type { AgentCliId, CanvasState, CloudEnvironment, PlanSchedule, RecentProjectEntry, ResearchKind, ResearchRoute } from '@/lib/types'
 import { errorText } from '@/lib/use-canvas'
 import { cn } from '@/lib/utils'
 
@@ -23,7 +23,7 @@ const CONTROL = 'h-8 px-2 py-1 text-sm'
 
 /** 要完成什麼: one text with what it refers to; the flow and the CLI come from the settings. */
 export function TaskComposer({ state, onOpen, onManageCloud }: { state: CanvasState; onOpen: OpenItem; onManageCloud: () => void }) {
-  const { text, projectPath, kind, files, shelved } = useFactoryDraft()
+  const { text, projectPath, kind, route, files, shelved } = useFactoryDraft()
   const [dragging, setDragging] = useState(false)
   const [recent, setRecent] = useState<RecentProjectEntry[]>([])
   const [fallback, setFallback] = useState<AgentCliId | null>(null)
@@ -65,11 +65,11 @@ export function TaskComposer({ state, onOpen, onManageCloud }: { state: CanvasSt
     setError(null)
     const agent = state.settings.planning ? undefined : fallback ?? undefined
     const title = text.trim().split('\n')[0]
-    api.submit({ text: text.trim(), projectPath: chosen, agent, schedule, ...(kind ? { kind } : {}), ...(cloud ? { cloud: { agent: cloud.agent, id: cloud.id } } : {}), ...(files.length ? { attachments: files } : {}) })
+    api.submit({ text: text.trim(), projectPath: chosen, agent, schedule, ...(kind ? { kind } : {}), ...(route && kind !== 'investigation' ? { route } : {}), ...(cloud ? { cloud: { agent: cloud.agent, id: cloud.id } } : {}), ...(files.length ? { attachments: files } : {}) })
       .then(({ id }) => {
         writeSchedule(schedule)
         writeCloud(cloud)
-        factorySent({ text, projectPath, kind, files }, chosen)
+        factorySent({ text, projectPath, kind, route, files }, chosen)
         setMade({ id, title })
       })
       .catch((err: unknown) => setError(errorText(err)))
@@ -143,6 +143,15 @@ export function TaskComposer({ state, onOpen, onManageCloud }: { state: CanvasSt
             onChange={(next) => setFactoryDraft({ kind: next as ResearchKind | '' })}
             className={cn(CONTROL, 'w-32')}
             options={[{ value: '', label: '自動判斷類型' }, ...RESEARCH_KINDS.map((k) => ({ value: k, label: RESEARCH_KIND_LABELS[k] }))]}
+          />
+          <Select
+            aria-label="規模"
+            title={kind === 'investigation' ? '調查不分規模' : '規模'}
+            value={kind === 'investigation' ? '' : route}
+            disabled={busy || kind === 'investigation'}
+            onChange={(next) => setFactoryDraft({ route: next as ResearchRoute | '' })}
+            className={cn(CONTROL, 'w-32')}
+            options={[{ value: '', label: '自動判斷規模' }, ...RESEARCH_ROUTES.map((r) => ({ value: r, label: ROUTE_LABELS[r] }))]}
           />
           <Select
             aria-label="規格通過後"

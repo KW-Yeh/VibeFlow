@@ -141,6 +141,7 @@ export type {
   ScopeQuestion,
   Research,
   ResearchKind,
+  ResearchRoute,
   ResearchStatus,
   RunResult,
   TaskProposal,

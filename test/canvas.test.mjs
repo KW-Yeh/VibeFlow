@@ -23,9 +23,9 @@ import {
 import { BUILTIN_REVISION, deliverableProblems, gatePass, holdsSlot, parseScope, refreshBuiltins, repeatedFailure, scopeSize } from '../packages/core/src/canvas.ts'
 import { nodeBrief } from '../packages/core/src/canvas-brief.ts'
 
-test('the four built-in loops end in 收工 and send back only to earlier nodes', () => {
+test('the five built-in loops end in 收工 and send back only to earlier nodes', () => {
   const state = defaultCanvasState(1)
-  assert.deepEqual(state.templates.map((t) => t.name), ['新功能', 'Bug 修正', '重構', 'PR 照護'])
+  assert.deepEqual(state.templates.map((t) => t.name), ['新功能', 'Bug 修正', '重構', '小改動', 'PR 照護'])
   for (const t of state.templates) {
     assert.equal(t.nodes.at(-1).kind, 'finish')
     assert.deepEqual(validateTemplate(t.nodes).errors, [])
@@ -283,7 +283,7 @@ test('unedited built-in loops follow a new revision, edited ones and gates stay 
   assert.ok(next[0].nodes.length)
   assert.equal(next[0].gate, 'auto')
   assert.deepEqual(next[1], edited)
-  assert.equal(refreshBuiltins(rest, 9).length, 4)
+  assert.equal(refreshBuiltins(rest, 9).length, 5)
 })
 
 test('a report answers every section of its deliverable (factory-autopilot AC-8)', () => {

@@ -19,6 +19,7 @@ import {
   type AdjustAction,
   type AdjustEffect,
 } from './canvas-adjust'
+import { withRoleAgents } from './canvas-roles'
 import { adjustPrompt, adjustSystemPrompt } from './canvas-brief'
 import type { CanvasDeps } from './canvas-engine'
 import {
@@ -224,6 +225,7 @@ export function createAdjusting(c: AdjustContext) {
         stage: currentNode(task)?.name,
         ownCriteria: task.criteria,
         note: task.note,
+        quick: task.quick,
         siblings: c.siblingsOf(task).map((t) => t.title),
         canWrite: await deps.canWrite(),
       }
@@ -266,7 +268,7 @@ export function createAdjusting(c: AdjustContext) {
     if (input.effect === 'flow' && (!kind || !LOOP_FOR_KIND[kind])) fail('MISSING_KIND', '--effect flow 要帶 --kind feature、bug 或 refactor')
     const files = read(dirOf(taskId, n))
     const plan = parseAdjustPlan(files.adjust)
-    const problems = adjustProblems(input.effect, kind, read(deps.taskDir(taskId)), { spec: files.spec, plan: files.plan, tasks: null, conclusion: null, scope: files.scope }, plan)
+    const problems = adjustProblems(input.effect, kind, read(deps.taskDir(taskId)), { spec: files.spec, plan: files.plan, tasks: null, conclusion: null, scope: files.scope }, plan, task.quick)
     if (problems.length) return { ok: false, problems }
     patch(taskId, (x) => ({
       ...x,
@@ -329,7 +331,8 @@ export function createAdjusting(c: AdjustContext) {
       note(taskId, { at: deps.now(), texts: a.texts.map((t) => t.text), effect: 'none', by: 'user', ...(a.reason ? { reason: a.reason } : {}) })
       return close(taskId, text)
     }
-    const hasWork = a.effect === 'flow' && Boolean(task.worktreePath) && Boolean(await c.workBlocker(task))
+    // A small change that grew keeps what it has; the bigger flow only adds to it.
+    const hasWork = a.effect === 'flow' && !task.quick && Boolean(task.worktreePath) && Boolean(await c.workBlocker(task))
     patch(taskId, (x) => ({ ...x, hasWork, status: 'proposed', settledAt: deps.now() }))
     const loop = a.effect === 'flow' ? LOOP_FOR_KIND[a.kind!] ?? undefined : task.placement?.templateId ?? task.suggestedLoop
     const gate = c.gateOf(loop)
@@ -430,6 +433,9 @@ export function createAdjusting(c: AdjustContext) {
     const approval = { by: auto ? 'auto' as const : 'user' as const, ...(auto ? { reason: auto } : {}), ...(scope ? { size: scopeSize(scope, 1) } : {}), at: deps.now() }
     const flow = a.effect === 'flow' && !a.hasWork ? LOOP_FOR_KIND[a.kind!] : null
     const template = flow ? deps.read().templates.find((t) => t.id === flow) : undefined
+    // Grown out of the small flow: its commits stay, and coding goes on in the new one.
+    const grown = Boolean(template && task.quick && task.worktreePath)
+    const nodes = template && withRoleAgents(structuredClone(template.nodes), deps.read().settings.roles)
     const restart = task.placement ? restartAt(task.placement, a.plan?.tests ?? false) : null
     // It has not begun, or not begun again: a dependency, a free slot or the night comes first.
     const queued = Boolean(task.placement?.queued)
@@ -451,7 +457,7 @@ export function createAdjusting(c: AdjustContext) {
       approval,
       scopeAccepted: undefined,
       criteria: nextCriteria(t.criteria, before.spec, draft.spec ?? '', a.plan?.criteria),
-      ...(template ? { kind: a.kind, suggestedLoop: template.id, kindReason: a.reason } : {}),
+      ...(template ? { kind: a.kind, quick: undefined, suggestedLoop: template.id, kindReason: a.reason } : {}),
       adjustments: [...(t.adjustments ?? []), {
         at: deps.now(),
         texts: a.texts.map((x) => x.text),
@@ -465,7 +471,7 @@ export function createAdjusting(c: AdjustContext) {
         placement: {
           ...t.placement,
           ...(template
-            ? { templateId: template.id, templateName: template.name, version: template.version, nodes: structuredClone(template.nodes), index: 0, locks: [], handoffSha: undefined, theirs: undefined, left: undefined }
+            ? { templateId: template.id, templateName: template.name, version: template.version, nodes: nodes!, locks: [], ...(grown ? { index: Math.max(0, nodes!.findIndex((n) => n.kind === 'implement')) } : { index: 0, handoffSha: undefined, theirs: undefined, left: undefined }) }
             : { index: restart.index, locks: restart.locks }),
           rounds: {},
           feedback: t.worktreePath ? news : undefined,
@@ -527,17 +533,23 @@ export function createAdjusting(c: AdjustContext) {
   async function flowBlocker(task: CanvasTask): Promise<string | null> {
     if (task.status === 'done') return '任務已經完成'
     if (!deps.readText(path.join(deps.taskDir(task.id), 'spec.md'))) return '這張任務沒有規格'
-    return task.worktreePath ? c.workBlocker(task) : null
+    return task.worktreePath && !task.quick ? c.workBlocker(task) : null
   }
 
   /** Only a task whose branch holds none of its work can take another flow. */
   async function changeFlow(taskId: string, kind: ResearchKind): Promise<CanvasTask> {
     const task = c.requireTask(taskId)
     if (!LOOP_FOR_KIND[kind]) fail('INVALID_KIND', '只能改成新功能、Bug 修正或重構')
-    if (kindOf(task) === kind) fail('SAME_FLOW', '已經是這個流程')
+    if (kindOf(task) === kind && !task.quick) fail('SAME_FLOW', '已經是這個流程')
     const blocker = await flowBlocker(task)
     if (blocker) fail('HAS_CHANGES', `不能改流程：${blocker}`)
+    if (task.quick) return upgrade(taskId, kind)
     return adjust(taskId, `使用者要把流程改成「${RESEARCH_KIND_LABELS[kind]}」。用 --effect flow --kind ${kind} 回報，並補齊這個類型需要的規格段落。`, kind)
+  }
+
+  /** 改成一般流程: a small change that turned out bigger gets the full spec, and what is committed stays. */
+  function upgrade(taskId: string, kind = kindOf(c.requireTask(taskId)) ?? 'feature'): Promise<CanvasTask> {
+    return adjust(taskId, `這張任務原本是「小改動」，實際的範圍比較大，要改成「${RESEARCH_KIND_LABELS[kind]}」流程。已經 commit 的內容會保留。照目前的改動補齊規格、plan.md 與 scope.json，用 --effect flow --kind ${kind} 回報。`, kind)
   }
 
   /** Every version's files, the latest last, and the draft in hand. */
@@ -589,5 +601,5 @@ export function createAdjusting(c: AdjustContext) {
     failed(taskId, '評估的 session 結束了，還沒有結果', deps.lastReply(keyOf(taskId, a))?.trim())
   }
 
-  return { target, sessionEnded, failed, askAgain, goOn: goOnAssessing, adjust, report, onActivity, decide, changeFlow, versions, resume, dirOf, endSession }
+  return { target, sessionEnded, failed, askAgain, goOn: goOnAssessing, adjust, report, onActivity, decide, changeFlow, upgrade, versions, resume, dirOf, endSession }
 }

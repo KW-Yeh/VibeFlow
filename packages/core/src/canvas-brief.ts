@@ -6,7 +6,9 @@ import {
   CHECK_LABELS,
   NODE_KIND_LABELS,
   OTHER_RESULT,
+  QUICK_CRITERIA_MAX,
   RESEARCH_KIND_LABELS,
+  ROUTE_LABELS,
   builtinTemplateId,
   signalsOf,
   type CanvasLock,
@@ -14,6 +16,7 @@ import {
   type LoopNode,
   type LoopTemplate,
   type NodeRun,
+  type ResearchRoute,
   type ResearchKind,
   type ScopeQuestion,
 } from './canvas'
@@ -75,14 +78,16 @@ function kindSignals(templates: readonly LoopTemplate[]): string[] {
   ]
 }
 
-/** The person's own loops that say when to use them. */
+/** The person's own loops that say when to use them, one line each. */
+const ownFlows = (templates: readonly LoopTemplate[]): string[] => templates.filter((t) => !t.builtin && signalsOf(t).trim()).map((t) => `- ${t.id}（${t.name}）：${signalsOf(t).trim()}`)
+
 function customFlows(templates: readonly LoopTemplate[]): string[] {
-  const own = templates.filter((t) => !t.builtin && signalsOf(t).trim())
+  const own = ownFlows(templates)
   if (!own.length) return []
   return [
     '',
     '使用者另外設定了這些流程。任務符合其中一個的訊號時，類型仍照上面回報並寫出該類型的產出，但 tasks.json 的 loop 改寫成它的代號：',
-    ...own.map((t) => `- ${t.id}（${t.name}）：${signalsOf(t).trim()}`),
+    ...own,
   ]
 }
 
@@ -98,11 +103,55 @@ const SCOPE_FORMAT = [
   '- 不確定的那一項不要寫，不要猜。沒有要使用者決定的事時，questions 寫 []。',
 ]
 
+const QUICK_FORMAT = [
+  '- spec.md：只有四個段落，每段一到幾行。',
+  '  - 「## 要改什麼」：現在怎樣、改成怎樣、改哪裡（附 `檔案:行號`）。是 bug 時寫出重現方式與根因。',
+  '  - 「## 不能改變的行為」：沒有就寫「無」。',
+  `  - 「## 驗收條件」：每條一行「- AC-1：<可以驗證的結果>」，最多 ${QUICK_CRITERIA_MAX} 條。`,
+  '  - 「## 怎麼驗證」：要跑的測試或指令，以及要看哪個畫面。',
+  '- scope.json（格式見下）。',
+  '- 不寫 plan.md 與 tasks.json，VibeFlow 會產生一張任務。',
+  '- 這個規模只允許一個非測試檔案，而且不動對外介面、留存資料與相依套件。',
+]
+
+const SIZING = [
+  '判斷規模要先看過會改到的程式碼，不要只看需求的字數。兩種都像時選小的那個，理由寫出另一個可能：',
+  '- 小改動（quick）：一處行為，照專案現有的做法就能完成，不動對外介面、留存資料與相依套件，非測試檔案只改一個。',
+  '- 一般（standard）：一個可以單獨驗收的能力，拆成一張或幾張任務。',
+]
+
+/** What a planning session writes and how, once the size and the kind are known. `role` is its duty and method. */
+export function planGuide(input: { route: ResearchRoute; kind: ResearchKind; role: string; templates: readonly LoopTemplate[] }): string {
+  const { route, kind, role, templates } = input
+  const head = role ? [role, ''] : []
+  if (kind === 'investigation') return [...head, '## 要寫的檔案', '', ...researchOutputs(kind)].join('\n')
+  return [
+    ...head,
+    ...(kind === 'feature' ? [] : ['專案資料夾唯讀：重現或盤點用的腳本寫在目前的工作目錄。現在只規劃，不修改程式。', '']),
+    '## 要寫的檔案',
+    '',
+    ...(route === 'quick' ? [...QUICK_FORMAT, '', ...SCOPE_FORMAT] : [...researchOutputs(kind), '', ...TASKS_FORMAT, ...customFlows(templates), '', ...SCOPE_FORMAT]),
+  ].join('\n')
+}
+
+/** The size or the kind changed while planning; what is written so far is still there. */
+export function planChangedMessage(what: string, guided: boolean, guide: string | null): string {
+  if (guide === null) return `使用者把這份規劃指定成${what}，不能改。${guided ? `判斷類型後用 VF canvas research kind 回報，再讀 ${GUIDE_FILE}。` : '依這個規模寫出產出。'}`
+  return [`使用者把這份規劃改成${what}。工作目錄裡已經寫好、還用得到的檔案沿用；用不到的刪掉。`, guided ? `先讀 ${GUIDE_FILE}（已經更新），依它補齊產出，再執行 VF canvas research done。` : guide].join('\n\n')
+}
+
+/** In the planning folder: how to write what is owed. */
+export const GUIDE_FILE = 'guide.md'
+
 export interface ResearchBriefInput {
   title: string
   background: string
   projectPath: string
   kind?: ResearchKind
+  /** The person chose the size. */
+  route?: ResearchRoute
+  /** The guide is written already: nothing is left to judge. */
+  guided?: boolean
   templates?: readonly LoopTemplate[]
   /** Paths the agent can read. */
   attachments?: string[]
@@ -133,7 +182,9 @@ export function researchSystemPrompt(input: ResearchBriefInput): string {
     '',
     ...BOARD_CLI_SETUP,
     '',
-    '回報研究類型：VF canvas research kind <feature|bug|refactor|investigation> --reason "<判斷的理由>"',
+    '回報規模與類型：VF canvas research route <quick|standard> --kind <feature|bug|refactor> --reason "<判斷的理由>"',
+    '只回報類型（調查，或使用者已經指定規模）：VF canvas research kind <feature|bug|refactor|investigation> --reason "<判斷的理由>"',
+    `回報後 VibeFlow 會把要寫的檔案、格式與方法放進工作目錄的 ${GUIDE_FILE}，讀過再寫產出。`,
     `寫完產出：VF canvas research done ${VF_NOTE}`,
     '檢查沒過時 VibeFlow 會告訴你缺什麼，補齊後再回報一次。',
     '回報之後使用者又提問或要你修改時，研究會回到「研究中」。回答或改完檔案後，一定要再執行一次 VF canvas research done，不要因為之前回報過就略過。'
@@ -146,22 +197,33 @@ export function researchPrompt(input: ResearchBriefInput): string {
   if (input.background.trim()) lines.push('', '背景與限制：', input.background.trim())
   lines.push(...attachmentLines(input.attachments))
   lines.push('', `專案：${input.projectPath}`, '')
-  if (input.kind) {
-    lines.push(`類型：${RESEARCH_KIND_LABELS[input.kind]}（使用者指定）。先用自己的話重述任務，再開始研究。`)
-  } else {
-    lines.push(
-      '1. 先用自己的話重述任務，判斷它是哪一類：新功能（feature）、Bug 修正（bug）、重構（refactor）、調查（investigation），並回報類型。',
-      '2. 研究專案、需要時發問，然後依類型寫出產出：'
-    )
+  const { kind, route } = input
+  const chosen = [route && `規模：${ROUTE_LABELS[route]}（使用者指定，不能改）`, kind && `類型：${RESEARCH_KIND_LABELS[kind]}（使用者指定，不能改）`].filter(Boolean)
+  if (chosen.length) lines.push(...chosen as string[], '')
+  if (!input.canWrite) return [...lines, ...inlinePlan(input)].join('\n')
+  if (input.guided) {
+    return [...lines, `先用自己的話重述任務，再讀工作目錄的 ${GUIDE_FILE}，依它研究專案、需要時發問，寫出產出並回報完成。`].join('\n')
   }
-  if (!input.kind) lines.push('', ...kindSignals(input.templates ?? []))
-  lines.push(...customFlows(input.templates ?? []))
-  lines.push('', '各類型要寫出的檔案：')
-  for (const kind of ['feature', 'bug', 'refactor', 'investigation'] as const) {
-    lines.push(`${RESEARCH_KIND_LABELS[kind]}（${kind}）：`, ...researchOutputs(kind))
+  lines.push(
+    '1. 先用自己的話重述任務，看過專案裡會改到的地方。',
+    route ? '2. 判斷類型並回報（VF canvas research kind）。' : kind ? `2. 判斷規模並回報（VF canvas research route，不用 --kind）。` : '2. 判斷規模與類型並回報（VF canvas research route）。只要答案的調查不分規模，只回報類型。',
+    `3. 讀 ${GUIDE_FILE}，依它研究專案、需要時發問，寫出產出並回報完成。途中發現判斷錯了，就重新回報，再讀一次更新後的 ${GUIDE_FILE}。`
+  )
+  if (!route) {
+    const own = ownFlows(input.templates ?? [])
+    lines.push('', ...SIZING, ...(own.length ? ['', '使用者自己設定的流程。任務符合其中一個的訊號時，規模不要選小改動：', ...own] : []))
   }
-  lines.push('', ...TASKS_FORMAT, '', ...SCOPE_FORMAT)
+  if (!kind) lines.push('', ...kindSignals(input.templates ?? []))
   return lines.join('\n')
+}
+
+/** Without the CLI nothing can be handed over later: the agent gets every format at once. */
+function inlinePlan({ kind, route, templates = [] }: ResearchBriefInput): string[] {
+  if (route === 'quick' && kind !== 'investigation') return ['研究專案、需要時發問，然後寫出：', ...QUICK_FORMAT, '', ...SCOPE_FORMAT]
+  const lines = kind ? ['先用自己的話重述任務，再研究專案，然後寫出：'] : ['先用自己的話重述任務，判斷它是哪一類，再研究專案，然後依類型寫出產出：', '', ...kindSignals(templates)]
+  lines.push(...customFlows(templates), '', '各類型要寫出的檔案：')
+  for (const k of kind ? [kind] : (['feature', 'bug', 'refactor', 'investigation'] as const)) lines.push(`${RESEARCH_KIND_LABELS[k]}（${k}）：`, ...researchOutputs(k))
+  return [...lines, '', ...TASKS_FORMAT, '', ...SCOPE_FORMAT]
 }
 
 /** Planning was cut off, or the person says to carry on. */
@@ -228,6 +290,8 @@ export interface AdjustBriefInput {
   stage?: string
   ownCriteria?: string[]
   note?: string
+  /** A small change: its spec is short and has no plan. */
+  quick?: boolean
   siblings: string[]
   canWrite: boolean
 }
@@ -275,15 +339,11 @@ export function adjustPrompt(input: AdjustBriefInput): string {
     '{ "changes": ["<規格差異，一條一句>"], "keeps": ["<已完成而且可以保留的部分>"], "tests": false, "affects": ["<也要跟著改的其他任務的標題>"], "separate": "<另開任務時要做什麼>" }',
     '- tests：已經寫好的測試需要跟著改時寫 true。',
     '- 驗收條件沿用原本的編號；新增的接著編，刪掉的編號不要再用。',
+    ...(input.quick ? ['', '這張是「小改動」，沒有 plan.md。調整後還是小改動時（--effect spec），規格維持：', ...QUICK_FORMAT, '', '超過這個範圍就用 --effect flow 改成一般流程，spec.md 改寫成完整的規格，並新增 plan.md。'] : []),
     ...(kind && kind !== 'investigation' ? ['', `${RESEARCH_KIND_LABELS[kind]}的規格要包含：`, ...researchOutputs(kind)] : []),
     '',
     ...SCOPE_FORMAT,
   ].join('\n')
-}
-
-/** Sent into a running research when the person changes its kind. */
-export function kindChangedMessage(kind: ResearchKind): string {
-  return [`使用者把這個研究的類型改成「${RESEARCH_KIND_LABELS[kind]}」。依這個類型補齊產出：`, ...researchOutputs(kind), ...(kind === 'investigation' ? [] : ['', ...TASKS_FORMAT, '', ...SCOPE_FORMAT])].join('\n')
 }
 
 export interface PriorReport {

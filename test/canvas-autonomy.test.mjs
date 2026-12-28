@@ -356,7 +356,7 @@ test('an answer finds a plan whose session has ended: Claude in its conversation
 test('the kind the person chose is not judged again (AC-5)', async (t) => {
   const h = await harness(t)
   const { id } = await h.engine.submit({ text: '搜尋很慢', projectPath: h.projectPath, agent: 'claude', kind: 'investigation' })
-  assert.match(specOf(h.log.starts[0]).prompt, /類型：調查（使用者指定）/)
+  assert.match(specOf(h.log.starts[0]).prompt, /類型：調查（使用者指定/)
   h.engine.reportKind(id, 'bug', '看起來像 bug')
   assert.equal(plan(h).kind, 'investigation')
 })
@@ -413,7 +413,7 @@ test('changing what a finished investigation is for starts its ended session aga
   h.alive.clear()
   await h.engine.setResearchKind(id, 'bug')
   assert.equal(plan(h).status, 'researching')
-  assert.match(specOf(h.log.starts.at(-1)).resumePrompt, /類型改成「Bug 修正」/)
+  assert.match(specOf(h.log.starts.at(-1)).resumePrompt, /改成「Bug 修正」類型/)
 })
 
 test('an answer that could not be sent puts the plan back, but never over something that happened meanwhile', async (t) => {

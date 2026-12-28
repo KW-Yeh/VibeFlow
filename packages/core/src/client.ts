@@ -43,7 +43,7 @@ import type { RemoteStatus, RemoteAuditEntry, RemoteSettingsPatch } from './remo
 import type { SubAgentRun } from './subagents'
 import type { HabitatApi } from './habitat'
 import type { AdjustEffect } from './canvas-adjust'
-import type { AdjustmentRecord, CanvasSettings, CanvasState, CanvasTask, CloudEnvironment, LoopNode, LoopTemplate, NightSettings, PlanGate, PlanningAgent, PlanSchedule, Research, ResearchKind, TaskProposal, TemplateProblems } from './canvas'
+import type { AdjustmentRecord, CanvasSettings, CanvasState, CanvasTask, CloudEnvironment, LoopNode, LoopTemplate, NightSettings, PlanGate, PlanningAgent, PlanSchedule, Research, ResearchKind, ResearchRoute, TaskProposal, TemplateProblems } from './canvas'
 import type { DecideAction, PlanAction } from './canvas-engine'
 import type { RolesSettings } from './canvas-roles'
 import type { RoleDoc } from './roles'
@@ -462,8 +462,9 @@ export function createBridge(t: BridgeTransport) {
     onNotify: (callback: (payload: CanvasNotifyPayload) => void): (() => void) => t.on('canvas:notify', (p) => callback(p as CanvasNotifyPayload)),
     createResearch: (input: { title: string; background?: string; projectPath: string; agent?: AgentCliId; model?: string; effort?: AgentEffort }): Promise<Research> => t.invoke('canvas:research:create', input),
     /** One text: a link to the person's own PR goes to PR 照護, anything else is planned first. Answers the id of what it made. */
-    submit: (input: { text: string; projectPath: string; agent?: AgentCliId; model?: string; effort?: AgentEffort; schedule?: PlanSchedule; kind?: ResearchKind; attachments?: AttachmentInput[]; cloud?: CloudChoice | null }): Promise<{ id: string }> => t.invoke('canvas:submit', input),
+    submit: (input: { text: string; projectPath: string; agent?: AgentCliId; model?: string; effort?: AgentEffort; schedule?: PlanSchedule; kind?: ResearchKind; route?: ResearchRoute; attachments?: AttachmentInput[]; cloud?: CloudChoice | null }): Promise<{ id: string }> => t.invoke('canvas:submit', input),
     setResearchKind: (input: { researchId: string; kind: ResearchKind }): Promise<Research> => t.invoke('canvas:research:kind', input),
+    setResearchRoute: (input: { researchId: string; route: ResearchRoute }): Promise<Research> => t.invoke('canvas:research:route', input),
     continueResearch: (input: { researchId: string; text?: string }): Promise<Research> => t.invoke('canvas:research:continue', input),
     /** The person's answer to a plan that stopped. */
     decideResearch: (input: { researchId: string; action: PlanAction; note?: string; requestId?: string }): Promise<void> => t.invoke('canvas:research:decide', input),
@@ -530,8 +531,8 @@ export function createBridge(t: BridgeTransport) {
     progress: (sessionKey: string): Promise<TaskProgress | null> => t.invoke('canvas:progress', sessionKey),
     /** The CLI inside a node session. */
     report: (input: { sessionKey: string; verdict?: 'pass' | 'fail'; report?: string }): Promise<{ taskId: string; node: string }> => t.invoke('canvas:report', input),
-    /** The CLI inside a research session: its kind, or that it is done. */
-    researchReport: (input: { sessionKey: string; kind?: ResearchKind; reason?: string }): Promise<Research | { ok: boolean; problems: string[]; files?: string[] }> => t.invoke('canvas:research:report', input),
+    /** The CLI inside a research session: its size, its kind, or that it is done. */
+    researchReport: (input: { sessionKey: string; route?: ResearchRoute; kind?: ResearchKind; reason?: string }): Promise<Research | { ok: boolean; problems: string[]; files?: string[] }> => t.invoke('canvas:research:report', input),
   },
   /** The habitat (docs/features/agent-habitat): persistent agents and the scene they live in. */
   habitat: {

@@ -1,7 +1,7 @@
 import { X } from 'lucide-react'
 import { useEffect, useMemo, useState } from 'react'
 
-import { RESEARCH_KINDS, RESEARCH_KIND_LABELS, SCOPE_LABELS, criteriaIds, scopeSize, unassignedCriteria } from '../../../packages/core/src/canvas'
+import { RESEARCH_KINDS, RESEARCH_KIND_LABELS, RESEARCH_ROUTES, ROUTE_LABELS, SCOPE_LABELS, criteriaIds, scopeSize, unassignedCriteria } from '../../../packages/core/src/canvas'
 import { AdjustForm } from '@/components/canvas/adjust-panel'
 import { CloudSelect } from '@/components/canvas/cloud-select'
 import { PlanQuestions } from '@/components/canvas/plan-questions'
@@ -13,9 +13,9 @@ import { HoldButton } from '@/components/ui/hold-button'
 import { IconButton } from '@/components/ui/icon-button'
 import { Select } from '@/components/ui/select'
 import { canvasApi } from '@/lib/api'
-import { confirmChoices, confirmLabel, quotaLine, stepsOf } from '@/lib/canvas-view'
+import { confirmChoices, confirmLabel, quotaLine, stepsOf, typeLabel } from '@/lib/canvas-view'
 import { usePlanDraft } from '@/lib/plan-draft'
-import type { CanvasResearchFiles, CanvasState, PlanScope, Research, ResearchKind, TaskProposal } from '@/lib/types'
+import type { CanvasResearchFiles, CanvasState, PlanScope, Research, ResearchKind, ResearchRoute, TaskProposal } from '@/lib/types'
 import { errorText } from '@/lib/use-canvas'
 import { cn } from '@/lib/utils'
 
@@ -161,20 +161,31 @@ export function PlanPane({ plan, state, now, open, onOpen, onClose }: { plan: Re
 
   const criteria = useMemo(() => criteriaIds(files?.spec ?? null), [files?.spec])
   const last = plan.kindHistory?.at(-1)
+  const sized = plan.routeHistory?.at(-1)
   const startable = proposals.filter((p) => p.loop).length
   const investigation = plan.kind === 'investigation'
   const docs = investigation
     ? [{ title: '結論', body: files?.conclusion }]
-    : [{ title: 'spec.md', body: files?.spec }, { title: 'plan.md', body: files?.plan }, { title: '驗收條件', body: files?.criteria }]
+    : [{ title: 'spec.md', body: files?.spec }, ...(plan.route === 'quick' ? [] : [{ title: 'plan.md', body: files?.plan }]), { title: '驗收條件', body: files?.criteria }]
   const tasks = plan.taskIds?.flatMap((tid) => state.tasks.find((t) => t.id === tid) ?? []) ?? []
 
   return (
     <div className="flex flex-col gap-6">
       <section aria-label="流程" className="flex flex-col gap-2 rounded-lg bg-card px-4 py-3 text-sm">
         <div className="flex flex-wrap items-center gap-3">
-          <strong className="text-base">{plan.kind ? RESEARCH_KIND_LABELS[plan.kind] : '判斷類型中'}</strong>
+          <strong className="text-base">{typeLabel({ kind: 'plan', id, title: plan.title, projectName: plan.projectName, projectPath: plan.projectPath, plan }, state.templates)}</strong>
           {plan.scope && <span className="text-muted-foreground">範圍{SCOPE_LABELS[scopeSize(plan.scope, proposals.length)]}</span>}
           <span className="flex-1" />
+          {status !== 'confirmed' && status !== 'concluded' && !investigation && (
+            <Select
+              aria-label="改規模"
+              value={plan.route ?? ''}
+              disabled={busy}
+              onChange={(route) => route && route !== plan.route && act(() => canvasApi()?.setResearchRoute({ researchId: id, route: route as ResearchRoute }))}
+              className={cn(ROW_INPUT, 'w-28')}
+              options={[...(plan.route ? [] : [{ value: '', label: '規模未定' }]), ...RESEARCH_ROUTES.map((r) => ({ value: r, label: ROUTE_LABELS[r] }))]}
+            />
+          )}
           {status !== 'confirmed' && (
             <Select
               aria-label="改用其他流程"
@@ -186,8 +197,9 @@ export function PlanPane({ plan, state, now, open, onOpen, onClose }: { plan: Re
             />
           )}
         </div>
+        {sized && !investigation && (sized.reason || sized.by === 'user') && <p><span className="text-muted-foreground">為什麼是「{ROUTE_LABELS[sized.route]}」：</span>{sized.by === 'user' ? '你選的。' : sized.reason}</p>}
         {plan.kind && (last?.reason || plan.kindByUser) && <p data-canvas-kind-reason><span className="text-muted-foreground">為什麼選這個：</span>{plan.kindByUser ? '你選的。' : last?.reason}</p>}
-        <p className="text-xs text-muted-foreground">{status === 'confirmed' ? '規格已經確認，類型不能再改。' : '還沒動到程式碼，可以改用其他流程。'}</p>
+        <p className="text-xs text-muted-foreground">{status === 'confirmed' ? '規格已經確認，規模與類型不能再改。' : '還沒動到程式碼，可以改規模或類型。'}</p>
       </section>
 
       {plan.quotaWait && <p className="text-sm text-warning">{quotaLine(plan.quotaWait)}，恢復後會自動繼續。</p>}

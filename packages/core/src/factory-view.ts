@@ -5,14 +5,14 @@
  */
 import { adjustActions, type AdjustAction } from './canvas-adjust'
 import {
-  FILES_KEPT, LOOP_FOR_KIND, NO_REMOTE, RESEARCH_KIND_LABELS, SCOPE_LABELS, SESSIONLESS, adjustSessionKey, canGoOn, cloudNodes, currentNode, currentRun, inCloud, nodeSessionKey, pendingDeps, researchSessionKey, scopeSize,
+  FILES_KEPT, LOOP_FOR_KIND, NO_REMOTE, RESEARCH_KIND_LABELS, ROUTE_LABELS, SCOPE_LABELS, SESSIONLESS, adjustSessionKey, builtinTemplateId, canGoOn, cloudNodes, currentNode, currentRun, inCloud, nodeSessionKey, pendingDeps, researchSessionKey, scopeSize,
 } from './canvas'
 import type { CanvasState, CanvasTask, CanvasWaiting, LoopNode, LoopTemplate, PlanSchedule, PlanWaitKind, Research, WaitKind } from './canvas'
 import type { TaskProgress, TokenUsage } from './progress'
 
 export type DecideAction =
   | 'allow' | 'deny' | 'retry' | 'force' | 'stop' | 'more' | 'back'
-  | 'remind' | 'treat_done' | 'pass' | 'start' | 'reply' | 'go_on' | 'fix' | 'finish'
+  | 'remind' | 'treat_done' | 'pass' | 'upgrade' | 'start' | 'reply' | 'go_on' | 'fix' | 'finish'
   | AdjustAction
 
 /** What the person can answer a plan that stopped. */
@@ -122,6 +122,7 @@ const ACTION_LABELS: Record<DecideAction, string> = {
   remind: '提醒它回報',
   treat_done: '視為完成',
   pass: '通過',
+  upgrade: '改成一般流程',
   start: '照樣開始',
   reply: '回覆…',
   go_on: '接著做',
@@ -148,7 +149,7 @@ export const WAIT_ACTIONS: Record<WaitKind, readonly DecideAction[]> = {
   session_lost: ['go_on', 'retry', 'stop'],
   pr_watch_failed: ['retry', 'finish', 'stop'],
   repeated_failure: ['more', 'back', 'stop'],
-  scope_exceeded: ['pass', 'back', 'stop'],
+  scope_exceeded: ['pass', 'upgrade', 'back', 'stop'],
   adjust: ['adjust_apply', 'adjust_apply_all', 'adjust_separate', 'adjust_merge', 'adjust_drop', 'adjust_retry'],
   preflight: ['retry', 'start', 'stop'],
   pr_blocked: ['retry', 'finish', 'back', 'stop'],
@@ -245,6 +246,7 @@ export function taskAsk(task: CanvasTask): TaskAsk | null {
       case 'allow': return canAllow(w)
       // Esc on a trust or login screen quits the agent.
       case 'deny': return !w.silent
+      case 'upgrade': return Boolean(task.quick)
       case 'go_on': return w.kind === 'cloud_quiet' || canGoOn(task)
       case 'finish': return w.kind !== 'check_failed' || currentNode(task)?.kind === 'open_pr'
       default: return true
@@ -332,10 +334,11 @@ export interface PlanAsk {
 export function planAsk(plan: Research): PlanAsk {
   const questions = plan.scope?.questions ?? []
   const reason = plan.kindHistory?.at(-1)?.reason
+  const size = plan.route && plan.kind !== 'investigation' ? `規模：${ROUTE_LABELS[plan.route]}${plan.routeByUser ? '（你指定的）' : ''}` : null
   return {
     title: questions.length ? `規格好了，有 ${questions.length} 個假設要你確認` : '規格好了，請你確認',
     questions,
-    summary: [plan.scope ? `範圍${SCOPE_LABELS[scopeSize(plan.scope, plan.proposals?.length ?? 0)]}，預計改 ${plan.scope.files?.length ?? '？'} 個檔案` : null, reason ? `選這個流程的理由：${reason}` : null].filter(Boolean).join(' · '),
+    summary: [size, plan.scope ? `範圍${SCOPE_LABELS[scopeSize(plan.scope, plan.proposals?.length ?? 0)]}，預計改 ${plan.scope.files?.length ?? '？'} 個檔案` : null, reason ? `選這個流程的理由：${reason}` : null].filter(Boolean).join(' · '),
   }
 }
 
@@ -348,7 +351,7 @@ export function answersText(questions: readonly { question: string; suggestion: 
       return `${i + 1}. ${q.question} → ${answer}${answer === q.suggestion ? '（照你的建議）' : ''}`
     }),
     '',
-    '請照這些回答更新 spec.md、plan.md 與 tasks.json，並把 scope.json 裡這幾題的 suggestion 改成我的回答，再回報一次。',
+    '請照這些回答更新已經寫好的規格檔案，並把 scope.json 裡這幾題的 suggestion 改成我的回答，再回報一次。',
   ].join('\n')
 }
 
@@ -466,7 +469,10 @@ export function factoryLists(state: Pick<CanvasState, 'tasks' | 'researches'>): 
 }
 
 export function typeLabel(item: FactoryItem, templates: readonly LoopTemplate[]): string {
-  if (item.kind === 'plan') return item.plan.kind ? RESEARCH_KIND_LABELS[item.plan.kind] : '判斷類型中'
+  if (item.kind === 'plan') {
+    const { kind, route } = item.plan
+    return [route && kind !== 'investigation' && ROUTE_LABELS[route], kind ? RESEARCH_KIND_LABELS[kind] : '判斷類型中'].filter(Boolean).join(' · ')
+  }
   return item.task.placement?.templateName ?? templates.find((t) => t.id === item.task.suggestedLoop)?.name ?? '未選流程'
 }
 
@@ -499,7 +505,7 @@ export function stepsOf(item: FactoryItem, templates: readonly LoopTemplate[]): 
   if (item.kind === 'plan') {
     const { plan } = item
     const state: StepState = plan.status === 'concluded' || plan.status === 'confirmed' ? 'done' : planWaits(plan) ? 'wait' : 'now'
-    const loop = plan.kind ? LOOP_FOR_KIND[plan.kind] : null
+    const loop = !plan.kind ? null : plan.route === 'quick' && plan.kind !== 'investigation' ? builtinTemplateId('quick') : LOOP_FOR_KIND[plan.kind]
     return [
       { id: 'plan', label: plan.kind === 'investigation' ? '調查' : '規劃', state },
       ...shown(templates.find((t) => t.id === loop)?.nodes ?? []).map((node): StepView => ({ id: node.id, label: node.name, state: 'todo', node })),

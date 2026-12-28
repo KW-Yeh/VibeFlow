@@ -78,6 +78,18 @@ export interface ScopeQuestion {
   suggestion: string
 }
 
+/** How much planning an order gets; its kind is a separate question. */
+export type ResearchRoute = 'quick' | 'standard'
+export const RESEARCH_ROUTES: readonly ResearchRoute[] = ['quick', 'standard']
+export const ROUTE_LABELS: Record<ResearchRoute, string> = { quick: '小改動', standard: '一般' }
+
+export interface RouteChoice {
+  route: ResearchRoute
+  by: 'agent' | 'user'
+  reason?: string
+  at: number
+}
+
 export type ScopeSize = 'small' | 'medium' | 'large'
 export const SCOPE_LABELS: Record<ScopeSize, string> = { small: '小', medium: '中', large: '大' }
 
@@ -123,6 +135,11 @@ export interface Research {
   kindByUser?: boolean
   /** Every kind it was given, latest last. */
   kindHistory?: KindChoice[]
+  /** Absent = not sized yet, or from before there were sizes: planned as `standard`. */
+  route?: ResearchRoute
+  /** The person chose the size; the agent cannot change it. */
+  routeByUser?: boolean
+  routeHistory?: RouteChoice[]
   /** Its instructions asked for scope.json; researches from before that are not held to it. */
   asksScope?: boolean
   scope?: PlanScope
@@ -423,6 +440,8 @@ export interface CanvasTask {
   scope?: PlanScope
   approval?: PlanApproval
   kind?: ResearchKind
+  /** Planned as a small change: a short spec and no plan, held to one file. */
+  quick?: boolean
   adjustment?: CanvasAdjustment
   /** How many adjustments were started: names the next one's folder and session. */
   adjusted?: number
@@ -684,12 +703,13 @@ const NODE_DEFAULTS: Record<NodeKind, NodeDefaults> = {
   finish: { prompt: '', write: 'none', reads: [], checks: [] },
 }
 
-export type BuiltinLoopId = 'feature' | 'bug' | 'refactor' | 'pr'
-export const BUILTIN_LOOP_IDS: readonly BuiltinLoopId[] = ['feature', 'bug', 'refactor', 'pr']
+export type BuiltinLoopId = 'feature' | 'bug' | 'refactor' | 'quick' | 'pr'
+export const BUILTIN_LOOP_IDS: readonly BuiltinLoopId[] = ['feature', 'bug', 'refactor', 'quick', 'pr']
 export const BUILTIN_LOOP_NAMES: Record<BuiltinLoopId, string> = {
   feature: '新功能',
   bug: 'Bug 修正',
   refactor: '重構',
+  quick: '小改動',
   pr: 'PR 照護',
 }
 
@@ -762,6 +782,14 @@ export function builtinNodes(id: BuiltinLoopId): LoopNode[] {
         ['watch_pr'],
         ['finish'],
       ])
+    case 'quick':
+      return chain('q', [
+        ['implement', { prompt: '照規格做這個小改動，並補上或更新對應的測試。需要改到規格以外的行為，或不只一個非測試檔案時，停下來說明，不要自己擴大範圍。commit 你的改動。' }],
+        ['verify', { sendBack: { to: 'q-1', max: 2 } }],
+        ['open_pr'],
+        ['watch_pr'],
+        ['finish'],
+      ])
     case 'pr':
       return chain('p', [['watch_pr'], ['finish']])
   }
@@ -773,6 +801,7 @@ export const BUILTIN_SIGNALS: Record<BuiltinLoopId, string> = {
   feature: '要新增或改變使用者看得到的行為。',
   bug: '現在的行為和應有的行為有落差。',
   refactor: '要改結構，外部行為不變。',
+  quick: '一處行為、照專案現有做法就能完成，不動對外介面、留存資料與相依套件。',
   pr: '貼上的是自己開的 PR 連結。',
 }
 
@@ -1300,6 +1329,32 @@ export interface ResearchFiles {
   scope?: string | null
 }
 
+export const QUICK_SECTIONS = ['要改什麼', '不能改變的行為', '怎麼驗證'] as const
+export const QUICK_CRITERIA_MAX = 5
+
+function scopeProblem(scope: string | null): string | null {
+  if (scope === null) return '缺少 scope.json（這次改動的範圍）'
+  const parsed = parseScope(scope)
+  return 'error' in parsed ? parsed.error : null
+}
+
+/** What a small change still lacks; `too_big` = its scope says it is none. */
+export function quickProblems(files: Pick<ResearchFiles, 'spec' | 'scope'>): { problems: string[]; tooBig: boolean } {
+  const { spec, scope = null } = files
+  const problems: string[] = []
+  if (spec === null) problems.push('缺少 spec.md')
+  else {
+    problems.push(...criteriaProblems(spec))
+    const count = criteriaIds(spec).length
+    if (count > QUICK_CRITERIA_MAX) problems.push(`小改動的驗收條件最多 ${QUICK_CRITERIA_MAX} 條，現在有 ${count} 條`)
+    for (const name of QUICK_SECTIONS) if (!section(spec, new RegExp(name))) problems.push(`spec.md 缺少「${name}」段落${name === '不能改變的行為' ? '，沒有就寫「無」' : ''}`)
+  }
+  const wrong = scopeProblem(scope)
+  if (wrong) return { problems: [...problems, wrong], tooBig: false }
+  const parsed = parseScope(scope!) as { scope: PlanScope }
+  return { problems, tooBig: scopeSize(parsed.scope, 1) !== 'small' }
+}
+
 /** What the research's outputs still lack for its kind; empty = ready to confirm. */
 export function researchProblems(kind: ResearchKind | undefined, files: ResearchFiles): string[] {
   if (!kind) return ['還沒有判斷研究類型（vibeflow canvas research kind <類型>）']
@@ -1350,10 +1405,9 @@ export function researchProblems(kind: ResearchKind | undefined, files: Research
       out.push(...assignmentProblems(criteriaIds(spec), parsed.proposals))
     }
   }
-  if (files.scope === null) out.push('缺少 scope.json（這次改動的範圍）')
-  else if (files.scope !== undefined) {
-    const parsed = parseScope(files.scope)
-    if ('error' in parsed) out.push(parsed.error)
+  if (files.scope !== undefined) {
+    const wrong = scopeProblem(files.scope)
+    if (wrong) out.push(wrong)
   }
   return out
 }

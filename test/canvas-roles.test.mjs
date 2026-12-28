@@ -8,13 +8,15 @@ import { nodeBrief } from '../packages/core/src/canvas-brief.ts'
 import { MAX_ROLE_EXTRA, parseRoles, ROLE_IDS, ROLE_METHODS, stepMethods, withRoleAgents } from '../packages/core/src/canvas-roles.ts'
 import { createNodePlatform } from '../packages/core/src/platform.ts'
 import { roleDocs, roleText } from '../packages/core/src/roles.ts'
-import { harness, loop } from './support/canvas.mjs'
+import { adjustProblems } from '../packages/core/src/canvas-adjust.ts'
+import { taskAsk } from '../packages/core/src/factory-view.ts'
+import { commitIn, FEATURE_SPEC, harness, loop, SMALL } from './support/canvas.mjs'
 
 const DIR = path.resolve('packages/core/builtin-roles')
 const files = () => fs.readdirSync(DIR, { recursive: true, withFileTypes: true }).filter((f) => f.isFile()).map((f) => path.relative(DIR, path.join(f.parentPath, f.name)).split(path.sep).join('/'))
 const lastStart = (h) => h.log.starts.at(-1).command
 
-test('every role and method ships, stays short, and carries nothing of the tool it was adapted from (factory-roles AC-16)', () => {
+test('every role and method ships, stays short, and carries nothing of the tool it was adapted from (factory-roles AC-19)', () => {
   const texts = files().filter((f) => f.endsWith('.md') && f !== 'SOURCES.md')
   assert.deepEqual(texts.sort(), [...ROLE_IDS.map((id) => `${id}.md`), ...ROLE_IDS.flatMap((id) => ROLE_METHODS[id].map((m) => `methods/${m}.md`))].sort())
   for (const f of texts) {
@@ -24,7 +26,7 @@ test('every role and method ships, stays short, and carries nothing of the tool 
   }
 })
 
-test('the licence and the source of each text ship with them (factory-roles AC-16)', () => {
+test('the licence and the source of each text ship with them (factory-roles AC-19)', () => {
   assert.match(fs.readFileSync(path.join(DIR, 'LICENSE-BMAD'), 'utf8'), /Copyright \(c\) 2025 BMad Code, LLC/)
   const sources = fs.readFileSync(path.join(DIR, 'SOURCES.md'), 'utf8')
   assert.match(sources, /[0-9a-f]{40}/)
@@ -39,7 +41,7 @@ test('the role folder is found beside the bundle or in a checkout, and an instal
   assert.equal(roleDocs(DIR).roles.length, ROLE_IDS.length)
 })
 
-test('a step carries the method of its kind of work; one without a role carries none (factory-roles AC-14)', () => {
+test('a step carries the method of its kind of work; one without a role carries none', () => {
   assert.deepEqual(stepMethods(makeNode('implement', 'i'), 'feature'), ['implement'])
   assert.deepEqual(stepMethods(makeNode('implement', 'i'), 'bug'), ['debug', 'implement'])
   assert.deepEqual(stepMethods(makeNode('implement', 'i'), 'refactor'), ['refactor', 'implement'])
@@ -63,18 +65,18 @@ test('shipped flows take the roles on an update, changed ones do not', () => {
   assert.equal(next[1].nodes.some((n) => n.role), true)
 })
 
-test('the role settings are checked field by field (factory-roles AC-18)', () => {
+test('the role settings are checked field by field (factory-roles AC-16)', () => {
   assert.deepEqual(parseRoles({ pm: { agent: 'codex', model: ' x ', extra: ' a ' }, ux: { off: true }, dev: {} }), { pm: { agent: 'codex', model: 'x', extra: 'a' }, ux: { off: true } })
   for (const bad of [null, [], { boss: {} }, { pm: { off: true } }, { pm: { agent: 'x' } }, { pm: { effort: 'x' } }, { pm: { extra: 'x'.repeat(MAX_ROLE_EXTRA + 1) } }]) assert.throws(() => parseRoles(bad))
 })
 
-test("a role's CLI goes to the steps that name none of their own (factory-roles AC-18)", () => {
+test("a role's CLI goes to the steps that name none of their own (factory-roles AC-16)", () => {
   const nodes = [makeNode('implement', 'i'), { ...makeNode('implement', 'j'), model: 'mine' }, makeNode('review', 'r', 'codex'), makeNode('verify', 'v')]
   const set = withRoleAgents(nodes, { dev: { agent: 'claude', model: 'big', effort: 'high' }, reviewer: { extra: 'only words' } })
   assert.deepEqual(set.map((n) => [n.agent, n.model, n.effort]), [['claude', 'big', 'high'], ['claude', 'mine', undefined], ['codex', undefined, undefined], ['claude', undefined, undefined]])
 })
 
-test('a placed task runs with the role: its CLI from the start, its words as they are now (factory-roles AC-14, AC-18)', async (t) => {
+test('a placed task runs with the role: its CLI from the start, its words as they are now (factory-roles AC-16)', async (t) => {
   const h = await harness(t, { templates: [loop('f', builtinNodes('feature'))] })
   h.engine.setRoles({ dev: { agent: 'codex', model: 'gpt-x', extra: '不要用 lodash' } })
   h.addTask('t1', { kind: 'feature' })
@@ -96,4 +98,123 @@ test('a review is told where the spec is, not what it says (factory-roles AC-14)
   assert.doesNotMatch(cold, /secret-spec/)
   const plain = nodeBrief({ ...base, node: { ...node, role: undefined } })
   assert.match(plain, /secret-spec/)
+})
+
+// ------------------------------------------------------------------- sizes
+
+const QUICK_SPEC = '## 要改什麼\n按鈕文案\n## 不能改變的行為\n無\n## 驗收條件\n- AC-1：文案是「匯出」\n## 怎麼驗證\nnpm test\n'
+const plan = (h, id) => h.state().researches.find((r) => r.id === id)
+const write = (h, id, files) => {
+  for (const [name, body] of Object.entries(files)) fs.writeFileSync(path.join(h.deps.researchDir(id), name), typeof body === 'string' ? body : JSON.stringify(body))
+}
+const guide = (h, id) => fs.readFileSync(path.join(h.deps.researchDir(id), 'guide.md'), 'utf8')
+const order = (h, extra = {}) => h.engine.createResearch({ title: '改按鈕文案', background: '', projectPath: h.projectPath, agent: 'claude', ...extra })
+
+/** A confirmed small change at its coding step. */
+async function quickTask(h) {
+  const r = await order(h)
+  h.engine.reportRoute(r.id, 'quick', { kind: 'feature', reason: '一處文案' })
+  write(h, r.id, { 'spec.md': QUICK_SPEC, 'scope.json': SMALL })
+  assert.deepEqual(await h.engine.researchDone(r.id), { ok: true, problems: [] })
+  const [task] = await h.engine.confirmResearch(r.id, plan(h, r.id).proposals, { start: true })
+  await h.settle()
+  return task.id
+}
+
+test('an order is sized with a reason, and what is asked of it follows the size (factory-roles AC-2)', async (t) => {
+  const h = await harness(t)
+  const r = await order(h)
+  assert.match(lastStart(h), /小改動（quick）/)
+  assert.doesNotMatch(lastStart(h), /tasks\.json 的格式/)
+  assert.throws(() => h.engine.reportRoute(r.id, 'quick'), /--kind/)
+  assert.throws(() => h.engine.reportRoute(r.id, 'quick', { kind: 'investigation' }), /調查不分規模/)
+  h.engine.reportRoute(r.id, 'quick', { kind: 'bug', reason: '一行' })
+  assert.match(guide(h, r.id), /短規格怎麼寫[\s\S]*找根因的方法[\s\S]*要改什麼/)
+  assert.doesNotMatch(guide(h, r.id), /tasks\.json 的格式/)
+  h.engine.reportRoute(r.id, 'standard', { reason: '其實不只一處' })
+  assert.match(guide(h, r.id), /tasks\.json 的格式/)
+  assert.deepEqual(plan(h, r.id).routeHistory.map((x) => [x.route, x.by, x.reason]), [['quick', 'agent', '一行'], ['standard', 'agent', '其實不只一處']])
+})
+
+test('the agent cannot change a size the person chose, the person can (factory-roles AC-2)', async (t) => {
+  const h = await harness(t)
+  const r = await order(h, { route: 'quick', kind: 'feature' })
+  assert.match(lastStart(h), /規模：小改動（使用者指定，不能改）/)
+  assert.match(guide(h, r.id), /短規格/)
+  assert.throws(() => h.engine.reportRoute(r.id, 'standard', { kind: 'feature' }), /使用者指定了「小改動」/)
+  await h.engine.setResearchRoute(r.id, 'standard')
+  assert.equal(plan(h, r.id).route, 'standard')
+  assert.match(h.log.delivered.at(-1).text, /改成「一般」規模[\s\S]*guide\.md/)
+  assert.match(guide(h, r.id), /tasks\.json 的格式/)
+})
+
+test('a small change owes a short spec and becomes one task in its own flow (factory-roles AC-3)', async (t) => {
+  const h = await harness(t)
+  const r = await order(h)
+  h.engine.reportRoute(r.id, 'quick', { kind: 'feature' })
+  assert.deepEqual((await h.engine.researchDone(r.id)).problems, ['缺少 spec.md', '缺少 scope.json（這次改動的範圍）'])
+  const many = Array.from({ length: 6 }, (_, i) => `- AC-${i + 1}：x`).join('\n')
+  write(h, r.id, { 'spec.md': `## 要改什麼\nx\n## 驗收條件\n${many}\n`, 'scope.json': SMALL })
+  const { problems } = await h.engine.researchDone(r.id)
+  assert.equal(problems.length, 3)
+  assert.match(problems.join(), /最多 5 條.*不能改變的行為.*怎麼驗證/)
+  write(h, r.id, { 'spec.md': QUICK_SPEC })
+  assert.equal((await h.engine.researchDone(r.id)).ok, true)
+  assert.deepEqual(plan(h, r.id).proposals, [{ key: 'a', title: '改按鈕文案', after: [], loop: 'builtin:quick' }])
+})
+
+test('a scope that is not small cannot pass as a small change; who chose the size decides what the agent does (factory-roles AC-3)', async (t) => {
+  const h = await harness(t)
+  const wide = { ...SMALL, files: ['src/a.ts', 'src/b.ts'] }
+  const own = await order(h)
+  h.engine.reportRoute(own.id, 'quick', { kind: 'feature' })
+  write(h, own.id, { 'spec.md': QUICK_SPEC, 'scope.json': wide })
+  assert.match((await h.engine.researchDone(own.id)).problems.join(), /改報 VF canvas research route standard/)
+  const chosen = await order(h, { route: 'quick', kind: 'feature' })
+  write(h, chosen.id, { 'spec.md': QUICK_SPEC, 'scope.json': wide })
+  assert.match((await h.engine.researchDone(chosen.id)).problems.join(), /使用者指定的，不要自己改/)
+})
+
+test('a small change that grew stops before its PR and moves to a full flow with its commits (factory-roles AC-4)', async (t) => {
+  const h = await harness(t)
+  const id = await quickTask(h)
+  assert.equal(h.task(id).placement.templateId, 'builtin:quick')
+  const { worktreePath } = h.task(id)
+  await commitIn(worktreePath, 'src/a.ts', 'a')
+  await commitIn(worktreePath, 'src/b.ts', 'b')
+  h.engine.report(h.currentKey(id), {})
+  await h.turnEnds(h.currentKey(id))
+  h.engine.report(h.currentKey(id), { verdict: 'pass', report: '## 結論\n可以\nAC-1: pass｜看過\n' + h.task(id).placement.nodes[1].deliverable.sections.map((s) => `## ${s}\n無\n`).join('') })
+  await h.turnEnds(h.currentKey(id))
+  assert.equal(h.task(id).waiting.kind, 'scope_exceeded')
+  assert.match(h.task(id).waiting.reason, /小改動/)
+  assert.ok(taskAsk(h.task(id)).offers.some((o) => o.id === 'upgrade'))
+
+  await h.engine.decide(id, 'upgrade')
+  await h.settle()
+  const { n } = h.task(id).adjustment
+  const key = `canvas_a_${id}_${n}`
+  const dir = path.join(h.deps.taskDir(id), 'adjust', String(n))
+  fs.writeFileSync(path.join(dir, 'spec.md'), FEATURE_SPEC)
+  fs.writeFileSync(path.join(dir, 'plan.md'), '# plan')
+  fs.writeFileSync(path.join(dir, 'scope.json'), JSON.stringify({ ...SMALL, files: ['src/a.ts', 'src/b.ts'] }))
+  fs.writeFileSync(path.join(dir, 'adjust.json'), JSON.stringify({ changes: ['範圍變大'] }))
+  assert.deepEqual(h.engine.adjustDone(key, { effect: 'flow', kind: 'feature' }), { ok: true, problems: [] })
+  await h.turnEnds(key)
+  await h.engine.decide(id, 'adjust_apply')
+  await h.settle()
+  const now = h.task(id)
+  assert.equal(now.placement.templateId, 'builtin:feature')
+  assert.equal(now.placement.nodes[now.placement.index].kind, 'implement')
+  assert.equal(now.quick, undefined)
+  assert.equal(now.worktreePath, worktreePath)
+  assert.ok(fs.existsSync(path.join(worktreePath, 'src/b.ts')))
+})
+
+test('changing a small change on the way keeps it small, or says how to grow it', () => {
+  const plan = { plan: { changes: ['x'], keeps: [], tests: false, affects: [] } }
+  const files = (scope) => ({ spec: `${QUICK_SPEC}- AC-2：y`, plan: null, tasks: null, conclusion: null, scope: JSON.stringify(scope) })
+  const before = { spec: QUICK_SPEC, plan: null }
+  assert.deepEqual(adjustProblems('spec', 'feature', before, files(SMALL), plan, true), [])
+  assert.match(adjustProblems('spec', 'feature', before, files({ ...SMALL, deps: true }), plan, true).join(), /--effect flow --kind feature/)
 })

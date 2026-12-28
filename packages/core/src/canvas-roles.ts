@@ -5,7 +5,7 @@
  */
 import type { AgentCliId } from './agents'
 import type { AgentEffort } from './effort'
-import type { LoopNode, NodeKind, PlanningAgent, ResearchKind } from './canvas'
+import type { LoopNode, NodeKind, PlanningAgent, ResearchKind, ResearchRoute } from './canvas'
 
 export type RoleId = 'analyst' | 'pm' | 'ux' | 'architect' | 'po' | 'dev' | 'reviewer'
 export const ROLE_IDS: readonly RoleId[] = ['analyst', 'pm', 'ux', 'architect', 'po', 'dev', 'reviewer']
@@ -94,6 +94,14 @@ export function stepMethods(node: Pick<LoopNode, 'kind' | 'role'>, kind: Researc
     case 'retro': return ['retro']
     default: return []
   }
+}
+
+/** Whose method one planning session follows when it writes the whole plan by itself. */
+export function plannerOf(route: ResearchRoute, kind: ResearchKind): { role: RoleId; methods: MethodId[] } | null {
+  if (kind === 'investigation') return null
+  const own: MethodId[] = kind === 'bug' ? ['debug'] : kind === 'refactor' ? ['refactor'] : []
+  if (route === 'quick') return { role: 'dev', methods: ['quick-spec', ...own] }
+  return { role: kind === 'feature' ? 'pm' : 'dev', methods: [...own, 'slicing'] }
 }
 
 /** A reviewing step reads the code before the spec: its first message only says where the spec is. */
