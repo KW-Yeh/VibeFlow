@@ -106,4 +106,5 @@
 - 兩個 tsc 通過；`npm test` 1434 項，1433 通過、1 略過；`npm run build:web` 成功。
 - 實機（暫存 store 與 HOME、沒有快照檔、用假的 `claude` 回答 `get_usage`）：面板顯示 5 小時剩 64%、每週剩 28% 與「剛剛更新」；CLI 收到的只有控制請求，暫存目錄有清掉。
 - 用真的 Claude Code 2.1.358 確認：這組參數不觸發 SessionStart／SessionEnd hooks 與 MCP server；回應的 `total_cost_usd` 為 0、`model_usage` 為空。
+- `npm run test:e2e`：17 項全數通過。
 - 未驗證：沒有訂閱帳號可用，真實帳號的 `rate_limits` 內容只對照 Agent SDK 0.3.358 的型別。
