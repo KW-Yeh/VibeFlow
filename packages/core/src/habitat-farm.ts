@@ -206,29 +206,25 @@ const sheep: ThemeCharacter = {
   eyes: eyes(0.095, 1.0, 0.668, 0.045),
 }
 
-/** The fox is a stuffed toy three times life size: panels that meet in a crease, short pile, sewn-on features. */
+/** The fox is a stuffed toy three times life size: soft panels that run into each other, short pile, sewn-on features. */
 const fox: ThemeCharacter = {
   label: '狐狸', gait: 'quadruped', height: 1, speed: 1.2, detail: 4,
   parts: [
-    // Two halves each for body and head: where they meet is the seam.
-    ...pair(ball([0.27, 0.29, 0.38], [0.022, 0.3, -0.03], 'foxPlush', { blend: 0.008 })),
-    ball([0.21, 0.25, 0.15], [0, 0.3, 0.115], 'foxCream', { blend: 0.01 }),
-    pill([0.2, 0.22, 0.2], [0, 0.43, 0.07], 'foxPlush', { blend: 0.04 }),
+    ...pair(ball([0.27, 0.29, 0.38], [0.022, 0.3, -0.03], 'foxPlush', { blend: 0.05 })),
+    ball([0.21, 0.25, 0.15], [0, 0.3, 0.115], 'foxCream', { blend: 0.03 }),
+    pill([0.2, 0.22, 0.2], [0, 0.43, 0.07], 'foxPlush', { blend: 0.06 }),
     // A knitted scarf with two ends and a fringe.
-    part('torus', [0.33, 0.1, 0.31], [0, 0.468, 0.085], 'accent', { turn: [12, 0, 0], tube: 0.42 }),
-    ball([0.085, 0.08, 0.06], [0.07, 0.447, 0.235], 'accent'),
-    box([0.075, 0.17, 0.03], [0.095, 0.35, 0.235], 'accent', { turn: [4, 18, 10], round: 0.8 }),
-    box([0.07, 0.13, 0.03], [0.035, 0.365, 0.243], 'accent', { turn: [2, 6, -10], round: 0.8 }),
-    ...[-0.024, -0.008, 0.008, 0.024].map((x) => pill([0.012, 0.04, 0.012], [0.111 + x, 0.257 + x * 0.17, 0.228 - x * 0.3], 'accent', { turn: [4, 18, 10] })),
-    ...[-0.022, -0.007, 0.007, 0.022].map((x) => pill([0.012, 0.036, 0.012], [0.022 + x, 0.294 - x * 0.17, 0.242 - x * 0.1], 'accent', { turn: [2, 6, -10] })),
+    part('torus', [0.33, 0.1, 0.31], [0, 0.468, 0.085], 'accent', { turn: [12, 0, 0], tube: 0.42, joint: 'scarf', blend: 0.02 }),
+    ball([0.085, 0.08, 0.06], [0.07, 0.447, 0.235], 'accent', { joint: 'scarf', blend: 0.025 }),
+    box([0.075, 0.17, 0.03], [0.095, 0.35, 0.235], 'accent', { turn: [4, 18, 10], round: 0.8, joint: 'scarf', blend: 0.018 }),
+    box([0.07, 0.13, 0.03], [0.035, 0.365, 0.243], 'accent', { turn: [2, 6, -10], round: 0.8, joint: 'scarf', blend: 0.018 }),
+    ...[-0.024, -0.008, 0.008, 0.024].map((x) => pill([0.012, 0.04, 0.012], [0.111 + x, 0.257 + x * 0.17, 0.228 - x * 0.3], 'accent', { turn: [4, 18, 10], joint: 'scarf' })),
+    ...[-0.022, -0.007, 0.007, 0.022].map((x) => pill([0.012, 0.036, 0.012], [0.022 + x, 0.294 - x * 0.17, 0.242 - x * 0.1], 'accent', { turn: [2, 6, -10], joint: 'scarf' })),
     // Head: as wide as the body, cream cheeks and muzzle sewn on.
-    ...pair(ball([0.42, 0.37, 0.37], [0.024, 0.675, 0.15], 'foxPlush', { joint: 'head', blend: 0.01 })),
-    ...pair(ball([0.21, 0.17, 0.21], [0.098, 0.6, 0.225], 'foxCream', { joint: 'head', turn: [0, 20, 12], blend: 0.012 })),
-    ball([0.16, 0.122, 0.2], [0, 0.605, 0.34], 'foxVelour', { joint: 'head', blend: 0.02 }),
-    ball([0.075, 0.075, 0.2], [0, 0.662, 0.315], 'foxPlush', { joint: 'head', turn: [16, 0, 0], blend: 0.012 }),
-    // The seam between the halves.
-    part('torus', [0.408, 0.012, 0.408], [0, 0.675, 0.15], 'foxSeam', { joint: 'head', turn: [0, 0, 90], tube: 0.06, blend: 0.012, cut: true }),
-    part('torus', [0.326, 0.012, 0.416], [0, 0.3, -0.03], 'foxSeam', { turn: [0, 0, 90], tube: 0.07, blend: 0.012, cut: true }),
+    ...pair(ball([0.42, 0.37, 0.37], [0.024, 0.675, 0.15], 'foxPlush', { joint: 'head', blend: 0.05 })),
+    ...pair(ball([0.21, 0.17, 0.21], [0.098, 0.6, 0.225], 'foxCream', { joint: 'head', turn: [0, 20, 12], blend: 0.035 })),
+    ball([0.16, 0.122, 0.2], [0, 0.605, 0.34], 'foxVelour', { joint: 'head', blend: 0.045 }),
+    ball([0.085, 0.085, 0.2], [0, 0.668, 0.315], 'foxPlush', { joint: 'head', turn: [16, 0, 0], blend: 0.04 }),
     // The eyes are drawn in by their thread.
     ...pair(ball([0.09, 0.09, 0.06], [0.116, 0.672, 0.344], 'foxPlush', { joint: 'head', turn: [0, 24, 0], blend: 0.025, cut: true })),
     // Nose and mouth in satin stitch.
@@ -236,24 +232,27 @@ const fox: ThemeCharacter = {
     pill([0.009, 0.042, 0.009], [0, 0.606, 0.438], 'noseThread', { joint: 'head' }),
     ...pair(pill([0.009, 0.046, 0.009], [0.0195, 0.5935, 0.4345], 'noseThread', { joint: 'head', turn: [0, 14, -62] })),
     // Ears: padded, lined with felt, dark at the tip.
-    ...pair(cone([0.235, 0.26, 0.085], [0.128, 0.895, 0.135], 'foxPlush', { joint: 'earL', turn: [-4, 14, -20], blend: 0.02 })),
-    ...pair(cone([0.12, 0.12, 0.066], [0.154, 0.968, 0.13], 'foxPaw', { joint: 'earL', turn: [-4, 14, -20], blend: 0.006 })),
-    ...pair(cone([0.15, 0.17, 0.04], [0.133, 0.872, 0.163], 'foxFelt', { joint: 'earL', turn: [-9, 14, -20], blend: 0.004 })),
+    ...pair(cone([0.235, 0.26, 0.085], [0.128, 0.895, 0.135], 'foxPlush', { joint: 'earL', turn: [-4, 14, -20], blend: 0.03 })),
+    ...pair(cone([0.1, 0.085, 0.056], [0.157, 0.978, 0.13], 'foxPaw', { joint: 'earL', turn: [-4, 14, -20], blend: 0.01 })),
+    ...pair(cone([0.13, 0.125, 0.036], [0.129, 0.863, 0.165], 'foxFelt', { joint: 'earL', turn: [-9, 14, -20], blend: 0.007 })),
     // Tail: the longest pile, and a cream tip.
-    pill([0.1, 0.18, 0.1], [0, 0.3, -0.23], 'foxPlush', { joint: 'tail', turn: [-68, 0, 0], blend: 0.03 }),
-    ball([0.23, 0.23, 0.36], [0, 0.355, -0.39], 'foxShag', { joint: 'tail', turn: [24, 0, 0], blend: 0.02 }),
-    ball([0.185, 0.185, 0.22], [0, 0.43, -0.53], 'foxCreamShag', { joint: 'tail', turn: [28, 0, 0], blend: 0.01 }),
+    pill([0.1, 0.18, 0.1], [0, 0.3, -0.23], 'foxPlush', { joint: 'tail', turn: [-68, 0, 0], blend: 0.07 }),
+    ball([0.23, 0.23, 0.36], [0, 0.355, -0.39], 'foxShag', { joint: 'tail', turn: [24, 0, 0], blend: 0.06 }),
+    ball([0.185, 0.185, 0.22], [0, 0.43, -0.53], 'foxCreamShag', { joint: 'tail', turn: [28, 0, 0], blend: 0.03 }),
     // Stubby legs in dark socks, toes marked by two stitches.
-    ...pair(pill([0.135, 0.25, 0.145], [0.09, 0.185, 0.09], 'foxPlush', { joint: 'legFL', blend: 0.015 })),
-    ...pair(ball([0.148, 0.125, 0.18], [0.092, 0.062, 0.112], 'foxPaw', { joint: 'legFL', blend: 0.006 })),
+    ...pair(pill([0.135, 0.25, 0.145], [0.09, 0.185, 0.09], 'foxPlush', { joint: 'legFL', blend: 0.055 })),
+    ...pair(ball([0.148, 0.125, 0.18], [0.092, 0.062, 0.112], 'foxPaw', { joint: 'legFL', blend: 0.024 })),
     ...[-0.024, 0.024].flatMap((x) => pair(pill([0.008, 0.042, 0.008], [0.092 + x, 0.074, 0.193], 'creamThread', { joint: 'legFL', turn: [-14, 0, 0] }))),
-    ...pair(ball([0.165, 0.23, 0.215], [0.1, 0.205, -0.13], 'foxPlush', { joint: 'legBL', blend: 0.015 })),
-    ...pair(ball([0.148, 0.12, 0.19], [0.104, 0.06, -0.11], 'foxPaw', { joint: 'legBL', blend: 0.006 })),
+    ...pair(ball([0.165, 0.23, 0.215], [0.1, 0.205, -0.13], 'foxPlush', { joint: 'legBL', blend: 0.055 })),
+    ...pair(ball([0.148, 0.12, 0.19], [0.104, 0.06, -0.11], 'foxPaw', { joint: 'legBL', blend: 0.024 })),
     ...[-0.024, 0.024].flatMap((x) => pair(pill([0.008, 0.042, 0.008], [0.104 + x, 0.072, -0.0235], 'creamThread', { joint: 'legBL', turn: [-14, 0, 0] }))),
     // The maker's label in the side seam.
     box([0.05, 0.055, 0.005], [0.175, 0.36, -0.02], 'labelCloth', { turn: [0, 8, 22], round: 0.3 }),
   ],
   joints: pairJoints({
+    // Holds no part, which keeps the scarf from growing into the neck.
+    collar: { pivot: [0, 0.46, 0.08] },
+    scarf: { pivot: [0, 0.46, 0.08], parent: 'collar' },
     head: { pivot: [0, 0.5, 0.1] },
     earL: { pivot: [0.11, 0.8, 0.14], parent: 'head' },
     tail: { pivot: [0, 0.29, -0.19] },
@@ -922,7 +921,6 @@ export const FARM_THEME: HabitatTheme = {
     foxShag: { color: '#d8733a', color2: '#b95a29', surface: 'fur', roughness: 0.95, subsurface: 0.25, grain: 0.13, hair: 0.028, sleek: 0.4 },
     foxCreamShag: { color: '#f6ecdc', color2: '#e6d7bf', surface: 'fur', roughness: 0.95, subsurface: 0.35, grain: 0.13, hair: 0.028, sleek: 0.4 },
     foxPaw: { color: '#54392f', color2: '#463028', surface: 'fur', roughness: 0.95, subsurface: 0.1, grain: 0.07, hair: 0.006, sleek: 0.3 },
-    foxSeam: { color: '#b85a28', color2: '#a04a1f', surface: 'fur', roughness: 1, grain: 0.085, hair: 0.012, sleek: 0.1 },
     foxFelt: { color: '#f5e0cd', color2: '#ecd0ba', surface: 'fur', roughness: 1, subsurface: 0.4, grain: 0.06, hair: 0.004, sleek: 0.3 },
     noseThread: { color: '#33221d', color2: '#47312a', surface: 'fabric', roughness: 0.55, grain: 0.03 },
     creamThread: { color: '#e9d8c0', surface: 'fabric', roughness: 0.6, grain: 0.03 },
