@@ -294,11 +294,11 @@ function factoryItem(item: FactoryItem, source: SnapshotSource, hide: (t: string
   return {
     key: itemKey(item.kind, item.id), kind: item.kind, title: item.title, project: projects(item.projectPath, item.projectName),
     state: done ? 'done' : ask ? 'waiting' : idle ? 'idle' : 'working',
-    line: hide(done ? [leftWork(item) && LEFT_WORK, outcomeLine(item)].filter(Boolean).join(' · ') : [statusLine(item, source.canvas.tasks, source.now), doing?.text].filter(Boolean).join(' · ')),
+    line: hide(done ? [leftWork(item) && LEFT_WORK, outcomeLine(item)].filter(Boolean).join(' · ') : [statusLine(item, source.canvas.tasks, source.now, source.canvas.researches), doing?.text].filter(Boolean).join(' · ')),
     ...(at ? { at } : {}),
     ...(doing?.total ? { todos: { done: doing.done, total: doing.total } } : {}),
     type: typeLabel(item, source.canvas.templates),
-    steps: stepsOf(item, source.canvas.templates).map(stepState),
+    steps: stepsOf(item, source.canvas.templates, source.canvas).map(stepState),
     ...(pr ? { pr: { number: pr.number, url: pr.url } } : {}),
     ...(ask ? { ask } : {}),
     ...(composer ? { composer } : {}),
@@ -360,7 +360,7 @@ export function buildDetail(source: SnapshotSource, target: { kind: 'card'; id: 
   return {
     item: itemKey(target.kind, target.id),
     ...(description ? { description: hide(description) } : {}),
-    steps: stepsOf(target, source.canvas.templates).map((s) => ({ label: s.state === 'skipped' ? `${s.label}（略過）` : s.label, state: stepState(s) })),
+    steps: stepsOf(target, source.canvas.templates, source.canvas).map((s) => ({ label: s.state === 'skipped' ? `${s.label}（略過）` : s.label, state: stepState(s) })),
     turns: said,
     ...(reports.length ? { reports } : {}),
   }

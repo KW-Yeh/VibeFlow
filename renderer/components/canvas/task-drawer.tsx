@@ -1,7 +1,7 @@
 import { ExternalLink, X } from 'lucide-react'
 import { useEffect, useMemo, useRef, useState, type KeyboardEvent as ReactKeyboardEvent } from 'react'
 
-import { planUsages, STAGE_LABELS, stageOf } from '../../../packages/core/src/canvas-stages'
+import { orderOf, planUsages, STAGE_LABELS, stageOf } from '../../../packages/core/src/canvas-stages'
 import { SCOPE_LABELS, SESSIONLESS, adjustSessionKey, currentNode, currentRun, inCloud, nodeSessionKey, researchSessionKey } from '../../../packages/core/src/canvas'
 import { currentVersion } from '../../../packages/core/src/canvas-adjust'
 import { AttentionFailureLine } from '@/components/attention-failure-line'
@@ -448,6 +448,7 @@ export function TaskDrawer({ state, now, selected, tab: asked, visible, decision
   const [files, setFiles] = useState<CanvasTaskFiles | null>(null)
   const heading = useRef<HTMLHeadingElement>(null)
   const task = item?.kind === 'task' ? item.task : null
+  const order = orderOf(task ? task.researchId : item?.id, state.researches)
   const taskId = task?.id
   const id = item?.id
   const progress = useSessionProgress(open && item && !(task?.status === 'done') ? sessionOf(item) : null)
@@ -523,7 +524,7 @@ export function TaskDrawer({ state, now, selected, tab: asked, visible, decision
             <div className="min-w-0 flex-1">
               <h2 ref={heading} tabIndex={-1} className="break-words text-lg font-semibold outline-none">{item.title}</h2>
               <div className="break-words text-xs text-muted-foreground">
-                {typeLabel(item, state.templates)} · {item.projectName} · {statusLine(item, state.tasks, now)}{task?.branch ? ` · ${task.branch}` : ''}
+                {typeLabel(item, state.templates)} · {item.projectName}{order && order.id !== item.id ? ` · 屬於「${order.title}」` : ''} · {statusLine(item, state.tasks, now, state.researches)}{task?.branch ? ` · ${task.branch}` : ''}
               </div>
               <Facts item={item} state={state} progress={progress} now={now} />
             </div>

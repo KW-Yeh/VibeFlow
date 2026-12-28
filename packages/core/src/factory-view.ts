@@ -3,7 +3,7 @@
  * steps, what a waiting one asks and which answers it takes. The Web UI and the
  * phone show the same words, so they are made here. Renderer-safe.
  */
-import { sizeOf, STAGE_LABELS, stageOf, type StageRole } from './canvas-stages'
+import { batchViews, orderOpen, sizeOf, STAGE_LABELS, stageOf, type BatchState, type StageRole } from './canvas-stages'
 import { adjustActions, type AdjustAction } from './canvas-adjust'
 import {
   FILES_KEPT, LOOP_FOR_KIND, NO_REMOTE, RESEARCH_KIND_LABELS, ROUTE_LABELS, SCOPE_LABELS, SESSIONLESS, adjustSessionKey, builtinTemplateId, canGoOn, cloudNodes, currentNode, currentRun, inCloud, nodeSessionKey, pendingDeps, researchSessionKey, scopeSize,
@@ -463,6 +463,7 @@ export function factoryLists(state: Pick<CanvasState, 'tasks' | 'researches'>): 
     if (planWaits(plan)) lists.waiting.push(planItem(plan))
     else if (plan.status === 'concluded') lists.done.push(planItem(plan))
     else if (plan.status !== 'confirmed') lists.running.push(planItem(plan))
+    else if (orderOpen(plan, state)) lists.running.push(planItem(plan))
     else if (!plan.taskIds?.some((id) => state.tasks.some((t) => t.id === id))) lists.done.push(planItem(plan))
   }
   lists.waiting.sort((a, b) => waitingSince(a) - waitingSince(b))
@@ -479,7 +480,17 @@ export function typeLabel(item: FactoryItem, templates: readonly LoopTemplate[])
   return item.task.placement?.templateName ?? templates.find((t) => t.id === item.task.suggestedLoop)?.name ?? '未選流程'
 }
 
-export function statusLine(item: FactoryItem, tasks: readonly CanvasTask[], now: number): string {
+/** 「第 1／3 批進行中」 of an order whose batches are not all done. */
+function orderLine(order: Research, state: Pick<CanvasState, 'tasks' | 'researches'>): string {
+  const views = batchViews(order, state)
+  const at = (want: string) => views.flatMap((v, i) => (v.state === want ? [i + 1] : []))
+  const say = (list: number[], what: string) => (list.length ? `第 ${list.join('、')}／${views.length} 批${what}` : null)
+  const busy = [say(at('running'), '進行中'), say(at('planning'), '細拆中')].filter(Boolean)
+  const held = views.find((v) => v.state === 'waiting')
+  return busy.length ? busy.join(' · ') : held ? `第 ${views.indexOf(held) + 1}／${views.length} 批在等「${held.waitsFor.map((b) => b.title).join('」、「')}」` : `${views.length} 批都結束了`
+}
+
+export function statusLine(item: FactoryItem, tasks: readonly CanvasTask[], now: number, researches: readonly Research[] = []): string {
   if (item.kind === 'task') return tokenView(item.task, tasks, now).label
   const { plan } = item
   if (plan.quotaWait) return quotaLine(plan.quotaWait)
@@ -487,6 +498,7 @@ export function statusLine(item: FactoryItem, tasks: readonly CanvasTask[], now:
   if (plan.status === 'waiting') return plan.waiting?.silent ? SILENT_SHORT : planWaitOf(plan).short
   if (plan.status === 'awaiting_confirm') return '規格等你確認'
   if (plan.status === 'concluded') return '有結論，沒有轉成任務'
+  if (plan.status === 'confirmed' && plan.batches && researches.length) return orderLine(plan, { tasks: [...tasks], researches: [...researches] })
   if (plan.status === 'confirmed') return '規格已確認，產出的任務已刪除'
   const role = stageOf(plan)
   if (role !== 'intake') return `${STAGE_LABELS[role]}${role === 'analyst' ? '釐清' : '規劃'}中 · ${duration(now - (plan.stages!.at(-1)!.startedAt))}`
@@ -506,6 +518,8 @@ export interface StepView {
 
 export const STEP_STATE_LABELS: Record<StepState, string> = { done: '完成', now: '進行中', wait: '等你', todo: '', skipped: '略過' }
 
+const BATCH_STEP: Record<BatchState, StepState> = { waiting: 'todo', planning: 'now', running: 'now', done: 'done', cancelled: 'skipped', lost: 'skipped' }
+
 /** One step while one session plans it all, one for each role otherwise. */
 function planSteps(plan: Research, state: StepState): StepView[] {
   const current = stageOf(plan)
@@ -517,7 +531,7 @@ function planSteps(plan: Research, state: StepState): StepView[] {
   const at = order.indexOf(current)
   return order.map((role, i) => ({
     id: role === 'intake' ? 'plan' : `role:${role}`,
-    label: role !== 'intake' ? STAGE_LABELS[role] : plan.roles || sizeOf(plan) === 'large' ? STAGE_LABELS.intake : plan.kind === 'investigation' ? '調查' : '規劃',
+    label: role !== 'intake' ? STAGE_LABELS[role] : plan.roles || sizeOf(plan) === 'large' ? STAGE_LABELS.intake : plan.kind === 'investigation' ? '調查' : plan.parentId ? STAGE_LABELS.po : '規劃',
     state: plan.status === 'concluded' && i > at ? 'skipped' : i < at ? 'done' : i === at ? state : 'todo',
     role,
   }))
@@ -536,11 +550,17 @@ export function stageCost(plan: Research, role: StageRole, now: number): { ms: n
 }
 
 /** Every step of a flow with where the item stands; 收工 is VibeFlow's own and not shown. */
-export function stepsOf(item: FactoryItem, templates: readonly LoopTemplate[]): StepView[] {
+export function stepsOf(item: FactoryItem, templates: readonly LoopTemplate[], known?: Pick<CanvasState, 'tasks' | 'researches'>): StepView[] {
   const shown = (nodes: readonly LoopNode[]) => nodes.filter((n) => n.kind !== 'finish')
   if (item.kind === 'plan') {
     const { plan } = item
     const state: StepState = plan.status === 'concluded' || plan.status === 'confirmed' ? 'done' : planWaits(plan) ? 'wait' : 'now'
+    if (plan.status === 'confirmed' && plan.batches && known) {
+      return [
+        ...planSteps(plan, state),
+        ...batchViews(plan, known).map((v, i): StepView => ({ id: `batch:${v.batch.key}`, label: `第 ${i + 1} 批：${v.batch.title}`, state: BATCH_STEP[v.state] })),
+      ]
+    }
     const loop = !plan.kind ? null : plan.route === 'quick' && plan.kind !== 'investigation' ? builtinTemplateId('quick') : LOOP_FOR_KIND[plan.kind]
     return [
       ...planSteps(plan, state),

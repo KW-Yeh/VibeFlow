@@ -6,11 +6,11 @@ import test from 'node:test'
 import { builtinNodes, defaultCanvasState, makeNode, parseNodes, refreshBuiltins, researchSessionKey } from '../packages/core/src/canvas.ts'
 import { nodeBrief } from '../packages/core/src/canvas-brief.ts'
 import { MAX_ROLE_EXTRA, parseRoles, ROLE_IDS, ROLE_LABELS, ROLE_METHODS, stepMethods, withRoleAgents } from '../packages/core/src/canvas-roles.ts'
-import { ARCHITECTURE_SECTIONS, BRIEF_SECTIONS, planUsages, stageOf, UX_SECTIONS } from '../packages/core/src/canvas-stages.ts'
+import { ARCHITECTURE_SECTIONS, batchViews, BRIEF_SECTIONS, orderOf, planUsages, stageOf, stageProblems, UX_SECTIONS } from '../packages/core/src/canvas-stages.ts'
 import { createNodePlatform } from '../packages/core/src/platform.ts'
 import { roleDocs, roleText } from '../packages/core/src/roles.ts'
 import { adjustProblems } from '../packages/core/src/canvas-adjust.ts'
-import { planAsk, planStop, stageCost, stepsOf, taskAsk } from '../packages/core/src/factory-view.ts'
+import { factoryLists, findItem, planAsk, planStop, stageCost, statusLine, stepsOf, taskAsk } from '../packages/core/src/factory-view.ts'
 import { commitIn, FEATURE_SPEC, harness, loop, SMALL } from './support/canvas.mjs'
 
 const DIR = path.resolve('packages/core/builtin-roles')
@@ -441,4 +441,115 @@ test('the person can make a running plan large, or take one back from its roles'
   assert.equal(stageOf(plan(h, r.id)), 'intake')
   assert.equal(plan(h, r.id).roles, undefined)
   assert.match(specOf(h).prompt, /規模：一般（使用者指定/)
+})
+
+// -------------------------------------------------------------------- batches
+
+const ORDER_SPEC = `${FEATURE_SPEC}- AC-2 xlsx\n- AC-3 pdf\n`
+const BATCHES = [
+  { key: 'one', title: 'csv', goal: '能匯出 csv', criteria: ['AC-1'] },
+  { key: 'two', title: 'xlsx', after: ['one'], criteria: ['AC-2'] },
+  { key: 'three', title: 'pdf', after: ['two'], criteria: ['AC-3'] },
+]
+/** A large order in batches, confirmed. */
+async function batchedOrder(h, batches = BATCHES) {
+  const id = await large(h, ['architect'])
+  write(h, id, { 'spec.md': ORDER_SPEC })
+  await h.engine.researchDone(id)
+  await h.turnEnds(keyOf(h, id))
+  await play(h, id)
+  write(h, id, { ...PARTS.po, 'batches.json': { batches } })
+  assert.deepEqual((await h.engine.researchDone(id)).problems, [])
+  await h.turnEnds(keyOf(h, id))
+  const tasks = await h.engine.confirmResearch(id, plan(h, id).proposals)
+  return { id, tasks }
+}
+const views = (h, id) => batchViews(plan(h, id), h.state())
+/** The task ends as if its PR had been merged. */
+async function merged(h, id) {
+  const state = h.state()
+  h.setState({ ...state, tasks: state.tasks.map((t) => (t.id === id ? { ...t, status: 'done', pr: { number: 7, url: 'https://github.com/o/r/pull/7' } } : t)) })
+  h.engine.pump()
+  await h.settle()
+}
+
+test('batches hold every criterion once, in an order that can start, a handful of stories at a time', () => {
+  const files = (batches, tasks = [{ key: 'a', title: 'x', criteria: ['AC-1'] }]) => ({ spec: ORDER_SPEC, plan: '# plan', conclusion: null, scope: JSON.stringify(SMALL), brief: null, ux: null, architecture: null, tasks: JSON.stringify({ tasks }), batches: batches && JSON.stringify({ batches }) })
+  const lacks = (...a) => stageProblems('po', 'feature', files(...a)).join()
+  assert.equal(lacks(BATCHES), '')
+  assert.match(lacks(null), /沒有任務負責：AC-2、AC-3/, 'without batches the tasks do it all')
+  assert.match(lacks(BATCHES.slice(0, 2)), /沒有批次負責：AC-3/)
+  assert.match(lacks([...BATCHES, { key: 'four', title: 'x', criteria: ['AC-3'] }]), /AC-3 屬於不只一批/)
+  assert.match(lacks([{ ...BATCHES[0], after: ['two'] }, ...BATCHES.slice(1)]), /第一批不能等別批/)
+  assert.match(lacks([BATCHES[0], { ...BATCHES[1], after: ['three'] }, BATCHES[2]]), /互相等待/)
+  assert.match(lacks([BATCHES[0], { ...BATCHES[1], after: ['nope'] }, BATCHES[2]]), /不存在：nope/)
+  assert.match(lacks([BATCHES[0], BATCHES[0]]), /key 重複/)
+  assert.match(lacks(BATCHES, Array.from({ length: 7 }, (_, i) => ({ key: `k${i}`, title: `${i}`, criteria: ['AC-1'] }))), /最多 6 個 story/)
+})
+
+test('the first batch becomes tasks, the rest say what they wait for, and the next is split once it is done (factory-roles AC-10, AC-11)', async (t) => {
+  const h = await harness(t)
+  const { id, tasks } = await batchedOrder(h)
+  assert.deepEqual(tasks.map((x) => [x.title, x.criteria]), [['匯出', ['AC-1']]])
+  assert.deepEqual(views(h, id).map((v) => [v.state, v.waitsFor.map((b) => b.title)]), [['running', []], ['waiting', ['csv']], ['waiting', ['xlsx']]])
+  const item = findItem(h.state(), id)
+  assert.ok(factoryLists(h.state()).running.some((x) => x.id === id))
+  assert.equal(statusLine(item, h.state().tasks, 0, h.state().researches), '第 1／3 批進行中')
+
+  fs.mkdirSync(path.join(h.deps.taskDir(tasks[0].id), 'runs'), { recursive: true })
+  await merged(h, tasks[0].id)
+  const child = h.state().researches.find((r) => r.parentId === id)
+  assert.equal(child.title, '改按鈕文案：xlsx')
+  assert.equal(plan(h, id).batches[1].researchId, child.id)
+  assert.match(lastStart(h), /一批：xlsx[\s\S]*AC-2[\s\S]*order-spec\.md[\s\S]*architecture\.md[\s\S]*previous\.md/)
+  assert.match(guide(h, child.id), /你的角色：產品負責人[\s\S]*只規劃這一批[\s\S]*tasks\.json 的格式/)
+  assert.match(fs.readFileSync(path.join(h.deps.researchDir(child.id), 'previous.md'), 'utf8'), /第 1 批：csv[\s\S]*pull\/7/)
+  assert.throws(() => h.engine.reportRoute(child.id, 'large', { kind: 'feature' }), /一批/)
+  await assert.rejects(h.engine.setResearchKind(child.id, 'bug'), /跟著訂單/)
+
+  // Split and confirmed like any plan, it is what the third waits for.
+  write(h, child.id, { ...PARTS.po, 'spec.md': FEATURE_SPEC.replace('AC-1 csv', 'AC-2 xlsx') + '\n## 共用決策的變更\n改用 utf-16\n', 'tasks.json': { tasks: [{ key: 'a', title: 'xlsx', criteria: ['AC-2'] }] } })
+  assert.deepEqual((await h.engine.researchDone(child.id)).problems, [])
+  const [second] = await h.engine.confirmResearch(child.id, plan(h, child.id).proposals)
+  assert.match(fs.readFileSync(path.join(h.deps.taskDir(second.id), 'plan.md'), 'utf8'), /共用決策（architecture\.md）/)
+  assert.equal(orderOf(second.researchId, h.state().researches).id, id)
+  await merged(h, second.id)
+  const third = plan(h, plan(h, id).batches[2].researchId)
+  assert.match(fs.readFileSync(path.join(h.deps.researchDir(third.id), 'previous.md'), 'utf8'), /改用 utf-16/)
+})
+
+test('batches that do not wait for each other are split at the same time', async (t) => {
+  const h = await harness(t)
+  const { id } = await batchedOrder(h, [BATCHES[0], { ...BATCHES[1], after: [] }, BATCHES[2]])
+  h.engine.pump()
+  h.engine.pump()
+  await h.settle()
+  assert.deepEqual(views(h, id).map((v) => v.state), ['running', 'planning', 'waiting'])
+  assert.equal(h.state().researches.filter((r) => r.parentId === id).length, 1, 'asked twice, planned once')
+})
+
+test('what waits for a cancelled batch stays put until the person starts it (factory-roles AC-12)', async (t) => {
+  const h = await harness(t)
+  const { id, tasks } = await batchedOrder(h)
+  await h.engine.setBatch(id, 'two', 'cancel')
+  await merged(h, tasks[0].id)
+  assert.deepEqual(views(h, id).map((v) => v.state), ['done', 'cancelled', 'waiting'])
+  assert.equal(statusLine(findItem(h.state(), id), h.state().tasks, 0, h.state().researches), '第 3／3 批在等「xlsx」')
+  await assert.rejects(h.engine.setBatch(id, 'one', 'start'), /已經開始/)
+  await assert.rejects(h.engine.setBatch(id, 'one', 'cancel'), /已經開始/)
+  await h.engine.setBatch(id, 'three', 'start')
+  assert.deepEqual(views(h, id).map((v) => v.state), ['done', 'cancelled', 'planning'])
+  await h.engine.setBatch(id, 'two', 'start')
+  assert.deepEqual(views(h, id).map((v) => v.state), ['done', 'planning', 'planning'])
+})
+
+test('a batch\'s plan that was deleted is not made again by itself, and the order ends once nothing is left', async (t) => {
+  const h = await harness(t)
+  const { id, tasks } = await batchedOrder(h, BATCHES.map((b, i) => (i === 2 ? { ...b, after: ['one'] } : b)))
+  await merged(h, tasks[0].id)
+  for (const b of plan(h, id).batches.slice(1)) await h.engine.deleteResearch(b.researchId)
+  h.engine.pump()
+  await h.settle()
+  assert.deepEqual(views(h, id).map((v) => v.state), ['done', 'lost', 'lost'])
+  assert.ok(!factoryLists(h.state()).running.some((x) => x.id === id))
 })

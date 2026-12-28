@@ -740,7 +740,7 @@ World.prototype.checkViews = function checkViews() {
   try {
     const lists = V.factoryLists(state)
     for (const item of [...lists.waiting, ...lists.running, ...lists.done]) {
-      V.statusLine(item, state.tasks, now); V.stepsOf(item, state.templates); V.waitedFor(item, now); V.typeLabel(item, state.templates); V.outcomeLine(item)
+      V.statusLine(item, state.tasks, now, state.researches); V.stepsOf(item, state.templates, state); V.waitedFor(item, now); V.typeLabel(item, state.templates); V.outcomeLine(item)
       const asks = item.kind === 'task' ? V.taskAsk(item.task) : V.planStop(item.plan)
       if (item.kind === 'task' ? item.task.status === 'waiting' : item.plan.status === 'waiting') {
         const silent = (item.task ?? item.plan).waiting?.kind === 'permission'
@@ -831,7 +831,11 @@ function workOnStage(w, s, plan, rng, right) {
   if (role === 'architect') w.write(dir, 'architecture.md', flawed ? '不完整' : body(G.ARCHITECTURE_SECTIONS))
   if (role === 'po') {
     w.write(dir, 'plan.md', '# 計畫\n呼叫端：無\n')
-    w.write(dir, 'tasks.json', flawed ? '[' : JSON.stringify({ tasks: [{ key: 'a', title: `批次 ${++w.d.uid}`, criteria: C.criteriaIds(w.text(dir, 'spec.md')) }] }))
+    const ids = C.criteriaIds(w.text(dir, 'spec.md'))
+    const split = ids.length > 1 && rng.chance(0.7)
+    if (split) w.write(dir, 'batches.json', JSON.stringify({ batches: ids.map((c, i) => ({ key: `b${i}`, title: `批 ${i}`, after: i && rng.chance(0.8) ? ['b0'] : [], criteria: [c] })) }))
+    else w.d.files.delete(norm(`${dir}\\batches.json`))
+    w.write(dir, 'tasks.json', flawed ? '[' : JSON.stringify({ tasks: [{ key: 'a', title: `批次 ${++w.d.uid}`, criteria: split ? ids.slice(0, 1) : ids }] }))
     w.write(dir, 'scope.json', JSON.stringify({ files: ['src/a.ts'], contract: false, data: false, deps: false, reversible: true, checks: [], questions: [] }))
   }
   w.count(`agent works as ${role}`)
@@ -1050,6 +1054,13 @@ export const OPS = {
   planKind: [2, (w, rng) => {
     const plan = pickPlan(w, rng)
     if (plan) w.call(`plan kind ${plan.id} (${plan.status})`, () => w.engine.setResearchKind(plan.id, rng.pick(C.RESEARCH_KINDS)))
+  }],
+  batch: [3, (w, rng) => {
+    const plan = pickPlan(w, rng, (r) => r.batches?.length && r.status === 'confirmed')
+    if (!plan) return
+    const [key, action] = [rng.pick(plan.batches).key, rng.pick(['cancel', 'start'])]
+    w.count(`batch ${action}`)
+    w.call(`batch ${plan.id} ${key} ${action}`, () => w.engine.setBatch(plan.id, key, action))
   }],
   planRoute: [2, (w, rng) => {
     const plan = pickPlan(w, rng)
@@ -1322,6 +1333,12 @@ async function finishAll(w, rng, limit = 160) {
     w.call('check sessions', () => w.engine.checkSessions())
     await quiet()
     w.check()
+  }
+  for (const order of w.plans.filter((r) => r.status === 'confirmed' && r.batches)) {
+    const views = G.batchViews(order, w.d.state)
+    w.count(`order ends: ${views.map((v) => v.state).join(' ')}`)
+    const held = views.find((v) => v.state === 'waiting' && !v.waitsFor.length)
+    if (held && !w.violations.length) w.violation('batch-never-opened', held.batch)
   }
   const stuck = left()
   if (stuck.length && !w.violations.length) {

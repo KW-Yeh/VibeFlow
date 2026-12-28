@@ -21,7 +21,7 @@ import {
   type ScopeQuestion,
 } from './canvas'
 import { readsCold, ROLE_LABELS, type RoleId } from './canvas-roles'
-import { ARCHITECTURE_SECTIONS, BRIEF_SECTIONS, STAGE_FILES, UX_SECTIONS, type StageRole } from './canvas-stages'
+import { ARCHITECTURE_SECTIONS, BRIEF_SECTIONS, MAX_STORIES, STAGE_FILES, UX_SECTIONS, type StageRole } from './canvas-stages'
 import { BOARD_CLI_SETUP } from './launch'
 import { CATCH_MOMENTS } from './taste/types'
 
@@ -132,6 +132,14 @@ const SIZING = [
   ...LARGE_ROLES,
 ]
 
+const BATCHES_FORMAT = [
+  'batches.json 的格式：',
+  '{ "batches": [ { "key": "a", "title": "<短標題>", "goal": "<做完之後什麼會成立>", "after": ["<要先完成的批次 key>"], "criteria": ["AC-1"] } ] }',
+  `- 一批是一塊可以單獨上線的能力，由 1 到 ${MAX_STORIES} 個 story 組成。第一個就是 tasks.json 拆的那一批，不能等別批。`,
+  '- spec.md 的每一條驗收條件剛好屬於一批。',
+  '- after 只寫真正的前提：沒有先後關係的批次可以同時進行。',
+]
+
 /** Which file one role of a large order writes and what goes into it. */
 function stageFormat(role: RoleId, kind: ResearchKind | undefined, roles: readonly RoleId[], templates: readonly LoopTemplate[]): string[] {
   const list = (names: readonly string[]) => names.map((n) => `「## ${n}」`).join('')
@@ -156,7 +164,14 @@ function stageFormat(role: RoleId, kind: ResearchKind | undefined, roles: readon
     case 'architect':
       return [`- architecture.md：段落${list(ARCHITECTURE_SECTIONS)}。沒有內容的段落寫「無」。「共用決策」每一條寫出規定、適用在哪裡、防止什麼問題。`]
     default:
-      return [...researchOutputs(kind ?? 'feature').slice(1), '', ...TASKS_FORMAT.slice(2), ...customFlows(templates), '', ...SCOPE_FORMAT, '- questions 要收進 spec.md「待確認事項」的每一條。']
+      return [
+        '- batches.json：把整張訂單切成批次（格式見下）。整張一次做得完時不用寫。',
+        ...researchOutputs(kind ?? 'feature').slice(1).map((l) => (l.startsWith('- tasks.json') ? '- tasks.json：第一批的 story（格式見下）。其他批等前一批合併後才細拆，現在不用拆。' : l)),
+        '',
+        ...BATCHES_FORMAT,
+        '',
+        ...TASKS_FORMAT.slice(2), ...customFlows(templates), '', ...SCOPE_FORMAT, '- files 等欄位只算第一批；questions 要收進 spec.md「待確認事項」的每一條。',
+      ]
   }
 }
 
@@ -173,13 +188,22 @@ export function stageGuide(input: { role: RoleId; text: string; kind?: ResearchK
 }
 
 /** What a planning session writes and how, once the size and the kind are known. `role` is its duty and method. */
-export function planGuide(input: { route: ResearchRoute; kind: ResearchKind; role: string; templates: readonly LoopTemplate[] }): string {
+export function planGuide(input: { route: ResearchRoute; kind: ResearchKind; role: string; batch?: boolean; templates: readonly LoopTemplate[] }): string {
   const { route, kind, role, templates } = input
   const head = role ? [role, ''] : []
   if (kind === 'investigation') return [...head, '## 要寫的檔案', '', ...researchOutputs(kind)].join('\n')
   return [
     ...head,
     ...(kind === 'feature' ? [] : ['專案資料夾唯讀：重現或盤點用的腳本寫在目前的工作目錄。現在只規劃，不修改程式。', '']),
+    ...(input.batch ? [
+      '## 這一批的規格',
+      '',
+      '- 只規劃這一批。spec.md 只放這一批負責的驗收條件，沿用 order-spec.md 的編號，不要重新編號。',
+      `- 拆成 1 到 ${MAX_STORIES} 個 story。`,
+      '- 先讀前面批次實際合併的程式碼，以它為準，不要只看當初的計畫。',
+      '- architecture.md 的共用決策不成立時，停下來寫出矛盾問使用者。使用者決定後，把結果寫進 spec.md 的「## 共用決策的變更」，之後的批次會照它做。沒有就不用寫這一段。',
+      '',
+    ] : []),
     '## 要寫的檔案',
     '',
     ...(route === 'quick' ? [...QUICK_FORMAT, '', ...SCOPE_FORMAT] : [...researchOutputs(kind), '', ...TASKS_FORMAT, ...customFlows(templates), '', ...SCOPE_FORMAT]),
@@ -207,6 +231,8 @@ export interface ResearchBriefInput {
   guided?: boolean
   /** A role that takes over, with what it is given and who may be asked to redo their part. */
   stage?: { role: RoleId; given: readonly { file: string; owner: StageRole }[]; back: readonly RoleId[]; note?: string; again: boolean }
+  /** One batch of a large order that was confirmed before. */
+  batch?: { order: string; title: string; goal?: string; criteria: readonly string[]; files: readonly string[] }
   /** The order was cleared up first: what came out is in brief.md. */
   briefed?: boolean
   templates?: readonly LoopTemplate[]
@@ -280,6 +306,19 @@ export function researchPrompt(input: ResearchBriefInput): string {
     ].join('\n')
   }
   if (input.briefed) lines.push('這件事已經先釐清過，結論在工作目錄的 brief.md，先讀過，依它的方向規劃。', '')
+  if (input.batch) {
+    const { order, title, goal, criteria, files } = input.batch
+    lines.push(
+      `這是大型訂單「${order}」的一批：${title}。${goal ?? ''}`,
+      `負責的驗收條件：${criteria.join('、')}`,
+      '',
+      '整張訂單已經定案的檔案，先讀過，不要改：',
+      ...files.map((f) => `- ${f}`),
+      '前面批次的 PR 已經合併，但專案資料夾可能還沒更新：用 git log、git show 看遠端的 base branch（例如 origin/main）。',
+      ''
+    )
+    if (input.guided) return [...lines, `讀工作目錄的 ${GUIDE_FILE}，依它寫出這一批的產出並回報完成。`].join('\n')
+  }
   const { kind, route } = input
   const chosen = [route && `規模：${ROUTE_LABELS[route]}（使用者指定，不能改）`, kind && `類型：${RESEARCH_KIND_LABELS[kind]}（使用者指定，不能改）`].filter(Boolean)
   if (chosen.length) lines.push(...chosen as string[], '')

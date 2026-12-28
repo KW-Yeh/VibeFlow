@@ -107,7 +107,7 @@ import { WAIT_ACTIONS, planActions, type DecideAction, type PlanAction } from '.
 import { createAdjusting } from './canvas-adjusting'
 import { QUIT_AT_ONCE, nightOpenings } from './canvas-night'
 import type { PreflightResult } from './canvas-preflight'
-import { givenFiles, MAX_SEND_BACKS, nextRole, planOrder, rolesBefore, sizeOf, STAGE_FILES, STAGE_LABELS, stageOf, stageProblems, type StageFiles, type StageRole } from './canvas-stages'
+import { batchViews, givenFiles, MAX_SEND_BACKS, parseBatches, storyProblems, nextRole, planOrder, rolesBefore, sizeOf, STAGE_FILES, STAGE_LABELS, stageOf, stageProblems, type StageFiles, type StageRole } from './canvas-stages'
 import { plannerOf, readsCold, roleAgent, stepMethods, withRoleAgents, type MethodId, type RoleId, type RolesSettings } from './canvas-roles'
 import { createShift } from './canvas-shift'
 import { scopeViolations, taskChanges } from './canvas-scope'
@@ -232,6 +232,8 @@ export interface CreateResearchInput {
   /** The person said how big it is. */
   route?: ResearchRoute
   attachments?: AttachmentInput[]
+  /** One batch of a large order. */
+  batch?: { parentId: string; batchKey: string }
   /** Where its tasks run once the plan is confirmed. */
   cloud?: CloudEnvironment
 }
@@ -269,6 +271,9 @@ const AT_ONCE = `的 agent ${QUIT_AT_ONCE}了，可能沒有安裝、沒有登�
 const SILENT = 'agent 一直沒有動靜，可能停在信任資料夾或登入的畫面'
 /** The person acted: what VibeFlow tried by itself starts over. */
 const FRESH = { fixes: undefined, reminded: undefined, firstReply: undefined, reopened: undefined }
+/** What a batch's plan is given of its order, in its own folder. */
+const ORDER_FILES = ['order-spec.md', 'ux.md', 'architecture.md', 'previous.md']
+const CHANGED_DECISIONS = '共用決策的變更'
 const PLAN_FRESH = { handoff: undefined, reminded: undefined, firstReply: undefined, reopened: undefined }
 /** At work again without the page: maybe the person in the terminal, maybe the agent by itself, so the limits stay. */
 const TALKED = { firstReply: undefined }
@@ -504,13 +509,14 @@ export function createCanvasEngine(deps: CanvasDeps) {
   function researchFiles(id: string): StageFiles & { scope: string | null } {
     const dir = deps.researchDir(id)
     const read = (name: string) => deps.readText(path.join(dir, name))
-    return { spec: read('spec.md'), plan: read('plan.md'), tasks: read('tasks.json'), conclusion: read('conclusion.md'), scope: read('scope.json'), brief: read('brief.md'), ux: read('ux.md'), architecture: read('architecture.md') }
+    return { spec: read('spec.md'), plan: read('plan.md'), tasks: read('tasks.json'), conclusion: read('conclusion.md'), scope: read('scope.json'), brief: read('brief.md'), ux: read('ux.md'), architecture: read('architecture.md'), batches: read('batches.json') }
   }
 
   /** What the plan still lacks for its size and kind, in the agent's words. */
   function planProblems(r: Research, files = researchFiles(r.id)): string[] {
     const role = stageOf(r)
     if (role !== 'intake') return [...takenOver(r, role), ...stageProblems(role, r.kind, files)]
+    if (r.parentId) return [...researchProblems(r.kind, files), ...storyProblems(files.tasks)]
     if (sizeOf(r) === 'large') return ['還沒回報這次需要哪些角色：VF canvas research route large --kind <類型> --with <角色> --reason "<理由>"']
     if (r.route !== 'quick' || !r.kind || r.kind === 'investigation') return researchProblems(r.kind, { ...files, scope: r.asksScope ? files.scope : undefined })
     const { problems, tooBig } = quickProblems(files)
@@ -541,8 +547,8 @@ export function createCanvasEngine(deps: CanvasDeps) {
     }
     const route = sizeOf(r) ?? 'standard'
     if (!r.kind || route === 'large' || route === 'clarify') return null
-    const by = plannerOf(route, r.kind)
-    return planGuide({ route, kind: r.kind, role: by ? deps.roleText(by.role, by.methods, settings.roles?.[by.role]?.extra) : '', templates })
+    const by = r.parentId ? { role: 'po' as const, methods: ['slicing', 'readiness'] as MethodId[] } : plannerOf(route, r.kind)
+    return planGuide({ route, kind: r.kind, batch: Boolean(r.parentId), role: by ? deps.roleText(by.role, by.methods, settings.roles?.[by.role]?.extra) : '', templates })
   }
 
   function writeGuide(id: string): void {
@@ -554,6 +560,15 @@ export function createCanvasEngine(deps: CanvasDeps) {
 
   function planTarget(r: Research): ProgressTarget {
     return { taskId: researchSessionKey(r), agent: r.agent, worktreePath: deps.researchDir(r.id), sessionId: r.agent === 'claude' ? r.sessionId : undefined, since: r.stages?.at(-1)?.startedAt ?? r.createdAt }
+  }
+
+  /** What a batch's plan is told of its order. */
+  function batchBrief(r: Research) {
+    const order = r.parentId ? findResearch(r.parentId) : undefined
+    const batch = order?.batches?.find((b) => b.key === r.batchKey)
+    if (!order || !batch) return undefined
+    const files = ORDER_FILES.filter((f) => deps.readText(path.join(deps.researchDir(r.id), f)) !== null)
+    return { order: order.title, title: batch.title, goal: batch.goal, criteria: batch.criteria, files }
   }
 
   /** Start planning, or with `back` go on in its own conversation where there is one; `say` is the next thing it is told. */
@@ -573,12 +588,13 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const canWrite = await deps.canWrite()
     // Nothing is left for the agent to judge.
     const role = stageOf(r)
-    const guided = canWrite && role === 'intake' && Boolean(r.kindByUser && (r.routeByUser || r.kind === 'investigation')) && sizeOf(r) !== 'large'
+    const guided = canWrite && role === 'intake' && Boolean(r.parentId || (r.kindByUser && (r.routeByUser || r.kind === 'investigation'))) && sizeOf(r) !== 'large'
     if (guided || role !== 'intake') writeGuide(id)
     const own = role === 'intake' ? [] : STAGE_FILES[role] ?? []
     const brief = {
       title: r.title, background: r.background, projectPath: r.projectPath, kind: r.kindByUser ? r.kind : undefined, route: r.routeByUser ? r.route : undefined, guided, templates: state().templates,
       attachments: r.attachments?.map((name) => path.join(cwd, ATTACHMENTS, name)), canWrite,
+      batch: batchBrief(r),
       briefed: r.stages?.some((x) => x.role === 'analyst'),
       ...(role === 'intake' ? {} : {
         stage: {
@@ -648,10 +664,19 @@ export function createCanvasEngine(deps: CanvasDeps) {
       ...(attachments.length ? { attachments } : {}),
       ...(input.schedule === 'night' ? { schedule: 'night' as const } : {}),
       ...(input.cloud ? { cloud: input.cloud } : {}),
+      ...(input.batch ?? {}),
       ...(planSha ? { planSha } : {}),
       baseline: await workingFiles(input.projectPath),
     }
-    deps.mutate((s) => ({ ...s, researches: [...s.researches, research] }))
+    const { batch } = input
+    // In one write: a host that ends in between must not plan the batch twice, or never.
+    deps.mutate((s) => ({
+      ...s,
+      researches: [
+        ...s.researches.map((r) => (r.id === batch?.parentId ? { ...r, batches: r.batches?.map((b) => (b.key === batch.batchKey ? { ...b, researchId: id, cancelled: undefined } : b)) } : r)),
+        research,
+      ],
+    }))
     deps.changed()
     await guarded(id, () => launchResearch(id)).catch((err: unknown) => {
       planWait(id, { kind: 'launch_failed', reason: `規劃啟動失敗：${(err as Error).message.slice(0, REASON_MAX)}` })
@@ -670,7 +695,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     const r = requireResearch(id)
     requireIntake(r)
     if (r.route === 'large' && kind !== 'investigation') fail('ROLES_MISSING', '這份規劃是大型，連同需要的角色一起回報：VF canvas research route large --kind <類型> --with <角色> --reason "<理由>"')
-    if (!r.kindByUser) patchResearch(id, (q) => ({ ...q, kind, kindHistory: withKind(q, kind, 'agent', reason), handoff: undefined, roles: undefined, rolesReason: undefined }))
+    if (!r.kindByUser) patchResearch(id, (q) => ({ ...q, kind, kindHistory: withKind(q, kind, 'agent', reason), handoff: undefined, roles: undefined, rolesReason: undefined, batches: undefined }))
     writeGuide(id)
     deps.changed()
     return requireResearch(id)
@@ -704,7 +729,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       ...(q.kind === kind ? {} : { kind, kindHistory: withKind(q, kind, 'agent', opts.reason) }),
       ...(route === 'large'
         ? { roles: planOrder(opts.with ?? [], state().settings.roles), rolesReason: opts.reason?.trim().slice(0, REASON_MAX) || undefined, handoff: { role: 'pm' as const } }
-        : { roles: undefined, rolesReason: undefined, handoff: undefined }),
+        : { roles: undefined, rolesReason: undefined, batches: undefined, handoff: undefined }),
     }))
     if (route !== 'large') writeGuide(id)
     deps.changed()
@@ -712,6 +737,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   }
 
   function requireIntake(r: Research): void {
+    if (r.parentId) fail('NOT_YOUR_PART', '這是大型訂單的一批，類型與規模已經決定了。照 guide.md 寫出產出，再執行 VF canvas research done')
     if (stageOf(r) !== 'intake') fail('NOT_YOUR_PART', '規模已經決定了。照 guide.md 做完你負責的部分，再執行 VF canvas research done')
   }
 
@@ -835,12 +861,14 @@ export function createCanvasEngine(deps: CanvasDeps) {
         return { ok: true, problems: [] }
       }
       const parsed = files.tasks && r.kind !== 'investigation' ? parseProposals(files.tasks) : null
+      const split = role === 'po' && files.batches ? parseBatches(files.batches) : null
+      const batches = split && 'batches' in split && split.batches.length > 1 ? split.batches : undefined
       const suggested = r.kind ? LOOP_FOR_KIND[r.kind] : null
       const known = (loop: string | undefined) => state().templates.some((t) => t.id === loop)
       const proposals = r.route === 'quick' && r.kind !== 'investigation'
         ? [{ key: 'a', title: r.title, after: [], loop: builtinTemplateId('quick'), ...(r.cloud ? { cloud: r.cloud } : {}) }]
         : parsed && 'proposals' in parsed
-        ? parsed.proposals.map((p) => ({ ...p, ...(known(p.loop) || !suggested ? {} : { loop: suggested }), ...(r.cloud ? { cloud: r.cloud } : {}) }))
+        ? parsed.proposals.map((p) => ({ ...p, ...(batches && !p.criteria?.length ? { criteria: batches[0].criteria } : {}), ...(known(p.loop) || !suggested ? {} : { loop: suggested }), ...(r.cloud ? { cloud: r.cloud } : {}) }))
         : undefined
       const read = files.scope && r.kind !== 'investigation' ? parseScope(files.scope) : null
       const scope = read && 'scope' in read ? read.scope : undefined
@@ -859,6 +887,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
         settledAt: opts.settledAt,
         reopenedAt: undefined,
         ...(proposals ? { proposals } : {}),
+        batches,
       }))
       deps.changed()
       if (ready && !ready.autoPass) deps.notify('ready', ready)
@@ -926,6 +955,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
 
   async function changePlan(id: string, what: string, change: (r: Research) => Partial<Research>): Promise<Research> {
     const now = requireResearch(id)
+    if (now.parentId) fail('BATCH_PLAN', '這是大型訂單的一批，類型與規模跟著訂單')
     const wanted = { ...now, ...change(now) }
     const staged = stageOf(now) !== 'intake'
     // Finding out what it is about goes on whatever kind it turns out to be.
@@ -943,6 +973,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
           ...q,
           ...change(q),
           proposals: undefined,
+          batches: undefined,
           ...(role === 'pm' ? {} : { roles: undefined, rolesReason: undefined }),
           ...(role === 'intake' && to === 'clarify' ? { route: undefined, routeByUser: undefined } : {}),
         }))
@@ -975,6 +1006,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
         reopenedAt: undefined,
         problems: undefined,
         proposals: undefined,
+        batches: undefined,
         roles: undefined,
         rolesReason: undefined,
       }))!
@@ -1125,7 +1157,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   /** Tasks are given a spec and a plan, so what else was decided goes with the plan. */
   function sharedPlan({ plan, ux, architecture }: StageFiles): string | null {
     const shared = [ux && `# 畫面（ux.md）\n\n${ux}`, architecture && `# 共用決策（architecture.md）\n\n${architecture}`].filter(Boolean)
-    return shared.length ? [plan, ...shared].filter(Boolean).join('\n\n') : plan
+    return shared.length ? [plan, `以下是整張訂單共用的決定，每張任務都照它做。做的時候發現其中一條不成立，就在報告最後加上「## ${CHANGED_DECISIONS}」寫出改成什麼、為什麼，之後的批次會照它做。`, ...shared].filter(Boolean).join('\n\n') : plan
   }
 
   /** 確認，產出 N 張任務 (AC-2). */
@@ -1191,6 +1223,89 @@ export function createCanvasEngine(deps: CanvasDeps) {
     if (opts.start) startOnSuggested(tasks, opts.schedule === 'night')
     await closeResearchSession(id)
     return tasks.map((t) => findTask(t.id) ?? t)
+  }
+
+  /** What was done in the batches before, for the next one to go by. */
+  function pastBatches(order: Research): string {
+    const s = state()
+    return batchViews(order, s).flatMap((v, i) => {
+      if (v.state !== 'done') return []
+      const spec = v.plan && researchFiles(v.plan.id).spec
+      const changed = spec && section(spec, new RegExp(CHANGED_DECISIONS))
+      return [[
+        `# 第 ${i + 1} 批：${v.batch.title}`,
+        ...(changed ? [`## ${CHANGED_DECISIONS}\n${changed}`] : []),
+        ...v.tasks.flatMap((t) => {
+          const reports = t.runs.map((r) => runReport(t.id, r.seq))
+          const changes = reports.flatMap((text) => section(text, new RegExp(CHANGED_DECISIONS)) ?? [])
+          const made = [...t.runs].reverse().find((r) => t.placement?.nodes.find((n) => n.id === r.nodeId)?.kind === 'implement')
+          return [
+            `## ${t.title}`,
+            t.pr ? `PR：${t.pr.url}` : '沒有 PR',
+            ...(changes.length ? [`${CHANGED_DECISIONS}：\n${changes.join('\n')}`] : []),
+            ...(made ? [`實作報告：\n${runReport(t.id, made.seq).slice(0, 4000)}`] : []),
+          ]
+        }),
+      ].join('\n\n')]
+    }).join('\n\n')
+  }
+
+  const openingBatches = new Set<string>()
+
+  /** Split the next batch, now that what it builds on is there. */
+  async function openBatch(orderId: string, key: string): Promise<void> {
+    const name = `${orderId}:${key}`
+    const order = requireResearch(orderId)
+    const batch = order.batches?.find((b) => b.key === key)
+    if (!batch || openingBatches.has(name)) return
+    openingBatches.add(name)
+    try {
+      const planner = order.planner ?? { agent: order.agent, model: order.model, effort: order.effort }
+      const files = researchFiles(orderId)
+      const past = pastBatches(order)
+      await createResearch({
+        title: `${order.title}：${batch.title}`,
+        background: order.background,
+        projectPath: order.projectPath,
+        ...roleAgent(state().settings.roles, 'po', planner),
+        kind: order.kind,
+        schedule: order.schedule,
+        cloud: order.cloud,
+        batch: { parentId: orderId, batchKey: key },
+      }, (dir) => {
+        fs.mkdirSync(dir, { recursive: true })
+        const give = { 'order-spec.md': files.spec, 'ux.md': files.ux, 'architecture.md': files.architecture, 'previous.md': past }
+        for (const [file, text] of Object.entries(give)) if (text) fs.writeFileSync(path.join(dir, file), text)
+      })
+    } finally {
+      openingBatches.delete(name)
+    }
+  }
+
+  /** Batches whose turn it is. */
+  function nextBatches(): void {
+    const s = state()
+    for (const order of s.researches) {
+      if (order.status !== 'confirmed' || !order.batches) continue
+      for (const v of batchViews(order, s)) {
+        if (v.state === 'waiting' && !v.waitsFor.length && !openingBatches.has(`${order.id}:${v.batch.key}`)) later(openBatch(order.id, v.batch.key))
+      }
+    }
+  }
+
+  /** 取消這一批, or 直接開始 one that would go on waiting. */
+  async function setBatch(orderId: string, key: string, action: 'cancel' | 'start'): Promise<void> {
+    const order = requireResearch(orderId)
+    const view = batchViews(order, state()).find((v) => v.batch.key === key)
+    if (order.status !== 'confirmed' || !view) fail('UNKNOWN_BATCH', '找不到這一批')
+    const first = order.batches![0].key === key
+    if (action === 'cancel') {
+      if (view.state !== 'waiting' || openingBatches.has(`${orderId}:${key}`)) fail('BATCH_STARTED', '這一批已經開始，直接處理它的規劃與任務')
+      patchResearch(orderId, (q) => ({ ...q, batches: q.batches!.map((b) => (b.key === key ? { ...b, cancelled: true } : b)) }))
+      return deps.changed()
+    }
+    if (first || !['waiting', 'cancelled', 'lost'].includes(view.state)) fail('BATCH_STARTED', '這一批已經開始了')
+    await openBatch(orderId, key)
   }
 
   async function deleteResearch(id: string): Promise<void> {
@@ -1556,6 +1671,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     }
     if (touched) deps.changed()
     night.sync()
+    nextBatches()
   }
 
   /** Begin, or go on, at the step the task stands at, with what that was sent with. */
@@ -3176,6 +3292,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     reportKind,
     reportRoute,
     reportBack,
+    setBatch,
     setResearchRoute,
     researchDone: (id: string) => researchDone(id),
     recheckResearch,

@@ -2991,6 +2991,12 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       const p = obj<{ researchId: unknown; route: unknown }>(payload, 'payload')
       return canvas.setResearchRoute(str(p.researchId, 'researchId'), researchRoute(p.route))
     },
+    'canvas:research:batch': (payload) => {
+      const p = obj<{ researchId: unknown; key: unknown; action: unknown }>(payload, 'payload')
+      const action = str(p.action, 'action')
+      if (action !== 'cancel' && action !== 'start') invalid('action must be cancel or start')
+      return canvas.setBatch(str(p.researchId, 'researchId'), str(p.key, 'key'), action as 'cancel' | 'start')
+    },
     'canvas:research:continue': (payload) => {
       const p = obj<{ researchId: unknown; text?: unknown; role?: unknown }>(payload, 'payload')
       const text = p.text === undefined ? undefined : str(p.text, 'text')

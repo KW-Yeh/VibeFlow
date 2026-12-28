@@ -465,6 +465,8 @@ export function createBridge(t: BridgeTransport) {
     submit: (input: { text: string; projectPath: string; agent?: AgentCliId; model?: string; effort?: AgentEffort; schedule?: PlanSchedule; kind?: ResearchKind; route?: ResearchRoute; attachments?: AttachmentInput[]; cloud?: CloudChoice | null }): Promise<{ id: string }> => t.invoke('canvas:submit', input),
     setResearchKind: (input: { researchId: string; kind: ResearchKind }): Promise<Research> => t.invoke('canvas:research:kind', input),
     setResearchRoute: (input: { researchId: string; route: ResearchRoute }): Promise<Research> => t.invoke('canvas:research:route', input),
+    /** One batch of a large order: leave it out, or split it now instead of waiting. */
+    setBatch: (input: { researchId: string; key: string; action: 'cancel' | 'start' }): Promise<void> => t.invoke('canvas:research:batch', input),
     /** `role`: who of a large plan that waits for its confirmation is to redo their part. */
     continueResearch: (input: { researchId: string; text?: string; role?: RoleId }): Promise<Research> => t.invoke('canvas:research:continue', input),
     /** The person's answer to a plan that stopped. */

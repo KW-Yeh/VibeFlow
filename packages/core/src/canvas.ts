@@ -11,7 +11,7 @@ import type { PermissionRequest } from './permission-request'
 import type { QuotaWait } from './store'
 import type { AdjustEffect, AdjustPlan } from './canvas-adjust'
 import type { PrWatchEvent } from './pr-watcher'
-import type { PlanStage, StageRole } from './canvas-stages'
+import type { PlanBatch, PlanStage, StageRole } from './canvas-stages'
 import { ROLE_FOR_KIND, ROLE_IDS, type RoleId, type RolesSettings } from './canvas-roles'
 
 export const CANVAS_STATE_VERSION = 3
@@ -151,6 +151,11 @@ export interface Research {
   /** Who takes over once the current turn ends. */
   handoff?: { role: StageRole; note?: string }
   sendBacks?: number
+  /** A large order's parts, in order; the first is what its own tasks do. */
+  batches?: PlanBatch[]
+  /** This plans one batch of that order. */
+  parentId?: string
+  batchKey?: string
   /** What it was started with; `agent`, `model` and `effort` are the current role's. */
   planner?: PlanningAgent
   /** Its instructions asked for scope.json; researches from before that are not held to it. */
@@ -1391,8 +1396,8 @@ export function specProblems(kind: ResearchKind | undefined, spec: string, plan:
   return out
 }
 
-/** What the research's outputs still lack for its kind; empty = ready to confirm. */
-export function researchProblems(kind: ResearchKind | undefined, files: ResearchFiles): string[] {
+/** What the research's outputs still lack for its kind; empty = ready to confirm. `own`: the criteria its tasks have to cover, when that is not all of them. */
+export function researchProblems(kind: ResearchKind | undefined, files: ResearchFiles, own?: readonly string[]): string[] {
   if (!kind) return ['還沒有判斷研究類型（vibeflow canvas research kind <類型>）']
   const out: string[] = []
   if (kind === 'investigation') {
@@ -1420,7 +1425,7 @@ export function researchProblems(kind: ResearchKind | undefined, files: Research
       if (twice.length) out.push(`tasks.json 的 key 重複：${twice.join('、')}`)
       const ring = waitingRing(parsed.proposals)
       if (ring.length) out.push(`tasks.json 的 after 讓這些任務互相等待，沒有一張能開始：${ring.map((key) => `「${parsed.proposals.find((p) => p.key === key)!.title}」`).join('、')}`)
-      out.push(...assignmentProblems(criteriaIds(spec), parsed.proposals))
+      out.push(...assignmentProblems(own ?? criteriaIds(spec), parsed.proposals))
     }
   }
   if (files.scope !== undefined) {
