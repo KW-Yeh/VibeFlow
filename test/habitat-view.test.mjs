@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { HABITAT_LIMITS } from '../packages/core/src/habitat.ts'
 import { FLAT_LOOK, LOOK_KEYS, resolveLook } from '../packages/core/src/habitat-theme.ts'
 import {
-  AGENT_COLORS, EXAMPLES, EXAMPLES_SHOWN, addStrengths, contrast, freeColor, inkOn, insetOf, labelReach, lookAtRealism, ownLook, placeLabels, readableAccent, realismOf, residentsOf, turnPage,
+  AGENT_COLORS, EXAMPLES, EXAMPLES_SHOWN, addStrengths, contrast, freeColor, inkOn, insertMention, insetOf, labelReach, lookAtRealism, membersMatching, mentionAt, ownLook, placeLabels, readableAccent, realismOf, residentsOf, turnPage,
 } from '../renderer/lib/habitat-view.ts'
 
 const look = Object.fromEntries(LOOK_KEYS.map((key, i) => [key, i / 20 + 0.2]))
@@ -106,4 +106,32 @@ test('the suggested roles fill whole pages, go round at both ends and are within
     assert.ok(e.name.length <= HABITAT_LIMITS.name && e.instructions.length <= HABITAT_LIMITS.instructions && e.strengths.length <= HABITAT_LIMITS.strengths, e.name)
     assert.ok(e.strengths.every((word) => word.length <= HABITAT_LIMITS.strength), e.name)
   }
+})
+
+test('an @ before the caret asks for a name, unless it is an email\'s', () => {
+  const at = (text, caret = text.length) => mentionAt(text, caret)
+  assert.deepEqual(at('@'), { start: 0, query: '' })
+  assert.deepEqual(at('hi @al'), { start: 3, query: 'al' })
+  assert.deepEqual(at('請問@小'), { start: 2, query: '小' })
+  assert.deepEqual(at('好，＠小'), { start: 2, query: '小' })
+  assert.deepEqual(at('@Alex Wa'), { start: 0, query: 'Alex Wa' })
+  assert.deepEqual(at('@al 之後', 2), { start: 0, query: 'a' })
+  assert.equal(at('me@example'), null)
+  assert.equal(at('@ '), null)
+  assert.equal(at('@al\n'), null)
+  assert.equal(at('沒有'), null)
+  assert.equal(at('@al', 0), null)
+})
+
+test('the list keeps the names holding what was typed, and picking writes the whole one', () => {
+  const members = [{ name: 'Alex' }, { name: 'Alex Wang' }, { name: '小明' }]
+  assert.deepEqual(membersMatching(members, ''), members)
+  assert.deepEqual(membersMatching(members, 'WANG'), [members[1]])
+  assert.deepEqual(membersMatching(members, 'zz'), [])
+  const longerFirst = [{ name: 'Alex Wang' }, { name: 'Alex' }]
+  assert.deepEqual(membersMatching(longerFirst, 'al'), longerFirst)
+  assert.deepEqual(membersMatching(longerFirst, 'ALEX'), [longerFirst[1], longerFirst[0]])
+  assert.deepEqual(membersMatching(longerFirst, 'alex '), [longerFirst[1], longerFirst[0]])
+  assert.deepEqual(membersMatching(members, 'Alex Wang '), [])
+  assert.deepEqual(insertMention('請＠al幫忙', { start: 1, query: 'al' }, 'Alex'), { text: '請@Alex 幫忙', caret: 7 })
 })

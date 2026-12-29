@@ -141,7 +141,7 @@ export function RoomChat({ room, agents, onTerminal }: {
           </div>
         )}
         <Problem>{error}</Problem>
-        <TellBox key={room.id} of={`room:${room.id}`} label={direct ? `傳訊息給${direct.name}` : `傳訊息到${room.name}`} placeholder={direct ? (direct.status === 'asleep' ? `跟${direct.name}說話，它會先醒來` : `跟${direct.name}說話`) : members.length ? `傳訊息，會喚醒 ${members.length} 個 agent` : '還沒有成員'} busy={busy || !members.length} onSend={post} />
+        <TellBox key={room.id} of={`room:${room.id}`} label={direct ? `傳訊息給${direct.name}` : `傳訊息到${room.name}`} placeholder={direct ? (direct.status === 'asleep' ? `跟${direct.name}說話，它會先醒來` : `跟${direct.name}說話`) : members.length ? `傳訊息，會喚醒 ${members.length} 個 agent` : '還沒有成員'} busy={busy || !members.length} members={direct ? undefined : members} onSend={post} />
         {direct
           ? (
             <div className="flex items-center gap-2">
