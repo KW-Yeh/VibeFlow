@@ -198,7 +198,7 @@ export function TellBox({ of, label, placeholder, busy, members = [], onSend }: 
     const at = field.selectionStart === field.selectionEnd ? field.selectionStart : null
     const next = at === null ? null : mentionAt(field.value, at)
     if (next?.query !== mention?.query || next?.start !== mention?.start) setActive(0)
-    if (!next) setDismissed(null)
+    setDismissed((was) => (was === next?.start ? was : null))
     setCaret(at)
   }
   const pick = (name: string) => {

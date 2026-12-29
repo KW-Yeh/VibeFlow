@@ -3113,6 +3113,16 @@ test('Web UI: habitat — on by default, switched off and on again, an agent wak
   await mentions.getByRole('option').nth(0).click()
   assert.equal(await tell.inputValue(), `@${second.slice(1)} @${second.slice(1)} @${first.slice(1)} `)
   assert.ok(await tell.evaluate((box) => box === document.activeElement && box.selectionStart === box.value.length))
+  // An @ typed where a picked or closed one was deleted is a new one, though an earlier name stays.
+  const retype = async (keys) => {
+    for (let i = 0; i < keys; i++) await page.keyboard.press('Backspace')
+    await tell.pressSequentially('@')
+    await mentions.waitFor()
+  }
+  await retype(`@${first.slice(1)} `.length)
+  await page.keyboard.press('Escape')
+  await mentions.waitFor({ state: 'detached' })
+  await retype(1)
   await tell.fill('@沒有這個人')
   assert.equal(await mentions.count(), 0)
   await tell.fill('')
