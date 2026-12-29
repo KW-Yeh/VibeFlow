@@ -7,7 +7,8 @@ import { apparent, centreOf, drawLevels, type Level } from './levels'
 import { FUR_SHELLS, type MaterialKit } from './materials'
 import { melt, meltArea } from './melt'
 import { clamp, smooth } from './noise'
-import { addPart } from './parts'
+import { addPart, melts, toned } from './parts'
+import { expandParts } from './repeat'
 import { simplify } from './simplify'
 
 /*
@@ -65,12 +66,12 @@ export function characterMaker(theme: HabitatTheme, kit: MaterialKit, stuffOf: (
     const bare = (x: number, y: number, z: number) => eyes.reduce((k, eye) => Math.min(k, smooth(eye.size * 0.55, eye.size * 1.5, Math.hypot(x - eye.at[0], y - eye.at[1], z - eye.at[2]))), 1)
 
     const groups = new Map<number, { melted: ThemePart[]; plain: ThemePart[] }>()
-    for (const part of character.parts) {
+    for (const part of expandParts(character.parts)) {
       const bone = boneOf(part.joint)
       const group = groups.get(bone) ?? { melted: [], plain: [] }
       groups.set(bone, group)
-      const melts = part.blend !== undefined && part.blend > 0 && part.shape !== 'foliage' && stuff(part.material).surface !== 'glass'
-      ;(melts ? group.melted : group.plain).push(part)
+      const one = melts(part) && stuff(part.material).surface !== 'glass'
+      ;(one ? group.melted : group.plain).push(part)
     }
     const cell = Math.sqrt((2 * [...groups.values()].reduce((sum, g) => sum + meltArea(g.melted), 0)) / MELT_TRIANGLES)
 
@@ -100,7 +101,7 @@ export function characterMaker(theme: HabitatTheme, kit: MaterialKit, stuffOf: (
       const own = clamp(Math.min(cell, Math.min(...group.melted.map((p) => Math.min(...p.size))) * 0.4), cell * 0.6, cell)
       const skin = melt({ own: group.melted, parent: above.length ? { parts: above, pivot: pivots[bone] } : undefined }, own)
       const shapes = [...group.melted, ...above]
-      const stuffs = shapes.map((part) => stuff(part.material)), lengths = shapes.map((part, i) => furLength(stuffs[i], part))
+      const stuffs = shapes.map((part) => toned(stuff(part.material), part.tone)), lengths = shapes.map((part, i) => furLength(stuffs[i], part))
       // The picture runs on across a seam, so one joint has one scale: that of its longest fur, else of its largest part.
       const lead = group.melted.map((part, i) => ({ grain: stuffs[i].grain, weight: lengths[i] * 1e3 + meltArea([part]) }))
       const { grain } = lead.reduce((p, q) => (q.weight > p.weight ? q : p))
@@ -205,11 +206,11 @@ export function characterMaker(theme: HabitatTheme, kit: MaterialKit, stuffOf: (
         return mesh
       }
       const sizeFor = (camera: THREE.Camera) => apparent(camera, centreOf(root), 0, character.height)
-      const skin = add(build.solid, () => kit.solid(colour, true), 'skin', true)
+      const skin = add(build.solid, () => kit.solid(colour, { skinned: true }), 'skin', true)
       if (skin) drawLevels(skin, build.skinLevels, (camera) => levelAt(sizeFor(camera)))
-      const leaves = add(build.foliage, () => kit.foliage(colour, true), 'leaves', true)
+      const leaves = add(build.foliage, () => kit.foliage(colour, { skinned: true }), 'leaves', true)
       if (leaves) leaves.customDepthMaterial = kit.leafDepth()
-      const pane = add(build.glass, () => kit.glass(colour, true), 'glass', false)
+      const pane = add(build.glass, () => kit.glass(colour, { skinned: true }), 'glass', false)
       if (pane) pane.renderOrder = 2
       const coat = add(build.fur, () => kit.fur(colour), 'coat', false)
       if (coat) {

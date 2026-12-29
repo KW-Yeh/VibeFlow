@@ -37,7 +37,7 @@ export const LOOK_ASPECTS: Record<LookKey, { label: string; term: string; hint: 
 /** What a material looks like up close; picks its generated noise, normal and roughness maps. */
 export const SURFACES = [
   'plain', 'grass', 'soil', 'bark', 'wood', 'leaf', 'stone', 'plaster', 'brick', 'tile', 'metal',
-  'fabric', 'carpet', 'fur', 'feather', 'skin', 'paper', 'glass', 'screen',
+  'fabric', 'carpet', 'fur', 'feather', 'skin', 'paper', 'glass', 'screen', 'tatami',
 ] as const
 export type Surface = (typeof SURFACES)[number]
 
@@ -58,11 +58,30 @@ export interface ThemeMaterial {
   grain?: number
 }
 
-export const SHAPES = ['box', 'sphere', 'capsule', 'cylinder', 'cone', 'torus', 'lathe', 'foliage'] as const
+export const SHAPES = [
+  'box', 'sphere', 'capsule', 'cylinder', 'cone', 'torus', 'lathe', 'foliage',
+  'tube', 'petal', 'cushion', 'drape', 'curtain', 'text',
+] as const
 export type Shape = (typeof SHAPES)[number]
 
+/** The same part again and again; a list of these multiplies, the first one innermost. */
+export interface ThemeRepeat {
+  count: number
+  /** From one copy to the next, in metres along the part's own axes (after its `turn`). */
+  step?: Vec3
+  /** Degrees each copy goes on round the object's own y axis. */
+  spin?: number
+  /** Every other row of this repeat starts this share of the first repeat's step further on: roof tiles, bricks. */
+  stagger?: number
+}
+
 export interface ThemePart {
-  /** `foliage` fills the ellipsoid with leaf cards; `lathe` turns `profile` about y. */
+  /**
+   * `foliage` fills the ellipsoid with leaf cards; `lathe` turns `profile` about y; `tube` follows `path`;
+   * `petal` is one curved leaf from its foot (bottom) to its tip, leaning over by its depth; `cushion` is a
+   * puffed square; `drape` is a cloth hanging over its own flat top; `curtain` hangs in folds; `text` is
+   * writing cut out of the material, facing +z.
+   */
   shape: Shape
   /** Full width, height and depth in metres, before `turn`. A capsule and a cylinder stand along y; a torus lies flat. */
   size: Vec3
@@ -81,6 +100,19 @@ export interface ThemePart {
   profile?: Vec2[]
   /** Parts with a blend under one joint melt into a single smooth surface; the value is the seam width in metres. */
   blend?: number
+  /** tube: points it passes through, each as a share of `size` from -0.5 to 0.5. */
+  path?: Vec3[]
+  /** tube: metres across; `taper` thins it towards the end. */
+  thick?: number
+  /** curtain, drape: how many folds. */
+  folds?: number
+  /** text: what it says, up to 12 characters. Written downwards when the part is taller than wide. */
+  text?: string
+  /** Darker (-1) to lighter (1) than its material. */
+  tone?: number
+  repeat?: ThemeRepeat[]
+  /** How unlike each other the repeated copies are, 0 to 1: place, turn and tone. */
+  vary?: number
   /** Characters only: which joint moves this part; absent = `body`. */
   joint?: string
 }
@@ -100,6 +132,13 @@ export interface ThemePlacement {
   /** Turn about y. */
   turn?: number
   scale?: number
+  /** Many copies in a line through these points [x, z], each turned along it: fences, stepping stones, lanterns. */
+  row?: { points: Vec2[]; count: number }
+  /**
+   * A wall that steps aside: the compass direction it stands in as seen from the middle of the scene, in degrees
+   * (0 = +z, 90 = +x). It fades out while the camera looks from there, and still casts its shadow.
+   */
+  cutaway?: number
   /** Many copies instead of one: a random spread that keeps off stations, paths, mirrors and rests. */
   scatter?: { count: number; area: [x: number, z: number, width: number, depth: number]; seed?: number; scale?: Vec2; keepOff?: number }
 }
@@ -150,8 +189,8 @@ export interface ThemeMirror {
   at: Vec3
   size: Vec2
   color: Hex
-  /** `water` ripples and sinks the ground under it; `floor` lies flush and dry. */
-  kind: 'water' | 'floor'
+  /** `water` ripples and sinks the ground under it; `floor` lies flush and dry; `wet` is ground after rain, with puddles. */
+  kind: 'water' | 'floor' | 'wet'
   /** 0 clear to 1 blurred. */
   blur?: number
 }
@@ -184,6 +223,17 @@ export interface ThemeParticles {
   speed?: number
 }
 
+export interface ThemeEffects {
+  /** How soft things nearer or farther than the middle of the scene are, 0 to 1: a miniature. */
+  focus?: number
+  /** Light along the edges of characters. */
+  rim?: { color: Hex; strength: number }
+  /** The net of light that waves throw on what lies under them, 0 to 1. */
+  caustics?: number
+  /** Glow round bright things, 0 to 1; absent = 0.3. */
+  bloom?: number
+}
+
 export interface ThemeStyle {
   grade: {
     exposure: number
@@ -199,6 +249,8 @@ export interface ThemeStyle {
   }
   /** Colour and thickness (0 to 1) of the air the beams show in. */
   air: { color: Hex; density: number }
+  /** Extras, each absent = off. */
+  effects?: ThemeEffects
 }
 
 export type CameraMode = 'orbit' | 'first'
@@ -260,7 +312,7 @@ export interface HabitatTheme {
 
 /** What keeps a theme drawable on an ordinary laptop. */
 export const THEME_LIMITS = {
-  bytes: 512_000, materials: 64, objects: 80, partsPerObject: 80, characters: 16, placements: 400, copies: 6000,
+  bytes: 512_000, materials: 96, repeats: 600, objects: 80, partsPerObject: 120, characters: 16, placements: 400, copies: 6000,
   stations: 24, mirrors: 3, lamps: 8, particleSets: 6, particles: 4000, ground: 200,
 } as const
 
@@ -340,12 +392,17 @@ const turn3 = tuple(turn, turn, turn)
 const key = text(40, 1)
 const rect = tuple(place, place, num(0.1, L.ground), num(0.1, L.ground))
 
+const half = num(-0.5, 0.5)
+
 const part = shape(
   { shape: oneOf(SHAPES), size: tuple(num(0.002, L.ground), num(0.002, L.ground), num(0.002, L.ground)), material: key },
-  { at: at3, turn: turn3, round: unit, taper: num(0, 3), tube: num(0.02, 1), profile: list(tuple(unit, unit), 32, 2), blend: num(0, 1), joint: key }
+  { at: at3, turn: turn3, round: unit, taper: num(0, 3), tube: num(0.02, 1), profile: list(tuple(unit, unit), 32, 2), blend: num(0, 1), joint: key,
+    path: list(tuple(half, half, half), 16, 2), thick: num(0.002, 10), folds: whole(1, 40), text: text(12, 1), tone: num(-1, 1), vary: unit,
+    repeat: list(shape({ count: whole(1, 200) }, { step: at3, spin: turn, stagger: num(-1, 1) }), 3, 1) }
 )
 const placement = shape({ object: key }, {
-  at: at3, turn, scale: num(0.05, 20),
+  at: at3, turn, scale: num(0.05, 20), cutaway: turn,
+  row: shape({ points: list(tuple(place, place), 16, 2), count: whole(2, 200) }),
   scatter: shape({ count: whole(1, 3000), area: rect }, { seed: whole(0, 1e9), scale: tuple(num(0.05, 20), num(0.05, 20)), keepOff: num(0, 50) }),
 })
 const view = shape({ from: at3, to: at3, fov: num(15, 100) })
@@ -374,13 +431,13 @@ const themeCheck = shape({
   placements: list(placement, L.placements),
   stations: list(shape({ at: at3, pose: oneOf(POSES) }, { turn, seat: num(0, 5), activity: text(20), props: list(placement, 24) }), L.stations, 1),
   roam: list(rect, 12, 1),
-  mirrors: list(shape({ shape: oneOf(['rect', 'ellipse']), at: at3, size: tuple(num(0.1, L.ground), num(0.1, L.ground)), color: hex, kind: oneOf(['water', 'floor']) }, { blur: unit }), L.mirrors),
+  mirrors: list(shape({ shape: oneOf(['rect', 'ellipse']), at: at3, size: tuple(num(0.1, L.ground), num(0.1, L.ground)), color: hex, kind: oneOf(['water', 'floor', 'wet']) }, { blur: unit }), L.mirrors),
   lamps: list(shape({ at: at3, color: hex, power: num(0, 500), range: num(0.1, L.ground) }, { to: at3, angle: num(1, 170) }), L.lamps),
   particles: list(shape({ kind: oneOf(PARTICLES), color: hex, count: whole(0, L.particles), size: num(0.001, 2), at: at3, area: at3 }, { speed: unit }), L.particleSets),
   style: shape({
     grade: shape({ exposure: num(0.05, 8), temperature: num(-1, 1), contrast: num(0.2, 3), saturation: num(0, 3), shadows: hex, highlights: hex, vignette: unit }),
     air: shape({ color: hex, density: unit }),
-  }),
+  }, { effects: shape({}, { focus: unit, rim: shape({ color: hex, strength: unit }), caustics: unit, bloom: unit }) }),
   look: shape(Object.fromEntries(LOOK_KEYS.map((k) => [k, unit]))),
 }, { rests: list(shape({ at: at3 }, { turn }), L.stations) })
 
@@ -392,10 +449,17 @@ function checkNames(theme: HabitatTheme, out: ThemeProblem[]): void {
   const placed = (items: ThemePlacement[], path: string) => items.forEach((item, i) => {
     if (!Object.hasOwn(theme.objects, item.object)) say(out, `${path}[${i}].object`, `no object is named ${item.object}`)
   })
-  const parts = (items: ThemePart[], path: string) => items.forEach((item, i) => {
-    material(item.material, `${path}[${i}].material`)
-    if (item.shape === 'lathe' && !item.profile) say(out, `${path}[${i}].profile`, 'is missing (a lathe needs one)')
-  })
+  const parts = (items: ThemePart[], path: string) => {
+    items.forEach((item, i) => check(item, `${path}[${i}]`))
+    const drawn = items.reduce((sum, item) => sum + (item.repeat ?? []).reduce((n, r) => n * r.count, 1), 0)
+    if (drawn > L.repeats) say(out, path, `make ${drawn} parts with their repeats; at most ${L.repeats}`)
+  }
+  const check = (item: ThemePart, at: string) => {
+    material(item.material, `${at}.material`)
+    if (item.shape === 'lathe' && !item.profile) say(out, `${at}.profile`, 'is missing (a lathe needs one)')
+    if (item.shape === 'tube' && !item.path) say(out, `${at}.path`, 'is missing (a tube needs one)')
+    if (item.shape === 'text' && !item.text) say(out, `${at}.text`, 'is missing')
+  }
   material(theme.ground.material, 'ground.material')
   if (theme.ground.cover) material(theme.ground.cover.material, 'ground.cover.material')
   theme.ground.paths?.forEach((item, i) => material(item.material, `ground.paths[${i}].material`))
@@ -406,7 +470,10 @@ function checkNames(theme: HabitatTheme, out: ThemeProblem[]): void {
     const joint = (used: string | undefined, path: string) => {
       if (used && used !== 'body' && !Object.hasOwn(item.joints, used)) say(out, path, `no joint is named ${used}`)
     }
-    item.parts.forEach((p, i) => joint(p.joint, `${at}.parts[${i}].joint`))
+    item.parts.forEach((p, i) => {
+      joint(p.joint, `${at}.parts[${i}].joint`)
+      if (p.shape === 'text') say(out, `${at}.parts[${i}].shape`, 'text belongs on objects, not on characters')
+    })
     item.eyes?.forEach((eye, i) => joint(eye.joint, `${at}.eyes[${i}].joint`))
     for (const [own, value] of Object.entries(item.joints)) {
       joint(value.parent, `${at}.joints.${own}.parent`)
@@ -419,7 +486,7 @@ function checkNames(theme: HabitatTheme, out: ThemeProblem[]): void {
   }
   placed(theme.placements, 'placements')
   theme.stations.forEach((station, i) => placed(station.props ?? [], `stations[${i}].props`))
-  const copies = [...theme.placements, ...theme.stations.flatMap((s) => s.props ?? [])].reduce((n, p) => n + (p.scatter?.count ?? 1), 0)
+  const copies = [...theme.placements, ...theme.stations.flatMap((s) => s.props ?? [])].reduce((n, p) => n + (p.scatter?.count ?? p.row?.count ?? 1), 0)
   if (copies > L.copies) say(out, 'placements', `place ${copies} copies in total; at most ${L.copies}`)
 }
 

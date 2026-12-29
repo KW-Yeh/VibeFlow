@@ -31,7 +31,7 @@ function surface(mirror: ThemeMirror, heightAt: (x: number, z: number) => number
     })
   }
   // A ground that was not sunk has no shore to fade at.
-  if (mirror.kind === 'floor' || Math.max(...depths) < 0.04) depths.fill(9)
+  if (mirror.kind !== 'water' || Math.max(...depths) < 0.04) depths.fill(9)
   const geometry = new THREE.BufferGeometry()
   geometry.setAttribute('position', new THREE.Float32BufferAttribute(points, 3))
   geometry.setAttribute('normal', new THREE.Float32BufferAttribute(points.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3))
@@ -107,6 +107,25 @@ void main() {
   float facing = clamp(normalize(cameraPosition - vFlat).y, 0.0, 1.0);
   float a = (0.09 + 0.7 * pow(1.0 - facing, 4.0)) * uReflect;
   gl_FragColor = vec4(mirrored(vec2(0.0)) * uTint * a, a);
+}
+`
+
+// Ground after rain: a film over all of it, still water where it lies lower.
+const WET = /* glsl */`
+precision highp float;
+uniform vec3 uTint;
+${PARS}
+void main() {
+  vec2 p = vFlat.xz;
+  float low = vnoise(p * 0.55 + 7.3) * 0.6 + vnoise(p * 1.4 + 1.7) * 0.28 + vnoise(p * 4.1) * 0.12;
+  float pool = smoothstep(0.52, 0.6, low);
+  float facing = clamp(normalize(cameraPosition - vFlat).y, 0.0, 1.0);
+  float shine = (0.06 + 0.94 * pow(1.0 - facing, 3.0)) * uReflect;
+  float a = shine * mix(0.45, 1.0, pool) + pool * 0.22 * uReflect;
+  vec2 rough = (vec2(vnoise(p * 23.0), vnoise(p * 23.0 + 9.1)) - 0.5) * 0.035 * (1.0 - pool);
+  // Wet ground swallows light: what is not mirrored gets darker.
+  float dark = mix(0.28, 0.5, pool);
+  gl_FragColor = vec4(mirrored(rough) * uTint * a, 1.0 - (1.0 - dark) * (1.0 - a));
 }
 `
 
@@ -195,7 +214,7 @@ export class Mirrors {
     return new THREE.ShaderMaterial({
       uniforms: { ...uniforms, uTint: { value: tint } },
       vertexShader: 'varying vec3 vFlat; void main() { vec4 p = modelMatrix * vec4(position, 1.0); vFlat = p.xyz; gl_Position = projectionMatrix * viewMatrix * p; }',
-      fragmentShader: FLOOR,
+      fragmentShader: theme.kind === 'wet' ? WET : FLOOR,
       transparent: true, depthWrite: false, premultipliedAlpha: true,
       // It lies on ground that may be one huge quad, whose rounded depth is off by more than the 4 mm between them.
       polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -1,

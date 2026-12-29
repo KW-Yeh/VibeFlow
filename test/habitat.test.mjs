@@ -171,7 +171,7 @@ test('choosing, tuning and deleting themes', async (t) => {
   await call('look:set', { themeId: 'farm', look: null })
   await call('theme:delete', id)
   const after = await call('state')
-  assert.deepEqual([after.activeTheme, after.looks, after.themes.map((x) => x.id)], ['farm', {}, ['farm', 'office']])
+  assert.deepEqual([after.activeTheme, after.looks, after.themes.map((x) => x.id)], ['farm', {}, ['farm', 'office', 'washitsu']])
   assert.deepEqual(after.characters, { aaaa1111: { farm: 'dog' } })
   assert.equal(await sessions.isAlive(`habitat_t_${id}`), false)
   assert.deepEqual([await fs.readdir(path.join(storeDir, 'habitat', 'themes')), await fs.readdir(path.join(storeDir, 'habitat', 'kept'))], [[], []])
@@ -182,7 +182,7 @@ test('a theme whose designer could not start leaves nothing behind', async (t) =
   const { call, sessions, storeDir } = await setup(t)
   sessions.refuse = true
   await assert.rejects(call('theme:create', { name: '海邊', brief: '沙灘', base: 'farm', agentCli: 'claude' }), /no shell/)
-  assert.deepEqual((await call('state')).themes.map((x) => x.id), ['farm', 'office'])
+  assert.deepEqual((await call('state')).themes.map((x) => x.id), ['farm', 'office', 'washitsu'])
   assert.deepEqual(await fs.readdir(path.join(storeDir, 'habitat', 'themes')), [])
   sessions.refuse = false
   for (const patch of [{ name: '' }, { brief: '' }, { agentCli: 'x' }]) await assert.rejects(call('theme:create', { name: 'x', brief: 'y', base: 'farm', agentCli: 'claude', ...patch }), { code: 'INVALID_REQUEST' })

@@ -160,4 +160,8 @@ conventions"). Each note pins the decisions behind one feature; its spec under
   - `theme.json` is untrusted: its designer writes it and only what `checkTheme` lets through is drawn. The last
     good version lives in `habitat/kept/`, outside the designer's folder, so a broken file survives a restart as
     a list of problems and never as a blank scene. `revision` rises only when the version to draw changed.
+  - The built-in themes (`habitat-farm.ts`, `habitat-office.ts`, `habitat-washitsu.ts`) are plain data written with the
+    helpers of `habitat-build.ts`. A new shape, surface or effect goes into `habitat-theme.ts` with its check, into the
+    engine and into the designer's guide (`themeGuide`), which a test compares; every new field is optional, because
+    themes people already have must still pass.
   - A designer may write its own `theme.json` without asking even with Auto Mode off; everything else follows the setting.

@@ -90,6 +90,7 @@ class HabitatStage implements Stage {
     this.setLamps(theme.lamps)
     this.mirrors.setTheme(theme.mirrors, heightAt)
     this.particles.setTheme(theme.particles)
+    this.post.setMiddle(theme.camera.orbit.to)
     this.post.setLamps(this.lamps, this.shadedLamps.length, heightAt(0, 0))
     this.setLook(this.look)
     this.fresh = true

@@ -48,6 +48,7 @@ export const SURFACE_DEFAULTS: Record<Surface, SurfaceDefaults> = {
   paper: { ...base, grain: 0.4, roughness: 0.9, second: 0.94 },
   glass: { ...base, grain: 1, roughness: 0.06, second: 1 },
   screen: { ...base, grain: 1, roughness: 0.2, second: 1.6 },
+  tatami: { ...base, grain: 0.5, roughness: 0.85, second: 0.72, directed: true },
 }
 
 const octaves = new Map<string, Field>()
@@ -264,6 +265,17 @@ const RELIEFS: Record<Exclude<Surface, 'screen'>, () => Relief> = {
       return over ? Math.sqrt(a) * (0.55 + 0.45 * b) + slub2[k] * 0.25 : Math.sqrt(b) * (0.55 + 0.45 * a) + slub[k] * 0.25
     })
     return { height, second: field((k) => 0.7 - height[k] * 0.5 + soft[k] * 0.5), rough: field((k) => 0.65 - height[k] * 0.2 + soft[k] * 0.4), bump: 0.5 }
+  },
+  tatami() {
+    // Rushes laid side by side over the warp: long ribs along v, tied down in lines across.
+    const soft = fbm(5, 5, 4, 43), fibre = fbm(6, 96, 2, 44), random = seeded(45), rushes = 56
+    const tone = Float32Array.from({ length: rushes }, random)
+    const own = field((_k, x) => tone[Math.floor((x / N) * rushes)])
+    const height = field((k, x, y) => {
+      const u = ((x / N) * rushes) % 1, v = ((y / N) * 14 + (Math.floor((x / N) * rushes) % 2) * 0.5) % 1
+      return Math.sqrt(Math.max(0, 1 - (u * 2 - 1) ** 2)) * (0.72 + 0.28 * smooth(0, 0.12, Math.min(v, 1 - v))) + fibre[k] * 0.1
+    })
+    return { height, second: field((k) => 0.85 - height[k] * 0.6 + (own[k] - 0.5) * 0.7 + soft[k] * 0.5), rough: field((k) => 0.6 - height[k] * 0.2 + own[k] * 0.2), bump: 0.4 }
   },
   carpet() {
     const tuft = cells(58, 58, 36, fbm(20, 20, 2, 37), 0.5), soft = fbm(4, 4, 4, 38)
@@ -484,7 +496,7 @@ function drawLeaves(): Uint8Array {
         const t = i / leaves + (random() - 0.5) * 0.06
         const x = 128 + Math.cos(a) * long * t, y = 22 + Math.sin(a) * long * t
         const side = i % 2 ? 1 : -1
-        leaf(cell, x, y, a + side * (0.7 + random() * 0.5) * (i === leaves ? 0.1 : 1), (25 + random() * 13) * fine, (7 + random() * 3) * fine, 0.85, 0.15 + layer * 0.17 + random() * 0.34, (random() - 0.5) * 0.7)
+        leaf(cell, x, y, a + side * (0.7 + random() * 0.5) * (i === leaves ? 0.1 : 1), (27 + random() * 13) * fine, (10.5 + random() * 4) * fine, 0.8, 0.15 + layer * 0.17 + random() * 0.34, (random() - 0.5) * 0.7)
       }
     }
   }

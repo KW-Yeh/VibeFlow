@@ -90,7 +90,8 @@ export interface World {
   setLook(look: Look): void
   /** One character's meshes, joints as named groups under `root` (feet at the origin, facing +z). */
   buildCharacter(key: string, accent: string): CharacterRig
-  update(dt: number): void
+  /** Walls that stand between the camera and the scene step aside. */
+  update(dt: number, camera: THREE.Camera): void
   dispose(): void
 }
 

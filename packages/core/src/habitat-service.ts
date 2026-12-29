@@ -93,7 +93,7 @@ function agentChoice(p: Record<string, unknown>): { agentCli: HabitatCli; model?
 }
 
 /** JSON a person or an agent can edit: what fits on a line stays on one. */
-function formatJson(value: unknown, indent = ''): string {
+export function formatJson(value: unknown, indent = ''): string {
   const flat = JSON.stringify(value)
   if (typeof value !== 'object' || value === null || flat.length + indent.length <= 140) return flat
   const inner = `${indent}  `

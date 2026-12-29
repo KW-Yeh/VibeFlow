@@ -131,7 +131,7 @@ export const createEngine: CreateEngine = (canvas, events) => {
     try {
       residents.update(dt, camera)
       rig.update(dt)
-      world!.update(dt)
+      world!.update(dt, camera)
       stage!.render(camera, dt)
       residents.labels(camera, width, height, spots)
     } catch (err) {
