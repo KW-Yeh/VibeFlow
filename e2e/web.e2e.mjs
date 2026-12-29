@@ -3065,6 +3065,9 @@ test('Web UI: habitat — on by default, switched off and on again, an agent goe
   await panel.getByRole('button', { name: '關閉並交還' }).click()
   await say('傳訊息給首席分析師', '還記得嗎')
   await log.getByText('這是第 2 則訊息。').waitFor()
+  await panel.getByRole('textbox', { name: '傳訊息給首席分析師' }).pressSequentially('@')
+  assert.equal(await panel.getByRole('listbox').count(), 0, 'a direct chat names nobody')
+  await panel.getByRole('textbox', { name: '傳訊息給首席分析師' }).fill('')
 
   // A goal without criteria: drafted, confirmed, a question, a permission, checked, reported.
   await panel.getByRole('tab', { name: '目標' }).click()
@@ -3118,6 +3121,51 @@ test('Web UI: habitat — on by default, switched off and on again, an agent goe
   await log.getByText(/聊天室聽到了/).nth(1).waitFor()
   await panel.getByRole('button', { name: '停止討論' }).waitFor({ state: 'detached' })
   assert.equal(await log.getByRole('listitem').count(), 3, 'who has nothing to add says nothing')
+
+  // An @ lists who is in the room; picking writes the name and sends nothing.
+  const tell = panel.getByRole('textbox', { name: '傳訊息到全體聊天室' })
+  const mentions = panel.getByRole('listbox', { name: '點名成員' })
+  await tell.pressSequentially('請@')
+  assert.equal(await mentions.getByRole('option').count(), 2)
+  await tell.pressSequentially('架構')
+  assert.equal(await mentions.getByRole('option').count(), 1)
+  // An input method's Enter is its own.
+  await tell.dispatchEvent('keydown', { key: 'Enter', isComposing: true })
+  assert.equal(await tell.inputValue(), '請@架構')
+  await page.keyboard.press('Escape')
+  await mentions.waitFor({ state: 'detached' })
+  await tell.pressSequentially('師')
+  assert.equal(await mentions.count(), 0, 'closed stays closed for that @')
+  await tell.fill('')
+  await tell.pressSequentially('@')
+  const first = await mentions.getByRole('option').nth(0).textContent()
+  const second = await mentions.getByRole('option').nth(1).textContent()
+  await page.keyboard.press('ArrowDown')
+  await page.keyboard.press('Enter')
+  assert.equal(await tell.inputValue(), `@${second.slice(1)} `)
+  await mentions.waitFor({ state: 'detached' })
+  await tell.pressSequentially('@')
+  await page.keyboard.press('ArrowUp')
+  await page.keyboard.press('Tab')
+  assert.equal(await tell.inputValue(), `@${second.slice(1)} @${second.slice(1)} `)
+  await tell.pressSequentially('@')
+  await mentions.getByRole('option').nth(0).click()
+  assert.equal(await tell.inputValue(), `@${second.slice(1)} @${second.slice(1)} @${first.slice(1)} `)
+  assert.ok(await tell.evaluate((box) => box === document.activeElement && box.selectionStart === box.value.length))
+  // An @ typed where a picked or closed one was deleted is a new one, though an earlier name stays.
+  const retype = async (keys) => {
+    for (let i = 0; i < keys; i++) await page.keyboard.press('Backspace')
+    await tell.pressSequentially('@')
+    await mentions.waitFor()
+  }
+  await retype(`@${first.slice(1)} `.length)
+  await page.keyboard.press('Escape')
+  await mentions.waitFor({ state: 'detached' })
+  await retype(1)
+  await tell.fill('@沒有這個人')
+  assert.equal(await mentions.count(), 0)
+  await tell.fill('')
+  assert.equal(await log.getByRole('listitem').count(), 3, 'nothing was sent')
 
   // What is shared there: the log is kept, and a file is added and opened.
   await panel.getByRole('tab', { name: '資源' }).click()
