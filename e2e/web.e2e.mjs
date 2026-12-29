@@ -3068,6 +3068,7 @@ test('Web UI: habitat — on by default, switched off and on again, an agent goe
   await panel.getByRole('textbox', { name: '傳訊息給首席分析師' }).pressSequentially('@')
   assert.equal(await panel.getByRole('listbox').count(), 0, 'a direct chat names nobody')
   await panel.getByRole('textbox', { name: '傳訊息給首席分析師' }).fill('')
+  assert.equal(await panel.getByRole('textbox', { name: '傳訊息給首席分析師' }).evaluate((el) => getComputedStyle(el).scrollbarWidth), 'none', 'a scrollbar would sit under the send button')
 
   // A goal without criteria: drafted, confirmed, a question, a permission, checked, reported.
   await panel.getByRole('tab', { name: '目標' }).click()
