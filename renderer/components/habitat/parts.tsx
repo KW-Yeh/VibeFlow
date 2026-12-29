@@ -1,5 +1,5 @@
 import { ArrowUp } from 'lucide-react'
-import { useCallback, useId, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 
 import type { HabitatAgent, HabitatCli, HabitatStatus } from '../../../packages/core/src/habitat'
 import { TaskEffortSelect } from '@/components/task-effort-slider'
@@ -7,7 +7,7 @@ import { useAgentModels, useModelEfforts } from '@/components/task-form-layout'
 import { fieldClass } from '@/components/ui/field'
 import { IconButton } from '@/components/ui/icon-button'
 import { Select } from '@/components/ui/select'
-import { inkOn, STATUS_WORD } from '@/lib/habitat-view'
+import { inkOn, insertMention, membersMatching, mentionAt, STATUS_WORD } from '@/lib/habitat-view'
 import type { AgentEffort } from '@/lib/types'
 import { cn } from '@/lib/utils'
 
@@ -164,34 +164,124 @@ export function RunFields({ value, onChange }: { value: RunChoice; onChange: (pa
 // What was typed and not sent outlives the panel it was typed in.
 const unsent = new Map<string, string>()
 
-export function TellBox({ of, label, placeholder, busy, onSend }: {
+export function TellBox({ of, label, placeholder, busy, members = [], onSend }: {
   /** Whose words these are: each keeps its own unsent text. */
   of: string
   label: string
   placeholder: string
   busy: boolean
+  /** Who an `@` can name; none = no list. */
+  members?: readonly Pick<HabitatAgent, 'id' | 'name' | 'color'>[]
   /** Whether it was sent. */
   onSend: (text: string) => Promise<boolean>
 }) {
   const [text, setText] = useState(() => unsent.get(of) ?? '')
+  const [caret, setCaret] = useState<number | null>(null)
+  const [active, setActive] = useState(0)
+  // The `@` whose list was closed or picked from; it stays closed while that one is typed on.
+  const [dismissed, setDismissed] = useState<number | null>(null)
+  const box = useRef<HTMLTextAreaElement>(null)
+  const moveTo = useRef<number | null>(null)
+  const listId = useId()
+
+  const mention = caret === null ? null : mentionAt(text, caret)
+  const matches = mention && mention.start !== dismissed ? membersMatching(members, mention.query) : []
+  const chosen = Math.min(active, matches.length - 1)
+  const optionId = (index: number) => `${listId}-${index}`
+
   const change = (next: string) => {
     setText(next)
     if (next) unsent.set(of, next)
     else unsent.delete(of)
   }
+  const follow = (field: HTMLTextAreaElement) => {
+    const at = field.selectionStart === field.selectionEnd ? field.selectionStart : null
+    const next = at === null ? null : mentionAt(field.value, at)
+    if (next?.query !== mention?.query || next?.start !== mention?.start) setActive(0)
+    if (!next) setDismissed(null)
+    setCaret(at)
+  }
+  const pick = (name: string) => {
+    if (!mention) return
+    const next = insertMention(text, mention, name)
+    change(next.text)
+    setCaret(next.caret)
+    setDismissed(mention.start)
+    moveTo.current = next.caret
+  }
+  useLayoutEffect(() => {
+    if (moveTo.current === null) return
+    box.current?.setSelectionRange(moveTo.current, moveTo.current)
+    moveTo.current = null
+  }, [text])
+  useEffect(() => {
+    if (chosen >= 0) document.getElementById(optionId(chosen))?.scrollIntoView({ block: 'nearest' })
+  }, [chosen])
+
   const send = async () => {
     const sent = text.trim()
     // Waking an agent takes a while; what was typed since is another message.
-    if (sent && !busy && (await onSend(sent)) && unsent.get(of) === text) change('')
+    if (sent && !busy && (await onSend(sent)) && unsent.get(of) === text) {
+      change('')
+      setDismissed(null)
+    }
   }
   const onKeyDown = (event: KeyboardEvent) => {
-    if (event.key !== 'Enter' || event.shiftKey || event.nativeEvent.isComposing) return
+    if (event.nativeEvent.isComposing) return
+    if (mention && matches.length) {
+      const by = event.key === 'ArrowDown' ? 1 : event.key === 'ArrowUp' ? -1 : 0
+      const takes = (event.key === 'Enter' || event.key === 'Tab') && !event.shiftKey
+      if (by || takes || event.key === 'Escape') {
+        event.preventDefault()
+        if (by) setActive((chosen + by + matches.length) % matches.length)
+        else if (takes) pick(matches[chosen].name)
+        else setDismissed(mention.start)
+        return
+      }
+    }
+    if (event.key !== 'Enter' || event.shiftKey) return
     event.preventDefault()
     void send()
   }
   return (
     <div className="relative">
-      <textarea aria-label={label} rows={2} value={text} placeholder={placeholder} onChange={(event) => change(event.target.value)} onKeyDown={onKeyDown} className={cn(FIELD, 'block resize-none pr-11')} />
+      {matches.length > 0 && (
+        <ul id={listId} role="listbox" aria-label="點名成員" className="absolute inset-x-0 bottom-full z-10 mb-1 max-h-48 overflow-y-auto rounded-md border border-border bg-popover p-1 text-sm text-popover-foreground shadow-lg">
+          {matches.map((member, index) => (
+            <li
+              key={member.id}
+              id={optionId(index)}
+              role="option"
+              aria-selected={index === chosen}
+              onMouseDown={(event) => event.preventDefault()}
+              onPointerMove={() => setActive(index)}
+              onClick={() => pick(member.name)}
+              className={cn('flex cursor-pointer select-none items-center gap-2 rounded-sm px-2 py-1.5', index === chosen && 'bg-accent text-accent-foreground')}
+            >
+              <Avatar agent={member} className="size-6 text-xs" />
+              <span className="min-w-0 truncate">{member.name}</span>
+            </li>
+          ))}
+        </ul>
+      )}
+      <textarea
+        ref={box}
+        aria-label={label}
+        aria-autocomplete={members.length ? 'list' : undefined}
+        aria-controls={matches.length ? listId : undefined}
+        aria-activedescendant={matches.length ? optionId(chosen) : undefined}
+        rows={2}
+        value={text}
+        placeholder={placeholder}
+        onChange={(event) => {
+          change(event.target.value)
+          follow(event.target)
+        }}
+        onSelect={(event) => follow(event.currentTarget)}
+        onBlur={() => setCaret(null)}
+        onKeyDown={onKeyDown}
+        className={cn(FIELD, 'block resize-none pr-11')}
+      />
       <IconButton aria-label="送出" title="送出（Enter）" disabled={busy || !text.trim()} onClick={() => void send()} className="absolute bottom-1.5 right-1.5 bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground">
         <ArrowUp className="size-4" />
       </IconButton>

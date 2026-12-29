@@ -230,6 +230,35 @@ export function addStrengths(have: readonly string[], typed: string, limits: { s
   return [...new Set([...have, ...fresh])].slice(0, limits.strengths)
 }
 
+// ── Mentions ────────────────────────────────────────────────────────────────
+
+export interface Mention {
+  /** Where its `@` is. */
+  start: number
+  query: string
+}
+
+/** The `@` being typed just before the caret. One right after a letter or digit is an email's. */
+export function mentionAt(text: string, caret: number): Mention | null {
+  const before = text.slice(0, caret)
+  const start = Math.max(before.lastIndexOf('@'), before.lastIndexOf('＠'))
+  if (start < 0 || /[A-Za-z0-9]/.test(before.charAt(start - 1))) return null
+  // A name may hold spaces, but none starts with one.
+  const query = before.slice(start + 1)
+  return /^\s|\n/.test(query) ? null : { start, query }
+}
+
+export function membersMatching<T extends { name: string }>(members: readonly T[], query: string): T[] {
+  const wanted = query.toLowerCase()
+  return members.filter((m) => m.name.toLowerCase().includes(wanted))
+}
+
+/** The `@` and what was typed of the name, up to the caret, made the whole name. */
+export function insertMention(text: string, mention: Mention, name: string): { text: string; caret: number } {
+  const head = `${text.slice(0, mention.start)}@${name} `
+  return { text: head + text.slice(mention.start + 1 + mention.query.length), caret: head.length }
+}
+
 type Seen = Pick<HabitatAgent, 'id' | 'name' | 'color' | 'temperament' | 'characters'> & { status: HabitatStatus }
 
 /** The agents as the scene draws them; `draft` shows an unsaved change to one of them. */
