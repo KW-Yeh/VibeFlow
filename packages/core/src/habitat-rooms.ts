@@ -9,7 +9,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
 import { directRoomId, HABITAT_LIMITS, LOBBY, ROOM_LOG, type HabitatRoomEntry, type RoomFile as SharedFile, type RoomMessage } from './habitat'
-import { agentSystemPrompt, directPrompt, isPass, isRoomPrompt, roomPrompt } from './habitat-prompts'
+import { agentSystemPrompt, directPrompt, isPass, isRoomPrompt, mentionedIn, roomPrompt } from './habitat-prompts'
 import { isHabitatId, mutateHabitat, readHabitat, removeFolder, roomPath, sharedDir, writeWhole } from './habitat-store'
 import type { Activity, TaskProgress } from './progress'
 
@@ -82,6 +82,8 @@ export function createRooms(deps: RoomDeps) {
   const files = new Map<string, Kept>()
   const talks = new Map<string, Talk>()
   const turns = new Map<string, Turn>()
+  /** Named by the person and not answered yet, by room and agent: the message that last named it. */
+  const mentions = new Map<string, Map<string, number>>()
   /** Codex sessions a room started, by agent: how their first prompt begins. */
   const openings = new Map<string, { text: string; direct: boolean }>()
 
@@ -168,9 +170,13 @@ export function createRooms(deps: RoomDeps) {
     const talk = talks.get(roomId)
     talk?.due.delete(agentId)
     talk?.out.add(agentId)
-    if (why && find(roomId)) {
+    const room = find(roomId)
+    // Without a reason its session ended, which is only worth telling about one that was named.
+    const named = mentions.get(roomId)?.has(agentId)
+    if (room && (why || named)) {
       if (talk) talk.answered = true
-      add(roomId, { from: 'note', text: `${nameOf(agentId)}${find(roomId)!.kind === 'direct' ? '沒有收到' : '沒有加入討論'}：${why}` })
+      const failed = why && `${room.kind === 'direct' ? '沒有收到' : '沒有加入討論'}：${why}`
+      add(roomId, { from: 'note', text: `${nameOf(agentId)}${named ? `被點名了，但${failed || '沒回覆工作階段就結束了。'}` : failed}` })
     }
   }
 
@@ -186,6 +192,11 @@ export function createRooms(deps: RoomDeps) {
       const over = !room.members.some((id) => talk.due.has(id) || inRoom(id, roomId))
       talk.active = false
       fileOf(roomId).open = false
+      for (const id of room.members) {
+        if (!mentions.get(roomId)?.has(id) || talk.out.has(id)) continue
+        talk.answered = true
+        add(roomId, { from: 'note', text: `${nameOf(id)}被點名了，還沒回覆。` })
+      }
       if (over && !talk.answered) add(roomId, { from: 'note', text: room.kind === 'direct' ? `${room.name}這次沒有回應。` : '這次沒有人回應。' })
       else keep(roomId)
       return deps.changed()
@@ -227,6 +238,7 @@ export function createRooms(deps: RoomDeps) {
       const members = agents().filter((a) => room.members.includes(a.id))
       return roomPrompt({
         mark: turn.mark, room: room.name, shared: sharedDir(roomId), self: agent, members, round: talk.round, rounds: talk.rounds,
+        mustReply: mentions.get(roomId)?.has(agentId),
         messages: fresh ? messages.filter((m) => m.from !== 'note').slice(-CONTEXT) : unheard(roomId, agentId),
       })
     }
@@ -242,6 +254,7 @@ export function createRooms(deps: RoomDeps) {
       if (NOT_NOW.has(err.code ?? '')) {
         now?.due.add(agentId)
         deps.later(RETRY_MS, () => pump(agentId))
+      // NOT_ALLOWED: its session ended while this waited to be typed.
       } else leaveOut(roomId, agentId, err.code === 'NOT_ALLOWED' ? undefined : err.message)
       advance(roomId)
       deps.changed()
@@ -252,9 +265,16 @@ export function createRooms(deps: RoomDeps) {
     if (turns.get(agentId) !== turn) return
     turns.delete(agentId)
     const talk = talks.get(turn.roomId)
-    if (turn.reply && (find(turn.roomId)?.kind === 'direct' || !isPass(turn.reply)) && find(turn.roomId)?.members.includes(agentId)) {
-      if (talk) talk.answered = true
-      add(turn.roomId, { from: 'agent', agentId, name: nameOf(agentId), text: turn.reply })
+    const room = find(turn.roomId)
+    if (turn.reply && room?.members.includes(agentId)) {
+      const passed = room.kind !== 'direct' && isPass(turn.reply)
+      const asked = mentions.get(turn.roomId)?.get(agentId)
+      // One begun before it was named does not answer that.
+      const answers = asked !== undefined && turn.upTo >= asked
+      if (answers) mentions.get(turn.roomId)!.delete(agentId)
+      if (talk && (!passed || answers)) talk.answered = true
+      if (!passed) add(turn.roomId, { from: 'agent', agentId, name: nameOf(agentId), text: turn.reply })
+      else if (answers) add(turn.roomId, { from: 'note', text: `${nameOf(agentId)}被點名了，但回了略過。` })
     }
     advance(turn.roomId)
     pump(agentId)
@@ -329,6 +349,7 @@ export function createRooms(deps: RoomDeps) {
 
   function drop(id: string): void {
     talks.delete(id)
+    mentions.delete(id)
     files.delete(id)
     removeFolder(roomPath(id))
     removeFolder(sharedDir(id))
@@ -381,6 +402,11 @@ export function createRooms(deps: RoomDeps) {
       if (!room.members.length) fail('EMPTY_ROOM', '這個聊天室裡還沒有 agent')
       const talk: Talk = { round: 1, rounds: room.kind === 'direct' ? 1 : rounds, since: deps.now(), active: true, answered: false, due: new Set(), out: new Set() }
       fileOf(room.id).open = true
+      if (room.kind !== 'direct') {
+        const waiting = mentions.get(room.id) ?? new Map<string, number>()
+        for (const a of mentionedIn(text, agents().filter((a) => room.members.includes(a.id)))) waiting.set(a.id, fileOf(room.id).next)
+        mentions.set(room.id, waiting)
+      }
       add(room.id, { from: 'person', text })
       talks.set(room.id, talk)
       begin(room.id, talk, room.members)
@@ -390,6 +416,7 @@ export function createRooms(deps: RoomDeps) {
       const room = need(id)
       const talk = talks.get(room.id)
       if (!talk) return
+      mentions.delete(room.id)
       talk.active = false
       talk.due.clear()
       fileOf(room.id).open = false
@@ -403,6 +430,7 @@ export function createRooms(deps: RoomDeps) {
         mutateHabitat((s) => ({ rooms: s.rooms.map((r) => (r.id === room.id ? { ...r, name, members } : r)) }))
         const talk = talks.get(room.id)
         for (const due of talk?.due ?? []) if (!members.includes(due)) talk!.due.delete(due)
+        for (const named of mentions.get(room.id)?.keys() ?? []) if (!members.includes(named)) mentions.get(room.id)!.delete(named)
         advance(room.id)
         deps.changed()
         return { id: room.id }
