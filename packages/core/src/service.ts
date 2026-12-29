@@ -134,6 +134,7 @@ import { mutateCanvas, readCanvas, readText, researchDir, taskDir } from './canv
 import { ADJUST_EFFECTS, type AdjustEffect } from './canvas-adjust'
 import { extractCriteria, isCanvasKey, MAX_SIGNALS, NO_REMOTE, parseCanvasKey, parseCloudChoice, parseCloudEnvironment, parseNodes, parseProposalInput, sameCloud, PLAN_GATES, RESEARCH_KINDS, RESEARCH_ROUTES, validateTemplate, type CanvasTask, type CloudEnvironment, type TaskProposal, type PlanGate, type PlanSchedule, type ResearchKind, type ResearchRoute } from './canvas'
 import { buildLaunchCommand, type LaunchSpec } from './launch'
+import { factoryOrder, type FactoryOrder } from './factory-orders'
 import { isHabitatKey } from './habitat'
 import { createHabitat } from './habitat-service'
 import { OPTIONAL_ROLES, parseRoles, ROLE_IDS, type RoleId } from './canvas-roles'
@@ -446,12 +447,29 @@ export interface RemotePort extends GatewayPort {
   screen(sessionKey: string): Promise<SessionScreen | null>
 }
 
+export interface FactoryOrders {
+  submit(order: { origin: string; text: string; projectPath: string }): Promise<{ id: string }>
+  find(origin: string): FactoryOrder | null
+}
+
+export interface HostTerminals {
+  open(key: string, spec: LaunchSpec, ended: () => void): Promise<void>
+  /** One a host before this one opened: false when it is gone. */
+  resume(key: string, cwd: string, ended: () => void): Promise<boolean>
+  alive(key: string): Promise<boolean>
+  close(key: string): Promise<void>
+}
+
 export interface Core {
   handlers: CoreHandlers
   bus: EventBus
   sessions: SessionBackend
   /** What a paired phone's gateway may use; never a handler. */
   remote: RemotePort
+  /** Orders from the Agent Server, each found again by its own number. */
+  factory: FactoryOrders
+  /** Terminal sessions the host opens for something outside core. */
+  terminals: HostTerminals
   /** Push fresh state whenever the store file changes on disk (this core's writes, the CLI's). */
   watchStore(): () => void
   /** Ask the agent CLIs for their model lists in the background. */
@@ -1286,6 +1304,30 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     progress: (key) => (progress.isTracking(key) ? progress.snapshot(key) : null),
     settleMs: resumeSettleMs,
   })
+  /** Sessions of the host's own, by key: attached to like any other, never started by a frontend. */
+  const hostSessions = new Map<string, { cwd: string; ended: () => void }>()
+  const hostExit = (key: string) => () => hostSessions.get(key)?.ended()
+  const terminals: HostTerminals = {
+    async open(key, spec, ended) {
+      hostSessions.set(key, { cwd: spec.cwd, ended })
+      try {
+        await startOwnSession(key, spec.cwd, await sessionCommand(key, spec), hostExit(key))
+      } catch (err) {
+        hostSessions.delete(key)
+        throw err
+      }
+    },
+    async resume(key, cwd, ended) {
+      if (!(await sessions.isAlive(key))) return false
+      hostSessions.set(key, { cwd, ended })
+      return true
+    },
+    alive: (key) => sessions.isAlive(key),
+    async close(key) {
+      hostSessions.delete(key)
+      await killOwnSession(key)
+    },
+  }
   queueMicrotask(() => {
     void canvas.resume().catch(() => {})
   })
@@ -1433,6 +1475,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       if (!habitat.knowsKey(key)) invalid(`unknown habitat session ${key}`)
       return key
     }
+    if (hostSessions.has(key)) return key
     requireTask(key.split(':')[0])
     return key
   }
@@ -1459,6 +1502,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     if (known) return known
     if (isCanvasKey(key)) return str(canvas.sessionCwd(key), 'directory')
     if (isHabitatKey(key)) return str(habitat.sessionCwd(key), 'directory')
+    const own = hostSessions.get(key)
+    if (own) return own.cwd
     if (isStandaloneKey(key)) {
       const saved = listTerminals().find((item) => item.sessionKey === key)
       if (saved?.taskId) {
@@ -3206,6 +3251,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       return canvas.researchDone(parsed.id)
     },
 
+    'terminal:attach': (payload) => attachOwnSession(payload, (key) => hostSessions.has(key), (key) => hostSessions.get(key)?.cwd ?? null, hostExit),
+
     // The habitat (docs/features/agent-habitat): its own state file, its own sessions.
     ...habitat.handlers,
     'habitat:attach': (payload) => attachOwnSession(payload, isHabitatKey, habitat.sessionCwd, (key) => () => habitat.clientGone(key)),
@@ -3315,6 +3362,20 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     bus,
     sessions,
     remote,
+    factory: {
+      async submit({ origin, text, projectPath }) {
+        const project = canvasProject(projectPath)
+        return canvas.submit({ text, projectPath: project, ...planningAgent({}), origin })
+      },
+      find: (origin) => factoryOrder(readCanvas(), origin, {
+        conclusion: (id) => readText(path.join(researchDir(id), 'conclusion.md')),
+        report: (task) => {
+          const last = task.runs.at(-1)
+          return last ? readText(path.join(taskDir(task.id), 'runs', `${last.seq}.md`)) : null
+        },
+      }),
+    },
+    terminals,
     // Watch the containing directory, not the file: JsonStore renames a temp
     // file over the target and so replaces the inode on every save.
     watchStore() {

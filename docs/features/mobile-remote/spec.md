@@ -2,6 +2,7 @@
 
 - 狀態：已確認，2026-12-25 隨 5.9.0 發布。勾選的驗收條件有自動測試；未勾選的還缺實機或完整驗證，原因見 [plan.md](./plan.md) 的執行紀錄
 - Ticket：尚無
+- 2026-12-29 起多一個「Agent」分頁：Agent Server 的目標與聊天，見 [agent-server](../agent-server/spec.md)。電腦端是 `packages/cli/src/agent-phone.ts`
 - 需求來源：使用者對話需求（2026-12-25）。手機上的 PWA 能連到自己的遠端電腦，看到看板卡片與工廠任務，可以操控或傳入訊息。不能使用 WebRTC。平台可以是 Vercel 或 Cloudflare。先用 BMad 方法討論方向，再設計架構與 UI/UX，規格與設計稿完成後由使用者確認，之後才實作、驗收、上線。
 - 方向討論：[direction.md](./direction.md)
 - 設計稿：[VibeFlow 手機遠端](https://claude.ai/artifact/6Q8hNskYb8bWWavNmDrGxF)（可操作的原型。與本文不一致時以本文為準）

@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { boardItems, boardProjects, factoryItems, isRunning, waitingItems, workingItems } from '../packages/mobile/src/lists.ts'
+import { agentItems, boardItems, boardProjects, factoryItems, isRunning, waitingItems, workingItems } from '../packages/mobile/src/lists.ts'
 import { answers, canRetry, keyCounts, needsWholeText, pending, stageText, wideAction } from '../packages/mobile/src/ops.ts'
 import { createDraftSaver, withDraft } from '../packages/mobile/src/drafts.ts'
 import { mustSend, signature } from '../packages/mobile/src/push.ts'
@@ -47,6 +47,15 @@ test('board and factory lists keep the computer\'s order and skip unknown keys',
   assert.deepEqual(keys(boardItems(state, 'running', 'api')), ['card:stopped'])
   assert.deepEqual(boardProjects(state), ['api', 'web'])
   assert.deepEqual(keys(factoryItems(state, 'waiting')), ['task:check'])
+})
+
+test('agents: goals going on, then the chats, then the goals that ended; none on a computer without them', () => {
+  assert.equal(agentItems(state), null)
+  const more = [item('goal:on'), item('goal:over', { state: 'done' }), item('chat:all', { state: 'idle' })]
+  const withAgents = { ...state, items: Object.fromEntries(more.map((i) => [i.key, i])), lists: { ...state.lists, agents: { chats: ['chat:all'], goals: ['goal:on', 'goal:over'] } } }
+  const shown = agentItems(withAgents)
+  assert.deepEqual([keys(shown.open), keys(shown.over), keys(shown.chats)], [['goal:on'], ['goal:over'], ['chat:all']])
+  assert.deepEqual(keys(workingItems(withAgents)), ['goal:on'])
 })
 
 const op = (stage, code) => ({ command: { name: 'act', item: 'card:a', ask: 'a1', action: 'allow' }, label: '允許一次', stage, code })

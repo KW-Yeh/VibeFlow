@@ -1,3 +1,4 @@
+import type { Autostart } from '../../packages/core/src/client'
 import type {
   ScrollState,
   AvailableUpdate,
@@ -891,4 +892,15 @@ export function habitatApi(): Habitat | null {
 export async function replyToTask(taskId: string, text: string) {
   const b = bridge()
   return b ? b.replyToTask({ taskId, text }) : null
+}
+
+export type { Autostart }
+
+/** Whether VibeFlow starts at login; null without a bridge. */
+export async function getAutostart(): Promise<Autostart | null> {
+  return (await bridge()?.getAutostart()) ?? null
+}
+
+export async function setAutostart(on: boolean): Promise<Autostart | null> {
+  return (await bridge()?.setAutostart(on)) ?? null
 }

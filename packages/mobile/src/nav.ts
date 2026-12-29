@@ -5,7 +5,7 @@
  */
 import type { ItemKey } from '../../core/src/remote/protocol'
 
-export type Tab = 'now' | 'board' | 'factory'
+export type Tab = 'now' | 'board' | 'factory' | 'agents'
 export type Screen =
   | { name: 'detail'; item: ItemKey; reply?: boolean }
   | { name: 'read'; item: ItemKey; what: 'spec' | 'report'; seq?: number; label?: string }

@@ -40,7 +40,7 @@ export function createNotifier(startedAt: number) {
           } else if (!entry.told) next = Math.min(next ?? Infinity, entry.due)
         }
         const was = before?.items[item.key]
-        if (item.kind === 'task' && item.state === 'done' && was && was.state !== 'done') {
+        if ((item.kind === 'task' || item.kind === 'goal') && item.state === 'done' && was && was.state !== 'done') {
           notices.push({ kind: 'done', item: item.key, title: item.title, body: item.line || '完成了', tag: item.key })
         }
       }

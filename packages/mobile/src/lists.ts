@@ -14,7 +14,7 @@ export const waitingItems = (state: RemoteState, seen: readonly string[]): Remot
     .sort((a, b) => a.ask!.order - b.ask!.order || a.ask!.since - b.ask!.since)
 
 export const workingItems = (state: RemoteState): RemoteItem[] =>
-  pick(state, [...state.lists.board.running, ...state.lists.factory.running]).filter((item) => item.state === 'working' && !item.ask)
+  pick(state, [...state.lists.board.running, ...state.lists.factory.running, ...(state.lists.agents?.goals ?? []), ...(state.lists.agents?.chats ?? [])]).filter((item) => item.state === 'working' && !item.ask)
 
 /** Something is running for it right now. */
 export const isRunning = (item: RemoteItem): boolean => item.state === 'working' && !item.canResume
@@ -26,5 +26,13 @@ export const boardItems = (state: RemoteState, column: BoardColumn, project: str
 
 export const boardProjects = (state: RemoteState): string[] =>
   [...new Set(pick(state, Object.values(state.lists.board).flat()).map((item) => item.project).filter(Boolean))].sort()
+
+/** Null: this computer has no agents. */
+export function agentItems(state: RemoteState): { open: RemoteItem[]; over: RemoteItem[]; chats: RemoteItem[] } | null {
+  const { agents } = state.lists
+  if (!agents) return null
+  const goals = pick(state, agents.goals)
+  return { open: goals.filter((g) => g.state !== 'done'), over: goals.filter((g) => g.state === 'done'), chats: pick(state, agents.chats) }
+}
 
 export const factoryItems = (state: RemoteState, list: keyof RemoteState['lists']['factory']): RemoteItem[] => pick(state, state.lists.factory[list])

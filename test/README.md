@@ -106,8 +106,18 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 | `canvas-view.test.mjs` | `renderer/lib/canvas-view.ts`, `packages/core/src/factory-view.ts` | the factory page's lists (等你決定, 進行中, 已完成) out of plans and tasks, a flow's steps and where an item stands, a question and buttons for every reason to wait, the main button of each wait, a stopped plan in the same shape, changed answers sent back, what an agent does now, how long something waited, usage added up, a finished row's PR / stops / send-backs, the taste scoring line |
 | `canvas-cli.test.mjs` | `packages/cli/src/canvas-command.ts` | argument checks before the host is reached |
 | `habitat-theme.test.mjs` | `packages/core/src/habitat-theme.ts`, `habitat-prompts.ts` | what a theme file is refused for (missing, unknown and oversized fields, names that lead nowhere, joints in a circle, prototype names), both built-in themes pass, the designer's guide names every choice |
-| `habitat-rooms.test.mjs` | `packages/core/src/habitat-rooms.ts`, `habitat-prompts.ts` (rooms) | agents that answer through fake transcripts, Claude and Codex: rounds and when they end, only what was not heard, own rooms, one that cannot start, stopping, private work first, a restart, forged names; an agent alone, Codex told what was said before; the shared folder: its log, names and links that lead out of it |
-| `habitat.test.mjs` | `packages/core/src/habitat-service.ts`, `habitat-store.ts`, `service.ts` (habitat handlers) | agents with fake sessions: waking with a character, going on with the conversation, status, messages, memory, deletion, ids that try to leave the folder, the feature switched off; themes: a good file, a bad one, a restart |
+| `habitat.test.mjs` | `packages/core/src/habitat-service.ts`, `habitat-store.ts`, `service.ts` (habitat handlers) | an agent's character in each theme and what an older version kept, ids that try to leave the folder, the feature switched off; themes with fake sessions: a good file, a bad one, a restart |
+| `agent-server-boundary.test.mjs` | `packages/agent-server/src/` | what it may import from core, that core does not know it, what the page may use of it |
+| `agent-server-goals.test.mjs` | `engine.ts`, `verify.ts`, `prompts.ts` | goals with a fake CLI (`support/agents.mjs`): criteria of every kind, drafts, corrections, limits, questions, permissions, what a run's token may do |
+| `agent-server-chat.test.mjs` | `engine.ts`, `queue.ts`, `client.ts` | the queue's order and slots, one conversation, steering, rooms, their rounds and who is named with @, two frontends seeing the same events |
+| `agent-server-restart.test.mjs` | `store.ts`, `engine.ts`, `processes.ts` | the server ending at every point where it writes, nothing done twice, processes left behind |
+| `agent-server-executors.test.mjs` | `executors/claude.ts`, `executors/codex.ts`, `permissions.ts` | messages as the real CLIs sent them, arguments without line breaks, what may be written |
+| `agent-server-triggers.test.mjs` | `triggers.ts`, `server.ts` | cron in a time zone, missed and overlapping times, webhooks and what they refuse, factory orders |
+| `agent-server-memory.test.mjs` | `memory.ts`, `review.ts` | versions, proposals and their sources, secrets, what was refused before |
+| `agent-server-habitat.test.mjs` | `from-habitat.ts` | the habitat's agents, chats, memory and files moved once, a move that failed half-way |
+| `agent-phone.test.mjs` | `packages/cli/src/agent-phone.ts`, `packages/core/src/remote/{gateway,snapshot}.ts` | goals and chats from the phone over a real server: confirm, answer, allow, refuse with a reason, stop, read; asks that changed; no folder of this computer |
+| `agent-view.test.mjs` | `renderer/lib/agent-view.ts` | what waits for the person, the goals' order, a record as lines, schedules as cron and back |
+| `autostart.test.mjs` | `packages/cli/src/autostart.ts` | the LaunchAgent and the Run key on throwaway places, where it is not offered |
 | `service.test.mjs` | `packages/core/src/service.ts` | the handler table with a fake session backend: launches, resume, refusals, progress events and usage folded into the card, `continueTask` (usage folded once, brief as the first message, busy / duplicate / failed-start handling), tag and `moveTask` handlers, `taste:*` validation, progress reaching the taste verify loop, taste material captured before cleanup removes the worktree, `watchStore` announcing each change once |
 | `subagents.test.mjs` | `packages/core/src/subagents.ts` | resetting sub-agent hook events |
 | `task-order.test.mjs` | `renderer/lib/task-order.ts` | newest-first card ordering |
@@ -159,6 +169,7 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 tests never touch the user's git config or network), and `store.mjs`
 (`makeStore()`: a throwaway store whose `workstationPath` sits inside it, so
 creating a card never makes folders under the real `~/Desktop` default),
+`agents.mjs` (`makeAgents(act)`: the Agent Server over a temp folder with `act` as its CLI),
 `canvas.mjs` (`harness()`: the canvas engine on a real git repo with every other
 dependency faked and recorded in `log`), `habitat.mjs` (`miniTheme()`: the smallest theme
 that passes the check), and `tmp.mjs` (`makeTmpDir()` / `makeTmpDirSync()`: a temp directory removed when

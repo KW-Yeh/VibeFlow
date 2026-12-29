@@ -109,6 +109,12 @@ export interface TmuxSetup {
   installHint: string
 }
 
+/** Only a global npm install on macOS or Windows can start at login. */
+export interface Autostart {
+  supported: boolean
+  enabled: boolean
+}
+
 /** `unsupported`: source, npx or local installs, which `vibeflow update` refuses. */
 export type UpdateCheckResult =
   | { status: 'unsupported'; currentVersion: string }
@@ -125,7 +131,7 @@ export interface BridgeTransport {
   on(channel: string, callback: (payload: unknown) => void): () => void
 }
 
-/** `attach` joins an agent's or a designer's session for its terminal; null when it is not running. */
+/** `attach` joins a designer's session for its terminal; null when it is not running. */
 export type HabitatClient = HabitatApi & {
   attach(input: { sessionKey: string; cols?: number; rows?: number }): Promise<{ pid: number; scrollback: string | null; attached?: boolean } | null>
 }
@@ -140,6 +146,9 @@ export function createBridge(t: BridgeTransport) {
   getUpdateStatus: (): Promise<AvailableUpdate | null> => t.invoke('host:updateStatus'),
   checkForUpdate: (): Promise<UpdateCheckResult> => t.invoke('host:checkUpdate'),
   openUpdateTerminal: (): Promise<void> => t.invoke('host:openUpdateTerminal'),
+  /** Whether the host starts at login. */
+  getAutostart: (): Promise<Autostart> => t.invoke('host:autostart'),
+  setAutostart: (on: boolean): Promise<Autostart> => t.invoke('host:setAutostart', on),
   getTmuxSetup: (): Promise<TmuxSetup> => t.invoke('host:tmuxSetup'),
   openTmuxInstallTerminal: (): Promise<void> => t.invoke('host:openTmuxInstallTerminal'),
   onUpdateAvailable: (callback: (update: AvailableUpdate | null) => void): (() => void) =>
@@ -537,32 +546,19 @@ export function createBridge(t: BridgeTransport) {
     /** The CLI inside a research session: its size, its kind, or that it is done. */
     researchReport: (input: { sessionKey: string; route?: ResearchRoute; kind?: ResearchKind; with?: RoleId[]; back?: RoleId; reason?: string }): Promise<Research | { ok: boolean; problems: string[]; files?: string[]; next?: string }> => t.invoke('canvas:research:report', input),
   },
-  /** The habitat (docs/features/agent-habitat): persistent agents and the scene they live in. */
+  /** A session the host opened, such as an agent's conversation in a terminal; null when it is not running. */
+  attachHostTerminal: (input: { sessionKey: string; cols?: number; rows?: number }): Promise<{ pid: number; scrollback: string | null; attached?: boolean } | null> => t.invoke('terminal:attach', input),
+  /** The habitat (docs/features/agent-habitat): the scene the Agent Server's agents are shown in. */
   habitat: {
     state: () => t.invoke('habitat:state'),
     onChanged: (callback) => t.on('habitat:changed', (snapshot) => callback(snapshot as never)),
-    saveAgent: (draft) => t.invoke('habitat:agent:save', draft),
-    deleteAgent: (id) => t.invoke('habitat:agent:delete', id),
-    startAgent: (id) => t.invoke('habitat:agent:start', id),
-    stopAgent: (id) => t.invoke('habitat:agent:stop', id),
-    tellAgent: (id, text) => t.invoke('habitat:agent:tell', { id, text }),
-    readMemory: (id) => t.invoke('habitat:memory:read', id),
-    writeMemory: (id, text) => t.invoke('habitat:memory:write', { id, text }),
-    saveRoom: (input) => t.invoke('habitat:room:save', input),
-    deleteRoom: (id) => t.invoke('habitat:room:delete', id),
-    readRoom: (id) => t.invoke('habitat:room:read', id),
-    postRoom: (id, text, rounds) => t.invoke('habitat:room:post', { id, text, rounds }),
-    listRoomFiles: (id) => t.invoke('habitat:room:files', id),
-    readRoomFile: (id, name) => t.invoke('habitat:room:file:read', { id, name }),
-    addRoomFile: (id, file) => t.invoke('habitat:room:file:add', { id, ...file }),
-    deleteRoomFile: (id, name) => t.invoke('habitat:room:file:delete', { id, name }),
-    stopRoom: (id) => t.invoke('habitat:room:stop', id),
     readTheme: (id) => t.invoke('habitat:theme:read', id),
     selectTheme: (id) => t.invoke('habitat:theme:select', id),
     createTheme: (input) => t.invoke('habitat:theme:create', input),
     tellDesigner: (id, text) => t.invoke('habitat:theme:tell', { id, text }),
     stopDesigner: (id) => t.invoke('habitat:theme:stop', id),
     deleteTheme: (id) => t.invoke('habitat:theme:delete', id),
+    setCharacters: (agentId, characters) => t.invoke('habitat:characters:set', { agentId, characters }),
     setLook: (themeId, look) => t.invoke('habitat:look:set', { themeId, look }),
     attach: (input) => t.invoke('habitat:attach', input),
   } satisfies HabitatClient as HabitatClient,

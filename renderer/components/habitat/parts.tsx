@@ -1,14 +1,19 @@
 import { ArrowUp } from 'lucide-react'
 import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState, type KeyboardEvent, type ReactNode, type Ref } from 'react'
 
-import type { HabitatAgent, HabitatCli, HabitatStatus } from '../../../packages/core/src/habitat'
+import type { AgentProfile, AgentStatus, Decision, PermissionRequest } from '../../../packages/agent-server/src/types'
+import type { HabitatCli, HabitatStatus } from '../../../packages/core/src/habitat'
 import { TaskEffortSelect } from '@/components/task-effort-slider'
 import { useAgentModels, useModelEfforts } from '@/components/task-form-layout'
+import { Button } from '@/components/ui/button'
 import { fieldClass } from '@/components/ui/field'
 import { IconButton } from '@/components/ui/icon-button'
 import { Select } from '@/components/ui/select'
+import { AGENT_WORD } from '@/lib/agent-view'
 import { inkOn, insertMention, membersMatching, mentionAt, STATUS_WORD } from '@/lib/habitat-view'
 import type { AgentEffort } from '@/lib/types'
+import { agentServer } from '@/lib/use-agents'
+import { useAction } from '@/lib/use-habitat'
 import { cn } from '@/lib/utils'
 
 /** What stands over the scene: nearly solid, so its text reads on a bright sky as on a dark floor. */
@@ -16,7 +21,7 @@ export const SURFACE = 'rounded-lg border border-border bg-background/92 shadow-
 export const FIELD = cn(fieldClass, 'px-2.5 py-1.5 text-sm')
 export const DANGER = 'h-8 shrink-0 rounded-lg border border-destructive/50 px-3 text-sm text-destructive disabled:opacity-50'
 
-export function Avatar({ agent, className }: { agent: Pick<HabitatAgent, 'name' | 'color'>; className?: string }) {
+export function Avatar({ agent, className }: { agent: Pick<AgentProfile, 'name' | 'color'>; className?: string }) {
   return (
     <span aria-hidden="true" className={cn('flex size-7 shrink-0 items-center justify-center rounded-full text-sm font-semibold', className)} style={{ background: agent.color, color: inkOn(agent.color) }}>
       {[...agent.name.trim()][0] ?? ''}
@@ -24,20 +29,22 @@ export function Avatar({ agent, className }: { agent: Pick<HabitatAgent, 'name' 
   )
 }
 
-const MARK: Record<HabitatStatus, string> = {
+const WORDS = { ...STATUS_WORD, ...AGENT_WORD }
+const MARK: Record<HabitatStatus | AgentStatus, string> = {
   asleep: 'ring-[1.5px] ring-inset ring-muted-foreground',
   idle: 'bg-muted-foreground',
   // The app's own colour for work, not the theme's accent, which may be close to the warning.
   working: 'bg-tag-blue',
   waiting: 'bg-warning',
+  terminal: 'bg-tag-blue',
 }
 
 /** The state in a word, with a mark beside it. With `wordRef` the word is left empty, for who holds the ref to write. */
-export function Status({ status, className, wordRef }: { status: HabitatStatus; className?: string; wordRef?: Ref<HTMLSpanElement> }) {
+export function Status({ status, className, wordRef }: { status: HabitatStatus | AgentStatus; className?: string; wordRef?: Ref<HTMLSpanElement> }) {
   return (
     <span className={cn('inline-flex shrink-0 items-center gap-1.5 text-xs', status === 'waiting' ? 'text-warning' : 'text-muted-foreground', className)}>
       <span aria-hidden="true" className={cn('size-2 rounded-full', MARK[status])} />
-      {wordRef ? <span ref={wordRef} /> : STATUS_WORD[status]}
+      {wordRef ? <span ref={wordRef} /> : WORDS[status]}
     </span>
   )
 }
@@ -116,7 +123,7 @@ export function Slider({ label, term, hint, value, mark, onInput, onDone, onPoin
 export interface RunChoice {
   agentCli: HabitatCli
   model?: string
-  effort?: string
+  effort?: AgentEffort
 }
 
 /** Which CLI, model and effort, for an agent or a theme's designer. */
@@ -164,16 +171,18 @@ export function RunFields({ value, onChange }: { value: RunChoice; onChange: (pa
 // What was typed and not sent outlives the panel it was typed in.
 const unsent = new Map<string, string>()
 
-export function TellBox({ of, label, placeholder, busy, members = [], onSend }: {
+export function TellBox({ of, label, placeholder, busy, members = [], onSend, instead }: {
   /** Whose words these are: each keeps its own unsent text. */
   of: string
   label: string
   placeholder: string
   busy: boolean
   /** Who an `@` can name; none = no list. */
-  members?: readonly Pick<HabitatAgent, 'id' | 'name' | 'color'>[]
+  members?: readonly Pick<AgentProfile & { id: string }, 'id' | 'name' | 'color'>[]
   /** Whether it was sent. */
   onSend: (text: string) => Promise<boolean>
+  /** Offered while it works: stop what it is at and do this. */
+  instead?: (text: string) => Promise<boolean>
 }) {
   const [text, setText] = useState(() => unsent.get(of) ?? '')
   const [caret, setCaret] = useState<number | null>(null)
@@ -218,10 +227,10 @@ export function TellBox({ of, label, placeholder, busy, members = [], onSend }: 
     if (chosen >= 0) document.getElementById(optionId(chosen))?.scrollIntoView({ block: 'nearest' })
   }, [chosen])
 
-  const send = async () => {
+  const send = async (by = onSend) => {
     const sent = text.trim()
     // Waking an agent takes a while; what was typed since is another message.
-    if (sent && !busy && (await onSend(sent)) && unsent.get(of) === text) {
+    if (sent && !busy && (await by(sent)) && unsent.get(of) === text) {
       change('')
       setDismissed(null)
     }
@@ -244,6 +253,7 @@ export function TellBox({ of, label, placeholder, busy, members = [], onSend }: 
     void send()
   }
   return (
+    <>
     <div className="relative">
       {matches.length > 0 && (
         <ul id={listId} role="listbox" aria-label="點名成員" className="absolute inset-x-0 bottom-full z-10 mb-1 max-h-48 overflow-y-auto rounded-md border border-border bg-popover p-1 text-sm text-popover-foreground shadow-lg">
@@ -286,6 +296,8 @@ export function TellBox({ of, label, placeholder, busy, members = [], onSend }: 
         <ArrowUp className="size-4" />
       </IconButton>
     </div>
+    {instead && text.trim() && <Button size="sm" variant="outline" className="mt-2 text-sm" disabled={busy} onClick={() => void send(instead)}>停下並改做這個</Button>}
+    </>
   )
 }
 
@@ -315,5 +327,23 @@ export function Tabs<T extends string>({ label, tabs, value, onChange }: { label
         </button>
       ))}
     </div>
+  )
+}
+
+/** What an agent wants to do and may not without its person: all of it, and the answers. Whoever answers first decides. */
+export function PermissionAsk({ name, request, goal = false }: { name: string; request: PermissionRequest; /** It is for a goal, which can be let do more of the same. */ goal?: boolean }) {
+  const { busy, error, run } = useAction()
+  const answer = (decision: Decision) => void run(() => agentServer().answer(request.id, decision))
+  return (
+    <section aria-label={`${name}要你允許`} className="space-y-2 rounded-md border border-warning/50 px-3 py-2.5 text-sm">
+      <p><span className="font-medium text-warning">{name}要你允許</span>：{request.tool}</p>
+      <pre role="region" aria-label="請求的完整內容" tabIndex={0} className="max-h-56 overflow-auto whitespace-pre-wrap break-words rounded-sm bg-foreground/5 px-2.5 py-2 font-mono text-xs leading-5 outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">{request.text}</pre>
+      <Problem>{error}</Problem>
+      <div className="flex flex-wrap gap-2">
+        <Button size="sm" className="text-sm" disabled={busy} onClick={() => answer('once')}>允許一次</Button>
+        {goal && <Button size="sm" variant="outline" className="h-auto min-h-8 whitespace-normal py-1 text-left text-sm" disabled={busy} title={request.scope} onClick={() => answer('goal')}>這個目標都允許：{request.scope}</Button>}
+        <Button size="sm" variant="ghost" className="text-sm" disabled={busy} onClick={() => answer('deny')}>拒絕</Button>
+      </div>
+    </section>
   )
 }

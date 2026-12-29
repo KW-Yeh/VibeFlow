@@ -74,13 +74,13 @@ async function pairedPhone(t) {
   const agentSaid = () => fs.readFileSync(agentLog, 'utf8').split('\n').filter(Boolean).map((l) => JSON.parse(l))
   const run = (name) => `NODE_OPTIONS= exec "${process.execPath}" "${path.join(root, 'e2e', name)}"`
   fs.writeFileSync(path.join(bin, 'claude'), `#!/bin/sh
-if [ "$1" = "-p" ]; then ${run('fake-claude-models.mjs')}; fi
+if [ "$1" = "-p" ]; then ${run('fake-claude-print.mjs')} "$@"; fi
 if [ -n "$VIBEFLOW_CANVAS_KEY" ]; then ${run('fake-canvas-agent.mjs')} "$@"; fi
 ${run('fake-phone-agent.mjs')} "$@"
 `, { mode: 0o755 })
   // Core asks for the models without a shell, and there Windows only finds a `.cmd`: the person's own CLI would answer.
   if (process.platform === 'win32') {
-    fs.writeFileSync(path.join(bin, 'claude.cmd'), `@set NODE_OPTIONS=\r\n@"${process.execPath}" "${path.join(root, 'e2e', 'fake-claude-models.mjs')}"\r\n`)
+    fs.writeFileSync(path.join(bin, 'claude.cmd'), `@set NODE_OPTIONS=\r\n@"${process.execPath}" "${path.join(root, 'e2e', 'fake-claude-print.mjs')}" %*\r\n`)
   }
   const { projectPath, cleanup } = await makeRepo({ withRemote: true })
   const project = path.basename(projectPath)
@@ -327,6 +327,53 @@ describe('手機遠端', { concurrency: true }, () => {
     await phone.getByRole('button', { name: '設定' }).click()
     await assertFits(phone, 'the phone\'s settings')
     await phone.goBack()
+    assert.deepEqual(problems, [], 'no errors on the phone')
+    finish()
+  })
+  test('an agent: confirm its goal, answer, allow, read the report, talk with it', options, async (t) => {
+    const run = await pairedPhone(t)
+    if (!run) return
+    const { pc, phone, problems, finish } = run
+    const tabs = phone.getByRole('navigation', { name: '主選單' }).filter({ visible: true })
+    assert.equal(await tabs.getByRole('button', { name: 'Agent' }).count(), 0, 'no agents, no tab')
+    await pc.evaluate(async () => {
+      const agents = window.vibeflowAgents
+      const { id } = await agents.saveAgent({ name: '分析師', color: '#d98a4e', personality: '', temperament: { energy: 50, warmth: 50, rigor: 50 }, strengths: ['需求釐清'], instructions: '', agentCli: 'claude' })
+      await agents.createGoal({ agentId: id, text: '寫一份離線同步的建議' })
+    })
+    const settle = () => phone.waitForTimeout(800) // a press right after a request appears is not taken
+    const ask = phone.getByRole('region', { name: '等你決定：寫一份離線同步的建議' }).filter({ visible: true })
+    await ask.getByText('有這個檔案：報告.md').waitFor()
+    await assertFits(phone, 'a goal\'s criteria')
+    await settle()
+    await ask.getByRole('button', { name: '確認並開始' }).click()
+    await ask.getByText('要用哪一種語言寫').waitFor()
+    await settle()
+    await ask.getByRole('button', { name: '回覆' }).click()
+    await ask.getByRole('textbox').fill('中文')
+    await settle()
+    await ask.getByRole('button', { name: '送出' }).click()
+    await ask.getByText('publish 報告.md').waitFor()
+    await assertFits(phone, 'an agent\'s permission')
+    await settle()
+    await ask.getByRole('button', { name: '允許一次' }).click()
+    await phone.getByText('沒有事要你處理').waitFor()
+
+    await tabs.getByRole('button', { name: 'Agent' }).click()
+    await assertFits(phone, 'Agent')
+    await phone.getByRole('button', { name: /寫一份離線同步的建議/ }).filter({ visible: true }).click()
+    await phone.getByRole('button', { name: '報告', exact: true }).click()
+    await phone.getByText('報告.md 第一段').filter({ visible: true }).first().waitFor()
+    await assertFits(phone, 'a goal\'s report')
+    await phone.goBack()
+    await phone.getByText('有這個檔案：報告.md').filter({ visible: true }).waitFor()
+    await assertFits(phone, 'a goal')
+    await phone.goBack()
+    await phone.getByRole('button', { name: /閒著：\s*分析師/ }).filter({ visible: true }).click()
+    await phone.getByRole('textbox', { name: '跟分析師說話' }).fill('在嗎')
+    await phone.getByRole('button', { name: '送出' }).filter({ visible: true }).click()
+    await phone.getByText('這是第 1 則訊息。').waitFor()
+    await assertFits(phone, 'a chat')
     assert.deepEqual(problems, [], 'no errors on the phone')
     finish()
   })

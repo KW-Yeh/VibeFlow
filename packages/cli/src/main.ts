@@ -18,8 +18,11 @@ import { runTasteCommand } from './taste-command'
 import { parseCanvasKey, type CanvasState } from '../../core/src/canvas'
 import { readCanvas } from '../../core/src/canvas-store'
 import { isHabitatKey } from '../../core/src/habitat'
+import { isAgentTerminalKey } from '../../agent-server/src/types'
 import { factoryLists, findItem } from '../../core/src/factory-view'
 import { runCanvasCommand } from './canvas-command'
+import { runAgentCommand } from './agent-command'
+import { runAutostart } from './autostart'
 import { runTagCommand } from './tag-command'
 import { isWebDir, loginUrl, startHost, type HostOptions, type RunningHost } from './host'
 import { connectToHost } from './remote'
@@ -39,6 +42,7 @@ Usage:
   vibeflow stop --all      Stop every agent session
   vibeflow shutdown        Stop the host (tmux sessions keep running)
   vibeflow open <path>     Add a project folder to the recent list, then open the Web UI
+  vibeflow autostart …     Start VibeFlow when you log in: on | off | status (macOS and Windows, global npm install)
   vibeflow doctor          Check Node, git, tmux, node-pty and the agent CLIs
                            (--skip agents,web,… leaves checks out, e.g. on CI)
   vibeflow update          Install the latest global npm release (a running Web UI host restarts into it)
@@ -49,6 +53,7 @@ Usage:
   vibeflow report …        Morning reports: list | show --report <id> (vibeflow report --help)
   vibeflow taste …         The taste loop: list | show | metrics | add | approve | reject | retire | enforce | retro
   vibeflow canvas …        What a canvas research or node session reports: research kind | research done | node done
+  vibeflow agent …         Persistent agents: goals, chat, schedules, memory (vibeflow agent --help)
 
 Options:
   --profile dev|prod       Store profile (dev = the "(development)" store npm run dev uses)
@@ -325,7 +330,8 @@ async function cmdStatus(values: Values, userDataDir: string): Promise<number> {
   const title = (key: string) => {
     const parsed = parseCanvasKey(key)
     if (parsed) return `工廠：${factory && findItem(factory, parsed.kind === 'research' ? parsed.id : parsed.taskId)?.title || '（已刪除）'}`
-    if (isHabitatKey(key)) return key.startsWith('habitat_t_') ? 'Agent 棲地：主題設計' : 'Agent 棲地'
+    if (isHabitatKey(key)) return 'Agent 棲地：主題設計'
+    if (isAgentTerminalKey(key)) return 'Agent 的對話'
     return [...board.backlog, ...board.in_progress, ...board.done].find((t) => t.id === key.split(':')[0])?.title ?? '（不在看板上）'
   }
   if (values.json) {
@@ -427,6 +433,7 @@ export async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'report') return runReportCommand(argv.slice(1))
   if (argv[0] === 'taste') return runTasteCommand(argv.slice(1))
   if (argv[0] === 'canvas') return runCanvasCommand(argv.slice(1))
+  if (argv[0] === 'agent') return runAgentCommand(argv.slice(1))
   let parsed
   try {
     parsed = parse(argv)
@@ -471,6 +478,8 @@ export async function main(argv: string[]): Promise<number> {
         }
       case 'open':
         return await cmdOpen(values, rest[0], layout, userDataDir)
+      case 'autostart':
+        return runAutostart({ cliEntry: layout.cliEntry, userDataDir }, rest[0])
       case 'doctor': {
         const skip = values.skip?.split(',').map((x) => x.trim()).filter(Boolean)
         const checks = await runDoctor({ userDataDir, webDir: layout.webDir, skip })

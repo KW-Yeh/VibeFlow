@@ -16,7 +16,7 @@ import { DEFAULT_PUSH, type ItemKey, type RemoteState } from './protocol'
 import { createRelayClient, type RelayClient } from './relay-client'
 import { PAIR_ALPHABET, PAIR_CODE_LENGTH, PAIR_CODE_TTL_MS, type PairingStep, type RelayToHost } from './relay-protocol'
 import { createPhoneSession, type PhoneSession } from './session'
-import { buildDetail, buildState, sessionKeyOf } from './snapshot'
+import { buildDetail, buildState, hideDetail, sessionKeyOf } from './snapshot'
 import type { RemoteAuditEntry, RemotePairing, RemoteSettingsPatch, RemoteStatus } from './status'
 import { createRemoteStore, type RemoteDevice } from './store'
 import { encryptPush } from './web-push'
@@ -39,7 +39,7 @@ const MAX_DEVICES = 20
 /** How long a push service keeps a notice for a phone that is off. */
 const PUSH_TTL_S = 4 * 3600
 /** Events that say nothing about a card or a task. */
-const NOISE = /^(pty:data|pty:reset|chat:|subagents:|remote:|update:|github-auth:|jira-auth:)/
+const NOISE = /^(agentServer:delta|pty:data|pty:reset|chat:|subagents:|remote:|update:|github-auth:|jira-auth:)/
 
 const COMMANDS: Record<string, string> = {
   act: '決定', message: '傳訊息', start: '開始', resume: '恢復 session', create: '新增', night: '夜班', key: '終端機按鍵', read: '閱讀規格或報告', push: '通知設定', watch: '看終端機畫面', invalid: '無法辨識的指令',
@@ -238,6 +238,10 @@ export function createRemote(options: RemoteOptions) {
       state: currentState,
       detail: async (item) => {
         const t = await target(item)
+        if (t?.found.kind === 'goal' || t?.found.kind === 'chat') {
+          const detail = port.agents?.detail(t.found)
+          return detail ? hideDetail(t.source, detail) : null
+        }
         return t ? buildDetail(t.source, t.found, t.key ? port.conversation(t.key) : []) : null
       },
       screen: async (item) => {

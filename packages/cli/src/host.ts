@@ -17,6 +17,8 @@ import { createUpdateMonitor, UPDATE_CHECK_INTERVAL_MS } from './update-check'
 import { needsSudo, openUpdateTerminal } from './update-terminal'
 import { findBrew, openTmuxInstallTerminal, tmuxSetup } from './tmux-setup'
 import { hasTmux } from '../../core/src/tmux-backend'
+import { createAutostart } from './autostart'
+import { createAgentHost } from './agent-host'
 import { INSTALL_POLL_INTERVAL_MS, watchInstalledVersion } from './self-update'
 
 /**
@@ -101,7 +103,14 @@ export async function startHost(options: HostOptions): Promise<HostStart> {
       stateDir: options.userDataDir,
     })
     const core = createCore({ sessions, bus, version: options.version, titleTranslator: claudeTitleTranslator })
-    const remote = createRemote({ userDataDir: options.userDataDir, bus, port: core.remote, version: options.version })
+    const agents = await createAgentHost({ core, bus, userDataDir: options.userDataDir })
+    const { phone } = agents
+    const remote = createRemote({
+      userDataDir: options.userDataDir,
+      bus,
+      port: phone ? { ...core.remote, agents: phone, source: async () => ({ ...await core.remote.source(), agents: await phone.view() }) } : core.remote,
+      version: options.version,
+    })
     let updateTimer: ReturnType<typeof setInterval> | null = null
     let installTimer: ReturnType<typeof setInterval> | null = null
     const packageRoot = options.cliEntry ? path.dirname(path.dirname(options.cliEntry)) : null
@@ -118,10 +127,12 @@ export async function startHost(options: HostOptions): Promise<HostStart> {
       tmux: sessions.kind === 'pty' && hasTmux(),
       brew: findBrew(),
     })
+    const autostart = createAutostart({ cliEntry: options.sourceRoot ? null : options.cliEntry ?? null, userDataDir: options.userDataDir })
     let stopping: Promise<void> | null = null
     const handlers: CoreHandlers = {
       ...core.handlers,
       ...remote.handlers,
+      ...agents.handlers,
       // `vibeflow shutdown`. Replies first, then stops.
       'host:shutdown': () => {
         setTimeout(() => void stop(), 50)
@@ -138,6 +149,8 @@ export async function startHost(options: HostOptions): Promise<HostStart> {
         if (!updates.status() || !options.cliEntry || !packageRoot) throw new Error('目前沒有可從全域 npm 安裝更新的版本。')
         return openUpdateTerminal({ sudo: process.platform !== 'win32' && needsSudo(packageRoot), node: process.execPath, cliEntry: options.cliEntry })
       },
+      'host:autostart': () => autostart.status(),
+      'host:setAutostart': (on) => autostart.set(on === true),
       'host:tmuxSetup': () => currentTmuxSetup(),
       'host:openTmuxInstallTerminal': () => {
         const brew = findBrew()
@@ -152,12 +165,14 @@ export async function startHost(options: HostOptions): Promise<HostStart> {
       staticDir: options.staticDir,
       port: options.port ?? DEFAULT_HOST_PORT,
       fallbackToFreePort: options.port === undefined,
+      onHook: agents.hook,
       backgroundFile: () => backgroundFile(path.dirname(getStorePath()), getSettings()),
     })
     lock.port = server.port
     updateLock(options.userDataDir, lock)
     const stopWatch = core.watchStore()
     core.warmModelCatalog()
+    agents.start()
     void remote.start().catch((err) => console.error('[remote] could not start:', (err as Error).message))
     let requestRestart: (version: string) => void = () => {}
     const restartRequested = new Promise<string>((resolve) => { requestRestart = resolve })
@@ -193,6 +208,8 @@ export async function startHost(options: HostOptions): Promise<HostStart> {
         if (installTimer) clearInterval(installTimer)
         stopWatch()
         remote.stop()
+        // Before core: what an agent's own commands reach must outlive them.
+        await agents.stop().catch((err: Error) => console.error('[agent-server]', err.message))
         core.shutdown()
         await server.close()
         releaseLock(options.userDataDir)

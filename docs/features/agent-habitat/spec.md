@@ -1,6 +1,7 @@
 # Spec：Agent 棲地（實驗功能）
 
 - 狀態：已實作並驗收（見 plan.md 的驗收紀錄），決策（D1 至 D12、D16、D17）尚未經使用者確認；D13 至 D15 來自使用者 2026-12-28 的要求
+- **2026-12-29 起，agent、聊天室、記憶與共用檔案由 [Agent Server](../agent-server/spec.md) 負責，棲地只是它的介面。** 本檔關於 session、終端機、聊天室輪次與資料位置的部分（範圍 3、8，D9 至 D11、D16、D17）以那份規格為準；入口、場景、主題、角色與版面仍以本檔為準。agent 不再需要「喚醒」，也不再常駐終端機
 - 需求來源：使用者描述（2026-12-27；聊天室與建議角色 2026-12-28）
 - 工作方式：BMad（Analyst → PM → Architect → Story → Dev → QA）。本檔是 Brief 與 PRD，[plan.md](plan.md) 是 Architecture 與驗收紀錄，[stories/](stories/) 每張 story 交給一個獨立 context 的 agent
 

@@ -1,25 +1,27 @@
 import { ChevronLeft, ChevronRight, X } from 'lucide-react'
 import { useState } from 'react'
 
-import type { HabitatAgent } from '../../../packages/core/src/habitat'
+import type { AgentProfile } from '../../../packages/agent-server/src/types'
 import { Avatar, Problem, SURFACE } from '@/components/habitat/parts'
 import { Button } from '@/components/ui/button'
 import { IconButton } from '@/components/ui/icon-button'
 import { detectAgents } from '@/lib/api'
 import { blankDraft, EXAMPLES, EXAMPLES_SHOWN, turnPage } from '@/lib/habitat-view'
-import { habitat, useAction } from '@/lib/use-habitat'
+import { agentServer } from '@/lib/use-agents'
+import { useAction } from '@/lib/use-habitat'
 import { cn } from '@/lib/utils'
 
 const PAGES = Math.ceil(EXAMPLES.length / EXAMPLES_SHOWN)
 
 /** The suggested roles, a few at a time, each made in one click; or one's own. It stays until closed, so more than one can be taken. */
-export function Welcome({ agents, onOwn, onClose, className }: { agents: readonly Pick<HabitatAgent, 'name'>[]; onOwn: () => void; onClose: () => void; className?: string }) {
+export function Welcome({ agents, onOwn, onClose, className }: { agents: readonly Pick<AgentProfile, 'name'>[]; onOwn: () => void; onClose: () => void; className?: string }) {
   const [page, setPage] = useState(0)
   const { busy, error, run } = useAction()
   const create = (example: (typeof EXAMPLES)[number]) => run(async () => {
     const found = await detectAgents().catch(() => [])
     const cli = found.length && !found.some((a) => a.id === 'claude') ? 'codex' : 'claude'
-    await habitat().saveAgent({ ...blankDraft(example.color, cli), ...example, strengths: [...example.strengths], temperament: { ...example.temperament } })
+    const { characters: _none, ...blank } = blankDraft(example.color, cli)
+    await agentServer().saveAgent({ ...blank, ...example, strengths: [...example.strengths], temperament: { ...example.temperament } })
   })
   const turn = (by: 1 | -1) => setPage((now) => turnPage(now, by, EXAMPLES.length))
   return (

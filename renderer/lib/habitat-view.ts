@@ -2,10 +2,12 @@
  * What the habitat page works out before it draws: the look's sliders, where
  * name labels go, and what an agent's form starts from. No React, no three.js.
  */
-import { characterFor, DEFAULT_TEMPERAMENT } from '../../packages/core/src/habitat'
-import type { HabitatAgent, HabitatAgentDraft, HabitatCli, HabitatStatus } from '../../packages/core/src/habitat'
+import type { AgentProfile, AgentView } from '../../packages/agent-server/src/types'
+import { characterFor } from '../../packages/core/src/habitat'
+import type { HabitatCli, HabitatStatus } from '../../packages/core/src/habitat'
 import { LOOK_KEYS } from '../../packages/core/src/habitat-theme'
 import type { HabitatTheme, Look } from '../../packages/core/src/habitat-theme'
+import { moodOf } from './agent-view'
 import type { Inset, LabelSpot, Resident } from './habitat/contract'
 
 export const STATUS_WORD: Record<HabitatStatus, string> = { asleep: '睡著', idle: '閒晃', working: '工作中', waiting: '等你' }
@@ -147,22 +149,25 @@ export function readableAccent(accent: string): string {
 export const AGENT_COLORS = ['#d98a4e', '#5b8fd9', '#7fae5a', '#d978a8', '#e2b341', '#3ca89a', '#9a7bd8', '#d8695f', '#8a9bb0'] as const
 
 /** The first colour nobody has yet. */
-export const freeColor = (agents: readonly Pick<HabitatAgent, 'color'>[]): string =>
+export const freeColor = (agents: readonly Pick<AgentProfile, 'color'>[]): string =>
   AGENT_COLORS.find((color) => !agents.some((a) => a.color === color)) ?? AGENT_COLORS[agents.length % AGENT_COLORS.length]
 
-export const blankDraft = (color: string, agentCli: HabitatCli = 'claude'): HabitatAgentDraft => ({
-  name: '', color, personality: '', temperament: { ...DEFAULT_TEMPERAMENT }, strengths: [], instructions: '', characters: {}, agentCli,
+/** What the form edits: the server's part of an agent, and the characters it is in the habitat's themes. */
+export type AgentDraft = AgentProfile & { id?: string; characters: Record<string, string> }
+
+export const blankDraft = (color: string, agentCli: HabitatCli = 'claude'): AgentDraft => ({
+  name: '', color, personality: '', temperament: { energy: 50, warmth: 50, rigor: 50 }, strengths: [], instructions: '', characters: {}, agentCli,
 })
 
 /** The part of an agent its person sets. */
-export function draftOf(agent: HabitatAgent): HabitatAgentDraft {
-  const { id, name, color, personality, temperament, strengths, instructions, characters, agentCli, model, effort, projectPath } = agent
+export function draftOf(agent: AgentView, characters: Record<string, string> = {}): AgentDraft {
+  const { id, name, color, personality, temperament, strengths, instructions, agentCli, model, effort, projectPath } = agent
   return { id, name, color, personality, temperament, strengths, instructions, characters, agentCli, model, effort, projectPath }
 }
 
-export const sameDraft = (a: HabitatAgentDraft, b: HabitatAgentDraft): boolean => JSON.stringify(a) === JSON.stringify(b)
+export const sameDraft = (a: AgentDraft, b: AgentDraft): boolean => JSON.stringify(a) === JSON.stringify(b)
 
-type Example = Pick<HabitatAgentDraft, 'name' | 'color' | 'personality' | 'temperament' | 'strengths' | 'instructions'>
+type Example = Pick<AgentDraft, 'name' | 'color' | 'personality' | 'temperament' | 'strengths' | 'instructions'>
 
 /**
  * Who to start with: the roles that take a piece of work from an idea to a release, in
@@ -263,18 +268,18 @@ export function insertMention(text: string, mention: Mention, name: string): { t
   return { text: head + text.slice(mention.start + 1 + mention.query.length), caret: head.length }
 }
 
-type Seen = Pick<HabitatAgent, 'id' | 'name' | 'color' | 'temperament' | 'characters'> & { status: HabitatStatus }
+type Seen = Pick<AgentView, 'id' | 'name' | 'color' | 'temperament' | 'status'>
 
 /** The agents as the scene draws them; `draft` shows an unsaved change to one of them. */
-export function residentsOf(agents: readonly Seen[], themeId: string, theme: Pick<HabitatTheme, 'characters'>, draft?: HabitatAgentDraft | null): Resident[] {
+export function residentsOf(agents: readonly Seen[], characters: Record<string, Record<string, string>>, themeId: string, theme: Pick<HabitatTheme, 'characters'>, draft?: AgentDraft | null): Resident[] {
   return agents.map((saved) => {
     const agent = draft?.id === saved.id ? { ...saved, ...draft, id: saved.id, name: draft.name.trim() || saved.name } : saved
     return {
       id: agent.id,
       name: agent.name,
-      character: characterFor(agent, themeId, theme),
+      character: characterFor(agent.id, (draft?.id === saved.id ? draft.characters : characters[agent.id])?.[themeId], theme),
       color: agent.color,
-      mood: agent.status,
+      mood: moodOf(saved.status),
       energy: agent.temperament.energy / 100,
       warmth: agent.temperament.warmth / 100,
       rigor: agent.temperament.rigor / 100,

@@ -17,7 +17,17 @@ import type { BoardState, Task } from '../store'
 import { verifyQueueItem } from '../taste-display'
 import { itemKey, MAX_DONE, type RemoteDetail, type RemoteTurn, type ItemKey, type RemoteAction, type RemoteAsk, type RemoteComposer, type RemoteItem, type RemoteState, type StepState as RemoteStep } from './protocol'
 
+/** What the Agent Server lets a phone see, already picked field by field; folders are still in its texts. */
+export interface AgentItems {
+  items: RemoteItem[]
+  /** Folders to hide, and what to say instead. */
+  folders: { folder: string; label: string }[]
+}
+/** An item of the Agent Server. */
+export type AgentTarget = { kind: 'goal'; id: string; title: string } | { kind: 'chat'; id: string; title: string }
+
 export interface SnapshotSource {
+  agents?: AgentItems | null
   board: BoardState
   canvas: CanvasState
   progress(sessionKey: string): TaskProgress | null
@@ -36,7 +46,8 @@ const hash = (...parts: unknown[]) => createHash('sha256').update(JSON.stringify
 export const projectId = (path: string) => hash('project', path)
 
 /** The session whose terminal and conversation an item has. */
-export function sessionKeyOf(item: { kind: 'card'; card: Task } | FactoryItem): string | null {
+export function sessionKeyOf(item: { kind: 'card'; card: Task } | FactoryItem | AgentTarget): string | null {
+  if (item.kind === 'goal' || item.kind === 'chat') return null
   return item.kind === 'card' ? item.card.id : sessionOf(item)
 }
 
@@ -67,7 +78,7 @@ function spellings(folder: string): string[] {
 /** The same folder, however it is written. */
 const sameFolder = (folder: string) => folder.replace(/[\\/]+/g, '/').replace(/\/$/, '').toLowerCase()
 
-type Places = Pick<SnapshotSource, 'board' | 'canvas' | 'projects' | 'home'>
+type Places = Pick<SnapshotSource, 'board' | 'canvas' | 'projects' | 'home' | 'agents'>
 
 /** One name per folder: a person who allows a command must see which one it touches. */
 function distinct(folders: Iterable<readonly [folder: string | undefined, name: string]>): Map<string, string> {
@@ -112,6 +123,7 @@ export function createHider(source: Places): Hide {
   for (const { projectPath } of [...tasks, ...source.canvas.researches]) add(projectPath, `<${projects(projectPath)}>`)
   for (const [folder, name] of distinct(tasks.map((t) => [t.worktreePath, t.worktreePath?.split(/[\\/]/).filter(Boolean).pop() ?? '']))) add(folder, `<其他工作目錄 ${name}>`, true)
   for (const [folder, name] of distinct(tasks.map((t) => [t.workspacePath, `${projects(t.projectPath)} 的工作區`]))) add(folder, `<${name}>`)
+  for (const { folder, label } of source.agents?.folders ?? []) add(folder, `<${label}>`)
   // The longest first, so a worktree is not half-hidden by its project.
   const rules = [...labels].sort((a, b) => b[0].length - a[0].length)
     .flatMap(([key, { folder, label, worktree }]) => spellings(folder).map((s) => ({ re: new RegExp(`${s}(?![A-Za-z0-9_-])`, 'gi'), key, label, worktree })))
@@ -311,6 +323,15 @@ function factoryItem(item: FactoryItem, source: SnapshotSource, hide: (t: string
   }
 }
 
+// ---------------------------------------------------------------- agents
+
+const hideItem = (item: RemoteItem, hide: (t: string) => string): RemoteItem => ({
+  ...item,
+  line: hide(item.line),
+  project: hide(item.project),
+  ...(item.ask ? { ask: { ...item.ask, question: hide(item.ask.question), evidence: item.ask.evidence.map(hide), ...(item.ask.body ? { body: { ...item.ask.body, text: hide(item.ask.body.text) } } : {}) } } : {}),
+})
+
 // ---------------------------------------------------------------- all of it
 
 const doneFirst = (tasks: readonly Task[]) => [...tasks].sort((a, b) => (b.outcome?.capturedAt ?? 0) - (a.outcome?.capturedAt ?? 0)).slice(0, MAX_DONE)
@@ -338,12 +359,14 @@ export function buildState(source: SnapshotSource): RemoteState {
     const item: FactoryItem = { kind: 'task', id: task.id, title: task.title, projectName: task.projectName, projectPath: task.projectPath, task }
     return put({ ...factoryItem(item, source, hideFor(task.worktreePath), projects), line: `夜班第 ${i + 1} 張` })
   })
+  const agents = (source.agents?.items ?? []).map((i) => put(hideItem(i, hide)))
   const shift = shiftOpen(canvas) ? canvas.shift : null
   return {
     items,
     lists: {
       board: { todo, running, done },
       factory: { waiting: factory(lists.waiting), running: factory(lists.running), night, done: factory(lists.done.slice(0, MAX_DONE)) },
+      ...(agents.length ? { agents: { chats: agents.filter((k) => k.startsWith('chat:')), goals: agents.filter((k) => k.startsWith('goal:')) } } : {}),
     },
     night: { active: Boolean(shift), ...(shift ? { until: clock(shift.endsAt) } : {}) },
     projects: source.projects.map((p) => ({ id: projectId(p.path), name: projects(p.path, p.name) })),
@@ -366,5 +389,16 @@ export function buildDetail(source: SnapshotSource, target: { kind: 'card'; id: 
     steps: stepsOf(target, source.canvas.templates, source.canvas).map((s) => ({ label: s.state === 'skipped' ? `${s.label}（略過）` : s.label, state: stepState(s) })),
     turns: said,
     ...(reports.length ? { reports } : {}),
+  }
+}
+
+/** The same for an item of the Agent Server: its texts with the folders taken out. */
+export function hideDetail(source: SnapshotSource, detail: RemoteDetail): RemoteDetail {
+  const hide = createHider(source)
+  return {
+    ...detail,
+    ...(detail.description ? { description: hide(detail.description) } : {}),
+    ...(detail.steps ? { steps: detail.steps.map((s) => ({ ...s, label: hide(s.label) })) } : {}),
+    turns: detail.turns.map((t) => ({ ...t, text: hide(t.text) })),
   }
 }

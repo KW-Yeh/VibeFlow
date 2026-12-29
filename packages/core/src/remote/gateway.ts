@@ -8,11 +8,24 @@ import { createHash } from 'node:crypto'
 import { findItem, type DecideAction, type FactoryItem, type PlanAction } from '../factory-view'
 import type { SessionScreen } from '../session-backend'
 import type { Task } from '../store'
-import { ANSWER_KEYS, itemKey, MAX_TEXT, SCREEN_KEYS, type ItemKey, type RemoteCommand, type RemoteErrorCode, type RemoteFailure, type RemoteItem, type ScreenKey } from './protocol'
-import { buildState, createHider, cutText, projectId, sessionKeyOf, type SnapshotSource } from './snapshot'
+import { ANSWER_KEYS, itemKey, MAX_TEXT, SCREEN_KEYS, type ItemKey, type RemoteCommand, type RemoteDetail, type RemoteErrorCode, type RemoteFailure, type RemoteItem, type ScreenKey } from './protocol'
+import { buildState, createHider, cutText, projectId, sessionKeyOf, type AgentItems, type AgentTarget, type SnapshotSource } from './snapshot'
+
+/** The Agent Server, handed over by the host: core does not know it (docs/features/agent-server). */
+export interface AgentsPort {
+  /** Null: it is not running. */
+  view(): Promise<AgentItems | null>
+  detail(item: AgentTarget): RemoteDetail | null
+  /** Refuses with STALE_PROMPT when `ask` is no longer what the item asks. */
+  act(item: AgentTarget, ask: string, action: string, note: string): void
+  message(item: AgentTarget, text: string): string
+  stop(item: AgentTarget): void
+  report(goalId: string): string | null
+}
 
 /** What the gateway may do on this computer, handed over by core one by one. */
 export interface GatewayPort {
+  agents?: AgentsPort
   source(): Promise<SnapshotSource>
   isAlive(sessionKey: string): Promise<boolean>
   screen(sessionKey: string): Promise<SessionScreen | null>
@@ -76,7 +89,7 @@ const text = (f: Fields, name: string, max: number, min = 1): string => {
 const oneOf = <T extends string>(f: Fields, name: string, allowed: readonly T[]): T =>
   allowed.includes(f[name] as T) ? (f[name] as T) : bad(name)
 const flag = (f: Fields, name: string): boolean => (typeof f[name] === 'boolean' ? (f[name] as boolean) : bad(name))
-const key = (f: Fields): ItemKey => (typeof f.item === 'string' && /^(card|plan|task):[A-Za-z0-9_-]{1,64}$/.test(f.item) ? f.item : bad('item'))
+const key = (f: Fields): ItemKey => (typeof f.item === 'string' && /^(card|plan|task|goal|chat):[A-Za-z0-9_-]{1,64}$/.test(f.item) ? f.item : bad('item'))
 
 /** Only the known commands, each rebuilt from the fields it has. */
 export function parseCommand(value: unknown): RemoteCommand {
@@ -86,9 +99,10 @@ export function parseCommand(value: unknown): RemoteCommand {
     case 'act':
       return { name: 'act', item: key(f), ask: text(f, 'ask', 64), action: text(f, 'action', 40), ...(f.value === undefined ? {} : { value: text(f, 'value', MAX_TEXT, 0) }) }
     case 'message':
-      return { name: 'message', item: key(f), mode: oneOf(f, 'mode', ['card', 'answer', 'adjust', 'plan']), text: text(f, 'text', MAX_TEXT) }
+      return { name: 'message', item: key(f), mode: oneOf(f, 'mode', ['card', 'answer', 'adjust', 'plan', 'agent']), text: text(f, 'text', MAX_TEXT) }
     case 'start':
     case 'resume':
+    case 'stop':
       return { name: f.name, item: key(f) }
     case 'create':
       return oneOf(f, 'kind', ['card', 'factory']) === 'card'
@@ -121,10 +135,14 @@ export function parseCommand(value: unknown): RemoteCommand {
 
 // ---------------------------------------------------------------- running it
 
-export type Target = { kind: 'card'; id: string; title: string; card: Task; column: 'backlog' | 'in_progress' | 'done' } | FactoryItem
+export type Target = { kind: 'card'; id: string; title: string; card: Task; column: 'backlog' | 'in_progress' | 'done' } | FactoryItem | AgentTarget
 
 export function findTarget(source: SnapshotSource, item: ItemKey): Target | null {
   const [kind, id] = item.split(':')
+  if (kind === 'goal' || kind === 'chat') {
+    const found = source.agents?.items.find((i) => i.key === item)
+    return found ? { kind, id, title: found.title } : null
+  }
   if (kind !== 'card') {
     const found = findItem(source.canvas, id)
     return found?.kind === kind ? found : null
@@ -149,6 +167,7 @@ type Done = Omit<Extract<Outcome, { state: 'done' }>, 'state'>
 type DeviceCommand = Exclude<RemoteCommand, { name: 'push' }>
 /** Whether the phone may still act; asked again after every wait. */
 type Allowed = () => boolean
+const isAgents = (target: Target): target is AgentTarget => target.kind === 'goal' || target.kind === 'chat'
 const GONE = '這支手機已經不能操作這台電腦，沒有執行'
 
 export function createGateway(port: GatewayPort) {
@@ -170,6 +189,8 @@ export function createGateway(port: GatewayPort) {
     return { target, shown, source }
   }
 
+  const agents = () => port.agents ?? refuse('NOT_RUNNING', '電腦上的 agent 沒有在執行')
+
   async function act(c: Extract<DeviceCommand, { name: 'act' }>, allowed: Allowed): Promise<Done> {
     const { target, shown, source } = await look(c.item)
     if (!shown.ask) return refuse('ALREADY_SETTLED', '已經處理了')
@@ -179,6 +200,11 @@ export function createGateway(port: GatewayPort) {
     if (offered.input?.kind === 'text' && !offered.input.optional && !value) return refuse('BAD_COMMAND', '要先寫內容')
     if (offered.input?.kind === 'choice' && !offered.input.options.some((o) => o.value === value)) return refuse('BAD_COMMAND', '沒有這個選項')
 
+    if (isAgents(target)) {
+      if (!allowed()) return refuse('BLOCKED', GONE)
+      agents().act(target, c.ask, c.action, value)
+      return {}
+    }
     if (target.kind === 'card') {
       if (c.action === 'verify_again' || c.action === 'verify_accept') {
         await (c.action === 'verify_again' ? port.verifyAgain(target.id) : port.acceptVerify(target.id))
@@ -214,6 +240,10 @@ export function createGateway(port: GatewayPort) {
     // What sending does changed since the person read it: a step may have ended meanwhile.
     if (composer.mode !== c.mode) return refuse('STALE_PROMPT', '狀態已經變了，請看過目前的狀態再送出')
     const said = c.text.trim()
+    if (isAgents(target)) {
+      if (!allowed()) return refuse('BLOCKED', GONE)
+      return { note: agents().message(target, said) }
+    }
     if (target.kind === 'plan') {
       await port.continuePlan(target.id, said)
       return { note: '已交給規劃' }
@@ -252,6 +282,13 @@ export function createGateway(port: GatewayPort) {
         await port.resumeCard(target.id)
         return {}
       }
+      case 'stop': {
+        const { target, shown } = await look(c.item)
+        if (!isAgents(target) || !shown.canStop) return refuse('ALREADY_SETTLED', '已經停下了')
+        if (!allowed()) return refuse('BLOCKED', GONE)
+        agents().stop(target)
+        return {}
+      }
       case 'key': {
         const { target } = await look(c.item)
         const session = sessionKeyOf(target)
@@ -267,6 +304,10 @@ export function createGateway(port: GatewayPort) {
       case 'read': {
         const { target, source } = await look(c.item)
         if (target.kind === 'card') return refuse('BAD_COMMAND', '看板卡片沒有規格')
+        if (isAgents(target)) {
+          if (target.kind !== 'goal' || c.what !== 'report') return refuse('BAD_COMMAND', '這一項沒有規格')
+          return { text: createHider(source)(clip(agents().report(target.id) ?? '')) }
+        }
         const found = await port.readItem({ kind: target.kind, id: target.id }, c.what, c.seq)
         return { text: found === null ? '' : createHider(source)(clip(found), target.kind === 'task' ? target.task.worktreePath : undefined) }
       }

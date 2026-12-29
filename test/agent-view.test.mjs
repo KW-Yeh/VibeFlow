@@ -1,0 +1,62 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { checkCron } from '../packages/agent-server/src/triggers.ts'
+import { agentWaits, cronOf, goalsOf, goalTone, goalWord, limitReached, repeatOf, timeline, usedText, whenText } from '../renderer/lib/agent-view.ts'
+
+const LIMITS = { steps: 30, verifies: 3, activeMs: 7200_000 }
+const USED = { steps: 2, verifies: 0, activeMs: 65_000, inputTokens: 1, outputTokens: 1500 }
+const goal = (id, more = {}) => ({ id, agentId: 'a', title: id, text: id, criteria: [], status: 'running', limits: LIMITS, used: USED, grants: [], wakes: 0, createdAt: 1, ...more })
+const wait = (kind, at = 1) => ({ status: 'waiting', waiting: { kind, reason: `為了 ${kind}`, at } })
+
+test('what waits for the person: a draft, a question, a permission and an error, not a time or a limit', () => {
+  const state = {
+    agents: [{ id: 'a', name: '阿柴' }],
+    goals: [goal('q', wait('question', 5)), goal('d', { status: 'draft', createdAt: 2 }), goal('t', wait('time')), goal('l', wait('quota')), goal('f', wait('factory')), goal('r'), goal('e', wait('error', 9))],
+    threads: [{ id: 'dm-a', kind: 'direct', name: '阿柴', waiting: [{ agentId: 'a', request: { id: 'r.1', tool: 'Bash', text: 'rm x', scope: '' } }] }, { id: 'goal-q', kind: 'goal', name: 'q' }],
+  }
+  assert.deepEqual(agentWaits(state).map((w) => w.goalId ?? w.threadId), ['dm-a', 'd', 'q', 'e'])
+  assert.equal(agentWaits(state)[2].reason, '等你回答：為了 question')
+  assert.deepEqual([goalWord(goal('x', wait('quota'))), goalTone(goal('x', wait('quota'))), goalTone(goal('x', { status: 'draft' }))], ['等額度恢復', 'quiet', 'warning'])
+})
+
+test('goals: what needs the person, then what goes on, then the last to end', () => {
+  const goals = [goal('old', { status: 'done', endedAt: 5 }), goal('new', { status: 'stopped', endedAt: 9 }), goal('on', { createdAt: 3 }), goal('ask', wait('question')), goal('other', { agentId: 'b' })]
+  assert.deepEqual(goalsOf(goals, 'a').map((g) => g.id), ['ask', 'on', 'new', 'old'])
+})
+
+test('a limit reached offers more of that one only', () => {
+  assert.equal(limitReached(goal('g')), null)
+  assert.deepEqual(limitReached(goal('g', { used: { ...USED, steps: 30 } })), { steps: 40 })
+  assert.deepEqual(limitReached(goal('g', { used: { ...USED, verifies: 3 }, limits: { ...LIMITS, outputTokens: 1000 } })), { verifies: 5, outputTokens: 3000 })
+  assert.deepEqual(usedText(goal('g')), ['2／30 步', '驗證 0／3 次', '執行 1 分鐘（上限 2 小時）', '輸出 2k token'])
+})
+
+test('a record reads as lines: a reply said twice counts once, results tell what failed', () => {
+  const events = [
+    { type: 'message', from: 'person', text: '開始', source: 'webhook', external: '{"x":1}' },
+    { type: 'run-started', runId: 'r', agentId: 'a', what: 'step' },
+    { type: 'tool', runId: 'r', name: 'Bash', text: 'ls' },
+    { type: 'tool-result', runId: 'r', text: 'no', failed: true, full: 'f.txt' },
+    { type: 'said', runId: 'r', text: '好了 ' },
+    { type: 'message', from: 'agent', name: '阿柴', text: '好了' },
+    { type: 'run-ended', runId: 'r', outcome: 'done' },
+    { type: 'verdict', round: 1, results: [{ id: 'c1', pass: true, evidence: '有' }, { id: 'c2', pass: false, evidence: '沒有' }] },
+    { type: 'goal', status: 'incomplete', reason: '到了上限' },
+  ].map((e, i) => ({ seq: i + 1, at: 1, ...e }))
+  assert.deepEqual(timeline(events).map((e) => [e.kind, e.label, e.failed ?? false]), [
+    ['person', 'Webhook', false], ['mark', '執行一步開始', false], ['work', 'Bash', false], ['work', '失敗', true], ['agent', '說', false], ['verdict', '第 1 次驗證：1／2 通過', true], ['mark', '目標：未完成', false],
+  ])
+  assert.equal(timeline(events)[0].text, '開始\n\n{"x":1}')
+  assert.equal(timeline(events)[3].full, 'f.txt')
+})
+
+test('a schedule\'s fields make a cron the server takes, and come back from it', () => {
+  for (const [repeat, day, text] of [['daily', 1, '每天 09:05'], ['weekdays', 1, '平日 09:05'], ['weekly', 0, '每週日 09:05']]) {
+    const cron = cronOf(repeat, '09:05', day)
+    checkCron(cron, 'Asia/Taipei', Date.now())
+    assert.deepEqual(repeatOf(cron), { repeat, time: '09:05', weekday: day })
+    assert.equal(whenText({ kind: 'cron', cron, timezone: 'Asia/Taipei' }, 'Asia/Taipei'), text)
+  }
+  assert.equal(repeatOf('*/20 9 * * 1,3').repeat, 'custom')
+  assert.equal(whenText({ kind: 'cron', cron: '0 9 1 * *', timezone: 'UTC' }, 'Asia/Taipei'), 'cron 0 9 1 * *（UTC）')
+})

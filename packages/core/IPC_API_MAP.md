@@ -269,22 +269,12 @@ The canvas keeps its own `<userData>/canvas-state.json` (`CanvasState`, its own 
 
 ## Habitat (agent-habitat)
 
-Persistent agents and the scene they live in: `<userData>/habitat-state.json` (`HabitatState`) and `<userData>/habitat/` (`agents/<id>/` and `themes/<id>/` are the sessions' working folders, `kept/<id>.json` the last version of a theme that passed the check, `rooms/<id>.json` what was said in a room, `shared/<id>/` the files its members and their person share). The board and the factory never read it. Sessions are keyed `habitat_a_<agentId>` and `habitat_t_<themeId>`; `pty:input` / `resize` / `scroll-*` / `peek` accept them while the habitat knows the id, and `pty:kill` is the same as stopping. Handlers take ids; the one path is an agent's `projectPath`, an existing absolute directory. With `settings.experimental.agentHabitat` stored as `false` (absent = on), start, tell, post and create are refused (`HABITAT_OFF`); what runs is left alone. Other codes: `UNKNOWN_AGENT`, `UNKNOWN_THEME`, `BUILTIN_THEME`, `UNKNOWN_ROOM`, `FIXED_ROOM` (the lobby or an agent's own: neither can be changed or deleted), `EMPTY_ROOM`, `NO_FILE`, `TOO_BIG` (a file over 10 MB), `TOO_MANY`, `NO_PROJECT`, `NOT_READY` (a dialog, an unsent draft, or no sign of life yet).
+Themes, their designers and which character an agent has in each: `<userData>/habitat-state.json` (`HabitatState`) and `<userData>/habitat/` (`themes/<id>/` is a designer's working folder, `kept/<id>.json` the last version of a theme that passed the check). The agents themselves are the Agent Server's, below.
 
 | Channel | Where | Replacement | Notes |
 |---|---|---|---|
 | `habitat:state` / event `habitat:changed` | core | `habitat.state()` / `habitat.onChanged(cb)` | The whole `HabitatSnapshot`, sessions' status included |
-| `habitat:agent:save` | core | `habitat.saveAgent(draft)` | Without `id` = new. A running agent hears of it when it wakes next |
-| `habitat:agent:start` / `habitat:agent:stop` | core | `habitat.startAgent(id)` / `habitat.stopAgent(id)` | Claude goes on with its conversation; Codex begins from `MEMORY.md` |
-| `habitat:agent:tell` | core | `habitat.tellAgent(id, text)` | Wakes it with the message, or hands it over through the mailbox |
-| `habitat:agent:delete` | core | `habitat.deleteAgent(id)` | Ends the session and removes the folder |
-| `habitat:memory:read` / `habitat:memory:write` | core | `habitat.readMemory(id)` / `habitat.writeMemory(id, text)` | The agent's `MEMORY.md` |
-| `habitat:room:save` / `habitat:room:delete` | core | `habitat.saveRoom({ id?, name, members })` / `habitat.deleteRoom(id)` | Own rooms; the lobby is `all`, an agent alone with its person `dm-<agentId>` |
-| `habitat:room:read` | core | `habitat.readRoom(id)` | The last 300 messages; read again when the room's `revision` in the snapshot rises |
-| `habitat:room:post` | core | `habitat.postRoom(id, text, rounds)` | Answers at once; wakes every member, then hands them each other's replies for at most `rounds` (1 to 6); one agent alone answers once |
-| `habitat:room:stop` | core | `habitat.stopRoom(id)` | No further round; who is answering finishes |
-| `habitat:room:files` | core | `habitat.listRoomFiles(id)` | `{ dir, files }`: plain files only, `LOG.md` first |
-| `habitat:room:file:read` / `habitat:room:file:add` / `habitat:room:file:delete` | core | `habitat.readRoomFile(id, name)` / `habitat.addRoomFile(id, { name, dataBase64 })` / `habitat.deleteRoomFile(id, name)` | Base64. A name, never a path; adding answers the name it got, as nothing is written over; `LOG.md` stays |
+| `habitat:characters:set` | core | `habitat.setCharacters(agentId, characters)` | Theme id → character; `null` when the agent is deleted. Themes that are gone are left out |
 | `habitat:theme:read` | core | `habitat.readTheme(id)` | The last version that passed the check, with its revision |
 | `habitat:theme:select` | core | `habitat.selectTheme(id)` | |
 | `habitat:theme:create` | core | `habitat.createTheme({ name, brief, base, agentCli, model?, effort? })` | Copies `base` and starts its designer; does not select it. Nothing stays when the designer cannot start |
@@ -292,11 +282,40 @@ Persistent agents and the scene they live in: `<userData>/habitat-state.json` (`
 | `habitat:look:set` | core | `habitat.setLook(themeId, look)` | Replaces the person's strengths for that theme; `null` clears them |
 | `habitat:attach` | core | `habitat.attach({ sessionKey, cols?, rows? })` | As `canvas:attach` |
 
+## Agent Server (agent-server)
+
+The table lives in `packages/agent-server/src/server.ts`, not in core; `packages/cli/src/agent-host.ts` adds it to the host's.
+The frontend API is `createAgentServerClient(transport)` (`packages/agent-server/src/client.ts`), in the page as `window.vibeflowAgents`.
+State: `<userData>/agent-server/`.
+
+| Channel | Client | Notes |
+|---|---|---|
+| `agentServer:state` / event `agentServer:changed` | `state()` / `onChanged(cb)` | The whole `ServerSnapshot` |
+| `agentServer:events` / event `agentServer:event` | `events(threadId, after?, limit?)` / `follow(threadId, …)` | From a `seq` on, without a gap; `follow` asks again after a reconnect |
+| event `agentServer:delta` | | Text while it is written; never kept |
+| event `agentServer:notify` | | A goal that waits, is done or incomplete |
+| `agentServer:agent:save` / `:delete` / `:stop` | `saveAgent`, `deleteAgent`, `stopAgent` | |
+| `agentServer:room:save` / `:delete` | `saveRoom`, `deleteRoom` | The lobby is `all`, an agent alone `dm-<agentId>`, a goal's thread `goal-<goalId>` |
+| `agentServer:post` | `post(threadId, text, { mode?, rounds? })` | `mode`: `steer` (default), `queue`, `instead` |
+| `agentServer:talk:stop` | `stopTalk(threadId)` | No further round |
+| `agentServer:answer` | `answer(requestId, 'once' \| 'goal' \| 'deny')` | The first answer counts |
+| `agentServer:goal:create` / `:criteria` / `:resume` / `:priority` / `:stop` / `:delete` | `createGoal`, … | `criteria` confirms a draft or replaces them; `resume` may raise limits |
+| `agentServer:goal:report` / `:files` / `:file`, `agentServer:output` | | Names are looked up in the goal's own folder |
+| `agentServer:files`, `agentServer:file:read` / `:add` / `:delete` | | A thread's shared folder |
+| `agentServer:memory:read` / `:write` / `:versions` / `:version`, `agentServer:proposal:accept` / `:reject` | | Owner: an agent's id or `user` |
+| `agentServer:schedule:save` / `:enable` / `:delete`, `agentServer:hook:create` / `:enable` / `:delete` | | A hook's secret is in the answer to `create` only |
+| `agentServer:settings` | `settings(…)` | |
+| `agentServer:terminal:open` / `:close` | | Takes a direct chat over in a terminal (Claude); the page attaches with `terminal:attach` |
+| `agentServer:report` | | `vf-agent`, with its run's token |
+
+Outside the table: `POST /hooks/<id>` (`web-server.ts` `onHook`), loopback only, with the hook's own secret instead of the page's.
+
 ## Host-specific
 
 | Channel | Where | Replacement | Notes |
 |---|---|---|---|
 | `dialog:pickFolder` | removed | | The Web UI uses the path input plus the recent-projects list |
+| `host:autostart` / `host:setAutostart` | host | `getAutostart()` / `setAutostart(on)` | `{ supported, on, reason? }`; global npm installs on macOS and Windows |
 | `dialog:pickLibrarySource` | removed | | The Web UI asks for a typed path |
 | `dialog:pickFolder` | platform | `PlatformServices.pickFolder` (`folder-dialog.ts`) | Native folder dialog on the host (osascript / PowerShell / zenity, kdialog). Returns `{ path }`, `{ canceled }` or `{ unsupported }`; the renderer falls back to a typed path on unsupported or error |
 | `shell:openExternal` | platform | `PlatformServices.openExternal` | The browser frontend can simply `window.open` |

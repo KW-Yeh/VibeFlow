@@ -1,10 +1,10 @@
-import { Factory, Plus, SlidersHorizontal, SquareKanban, Zap, ChevronDown } from 'lucide-react'
+import { Bot, Factory, Plus, SlidersHorizontal, SquareKanban, Zap, ChevronDown } from 'lucide-react'
 import { useLayoutEffect, useMemo, useRef, useState } from 'react'
 import type { RemoteItem, RemoteState } from '../../core/src/remote/protocol'
 import { actions } from './app'
 import { AskCard, useSettled } from './ask'
 import { revealed } from './reveal'
-import { boardItems, boardProjects, factoryItems, isRunning, waitingItems, workingItems, type BoardColumn } from './lists'
+import { agentItems, boardItems, boardProjects, factoryItems, isRunning, waitingItems, workingItems, type BoardColumn } from './lists'
 import { nav, type Tab } from './nav'
 import { pending, stageText } from './ops'
 import { Stopped } from './settings'
@@ -14,6 +14,7 @@ import { cn, ConnectionBar, Dot, Notice, phaseText, Segments, Spinner, useNow, u
 const DOT = { waiting: 'bg-warning', done: 'bg-success', stopped: 'bg-muted-foreground', idle: 'bg-muted-foreground', working: 'bg-muted-foreground' }
 const STEP = { done: 'bg-success', now: 'bg-primary', wait: 'bg-warning', todo: 'bg-white/13' }
 const STATE = { waiting: '等你', done: '已完成', stopped: '已停下', idle: '還沒開始', working: '進行中' }
+const stateOf = (item: RemoteItem) => (item.kind === 'chat' && item.state === 'idle' ? '閒著' : STATE[item.state])
 
 function Progress({ item }: { item: RemoteItem }) {
   const { steps, todos } = item
@@ -29,7 +30,7 @@ export function Row({ item }: { item: RemoteItem }) {
     <button type="button" className="row" onClick={() => nav.push({ name: 'detail', item: item.key })}>
       {isRunning(item) ? <Spinner /> : <span aria-hidden="true" className="grid size-3.5 flex-none place-items-center"><i className={cn('size-[9px] rounded-full', DOT[item.state])} /></span>}
       <span className="flex-1">
-        <span className="sr-only">{STATE[item.state]}：</span>
+        <span className="sr-only">{stateOf(item)}：</span>
         <b className="line-clamp-2 leading-snug font-medium [unicode-bidi:isolate]">{revealed(item.title)}</b>
         <small className="line-clamp-2 text-sm leading-snug text-muted-foreground">{[revealed(item.project), revealed(item.line), item.at ? ago(item.at, now) : ''].filter(Boolean).join(' · ')}</small>
         <Progress item={item} />
@@ -112,14 +113,31 @@ function FactoryTab({ state }: { state: RemoteState }) {
   )
 }
 
-const TABS = [['now', '現在', Zap], ['factory', '工廠', Factory], ['board', '看板', SquareKanban]] as const
+function AgentsTab({ state }: { state: RemoteState }) {
+  const lists = agentItems(state)!
+  return (
+    <>
+      <Heading>Agent</Heading>
+      {lists.open.length > 0 && <><h2 className="section first-of-type:pt-0">目標</h2><Rows items={lists.open} /></>}
+      <h2 className="section first-of-type:pt-0">對話</h2>
+      <Rows items={lists.chats} />
+      {lists.over.length > 0 && <><h2 className="section">結束的目標</h2><Rows items={lists.over} /></>}
+      <p className="px-1 pt-3 text-[13px] text-muted-foreground">新增目標、排程與設定要在電腦上做。</p>
+    </>
+  )
+}
+
+const TABS = [['now', '現在', Zap], ['agents', 'Agent', Bot], ['factory', '工廠', Factory], ['board', '看板', SquareKanban]] as const
 
 /** Scroll positions, so coming back from an item lands where it was. */
 const scrolled: Record<string, number> = {}
 
-export function Tabs({ tab, hidden }: { tab: Tab; hidden: boolean }) {
+export function Tabs({ tab: chosen, hidden }: { tab: Tab; hidden: boolean }) {
   const c = useShown()
   const { state, phase } = c.view
+  const agents = Boolean(state?.lists.agents)
+  // Another computer may have none.
+  const tab = chosen === 'agents' && !agents ? 'now' : chosen
   const stopped = phase === 'outdated' || phase === 'replaced'
   const waiting = useMemo(() => (state && !stopped ? waitingItems(state, c.seen) : []), [state, stopped, c.seen])
   const box = useRef<HTMLDivElement>(null)
@@ -142,10 +160,10 @@ export function Tabs({ tab, hidden }: { tab: Tab; hidden: boolean }) {
           : !state
           ? phase === 'host-offline' ? <Notice title="電腦離線">連上後才有資料可以看。請確認電腦開著，VibeFlow 正在執行。</Notice>
             : <div className="grid place-items-center gap-3 py-20 text-[15px] text-muted-foreground" role="status"><Spinner />正在連線到{c.host.name}</div>
-          : tab === 'now' ? <Now state={state} waiting={waiting} /> : tab === 'board' ? <Board state={state} /> : <FactoryTab state={state} />}
+          : tab === 'now' ? <Now state={state} waiting={waiting} /> : tab === 'board' ? <Board state={state} /> : tab === 'agents' ? <AgentsTab state={state} /> : <FactoryTab state={state} />}
       </main>
-      <nav aria-label="主選單" className="tabbar grid flex-none grid-cols-4 border-t bg-background px-2 pt-1 pb-(--bottom)">
-        {TABS.map(([id, label, Icon]) => (
+      <nav aria-label="主選單" className={cn('tabbar grid flex-none grid-cols-4 border-t bg-background px-2 pt-1 pb-(--bottom)', agents && 'grid-cols-5')}>
+        {TABS.filter(([id]) => id !== 'agents' || agents).map(([id, label, Icon]) => (
           <button key={id} type="button" aria-current={tab === id ? 'page' : undefined} className="flex min-h-[50px] flex-col items-center justify-center gap-0.5 rounded-md text-[13px] text-muted-foreground aria-[current]:font-semibold aria-[current]:text-primary" onClick={() => nav.tab(id)}>
             <span className="relative">
               <Icon size={22} aria-hidden="true" />

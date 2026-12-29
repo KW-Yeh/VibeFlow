@@ -1,7 +1,7 @@
 import { X } from 'lucide-react'
 import { useEffect, useState, type KeyboardEvent } from 'react'
 
-import { HABITAT_LIMITS, type HabitatAgentDraft } from '../../../packages/core/src/habitat'
+import { LIMITS } from '../../../packages/agent-server/src/types'
 import type { HabitatTheme } from '../../../packages/core/src/habitat-theme'
 import { ProjectSelect } from '@/components/canvas/project-select'
 import { DANGER, Field, FIELD, Problem, RunFields, Slider } from '@/components/habitat/parts'
@@ -9,8 +9,9 @@ import { Button } from '@/components/ui/button'
 import { HoldButton } from '@/components/ui/hold-button'
 import { Select } from '@/components/ui/select'
 import { listRecentProjects } from '@/lib/api'
-import { addStrengths, AGENT_COLORS, sameDraft } from '@/lib/habitat-view'
+import { addStrengths, AGENT_COLORS, sameDraft, type AgentDraft } from '@/lib/habitat-view'
 import type { RecentProjectEntry } from '@/lib/types'
+import { agentServer } from '@/lib/use-agents'
 import { habitat, useAction } from '@/lib/use-habitat'
 import { cn } from '@/lib/utils'
 
@@ -22,10 +23,10 @@ const TRAITS = [
 
 function StrengthsField({ value, onChange }: { value: string[]; onChange: (next: string[]) => void }) {
   const [typed, setTyped] = useState('')
-  const full = value.length >= HABITAT_LIMITS.strengths
+  const full = value.length >= LIMITS.strengths
   const add = () => {
     if (!typed.trim()) return
-    onChange(addStrengths(value, typed, HABITAT_LIMITS))
+    onChange(addStrengths(value, typed, LIMITS))
     setTyped('')
   }
   const onKeyDown = (event: KeyboardEvent) => {
@@ -50,7 +51,7 @@ function StrengthsField({ value, onChange }: { value: string[]; onChange: (next:
           ))}
         </ul>
       )}
-      <input aria-label="新增專長" value={typed} disabled={full} placeholder={full ? `最多 ${HABITAT_LIMITS.strengths} 項` : '輸入後按 Enter，例如：除錯'} onChange={(event) => setTyped(event.target.value)} onKeyDown={onKeyDown} onBlur={add} className={FIELD} />
+      <input aria-label="新增專長" value={typed} disabled={full} placeholder={full ? `最多 ${LIMITS.strengths} 項` : '輸入後按 Enter，例如：除錯'} onChange={(event) => setTyped(event.target.value)} onKeyDown={onKeyDown} onBlur={add} className={FIELD} />
     </div>
   )
 }
@@ -58,11 +59,11 @@ function StrengthsField({ value, onChange }: { value: string[]; onChange: (next:
 /** Everything about an agent its person decides; the same form makes a new one. */
 export function AgentForm({ start, themeId, theme, onDraft, onSaved, onCancel, onDeleted }: {
   /** Read once, when the form opens. */
-  start: HabitatAgentDraft
+  start: AgentDraft
   themeId: string
   theme: Pick<HabitatTheme, 'name' | 'characters'> | null
   /** Every change, and null when nothing is unsaved: the scene shows it, and leaving asks first. */
-  onDraft: (draft: HabitatAgentDraft | null) => void
+  onDraft: (draft: AgentDraft | null) => void
   onSaved: (id: string) => void
   onCancel?: () => void
   onDeleted?: () => void
@@ -71,7 +72,7 @@ export function AgentForm({ start, themeId, theme, onDraft, onSaved, onCancel, o
   const [draft, setDraft] = useState(start)
   const [recent, setRecent] = useState<RecentProjectEntry[]>([])
   const { busy, error, run } = useAction()
-  const patch = (next: Partial<HabitatAgentDraft>) => setDraft((prev) => ({ ...prev, ...next }))
+  const patch = (next: Partial<AgentDraft>) => setDraft((prev) => ({ ...prev, ...next }))
   const changed = !sameDraft(draft, saved)
 
   useEffect(() => { void listRecentProjects().then(setRecent, () => undefined) }, [])
@@ -81,7 +82,12 @@ export function AgentForm({ start, themeId, theme, onDraft, onSaved, onCancel, o
   const save = async () => {
     const next = { ...draft, name: draft.name.trim() }
     let id = ''
-    if (!(await run(async () => { id = (await habitat().saveAgent(next)).id }))) return
+    const done = await run(async () => {
+      const { characters, ...profile } = next
+      id = (await agentServer().saveAgent(profile)).id
+      if (JSON.stringify(characters) !== JSON.stringify(saved.characters)) await habitat().setCharacters(id, characters)
+    })
+    if (!done) return
     setDraft(next)
     setSaved(next)
     onDraft(null)
@@ -99,7 +105,7 @@ export function AgentForm({ start, themeId, theme, onDraft, onSaved, onCancel, o
     >
       <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
         <Field label="名字">
-          <input value={draft.name} maxLength={HABITAT_LIMITS.name} onChange={(event) => patch({ name: event.target.value })} className={FIELD} />
+          <input value={draft.name} maxLength={LIMITS.name} onChange={(event) => patch({ name: event.target.value })} className={FIELD} />
         </Field>
         {theme && (
           <Field label={`在「${theme.name}」的角色`}>
@@ -130,7 +136,7 @@ export function AgentForm({ start, themeId, theme, onDraft, onSaved, onCancel, o
           </div>
         </div>
         <Field label="個性">
-          <textarea rows={3} value={draft.personality} maxLength={HABITAT_LIMITS.personality} placeholder="它怎麼說話、怎麼做事、在意什麼" onChange={(event) => patch({ personality: event.target.value })} className={FIELD} />
+          <textarea rows={3} value={draft.personality} maxLength={LIMITS.personality} placeholder="它怎麼說話、怎麼做事、在意什麼" onChange={(event) => patch({ personality: event.target.value })} className={FIELD} />
         </Field>
         <div role="group" aria-label="性情" className="space-y-3">
           {TRAITS.map(({ key, label, ends }) => (
@@ -139,7 +145,7 @@ export function AgentForm({ start, themeId, theme, onDraft, onSaved, onCancel, o
         </div>
         <StrengthsField value={draft.strengths} onChange={(strengths) => patch({ strengths })} />
         <Field label="固定指示" note="每次對話都會遵守">
-          <textarea rows={3} value={draft.instructions} maxLength={HABITAT_LIMITS.instructions} placeholder="例如：回答用條列；改檔案前先問我" onChange={(event) => patch({ instructions: event.target.value })} className={FIELD} />
+          <textarea rows={3} value={draft.instructions} maxLength={LIMITS.instructions} placeholder="例如：回答用條列；改檔案前先問我" onChange={(event) => patch({ instructions: event.target.value })} className={FIELD} />
         </Field>
         <div className="flex flex-col gap-1.5">
           <span className="text-sm font-medium">可以存取的專案</span>
@@ -152,8 +158,8 @@ export function AgentForm({ start, themeId, theme, onDraft, onSaved, onCancel, o
         <RunFields value={draft} onChange={patch} />
         {draft.id && onDeleted && (
           <div className="flex flex-col gap-2 border-t border-border pt-4">
-            <p className="text-sm text-muted-foreground">刪除會結束對話，並刪掉它的資料夾和所有記憶，無法復原。</p>
-            <HoldButton disabled={busy} title="按住以刪除" className={cn(DANGER, 'self-start')} onConfirm={() => void run(() => habitat().deleteAgent(draft.id!)).then((ok) => { if (ok) onDeleted() })}>按住刪除 {saved.name}</HoldButton>
+            <p className="text-sm text-muted-foreground">刪除會停止它的工作，並刪掉它的目標、對話和所有記憶，無法復原。</p>
+            <HoldButton disabled={busy} title="按住以刪除" className={cn(DANGER, 'self-start')} onConfirm={() => void run(async () => { await agentServer().deleteAgent(draft.id!); await habitat().setCharacters(draft.id!, null) }).then((ok) => { if (ok) onDeleted() })}>按住刪除 {saved.name}</HoldButton>
           </div>
         )}
       </div>
@@ -164,7 +170,7 @@ export function AgentForm({ start, themeId, theme, onDraft, onSaved, onCancel, o
           {draft.id
             ? changed && <Button type="button" size="sm" variant="ghost" className="text-sm" disabled={busy} onClick={() => setDraft(saved)}>復原變更</Button>
             : <Button type="button" size="sm" variant="ghost" className="text-sm" onClick={onCancel}>取消</Button>}
-          {draft.id && !changed && <span className="text-xs text-muted-foreground">CLI、模型和個性在下次喚醒時生效</span>}
+          {draft.id && !changed && <span className="text-xs text-muted-foreground">下一次回應時生效</span>}
         </div>
       </div>
     </form>

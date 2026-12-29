@@ -17,11 +17,11 @@ export const MAX_FRAME = 1_000_000
 export const MAX_TURNS = 30
 export const MAX_DONE = 20
 
-export type ItemKind = 'card' | 'plan' | 'task'
+export type ItemKind = 'card' | 'plan' | 'task' | 'goal' | 'chat'
 export type ItemState = 'working' | 'waiting' | 'stopped' | 'idle' | 'done'
 export type StepState = 'done' | 'now' | 'wait' | 'todo'
 
-/** `card:<id>`, `plan:<id>` or `task:<id>`. */
+/** `<kind>:<id>`. */
 export type ItemKey = string
 
 /** Buttons the phone handles itself: nothing is sent. */
@@ -53,7 +53,7 @@ export interface RemoteAsk {
 }
 
 /** What the text box under an item does with what is written. */
-export type ComposerMode = 'card' | 'answer' | 'adjust' | 'plan'
+export type ComposerMode = 'card' | 'answer' | 'adjust' | 'plan' | 'agent'
 
 export interface RemoteComposer {
   mode: ComposerMode
@@ -80,6 +80,7 @@ export interface RemoteItem {
   composer?: RemoteComposer
   canStart?: boolean
   canResume?: boolean
+  canStop?: boolean
   hasScreen?: boolean
   hasSpec?: boolean
 }
@@ -87,6 +88,8 @@ export interface RemoteItem {
 export interface RemoteLists {
   board: { todo: ItemKey[]; running: ItemKey[]; done: ItemKey[] }
   factory: { waiting: ItemKey[]; running: ItemKey[]; night: ItemKey[]; done: ItemKey[] }
+  /** Absent: this computer has no agents, or is too old to have any. */
+  agents?: { chats: ItemKey[]; goals: ItemKey[] }
 }
 
 export interface RemoteNight {
@@ -133,6 +136,7 @@ export type RemoteCommand =
   | { name: 'message'; item: ItemKey; mode: ComposerMode; text: string }
   | { name: 'start'; item: ItemKey }
   | { name: 'resume'; item: ItemKey }
+  | { name: 'stop'; item: ItemKey }
   | { name: 'create'; kind: 'card'; project: string; title: string; description?: string; start: boolean }
   | { name: 'create'; kind: 'factory'; project: string; text: string; schedule: 'now' | 'night' }
   | { name: 'night'; on: boolean }

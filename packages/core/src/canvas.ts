@@ -168,6 +168,8 @@ export interface Research {
   schedule?: PlanSchedule
   /** Where its tasks run; the planning itself is always on this computer. */
   cloud?: CloudEnvironment
+  /** The number an Agent Server order came with (factory-orders.ts). */
+  origin?: string
   /** The project's HEAD the plan was written against. */
   planSha?: string
   status: ResearchStatus
@@ -453,6 +455,7 @@ export interface CanvasTask {
   suggestedLoop?: string
   /** The cloud environment that does the work up to the PR; absent = this computer. */
   cloud?: CloudEnvironment
+  origin?: string
   /** Why this kind of work, in the planning agent's words. */
   kindReason?: string
   scope?: PlanScope

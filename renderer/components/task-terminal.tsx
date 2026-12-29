@@ -24,6 +24,7 @@ import { HoldButton } from '@/components/ui/hold-button'
 import { ArrowDown, Bot, MoreHorizontal, RefreshCw, Undo2 } from 'lucide-react'
 import { MENU_ITEM, useDismissible } from '@/components/board-columns'
 import { IconButton } from '@/components/ui/icon-button'
+import { isAgentTerminalKey } from '../../packages/agent-server/src/types'
 import { isHabitatKey } from '../../packages/core/src/habitat'
 
 const TerminalFilePreview = dynamic(() => import('@/components/terminal-file-preview').then((m) => m.TerminalFilePreview), { ssr: false })
@@ -152,7 +153,7 @@ interface TaskTerminalProps {
   /** The container already draws the frame (a factory drawer's terminals), so the terminal draws none. */
   frameless?: boolean
   /**
-   * Join a session core owns (a canvas research or node, a habitat agent) instead of starting one:
+   * Join a session core owns (a canvas research or node, an agent's conversation, a theme's designer) instead of starting one:
    * nothing is launched, and leaving the page does not end it.
    */
   attach?: boolean
@@ -513,7 +514,7 @@ export function TaskTerminal({
       let started
       try {
         if (attachRef.current) {
-          const joined = await (isHabitatKey(sessionKey) ? api.habitat : api.canvas).attach({ sessionKey, cols: term.cols, rows: term.rows })
+          const joined = await (isAgentTerminalKey(sessionKey) ? api.attachHostTerminal : isHabitatKey(sessionKey) ? api.habitat.attach : api.canvas.attach)({ sessionKey, cols: term.cols, rows: term.rows })
           if (!joined) {
             term.writeln('ℹ️  這個 session 目前沒有在跑。')
             return
