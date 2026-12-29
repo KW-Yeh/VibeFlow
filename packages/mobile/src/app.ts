@@ -415,6 +415,7 @@ export const actions = {
   },
   start: (room: string, item: ItemKey): void => run(room, `start:${item}`, '開始執行', { name: 'start', item }, (r) => { if (r.ok) say(r.note ?? '電腦已開始執行') }),
   resume: (room: string, item: ItemKey): void => run(room, `resume:${item}`, '恢復 session', { name: 'resume', item }, (r) => { if (r.ok) say(r.note ?? 'session 已恢復') }),
+  stop: (room: string, item: ItemKey): void => run(room, `stop:${item}`, '停止', { name: 'stop', item }, (r) => { if (r.ok) say('已停止') }),
   night: (room: string, on: boolean): void => run(room, 'night', on ? '現在開始夜班' : '結束夜班', { name: 'night', on }, (r) => { if (r.ok) say(r.note ?? (on ? '夜班開始了' : '夜班已結束')) }),
   create(room: string, command: Extract<RemoteCommand, { name: 'create' }>): void {
     run(room, 'create', '建立', command, (result) => {

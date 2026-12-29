@@ -10,6 +10,7 @@ import type { AgentCliId } from '../../core/src/agents'
 import { createHeartbeat, type HeartbeatClock } from '../../core/src/heartbeat'
 import { createEngine, type EngineDeps, type Report } from './engine'
 import { createPaths, listFiles, readText, removeFolder } from './files'
+import { moveHabitat } from './from-habitat'
 import { action, criteria, fail, invalid, limits, line, profile, record, text, when, whole } from './input'
 import { createMemory, NEW_MEMORY, USER } from './memory'
 import { REVIEW_SCHEMA, REVIEW_SYSTEM, recordText, reviewPrompt } from './prompts'
@@ -18,7 +19,7 @@ import { addShared, deleteShared, listShared, readBase64, readShared } from './s
 import { createStore, isId, writeDurable, type Draft } from './store'
 import { nextCron } from './triggers'
 import {
-  directThreadId, GOAL_OVER, goalThreadId, LIMITS, LOBBY,
+  directThreadId, GOAL_OVER, goalThreadId, LIMITS, LOBBY, takeoverKey,
   type AgentView, type Effect, type Goal, type MemoryStat, type NoticePayload, type Schedule, type ServerAgent, type ServerSnapshot, type ThreadEvent, type ThreadView, type TriggerAction,
 } from './types'
 
@@ -55,13 +56,13 @@ export interface AgentServerDeps extends Pick<EngineDeps, 'executors' | 'autoMod
   probe(cli: AgentCliId): Promise<boolean>
   factory?: FactoryPort
   terminal?: TerminalPort
+  /** The store whose habitat agents are taken over at the first start, and how one still running is ended. */
+  habitat?: { storeDir: string; endSession(key: string): Promise<void> }
   keepAwake?(on: boolean): void
   saveSkill?(name: string, description: string, body: string): void
 }
 
 const hash = (secret: string) => createHash('sha256').update(secret).digest('hex')
-export const takeoverKey = (agentId: string): string => `agent_t_${agentId}`
-export const isAgentTerminalKey = (key: string): boolean => /^agent_t_[A-Za-z0-9-]+$/.test(key)
 
 /** `vf-agent`, first on the PATH of every run. */
 export function writeWrappers(bin: string, { node, args }: { node: string; args: string[] }): void {
@@ -213,12 +214,14 @@ export function createAgentServer(deps: AgentServerDeps) {
   function threadView(id: string): ThreadView {
     const t = engine.threadOf(id)!
     const kept = store.state.threads[id]
+    const { message, broken } = store.last(id)
     const waiting = store.state.runs.flatMap((r) => (r.job.threadId === id && r.waiting ? [{ agentId: r.job.agentId, request: r.waiting }] : []))
     const busy = new Set([...store.state.runs.map((r) => r.job), ...store.state.jobs].filter((j) => j.threadId === id && j.kind !== 'review').map((j) => j.agentId))
     return {
-      id, name: t.name, kind: t.kind, members: t.members, revision: store.last(id).message, talking: t.members.filter((m) => busy.has(m)),
+      id, name: t.name, kind: t.kind, members: t.members, revision: message, talking: t.members.filter((m) => busy.has(m)),
       ...(kept?.talk ? { talk: { round: kept.talk.round, rounds: kept.talk.rounds } } : {}),
       ...(kept?.takeover ? { takeover: kept.takeover } : {}),
+      ...(broken ? { broken: `這個對話的記錄損壞，不能再新增內容（${broken}）` } : {}),
       ...(waiting.length ? { waiting } : {}),
     }
   }
@@ -489,8 +492,22 @@ export function createAgentServer(deps: AgentServerDeps) {
     return path.join(work, name as string)
   }
 
+  /** The habitat's agents, at the first start. A page that asks meanwhile must not be told there are none. */
+  let moving: Promise<void> | null = null
+  async function takeOver(): Promise<void> {
+    try {
+      if (!deps.habitat || !(await moveHabitat({ store, paths, now: deps.now, ...deps.habitat }))) return
+      for (const a of store.state.agents) memory.keep(a, 'start')
+      for (const id of [LOBBY, ...store.state.rooms.map((r) => r.id), ...store.state.agents.map((a) => directThreadId(a.id))]) if (store.last(id).message) engine.writeLog(id)
+      changed()
+    } catch (err) {
+      // Nothing was taken over; the next start tries again.
+      console.error('[agent-server] the habitat could not be moved:', err)
+    }
+  }
+
   const handlers = {
-    'agentServer:state': () => snapshot(),
+    'agentServer:state': () => (moving ? moving.then(snapshot) : snapshot()),
     /** What came after `after`, oldest first. The page asks again from the last one it has. */
     'agentServer:events': (payload: unknown) => {
       const p = record(payload)
@@ -785,6 +802,9 @@ export function createAgentServer(deps: AgentServerDeps) {
     heartbeat,
 
     async start(): Promise<void> {
+      moving = takeOver()
+      await moving
+      moving = null
       await resumeTerminals()
       await engine.start()
       if (closed) return

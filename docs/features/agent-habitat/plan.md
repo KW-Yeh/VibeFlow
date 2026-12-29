@@ -8,9 +8,8 @@ packages/core/src/
   habitat.ts            agent／狀態型別、HabitatApi（renderer-safe） ← 合約
   habitat-farm.ts, habitat-office.ts   內建主題（純資料）
   habitat-store.ts      habitat-state.json 與資料夾
-  habitat-prompts.ts    agent 與設計者的提示詞、主題說明
-  habitat-service.ts    session、handler、主題檔監看
-  habitat-rooms.ts      聊天室：訊息、輪次、誰該聽什麼、共用資料夾
+  habitat-prompts.ts    設計者的提示詞、主題說明
+  habitat-service.ts    設計者的 session、handler、主題檔監看、每個 agent 的角色
 renderer/lib/habitat/
   contract.ts           World／Stage／Engine 介面                     ← 合約
   world/                地面、物件、角色網格、材質（noise normal roughness subsurface）
@@ -20,7 +19,9 @@ renderer/components/habitat/   頁面：sidebar（清單）｜對話欄｜場景
 ```
 
 資料流：`theme.json` → core 檢查 → `habitat:changed`（revision 加一）→ 頁面 `readTheme` → `engine.setTheme`。
-agent 狀態：session + `progress.ts` 的 activity → `HabitatStatus` → `engine.setResidents` 的 mood。
+agent 狀態：Agent Server 的 `agentServer:changed` → `lib/agent-view.ts` 的 `moodOf` → `engine.setResidents` 的 mood。
+
+agent 與聊天室已搬到 [`packages/agent-server`](../agent-server/plan.md)；下面 story 1 與 8 裡的那些部分是歷史紀錄。
 
 ## Stories
 

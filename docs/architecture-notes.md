@@ -136,22 +136,28 @@ conventions"). Each note pins the decisions behind one feature; its spec under
   and what was shelved for it, `plan-draft.ts` the person's changes to a finished plan. They are module
   stores because the same thing shows in two places at once (a card and the drawer, a tab and the title);
   component state there would let one place send what the other had changed.
-- **The habitat's agents and themes** (`habitat-service.ts`, `habitat-store.ts`, `habitat-prompts.ts`; spec: `docs/features/agent-habitat/`):
-  - An agent and a theme's designer are the same thing to core: a `Resident` with a folder, a session key and a
-    conversation. Only Claude has a conversation to return to; Codex starts over from `MEMORY.md` or `BRIEF.md`.
-  - A conversation that came back still reads as its last session ended. `current()` ignores any activity older
-    than the launch, and the mailbox asks it instead of the tracker; without that, an agent stopped mid-turn
-    would look busy for good.
+- **The Agent Server** (`packages/agent-server`, wired in `packages/cli/src/agent-host.ts`; spec and plan: `docs/features/agent-server/`):
+  - It knows neither the board, the factory nor core's services; the host hands it `factory`, `terminal`, `library`,
+    `probe` and the rest as `deps`. `test/agent-server-boundary` lists the few core modules it may import.
+  - `state.json` is written first and atomically, with the events of that change in its `outbox`; then they are
+    appended to `events/<threadId>.jsonl`. A start appends what is still in the outbox, by `seq`, so the state and
+    the record never disagree. Everything goes through `engine.commit`; nothing changes `store.state` elsewhere.
+  - One step is one CLI process. Its commands outlive it (Claude gives each its own process group), so a run is found
+    again by the mark in its environment plus the process tree (`processes.ts`), and nothing is done again before
+    they are gone. When that cannot be told, the goal waits for the person.
+  - The prompt goes in through stdin and Claude's system prompt and settings through temporary files: `claude.cmd`
+    runs through cmd.exe, which ends a command line at its first line break.
+  - `vf-agent` in a run reports with a token that lives as long as the run and reaches `agentServer:report` only.
+    Confirming criteria, limits, permissions and proposals have no report.
+  - Text from a webhook, a file or the factory travels as `external` and is quoted as data in the prompt. A proposal
+    about the person that rests on such text alone is refused.
+  - A factory order carries the effect's id as `origin`; after a crash `find(origin)` says whether it was sent.
+  - The phone gets it through `agent-phone.ts`, as items like any other, checked against the ask's id at the moment it acts.
+- **The habitat's themes** (`habitat-service.ts`, `habitat-store.ts`, `habitat-prompts.ts`; spec: `docs/features/agent-habitat/`):
+  - The habitat keeps only themes, their designers' sessions and which character an agent has in each theme. The first
+    start of the Agent Server moves the agents that used to live here (`from-habitat.ts`): it copies, checks, and
+    leaves the old files; their folders stay where they are, because Claude files a conversation by its folder.
   - `theme.json` is untrusted: its designer writes it and only what `checkTheme` lets through is drawn. The last
     good version lives in `habitat/kept/`, outside the designer's folder, so a broken file survives a restart as
     a list of problems and never as a blank scene. `revision` rises only when the version to draw changed.
-  - A room (`habitat-rooms.ts`) hands each member what it has not heard and posts the last reply of the turn that
-    began with that text, found by a mark in `lastPrompt` (`TaskProgress.replied` tells an answer from the reply
-    before it). It counts as heard once the transcript shows it, not once it was typed: an agent can answer before
-    the mailbox reports the delivery. Rounds are capped, because agents answering each other never stop by themselves.
-    An agent alone with its person is a room of one (`dm-<agentId>`, one round), so there is one way to talk to it.
-  - `habitat/shared/<roomId>/` is what a room's members and their person share, with `LOG.md` written by core.
-    Every agent's session is let into all of `shared/`, because what a session may touch is fixed at launch and
-    an agent can join a room later; which folder is whose is only told in the prompt.
-  - A session is allowed to write its own `MEMORY.md` or `theme.json` without asking even with Auto Mode off;
-    everything else follows the setting.
+  - A designer may write its own `theme.json` without asking even with Auto Mode off; everything else follows the setting.

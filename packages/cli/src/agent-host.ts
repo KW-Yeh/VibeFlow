@@ -10,13 +10,16 @@ import type { EventBus } from '../../core/src/events'
 import { createKeepAwake } from '../../core/src/keep-awake'
 import { createEntry, libraryLaunchInfo, libraryRoot } from '../../core/src/library'
 import { probeAgent } from '../../core/src/quota-probe'
+import type { AgentsPort } from '../../core/src/remote/gateway'
 import type { Core, CoreHandlers } from '../../core/src/service'
 import { getSettings } from '../../core/src/store'
+import { createAgentPhone } from './agent-phone'
 
 const TICK_MS = 5_000
 
 export interface AgentHost {
   handlers: CoreHandlers
+  phone: AgentsPort | undefined
   hook(id: string, secret: string, body: string): { status: number; text: string }
   start(): void
   stop(): Promise<void>
@@ -51,6 +54,7 @@ export async function createAgentHost({ core, bus, userDataDir }: { core: Core; 
           allowedTools: ['Edit(./MEMORY.md)', 'Write(./MEMORY.md)', ...dirs.write.flatMap((d) => [`Edit(${rulePath(d)}/**)`, `Write(${rulePath(d)}/**)`])],
         }, ended),
       },
+      habitat: { storeDir: userDataDir, endSession: (key) => core.terminals.close(key) },
       keepAwake: (on) => keepAwake.set(on),
       saveSkill: (name, description, body) => void createEntry(root, 'skill', name, `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\n${body}\n`, description),
     })
@@ -58,11 +62,12 @@ export async function createAgentHost({ core, bus, userDataDir }: { core: Core; 
     // The rest of VibeFlow does not depend on it, so a state it cannot read must not keep the host from starting.
     const message = `Agent Server 沒有啟動：${(err as Error).message}`
     console.error('[agent-server]', message)
-    return { handlers: { 'agentServer:state': () => { throw new Error(message) } }, hook: () => ({ status: 503, text: message }), start() {}, async stop() {} }
+    return { handlers: { 'agentServer:state': () => { throw new Error(message) } }, phone: undefined, hook: () => ({ status: 503, text: message }), start() {}, async stop() {} }
   }
   let clock: ReturnType<typeof setInterval> | null = null
   return {
     handlers: server.handlers as CoreHandlers,
+    phone: createAgentPhone(server.handlers as CoreHandlers, path.join(userDataDir, 'agent-server')),
     hook: server.hook,
     start() {
       void server.start().catch((err: Error) => console.error('[agent-server]', err)).finally(() => {

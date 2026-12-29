@@ -63,9 +63,9 @@ async function readOptions(trigger) {
  * `-p` is the host asking for the model catalog at startup instead.
  */
 const FAKE_AGENT = `#!/bin/sh
-if [ "$1" = "-p" ]; then NODE_OPTIONS= exec "${process.execPath}" "${path.join(root, 'e2e', 'fake-claude-models.mjs')}"; fi
+if [ "$1" = "-p" ]; then NODE_OPTIONS= exec "${process.execPath}" "${path.join(root, 'e2e', 'fake-claude-print.mjs')}" "$@"; fi
 if [ -n "$VIBEFLOW_CANVAS_KEY" ]; then NODE_OPTIONS= exec "${process.execPath}" "${path.join(root, 'e2e', 'fake-canvas-agent.mjs')}" "$@"; fi
-case "$PWD" in */habitat/agents/*|*/habitat/themes/*) NODE_OPTIONS= exec "${process.execPath}" "${path.join(root, 'e2e', 'fake-habitat-agent.mjs')}" "$@";; esac
+case "$PWD" in */agent-server/agents/*|*/habitat/themes/*) NODE_OPTIONS= exec "${process.execPath}" "${path.join(root, 'e2e', 'fake-habitat-agent.mjs')}" "$@";; esac
 if [ -n "$FAKE_AGENT_ARGV_LOG" ]; then { echo '=== launch'; printf '%s\\n' "$@"; echo '=== end'; } >> "$FAKE_AGENT_ARGV_LOG"; fi
 echo "fake-claude ready"
 echo 'cjk-row:你「你」你「你」你「你」你「你」你「你」你「你」'
@@ -102,7 +102,7 @@ function installFakeAgents(dir) {
   fs.writeFileSync(path.join(dir, 'claude'), FAKE_AGENT, { mode: 0o755 })
   fs.writeFileSync(path.join(dir, 'codex'), '#!/bin/sh\nexit 1\n', { mode: 0o755 })
   if (process.platform !== 'win32') return
-  fs.writeFileSync(path.join(dir, 'claude.cmd'), `@set NODE_OPTIONS=\r\n@"${process.execPath}" "${path.join(root, 'e2e', 'fake-claude-models.mjs')}"\r\n`)
+  fs.writeFileSync(path.join(dir, 'claude.cmd'), `@set NODE_OPTIONS=\r\n@"${process.execPath}" "${path.join(root, 'e2e', 'fake-claude-print.mjs')}" %*\r\n`)
   fs.writeFileSync(path.join(dir, 'codex.cmd'), '@exit /b 1\r\n')
 }
 
@@ -2950,7 +2950,7 @@ esac
 
 // The page is driven without its scene: a runner draws WebGL2 in software, seconds a frame, and
 // with no WebGL2 everything but the drawing must work anyway (agent-habitat, acceptance 7).
-test('Web UI: habitat — on by default, switched off and on again, an agent wakes and goes on with its conversation, rooms and what they share, themes, reload, a designer\'s good and broken file (agent-habitat)', { skip: !hasWeb && 'run npm run build:web first', timeout: 120_000 }, async (t) => {
+test('Web UI: habitat — on by default, switched off and on again, an agent goes on with its conversation, in a terminal and back, does a goal with its person, rooms and what they share, themes, reload, a designer\'s good and broken file (agent-habitat)', { skip: !hasWeb && 'run npm run build:web first', timeout: 180_000 }, async (t) => {
   const browser = await launchBrowser()
   if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
   t.after(() => browser.close())
@@ -3050,19 +3050,51 @@ test('Web UI: habitat — on by default, switched off and on again, an agent wak
   await panel.getByRole('button', { name: '儲存', exact: true }).click()
   await roster.getByRole('button', { name: /首席分析師/ }).waitFor()
 
-  // Stopped and told something, it wakes in the conversation it had.
+  // A message, and the next one in the same conversation; then its terminal, and back.
   await panel.getByRole('tab', { name: '對話' }).click()
-  await panel.getByRole('button', { name: '喚醒' }).click()
-  await roster.getByTitle('這是第 1 則訊息。').waitFor()
-  await panel.getByRole('button', { name: '停止' }).click()
-  await panel.getByRole('button', { name: '喚醒' }).waitFor()
-  await panel.getByRole('textbox', { name: '傳訊息給首席分析師' }).fill('還記得嗎')
-  await page.keyboard.press('Enter')
-  await panel.getByRole('log').getByText('這是第 2 則訊息。').waitFor()
+  const say = async (label, text) => {
+    await panel.getByRole('textbox', { name: label }).fill(text)
+    await page.keyboard.press('Enter')
+  }
+  const log = panel.getByRole('log')
+  await say('傳訊息給首席分析師', '你好')
+  await log.getByText('這是第 1 則訊息。').waitFor()
+  await panel.getByRole('button', { name: '在終端機接手' }).click()
+  await waitForTerminal(page, 'fake-habitat-agent resumed')
+  await roster.getByText('終端機中').waitFor()
+  await panel.getByRole('button', { name: '關閉並交還' }).click()
+  await say('傳訊息給首席分析師', '還記得嗎')
+  await log.getByText('這是第 2 則訊息。').waitFor()
+
+  // A goal without criteria: drafted, confirmed, a question, a permission, checked, reported.
+  await panel.getByRole('tab', { name: '目標' }).click()
+  await panel.getByRole('button', { name: '新增目標' }).click()
+  await panel.getByLabel('想要的結果').fill('寫一份離線同步的建議')
+  await panel.getByRole('button', { name: '草擬完成條件' }).click()
+  const waits = page.getByRole('navigation', { name: '等你處理' })
+  await waits.waitFor()
+  assert.equal(await panel.getByLabel('條件 1', { exact: true }).inputValue(), '報告.md')
+  await panel.getByRole('button', { name: '確認並開始' }).click()
+  await panel.getByText('要用哪一種語言寫').first().waitFor()
+  // From elsewhere, by the list of what waits.
+  await roster.getByRole('button', { name: /首席分析師/ }).click()
+  await waits.getByRole('button').click()
+  await panel.getByRole('button', { name: /首席分析師：寫一份離線同步的建議/ }).click()
+  await say('回答首席分析師', '中文')
+  const ask = panel.getByRole('region', { name: '首席分析師要你允許' })
+  await ask.getByText('publish 報告.md').waitFor()
+  await ask.getByRole('button', { name: '允許一次' }).click()
+  await panel.getByRole('region', { name: '報告' }).getByText('報告.md 第一段').first().waitFor()
+  await waits.waitFor({ state: 'detached' })
+  await panel.getByRole('button', { name: '報告.md', exact: true }).click()
+  await panel.getByText('發佈：allow').waitFor()
+  await panel.getByRole('button', { name: '回目標' }).click()
+  await panel.getByRole('button', { name: '所有目標' }).click()
+  await panel.getByRole('button', { name: /寫一份離線同步的建議/ }).getByText('完成').waitFor()
 
   const tool = (name) => page.locator(`[data-habitat-tool="${name}"]`)
 
-  // The lobby is one click away and wakes everyone; a room of one's own only who is in it (agent-habitat, 8).
+  // The lobby is one click away and reaches everyone; a room of one's own only who is in it (agent-habitat, 8).
   await shown.getByRole('button', { name: '關閉' }).click()
   await roster.getByRole('button', { name: '新增 agent' }).click()
   await panel.getByRole('button', { name: '從建議的角色挑選' }).click()
@@ -3072,9 +3104,7 @@ test('Web UI: habitat — on by default, switched off and on again, an agent wak
   await shown.getByRole('button', { name: '關閉' }).click()
   const roomList = page.getByRole('navigation', { name: '聊天室' })
   await roomList.getByRole('button', { name: /全體聊天室/ }).click()
-  const log = panel.getByRole('log')
-  await panel.getByRole('textbox', { name: '傳訊息到全體聊天室' }).fill('大家覺得呢')
-  await page.keyboard.press('Enter')
+  await say('傳訊息到全體聊天室', '大家覺得呢')
   await log.getByText('大家覺得呢').waitFor()
   await log.getByText(/聊天室聽到了/).nth(1).waitFor()
   await panel.getByRole('button', { name: '停止討論' }).waitFor({ state: 'detached' })
@@ -3097,6 +3127,33 @@ test('Web UI: habitat — on by default, switched off and on again, an agent wak
   await page.keyboard.press('Enter')
   await log.getByText(/聊天室聽到了/).waitFor()
   assert.equal(await log.getByRole('listitem').count(), 2)
+  // A schedule, a webhook another program calls, and what all of them know of their person.
+  const places = page.getByRole('navigation', { name: '其他' })
+  await places.getByRole('button', { name: '排程與 webhook' }).click()
+  await panel.getByRole('button', { name: '新增排程' }).click()
+  await panel.getByLabel('名稱').fill('每日整理')
+  await panel.getByLabel('想要的結果').fill('整理昨天的進度')
+  await panel.getByLabel('條件 1', { exact: true }).fill('列出昨天完成的事')
+  await panel.getByRole('button', { name: '建立', exact: true }).click()
+  await panel.getByText(/每天 09:00・下次/).waitFor()
+  await panel.getByRole('button', { name: '新增 webhook' }).click()
+  await panel.getByLabel('名稱').fill('測試失敗')
+  await chooseOption(panel.getByLabel('要做什麼'), 'say')
+  await chooseOption(panel.getByLabel('在哪個對話'), 'all')
+  await panel.getByLabel('要說的話').fill('看一下這個')
+  await panel.getByRole('button', { name: '建立', exact: true }).click()
+  const shownOnce = await panel.getByRole('region', { name: '呼叫方式' }).innerText()
+  const sent = await fetch(/https?:\S+/.exec(shownOnce)[0], { method: 'POST', headers: { Authorization: /Bearer [\w-]+/.exec(shownOnce)[0] }, body: '第 3 個測試壞了' })
+  assert.equal(sent.status, 202)
+  await panel.getByRole('button', { name: '我記下來了' }).click()
+  await roomList.getByRole('button', { name: /全體聊天室/ }).click()
+  await log.getByText('第 3 個測試壞了').waitFor()
+  await places.getByRole('button', { name: '關於你' }).click()
+  await panel.getByRole('textbox', { name: '關於你' }).fill('回答用中文')
+  await panel.getByRole('button', { name: '儲存', exact: true }).click()
+  await panel.getByText(/版本（/).click()
+  await panel.getByRole('button', { name: /（目前）/ }).waitFor()
+
   await tool('themes').click()
   await panel.getByRole('button', { name: /辦公室/ }).click()
   await tool('themes').filter({ hasText: '辦公室' }).waitFor()
@@ -3127,6 +3184,6 @@ test('Web UI: habitat — on by default, switched off and on again, an agent wak
   await toggle()
   await page.locator('[data-canvas-page]').waitFor()
   assert.equal(await page.locator('[data-habitat-page]').count(), 0)
-  assert.equal(habitat().agents.length, 2)
+  assert.equal(JSON.parse(fs.readFileSync(path.join(storeDir, 'agent-server', 'state.json'), 'utf8')).agents.length, 2)
   assert.deepEqual(errors, [])
 })

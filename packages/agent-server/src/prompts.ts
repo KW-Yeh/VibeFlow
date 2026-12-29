@@ -122,12 +122,12 @@ export function draftPrompt(goal: Goal, messages: readonly Message[]): string {
     '', '## 目標', quote(goal.text), '',
     ...(goal.criteria.length ? ['## 你上次提的完成條件', criteriaText(goal.criteria), ''] : []),
     ...(messages.length ? ['## 使用者的意見', newest(messages).text, ''] : []),
-    '寫出 1 到 6 個完成條件，每個都要能明確判斷有沒有做到。寫成一個 JSON 檔 criteria.json（放在目前資料夾），內容是陣列，每一項是 {"kind": …, "text": …}：',
+    '寫出 1 到 6 個完成條件，每個都要能明確判斷有沒有做到。寫成一個 JSON 檔 .criteria.json（放在目前資料夾），內容是陣列，每一項是 {"kind": …, "text": …}：',
     '- `file`：text 是工作資料夾裡的相對路徑，檢查檔案存在而且不是空的。',
     '- `command`：text 是一行指令，在工作資料夾執行，結束碼 0 算通過。只用來檢查，不能改變東西。',
     '- `judge`：text 是一句要成立的敘述，由另一個人讀你的成果判斷。成果要在工作資料夾裡看得到。',
     '可以用檔案或指令檢查的就不要用 judge。不要加使用者沒要求的事。',
-    '', '寫好後執行 `vf-agent report criteria --file criteria.json`，然後用一兩句話說明你對目標的理解。',
+    '', '寫好後執行 `vf-agent report criteria --file .criteria.json`，然後用一兩句話說明你對目標的理解。',
   ].join('\n')
 }
 
@@ -148,7 +148,7 @@ export function stepPrompt(o: { goal: Goal; first: boolean; fresh: boolean; mess
     ] : []),
     ...(goal.next ? [goal.next, ''] : []),
     ...(o.messages.length ? [newest(o.messages, 60_000).text, ''] : []),
-    ...(o.first ? ['先用 `vf-agent plan --file <檔案>` 交出簡短的計畫（Markdown 清單），計畫有變時再交一次。然後開始做。', ''] : []),
+    ...(o.first ? ['先把簡短的計畫（Markdown 清單）寫成 .plan.md，用 `vf-agent plan --file .plan.md` 交出來，計畫有變時再交一次。然後開始做。', ''] : []),
     ...(!goal.next && !o.messages.length && !o.first && !o.fresh ? ['繼續做。', ''] : []),
     `目前資料夾就是這個目標的工作資料夾，成果都放這裡。一次做一個段落就停下來回報，還剩 ${left} 步。`,
     '停下來之前一定要執行其中一個：',
@@ -156,7 +156,7 @@ export function stepPrompt(o: { goal: Goal; first: boolean; fresh: boolean; mess
     '- `vf-agent report done --note <成果摘要>`：每個條件你都自己確認過了。',
     '- `vf-agent report ask --text <問題>`：需要使用者決定，而且你無法自己判斷。',
     '- `vf-agent report wait --minutes <分鐘> --text <等什麼>`：要等一段時間。不要用 sleep 等。',
-    ...(o.projectPath ? [`要改專案 ${o.projectPath} 的程式碼時，執行 \`vf-agent handoff --file <工作單.md>\` 交給工廠，然後結束這一輪；結果出來會再叫你。`] : []),
+    ...(o.projectPath ? [`要改專案 ${o.projectPath} 的程式碼時，執行 \`vf-agent handoff --file .order.md\` 交給工廠，然後結束這一輪；結果出來會再叫你。`] : []),
   ].join('\n')
 }
 

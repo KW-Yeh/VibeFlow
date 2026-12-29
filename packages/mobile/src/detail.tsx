@@ -9,7 +9,7 @@ import { isRunning } from './lists'
 import { nav, type Screen } from './nav'
 import { canRetry, pending, stageText } from './ops'
 import { ago } from './time'
-import { cn, ConnectionBar, Notice, Segments, Said, Spinner, TopBar, useNow, useOnline, useShown } from './ui'
+import { cn, ConnectionBar, Notice, HoldButton, Segments, Said, Spinner, TopBar, useNow, useOnline, useShown } from './ui'
 
 function Steps({ steps, line }: { steps: NonNullable<RemoteDetail['steps']>; line: string }) {
   return (
@@ -66,6 +66,18 @@ function Command({ item, name, label, primary, onRun }: { item: RemoteItem; name
   )
 }
 
+/** Held down: it ends a goal, or what an agent is saying. */
+function Stop({ item, onRun }: { item: RemoteItem; onRun: () => void }) {
+  const op = useShown().ops[`stop:${item.key}`]
+  const online = useOnline()
+  return (
+    <>
+      <div role="status">{op?.stage === 'failed' && <p className="pb-2 text-sm text-danger">{op.message}</p>}</div>
+      <HoldButton label={item.kind === 'goal' ? '停止這個目標' : '停止回應'} className="w-full" disabled={!online || pending(op)} busy={stageText(op)} onHeld={onRun} />
+    </>
+  )
+}
+
 export function Detail({ screen }: { screen: Extract<Screen, { name: 'detail' }> }) {
   const c = useShown()
   const { room } = c.host
@@ -82,7 +94,7 @@ export function Detail({ screen }: { screen: Extract<Screen, { name: 'detail' }>
   useEffect(() => actions.watchDetail(room, screen.item), [room, screen.item])
 
   // A conversation opens at its end and stays there; a task opens at its steps, unless it asks something.
-  const follow = Boolean(item && (item.kind === 'card' || item.ask) && item.state !== 'done' && item.state !== 'idle')
+  const follow = Boolean(item && item.kind === 'chat') || Boolean(item && (item.kind === 'card' || item.ask) && item.state !== 'done' && item.state !== 'idle')
   useLayoutEffect(() => {
     const el = box.current
     if (!el || !follow) return
@@ -103,10 +115,11 @@ export function Detail({ screen }: { screen: Extract<Screen, { name: 'detail' }>
       </div>
     )
   }
-  const factory = item.kind !== 'card'
+  const chat = item.kind === 'chat'
+  const factory = item.kind !== 'card' && !chat
   const { ask, composer } = item
   const turns = detail?.turns ?? []
-  const description = detail?.description ?? (item.state === 'idle' && !factory ? item.line : '')
+  const description = detail?.description ?? (item.state === 'idle' && item.kind === 'card' ? item.line : '')
   const receipt = c.receipts[item.key]
   // What it said last is in the conversation above, so the card does not repeat it.
   const said = ask?.body?.kind === 'text' && turns.some((t) => t.role === 'agent' && same(t.text, ask.body!.text))
@@ -141,18 +154,19 @@ export function Detail({ screen }: { screen: Extract<Screen, { name: 'detail' }>
           {description && <p className="said text-[#d4d4d4]"><Said prose text={description} /></p>}
           {factory && turns.length > 0 && <h2 className="section pt-1 pb-0">對話</h2>}
           {(turns.length > 0 || receipt) && <Conversation turns={turns} receipt={receipt} />}
-          {!detail && online && item.state !== 'idle' && <p role="status" className="flex items-center gap-2.5 py-1 text-sm text-muted-foreground"><Spinner />正在讀取對話</p>}
+          {!detail && online && (chat || item.state !== 'idle') && <p role="status" className="flex items-center gap-2.5 py-1 text-sm text-muted-foreground"><Spinner />正在讀取對話</p>}
           {!detail && !online && <p className="py-1 text-sm text-muted-foreground">對話要連上電腦才能讀取。</p>}
-          {!ask && item.line && item.line !== description && !detail?.steps?.some((s) => s.state === 'now') && (
+          {!ask && item.line && (!chat || isRunning(item)) && item.line !== description && !detail?.steps?.some((s) => s.state === 'now') && (
             <p className="flex items-center gap-2.5 py-1 text-sm text-muted-foreground">{isRunning(item) && <Spinner />}<span>{[item.line, item.at ? ago(item.at, now) : ''].filter(Boolean).join(' · ')}</span></p>
           )}
           {ask && <AskCard item={item} ask={said ? { ...ask, body: undefined } : ask} settled={settled} onReply={() => setFocus(focus + 1)} />}
         </div>
       </main>
-      {(item.canStart || item.canResume || composer) && (
+      {(item.canStart || item.canResume || item.canStop || composer) && (
         <footer className="flex-none border-t px-3 pt-2.5 pb-(--bottom)">
           {item.canStart && <Command item={item} name="start" label="開始執行" primary onRun={() => actions.start(room, item.key)} />}
           {item.canResume && <div className="pb-2"><Command item={item} name="resume" label="恢復 session" primary onRun={() => actions.resume(room, item.key)} /></div>}
+          {item.canStop && <div className="pb-2"><Stop item={item} onRun={() => actions.stop(room, item.key)} /></div>}
           {composer && <div className={cn(item.canStart && 'pt-2.5')}><Composer item={item} focus={screen.reply ? focus + 1 : focus} /></div>}
         </footer>
       )}
@@ -184,7 +198,7 @@ export function Reader({ screen }: { screen: Extract<Screen, { name: 'read' }> }
   const item = c.view.state?.items[screen.item]
   const online = c.view.phase === 'online'
   const [what, setWhat] = useState<'spec' | 'plan' | 'report'>(screen.what)
-  const key = [room, screen.item, what, screen.seq ?? '', item?.ask?.id ?? ''].join(' ')
+  const key = [room, screen.item, what, screen.seq ?? '', item?.ask?.id ?? '', item?.kind === 'goal' ? item.at ?? '' : ''].join(' ')
   const [result, setResult] = useState<{ key: string; error?: string }>({ key: '' })
   const [again, setAgain] = useState(0)
   const settled = useSettled(item?.ask?.id ?? '')

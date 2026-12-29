@@ -38,7 +38,7 @@ the project folder is chosen **per task** at creation time (there is no global
 |---|---|---|
 | One-click start | `./start.command` / `start.cmd` | macOS/Linux / Windows; a double-click works for both. Same steps: `npm ci` only when `package-lock.json` is newer than the last install, then `npm run build:web` and `npm start` (extra args pass through). |
 | Web UI from source | `npm start` | Builds `app/` once if missing, then runs the `vibeflow` CLI from source (`npm start -- tui`, `npm start -- --profile dev --no-open`). |
-| Any CLI command | `npm run vibeflow -- <command>` | `status`, `stop`, `shutdown`, `open <path>`, `doctor`, `update`, `tui`, `task …`, `tag …`, `release …`, `report …` — see `vibeflow --help` |
+| Any CLI command | `npm run vibeflow -- <command>` | `status`, `stop`, `shutdown`, `open <path>`, `doctor`, `update`, `tui`, `task …`, `tag …`, `release …`, `report …`, `agent …`, `autostart …` — see `vibeflow --help` |
 | Build Web UI | `npm run build:web` | Static export of the renderer into `app/` (what `vibeflow` serves). `-- --webpack` on restricted runners. |
 | Build npm package | `npm run build:npm` | esbuild bundle of core+cli+tui + the Web UI into `dist-npm/`; then `npm pack ./dist-npm`. Never `npm publish` locally — CI publishes with provenance. |
 | E2E | `npm run test:e2e` | One file at a time, so slow runners do not start every browser at once. Playwright (playwright-core, the installed Edge/Chrome) drives the Web UI against a real host with a fake agent. Needs `npm run build:web` first. |
@@ -127,8 +127,10 @@ packages/                  npm workspaces (see packages/core/IPC_API_MAP.md)
 │   └── artifacts.ts, decisions.ts, recent-projects.ts, library.ts, subagents.ts, …
 ├── core/builtin-roles/    role and method texts of the factory, adapted from an MIT project (LICENSE-BMAD, SOURCES.md)
 ├── core/builtin-skills/   skills VibeFlow ships (copied to dist/builtin-skills by build:npm)
+├── agent-server/src/     the Agent Server: goals, chats, schedules, memory (own handler table; core never imports it)
 ├── cli/src/               `vibeflow` command: main.ts (dispatch), host.ts (lock+core+server),
-│                          remote.ts (client of a running host), doctor.ts, task-command.ts
+│                          agent-host.ts (Agent Server ↔ core), agent-phone.ts, agent-command.ts,
+│                          autostart.ts, remote.ts (client of a running host), doctor.ts, task-command.ts
 ├── tui/src/index.ts       Ink board; Enter = tmux attach, or pty passthrough (Ctrl+] back)
 │   └── task-form.ts       n / e: the new-task and edit-task forms (Web UI fields; description in $EDITOR)
 ├── mobile/                the phone's PWA (own build: scripts/build-mobile.mjs)
@@ -284,7 +286,8 @@ docs/                      everything that is not code (index: docs/README.md)
   into batches; a story is one task, one branch, one Draft PR. Roles are job titles with working
   rules, no personas, and the name of the method they come from stays out of the UI and commands
   ([spec](docs/features/factory-roles/spec.md)). A role text change keeps `SOURCES.md` true.
-- **The habitat (Agent 棲地, experimental) is neither**: agents and sessions of its own; in a room they only discuss, in capped rounds; three.js loads only through the dynamic import in `habitat-scene.tsx` ([spec](docs/features/agent-habitat/spec.md)).
+- **The Agent Server** (`packages/agent-server`, `vibeflow agent`, page: Agent 棲地) is neither board nor factory: goals run to a verified result and survive a restart, code changes go to the factory as orders. State is changed only through `engine.commit` ([spec](docs/features/agent-server/spec.md), [notes](docs/architecture-notes.md)).
+  The habitat (experimental) is its page plus themes; three.js loads only through the dynamic import in `habitat-scene.tsx` ([spec](docs/features/agent-habitat/spec.md)).
 - **Terminal layouts**: see [architecture notes](docs/architecture-notes.md). Moving a pane must never remount a terminal.
 - **Each Task carries its own `projectPath`/`projectName`.** Anything touching a
   worktree (cleanup, delete, diff, terminal cwd) resolves it from the task, not a global.

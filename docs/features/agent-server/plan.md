@@ -1,28 +1,29 @@
 # Plan：Agent Server
 
-規格：[spec.md](spec.md)。實作中，進度見「分段」。
+規格：[spec.md](spec.md)。七段都已實作；沒有驗證到的部分見「已知限制」。
 
 ## 套件與邊界
 
 ```
 packages/agent-server/src/
-  types.ts            Agent／Thread／Goal／Run／Event／Checkpoint（renderer-safe）
-  client.ts           createAgentServerClient(transport)（renderer-safe）
-  server.ts           createAgentServer(deps)：handler 表、啟動與關閉
-  store.ts            state.json；events.ts：JSONL 附加、讀取、訂閱、保留期限
-  queue.ts            純函式：下一個該做的是誰
-  loop.ts             執行迴圈；verify.ts：條件與驗證者；limits.ts
-  recover.ts          重啟接手；processes.ts：找出並結束一次執行留下的程序
-  effects.ts          對外動作的「準備做／結果」記錄
-  triggers.ts         排程、webhook、稍後再做
-  memory.ts           兩層記憶、版本、提案；review.ts：回顧
-  rooms.ts            聊天室輪次（由 habitat-rooms.ts 搬來改寫）
+  types.ts, words.ts  型別與畫面用字；client.ts：前端 API（三個都可以給瀏覽器用）
+  server.ts           createAgentServer(deps)：handler 表、觸發、送工作單、啟動與關閉
+  engine.ts           目標、對話與聊天室的狀態，每一次執行，重啟後的接手
+  store.ts            state.json 與每個 thread 一份的 JSONL
+  queue.ts, triggers.ts, permissions.ts, input.ts   純函式：下一個做誰、cron、允許的範圍、檢查輸入
+  verify.ts, review.ts, memory.ts   檢查條件、做完後的回顧、記憶與版本
+  processes.ts        找出並結束一次執行留下的程序
+  files.ts, shared.ts 工作資料夾與聊天室共用的檔案
   prompts.ts          給 agent、驗證者、回顧者的文字
-  executors/          types.ts、claude.ts、codex.ts
-packages/cli/src/agent-command.ts    vibeflow agent …
+  from-habitat.ts     搬移棲地原本的 agent
+  executors/          claude.ts、codex.ts、lines.ts
+packages/cli/src/
+  agent-host.ts       把 Server 接上 core；agent-phone.ts：手機看得到與能做的事
+  agent-command.ts    vibeflow agent …；autostart.ts：開機自動啟動
+renderer/components/habitat/   goal-panel、automation-panel、agent-panel …；lib/agent-view.ts、lib/use-agents.ts
 ```
 
-- `agent-server` 只能 import core 裡列在清單上的模組（`json-store`、`env`、`effort`、`heartbeat`、`quota-probe`、`events`、`json-lines-process` 等不含看板與工廠的部分）。core 不 import `agent-server`。用 `test/agent-server-boundary.test.mjs` 檢查，做法同 `core-boundary`。
+- `agent-server` 只能 import core 裡列在清單上的模組（`json-store`、`effort`、`heartbeat`，其他由主程式傳入）。core 不 import `agent-server`。用 `test/agent-server-boundary.test.mjs` 檢查，做法同 `core-boundary`。
 - `packages/cli/src/host.ts` 是接線的地方，像現在接 `createRemote`：把 handler 併入表中、共用 `EventBus`、提供 `FactoryPort`、通知與防止睡眠。
 - handler 名稱用 `agentServer:*`；參數一律檢查，只收 id。更新 `IPC_API_MAP.md`。
 - 套件一樣只用可直接移除型別的 TypeScript，並加入 `build:npm`。
@@ -40,7 +41,7 @@ packages/cli/src/agent-command.ts    vibeflow agent …
   shared/<threadId>/         聊天室共用資料夾
 ```
 
-寫入順序：先附加事件，再改 `state.json`。`state.json` 記著每個 thread 套用到哪個序號；啟動時把後面的事件重新套用。最後一行不完整就截掉，中間有壞行則停用該 thread 並回報，不猜內容。checkpoint 與「準備做」寫入時要 fsync。資料夾權限 0700。
+寫入順序：先原子寫入 `state.json`（含 fsync），裡面的 `outbox` 帶著這次要新增的事件，再把事件附加到 JSONL。中途結束時，啟動後把 `outbox` 裡還沒寫進去的補上，序號已經有的略過，所以狀態與事件不會對不上。工具輸出這類細節只附加到 JSONL。最後一行不完整就截掉，中間有壞行則停用該 thread 並回報，不猜內容。資料夾權限 0700。
 
 ### 狀態
 
@@ -52,22 +53,19 @@ goal: draft → queued → running → verifying → done
 waiting 的原因：question │ permission │ quota │ time │ factory │ error
 ```
 
-只有 `loop.ts` 能改目標的狀態，每次轉換都有對應的事件。
+只有 `engine.ts` 能改目標的狀態，每次轉換都有對應的事件。
 
 ## 執行者介面
 
 ```ts
 interface Executor {
-  open(o: { cwd; systemPrompt; sessionId?; readDirs; writeDirs; model?; effort?; readOnly?; env }): Promise<Session>
+  start(options: TurnOptions, on: (e: TurnEvent) => void): Turn   // 一個 step = 一個程序
 }
-interface Session {
-  id: string
-  process: { pid: number; startedAt: string }   // 清理前確認是同一個程序
-  turn(text: string): AsyncIterable<ExecEvent>  // text、tool、permission、quota、end
-  steer(text: string): Promise<'accepted' | 'unsupported'>
-  answer(requestId: string, decision: 'once' | 'goal' | 'deny'): Promise<boolean>
-  interrupt(): Promise<void>
-  close(): Promise<void>
+interface Turn {
+  done: Promise<TurnResult>                       // done │ interrupted │ quota │ error
+  steer(id: string, text: string): Promise<boolean>   // false = 改成排隊
+  answer(requestId: string, decision: 'once' | 'goal' | 'deny'): boolean
+  interrupt(): void
 }
 ```
 
@@ -83,6 +81,7 @@ interface Session {
 - 一個 step 一個 CLI 程序，做完就結束。清理不能靠程序群組：Claude 把每個指令放進自己的群組，整組結束後指令還活著（已實測）。改用兩個線索一起找：每個 CLI 帶一個只屬於這次執行的環境變數，子程序都會繼承；再加上從 CLI 的 pid 往下的程序樹。清理前比對 pid 與啟動時間，不符就不碰。
 - Linux 從 `/proc/*/environ` 找標記，macOS 用 `ps -E`，Windows 沒有標記可查，只靠父子關係。macOS 與 Windows 還沒實測。
 - 每個 step 結束都清一次，所以 agent 在背景啟動的程式不會留到下一步。
+- Claude 的系統提示與設定寫進暫存檔，用 `--append-system-prompt-file` 與 `--settings <檔案>` 傳入，做完就刪。Windows 的 `claude.cmd` 經過 cmd.exe，命令列遇到換行就會被截斷，也有長度上限。
 - 看到不認得的事件就記下類型並略過；缺少 `end` 或格式不符則視為執行者錯誤，重試一次後變成「等你」。
 
 ### 回報指令
@@ -91,11 +90,15 @@ agent 用 `vibeflow agent report <continue|done|ask|wait>`、`plan`、`handoff` 
 
 ### 工廠
 
-`FactoryPort` 只有 `submit`、`find(origin)`、`onSettled`。工廠的 `submit` 目前沒有唯一編號，要替 `SubmitInput`、`Research` 與 `CanvasTask` 加一個選填的 `origin`（agent server 的動作編號），重啟時才能查出是否已經送過。一張工作單可能拆成多個任務，全部結束才回報。這是工廠唯一要改的地方。
+`factory-orders.ts` 只提供 `submit` 與 `find(origin)`，Server 定時查結果。工廠的 `SubmitInput`、`Research` 與 `CanvasTask` 多一個選填的 `origin`（Server 的動作編號），重啟時才能查出是否已經送過。一張工作單可能拆成多個任務，全部結束才回報。
+
+### 手機
+
+`agent-phone.ts` 把目標與聊天變成手機原有的「項目」：同樣的請求、按鈕與輸入框，所以手機端只多一個分頁。每個動作都重新比對請求的編號，過期的不執行。core 不認得 Agent Server，由主程式把這一組功能（`AgentsPort`）放進手機的閘道。
 
 ## 分段
 
-每段都能單獨合併，順序不能對調。第 1 到 4 段完成前，棲地照舊可用。
+依序實作，放在同一個 PR。
 
 | 段 | 內容 | 完成的判斷 |
 |---|---|---|
@@ -120,9 +123,9 @@ agent 用 `vibeflow agent report <continue|done|ask|wait>`、`plan`、`handoff` 
 - `test/agent-server-*.test.mjs`：用假的執行者、假時鐘與暫存 store。佇列、狀態轉換與上限是純函式，逐條測。
 - **中斷測試**：在每個寫入點（事件後、狀態前、準備做之後、動作之後、結果之前）結束 Server 再啟動，檢查結果相同且動作不重複。
 - **程序測試**：假的 CLI 啟動一個持續寫檔的子程序，強制結束主程式，確認重做前寫檔已停止。
-- **協定測試**：錄下兩家 CLI 真實的事件當固定資料，測解析；`vibeflow doctor` 檢查安裝的版本是否支援需要的能力。
+- **協定測試**：錄下兩家 CLI 真實的事件當固定資料，測解析；`e2e/fake-claude-print.mjs` 是用同一套協定回話的假 CLI。
 - `e2e/`：用假的 CLI 走過建立目標、確認條件、等你、回答、重新整理、完成。
-- 每段完成前用真的 Claude 與 Codex 各跑一個小目標並記錄在這裡。假的 CLI 通過不算驗收。
+- 用真的 Claude 跑小目標並記錄在下面。
 
 ## 實驗記錄
 
@@ -151,6 +154,20 @@ Codex CLI 0.180.0 沒有登入，用本機的假模型端點驅動真的 `codex 
 | Claude 對整個程序群組送 SIGKILL | **指令還活著**；用環境變數標記找得到它的每個子程序 |
 | Claude 額度 | `rate_limit_event` 帶有狀態與恢復時間。額度滿的實際事件沒有觸發過，以欄位推定 |
 
-沒有測：已登入的 Codex、`ANTHROPIC_API_KEY`（這台沒有）、Windows 與 macOS、真的額度滿。
+### 用做好的 Server（2026-12-29）
+
+| 項目 | 結果 |
+|---|---|
+| 真的 Claude：建立目標、執行、驗證、報告 | 完成 |
+| 執行到一半對主程式 SIGKILL 後重開 | 自動接著做完，殘留的指令先被結束 |
+| 真的 Claude：插話、權限、中斷、對話遺失後重建 | 可行 |
+| 真的 `codex app-server` 加假的模型端點 | 同一條流程走完 |
+| 用檔案傳系統提示 | 可行 |
+
+## 已知限制
+
+- 沒有測：已登入的 Codex、`ANTHROPIC_API_KEY`、真的額度滿、真的 Windows 與 macOS 上的程序清理和開機自動啟動。這些目前只有用假資料的自動測試。
+- Windows 沒有環境標記可查，殘留程序只靠父子關係找；CLI 被強制結束後才脫離父程序的指令可能找不到，此時目標變成「等你」。
+- 雲端主機、Slack 與從網際網路進來的 webhook 不在這次範圍。
 
 文件來源：[Claude Code headless](https://code.claude.com/docs/en/headless)、[CLI reference](https://code.claude.com/docs/en/cli-reference)、[Codex app-server](https://learn.chatgpt.com/docs/app-server)。`turn/steer`、`turn/interrupt` 與核准請求在 Codex 文件中沒有標成實驗性。

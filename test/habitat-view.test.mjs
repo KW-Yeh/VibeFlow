@@ -1,7 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 
-import { HABITAT_LIMITS } from '../packages/core/src/habitat.ts'
+import { LIMITS } from '../packages/agent-server/src/types.ts'
 import { FLAT_LOOK, LOOK_KEYS, resolveLook } from '../packages/core/src/habitat-theme.ts'
 import {
   AGENT_COLORS, EXAMPLES, EXAMPLES_SHOWN, addStrengths, contrast, freeColor, inkOn, insetOf, labelReach, lookAtRealism, ownLook, placeLabels, readableAccent, realismOf, residentsOf, turnPage,
@@ -88,22 +88,22 @@ test('strengths split on commas, drop repeats and stop at the limits', () => {
 
 test('a draft changes only its own resident, and the examples do not look alike', () => {
   const theme = { characters: { cow: {}, hen: {} } }
-  const agent = (id) => ({ id, name: id, color: '#111111', temperament: { energy: 50, warmth: 20, rigor: 100 }, characters: { farm: 'hen' }, status: 'idle' })
-  const [a, b] = residentsOf([agent('a'), agent('b')], 'farm', theme, { ...agent('a'), name: ' ', color: '#222222', characters: { farm: 'cow' } })
+  const agent = (id) => ({ id, name: id, color: '#111111', temperament: { energy: 50, warmth: 20, rigor: 100 }, status: id === 'b' ? 'terminal' : 'idle' })
+  const [a, b] = residentsOf([agent('a'), agent('b')], { a: { farm: 'hen' }, b: { farm: 'hen' } }, 'farm', theme, { ...agent('a'), name: ' ', color: '#222222', characters: { farm: 'cow' } })
   assert.deepEqual([a.name, a.color, a.character, a.mood, a.energy], ['a', '#222222', 'cow', 'idle', 0.5])
-  assert.deepEqual([b.color, b.character, b.rigor], ['#111111', 'hen', 1])
+  assert.deepEqual([b.color, b.character, b.rigor, b.mood], ['#111111', 'hen', 1, 'working'])
   assert.equal(new Set(EXAMPLES.map((e) => e.color)).size, EXAMPLES.length)
   assert.equal(freeColor(EXAMPLES.slice(1)), EXAMPLES[0].color)
 })
 
-test('the suggested roles fill whole pages, go round at both ends and are within what core accepts', () => {
+test('the suggested roles fill whole pages, go round at both ends and are within what the server accepts', () => {
   assert.equal(EXAMPLES.length % EXAMPLES_SHOWN, 0)
   const pages = EXAMPLES.length / EXAMPLES_SHOWN
   assert.equal(turnPage(pages - 1, 1, EXAMPLES.length), 0)
   assert.equal(turnPage(0, -1, EXAMPLES.length), pages - 1)
   assert.equal(new Set(EXAMPLES.map((e) => e.name)).size, EXAMPLES.length)
   for (const e of EXAMPLES) {
-    assert.ok(e.name.length <= HABITAT_LIMITS.name && e.instructions.length <= HABITAT_LIMITS.instructions && e.strengths.length <= HABITAT_LIMITS.strengths, e.name)
-    assert.ok(e.strengths.every((word) => word.length <= HABITAT_LIMITS.strength), e.name)
+    assert.ok(e.name.length <= LIMITS.name && e.instructions.length <= LIMITS.instructions && e.strengths.length <= LIMITS.strengths, e.name)
+    assert.ok(e.strengths.every((word) => word.length <= LIMITS.strength), e.name)
   }
 })

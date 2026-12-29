@@ -35,7 +35,7 @@ Usage:
 
 What an agent runs itself, as \`vf-agent\` (only inside a run, and only for that run):
   vf-agent report continue|done --note <text>    vf-agent report ask --text <text>
-  vf-agent report wait --minutes <n> --text <text>    vf-agent report criteria --file criteria.json
+  vf-agent report wait --minutes <n> --text <text>    vf-agent report criteria --file .criteria.json
   vf-agent plan --file <file>    vf-agent handoff --file <file>    vf-agent later --minutes <n> --text <text>
 
 Options:

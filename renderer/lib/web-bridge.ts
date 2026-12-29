@@ -1,3 +1,4 @@
+import { createAgentServerClient } from '../../packages/agent-server/src/client'
 import { createBridge } from '../../packages/core/src/client'
 import { createWsTransport, type WebSocketLike } from '../../packages/core/src/ws-transport'
 
@@ -32,4 +33,5 @@ export function installWebBridge(): void {
   const bridge = createBridge(transport)
   void bridge.getVersion().then((version) => { hostVersion = version }).catch(() => {})
   window.vibeflow = bridge
+  window.vibeflowAgents = createAgentServerClient(transport)
 }

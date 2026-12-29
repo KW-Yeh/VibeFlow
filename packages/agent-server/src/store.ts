@@ -39,7 +39,7 @@ export const isId = (value: unknown): value is string => typeof value === 'strin
 export interface Draft {
   state: ServerState
   thread(id: string): ThreadState
-  add(threadId: string, body: EventBody): ThreadEvent
+  add(threadId: string, body: EventBody, at?: number): ThreadEvent
 }
 
 export interface Store {
@@ -51,7 +51,7 @@ export interface Store {
   log(threadId: string, body: EventBody): void
   events(threadId: string, after?: number, limit?: number): ThreadEvent[]
   /** Seq of the last event, and of the last message. */
-  last(threadId: string): { seq: number; message: number }
+  last(threadId: string): { seq: number; message: number; broken?: string }
   removeThread(threadId: string): void
   /** Drops what a run did, older than `before`; messages, checkpoints, verdicts and the like stay. */
   prune(before: number): void
@@ -152,12 +152,12 @@ export function createStore(dir: string, options: { now(): number; onEvent(threa
       const result = change({
         state: next,
         thread: (id) => (next.threads[id] ??= { sessions: {}, heard: {} }),
-        add(threadId, body) {
+        add(threadId, body, at = options.now()) {
           const r = record(threadId)
           if (r.broken) throw Object.assign(new Error(`這個對話的記錄損壞，不能再新增內容：${r.broken}`), { code: 'BROKEN_THREAD' })
           const seq = seqs.get(threadId) ?? r.next
           seqs.set(threadId, seq + 1)
-          const event = { seq, at: options.now(), ...body } as ThreadEvent
+          const event = { seq, at, ...body } as ThreadEvent
           next.outbox.push({ threadId, event })
           return event
         },
@@ -177,8 +177,8 @@ export function createStore(dir: string, options: { now(): number; onEvent(threa
       return from < 0 ? [] : events.slice(from, from + limit)
     },
     last: (threadId) => {
-      const { next, message } = record(threadId)
-      return { seq: next - 1, message }
+      const { next, message, broken } = record(threadId)
+      return { seq: next - 1, message, ...(broken ? { broken } : {}) }
     },
     removeThread(threadId) {
       records.delete(threadId)

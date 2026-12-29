@@ -2,23 +2,28 @@ import { Palette, X } from 'lucide-react'
 import { AnimatePresence } from 'motion/react'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 
-import { directRoomId, habitatAgentKey, habitatDesignerKey, LOBBY, type HabitatAgentDraft } from '../../../packages/core/src/habitat'
+import { directThreadId, LOBBY } from '../../../packages/agent-server/src/types'
+import { habitatDesignerKey } from '../../../packages/core/src/habitat'
 import { AppHeaderActions } from '@/components/app-header-actions'
 import { CanvasTerminals, type PoolEntry } from '@/components/canvas/canvas-terminals'
 import { AgentForm } from '@/components/habitat/agent-form'
-import { AgentMemory } from '@/components/habitat/agent-panel'
+import { MemoryEditor, Proposals } from '@/components/habitat/agent-panel'
+import { ServerSettingsPanel, TriggerForm, TriggerList } from '@/components/habitat/automation-panel'
+import { GoalForm, GoalList, GoalPanel } from '@/components/habitat/goal-panel'
 import { HabitatScene } from '@/components/habitat/habitat-scene'
 import { Avatar, Problem, Status, SURFACE, Tabs } from '@/components/habitat/parts'
 import { RoomFiles } from '@/components/habitat/room-files'
 import { MemberRow, RoomChat, RoomForm } from '@/components/habitat/room-panel'
-import { Sidebar } from '@/components/habitat/sidebar'
+import { Sidebar, type Place } from '@/components/habitat/sidebar'
 import { ThemeForm, ThemeList } from '@/components/habitat/theme-panel'
 import { Welcome } from '@/components/habitat/welcome'
 import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog-shell'
 import { IconButton } from '@/components/ui/icon-button'
 import { ViewTabs, type BoardView } from '@/components/ui/view-tabs'
-import { blankDraft, draftOf, freeColor, inkOn, readableAccent, residentsOf } from '@/lib/habitat-view'
+import { agentWaits } from '@/lib/agent-view'
+import { blankDraft, draftOf, freeColor, inkOn, readableAccent, residentsOf, type AgentDraft } from '@/lib/habitat-view'
+import { agentServer, useAgentServer } from '@/lib/use-agents'
 import { useConnected } from '@/lib/use-canvas'
 import { useDrawnTheme, useHabitat, useUnread } from '@/lib/use-habitat'
 import { cn } from '@/lib/utils'
@@ -29,7 +34,8 @@ const SETTINGS = { id: 'settings', label: '設定' } as const
 const TABS = {
   lobby: [CHAT, FILES],
   group: [CHAT, FILES, SETTINGS],
-  direct: [CHAT, FILES, { id: 'terminal', label: '終端機' }, { id: 'memory', label: '記憶' }, SETTINGS],
+  direct: [CHAT, { id: 'goals', label: '目標' }, FILES, { id: 'memory', label: '記憶' }, SETTINGS],
+  goal: [],
 } as const
 type RoomTab = (typeof TABS)['direct'][number]['id']
 
@@ -40,21 +46,31 @@ type Panel =
   | { kind: 'newRoom' }
   | { kind: 'themes'; at: 'list' | 'new' }
   | { kind: 'designer'; themeId: string }
+  | { kind: 'goal'; id: string; at?: number }
+  | { kind: 'newGoal'; agentId: string; text?: string }
+  | { kind: 'place'; at: Place }
+  | { kind: 'trigger'; what: 'schedule' | 'hook'; id?: string }
+
+const PLACE: Record<Place, string> = { waits: '等你處理', proposals: '記憶提案', triggers: '排程與 webhook', user: '關於你', server: '執行設定' }
 
 const chatOf = (id: string): Panel => ({ kind: 'room', id, tab: 'chat' })
 
-export function HabitatPage({ view, onViewChange, onNewTask, active }: {
+export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
   view: BoardView
   onViewChange: (next: BoardView) => void
   onNewTask: () => void
   /** The habitat is the page on screen. */
   active: boolean
+  /** A goal asked for from elsewhere: a notification. */
+  open: { goalId: string; nonce: number } | null
 }) {
-  const { state, error: loadError } = useHabitat()
-  const { drawn, error: themeError } = useDrawnTheme(state)
+  const { state: habitatState, error: habitatError } = useHabitat()
+  const { state: server, error: serverError } = useAgentServer()
+  const loadError = habitatError ?? serverError
+  const { drawn, error: themeError } = useDrawnTheme(habitatState)
   const connected = useConnected()
   const [panel, setPanel] = useState<Panel>(chatOf(LOBBY))
-  const [draft, setDraft] = useState<HabitatAgentDraft | null>(null)
+  const [draft, setDraft] = useState<AgentDraft | null>(null)
   const [error, setError] = useState<string | null>(null)
   const [welcome, setWelcome] = useState<boolean | null>(null)
   /** Why there is no scene; everything beside it goes on working. */
@@ -62,24 +78,28 @@ export function HabitatPage({ view, onViewChange, onNewTask, active }: {
   const heading = useRef<HTMLHeadingElement>(null)
 
   const theme = drawn?.theme
-  const agents = state?.agents ?? []
-  const rooms = state?.rooms ?? []
+  const agents = server?.agents ?? []
+  const rooms = useMemo(() => server?.threads.filter((t) => t.kind !== 'goal') ?? [], [server])
+  const goals = server?.goals ?? []
+  const waits = useMemo(() => (server ? agentWaits(server) : []), [server])
   const room = panel.kind === 'room' ? rooms.find((r) => r.id === panel.id) ?? null : null
   const agent = room?.kind === 'direct' ? agents.find((a) => a.id === room.members[0]) ?? null : null
-  const designing = panel.kind === 'designer' ? state?.themes.find((t) => t.id === panel.themeId) ?? null : null
+  const goal = panel.kind === 'goal' ? goals.find((g) => g.id === panel.id) ?? null : null
+  const doer = goal ? agents.find((a) => a.id === goal.agentId) ?? null : null
+  const designing = panel.kind === 'designer' ? habitatState?.themes.find((t) => t.id === panel.themeId) ?? null : null
   const unread = useUnread(rooms, active && panel.kind === 'room' && panel.tab === 'chat' ? panel.id : null)
 
   // ── What is open, and what would be lost by leaving it ──
   const dirty = useRef(false)
   const [leaving, setLeaving] = useState<(() => void) | null>(null)
   const markDirty = useCallback((value: boolean) => { dirty.current = value }, [])
-  const onDraft = useCallback((next: HabitatAgentDraft | null) => {
+  const onDraft = useCallback((next: AgentDraft | null) => {
     dirty.current = next !== null
     setDraft(next)
   }, [])
   /** The conversation to go back to from anything else. */
-  const lastRoom = useRef(LOBBY)
-  if (room) lastRoom.current = room.id
+  const lastRoom = useRef(chatOf(LOBBY))
+  if (room) lastRoom.current = panel
   const go = useCallback((next: Panel, focus = true) => {
     const then = () => {
       setError(null)
@@ -89,26 +109,33 @@ export function HabitatPage({ view, onViewChange, onNewTask, active }: {
     if (dirty.current) setLeaving(() => then)
     else then()
   }, [])
-  const back = useCallback(() => go(chatOf(lastRoom.current)), [go])
+  const back = useCallback(() => go(lastRoom.current), [go])
 
   // Not there: deleted, here or in another window, or made a moment ago and not yet pushed.
-  const missing = (panel.kind === 'designer' && !designing) || (panel.kind === 'room' && !room)
+  const missing = (panel.kind === 'designer' && !designing) || (panel.kind === 'room' && !room) || (panel.kind === 'goal' && !doer)
   const known = useRef(new Set<string>())
   useEffect(() => {
-    if (!state) return
-    const id = panel.kind === 'room' ? panel.id : panel.kind === 'designer' ? panel.themeId : null
+    if (!server || !habitatState) return
+    const id = panel.kind === 'room' || panel.kind === 'goal' ? panel.id : panel.kind === 'designer' ? panel.themeId : null
     const deleted = missing && id !== null && known.current.has(id)
-    known.current = new Set([...state.themes, ...state.rooms].map((it) => it.id))
+    known.current = new Set([...habitatState.themes, ...server.threads, ...server.goals].map((it) => it.id))
     if (!deleted) return
     dirty.current = false
     setLeaving(null)
     setPanel(chatOf(LOBBY))
-  }, [state, missing, panel])
+  }, [server, habitatState, missing, panel])
 
   const openAgent = useCallback((agentId: string, tab: RoomTab = 'chat', focus = true) => {
-    go({ kind: 'room', id: directRoomId(agentId), tab }, focus)
+    go({ kind: 'room', id: directThreadId(agentId), tab }, focus)
   }, [go])
   const pick = useCallback((id: string | null) => { if (id) openAgent(id, 'chat', false) }, [openAgent])
+
+  const asked = useRef(0)
+  useEffect(() => {
+    if (!open || !server || asked.current === open.nonce) return
+    asked.current = open.nonce
+    if (server.goals.some((g) => g.id === open.goalId)) go({ kind: 'goal', id: open.goalId })
+  }, [open, server, go])
 
   const away = panel.kind !== 'room'
   useEffect(() => {
@@ -130,35 +157,43 @@ export function HabitatPage({ view, onViewChange, onNewTask, active }: {
   }, [away, active, back])
 
   // ── The scene ──
-  const residents = useMemo(() => (drawn ? residentsOf(agents, drawn.id, drawn.theme, draft) : []), [state?.agents, drawn, draft])
-  useEffect(() => { if (state && welcome === null) setWelcome(state.agents.length === 0) }, [state, welcome])
+  const residents = useMemo(() => (drawn ? residentsOf(agents, habitatState?.characters ?? {}, drawn.id, drawn.theme, draft) : []), [server?.agents, habitatState?.characters, drawn, draft])
+  useEffect(() => { if (server && welcome === null) setWelcome(server.agents.length === 0) }, [server, welcome])
 
   // ── Terminals ──
-  const terminalKey = panel.kind === 'room' && panel.tab === 'terminal' && agent && agent.status !== 'asleep' ? habitatAgentKey(agent.id)
-    : designing?.designer && designing.designer.status !== 'asleep' ? habitatDesignerKey(designing.id) : null
+  // A conversation taken over is a terminal until it is given back.
+  const taken = room?.takeover && panel.kind === 'room' && panel.tab === 'chat' ? room.takeover.key : null
+  const terminalKey = taken ?? (designing?.designer && designing.designer.status !== 'asleep' ? habitatDesignerKey(designing.id) : null)
   const ownerId = agent?.id ?? designing?.id ?? ''
   const terminal = useMemo<PoolEntry | null>(() => (terminalKey ? { key: terminalKey, ownerId } : null), [terminalKey, ownerId])
   const live = useMemo(() => new Set([
-    ...(state?.agents ?? []).filter((a) => a.status !== 'asleep').map((a) => habitatAgentKey(a.id)),
-    ...(state?.themes ?? []).filter((t) => t.designer && t.designer.status !== 'asleep').map((t) => habitatDesignerKey(t.id)),
-  ]), [state])
-  const showsTerminal = !missing && (panel.kind === 'designer' || (panel.kind === 'room' && panel.tab === 'terminal'))
+    ...rooms.flatMap((r) => (r.takeover ? [r.takeover.key] : [])),
+    ...(habitatState?.themes ?? []).filter((t) => t.designer && t.designer.status !== 'asleep').map((t) => habitatDesignerKey(t.id)),
+  ]), [rooms, habitatState])
+  const showsTerminal = !missing && (panel.kind === 'designer' || taken !== null)
+  const giveBack = () => void agentServer().closeTerminal(agent!.id).catch((err: Error) => setError(err.message))
 
   const accent = theme ? readableAccent(theme.ui.accent) : null
   const style = {
     '--column': showsTerminal ? 'min(680px, 55%)' : 'min(440px, 45%)',
     ...(accent ? { '--primary': accent, '--primary-foreground': inkOn(accent), '--ring': accent } : {}),
   } as CSSProperties
-  const designerBusy = state?.themes.find((t) => t.id === state.activeTheme)?.designer?.status
+  const designerBusy = habitatState?.themes.find((t) => t.id === habitatState.activeTheme)?.designer?.status
   const problem = error ?? themeError
   const isNew = panel.kind === 'newAgent'
   // Read once per opening: a push from core must not replace what is being typed.
   const startNew = useMemo(() => blankDraft(freeColor(agents)), [isNew])
   const members = room && room.kind !== 'direct' ? agents.filter((a) => room.members.includes(a.id)) : []
 
+  const goalsWaiting = waits.filter((w) => w.goalId && w.agentId === agent?.id).length
+  const goalsLabel = goalsWaiting ? `目標（${goalsWaiting} 等你）` : '目標'
   const title = panel.kind === 'room' ? room?.name ?? ''
     : panel.kind === 'newAgent' ? '新增 agent'
     : panel.kind === 'newRoom' ? '新增聊天室'
+    : panel.kind === 'goal' ? goal?.title ?? ''
+    : panel.kind === 'newGoal' ? '新增目標'
+    : panel.kind === 'place' ? PLACE[panel.at]
+    : panel.kind === 'trigger' ? (panel.what === 'hook' ? '新增 webhook' : panel.id ? '修改排程' : '新增排程')
     : panel.kind === 'designer' ? `${designing?.name ?? ''}的設計者`
     : panel.at === 'new' ? '設計新主題' : '主題'
 
@@ -169,7 +204,7 @@ export function HabitatPage({ view, onViewChange, onNewTask, active }: {
         <AppHeaderActions onNewTask={onNewTask} />
       </div>
       <div data-habitat-page className="@container/page relative min-h-0 flex-1 overflow-hidden bg-background" style={style}>
-        {!state ? (
+        {!server || !habitatState ? (
           loadError
             ? <p role="alert" className="p-6 text-sm text-destructive">棲地讀取失敗：{loadError}</p>
             : <p role="status" className="flex h-full items-center justify-center text-sm text-muted-foreground">讀取棲地…</p>
@@ -181,6 +216,10 @@ export function HabitatPage({ view, onViewChange, onNewTask, active }: {
               agents={agents}
               residents={theme?.residents ?? 'Agent'}
               current={room?.id ?? null}
+              place={panel.kind === 'place' ? panel.at : panel.kind === 'trigger' ? 'triggers' : null}
+              waits={waits.length}
+              proposals={server.proposals.length}
+              onPlace={(at) => go({ kind: 'place', at })}
               unread={unread}
               onRoom={(id) => go(chatOf(id))}
               onNewRoom={() => go({ kind: 'newRoom' })}
@@ -190,41 +229,65 @@ export function HabitatPage({ view, onViewChange, onNewTask, active }: {
             <section data-habitat-panel aria-label={title} className="flex min-h-0 min-w-0 flex-col border-border @max-[760px]/page:order-last @max-[760px]/page:flex-1 @min-[760px]/page:w-(--column) @min-[760px]/page:shrink-0 @min-[760px]/page:border-r">
               <div className="flex shrink-0 flex-col gap-2 border-b border-border px-4 pb-2 pt-3">
                 <div className="flex min-h-7 items-center gap-2.5">
-                  {agent && <Avatar agent={agent} />}
+                  {(agent ?? doer) && <Avatar agent={(agent ?? doer)!} />}
                   <h2 ref={heading} tabIndex={-1} className="min-w-0 truncate text-base font-semibold outline-none">{title}</h2>
                   {agent && <Status status={agent.status} />}
                   {designing?.designer && <Status status={designing.designer.status} />}
                   <span className="flex-1" />
-                  {members.length > 0 && <MemberRow members={members} onAgent={(id, stuck) => openAgent(id, stuck ? 'terminal' : 'chat')} />}
+                  {members.length > 0 && <MemberRow members={members} onAgent={openAgent} />}
                   {panel.kind === 'designer' && <Button size="sm" variant="ghost" className="text-sm" onClick={() => go({ kind: 'themes', at: 'list' })}>回主題</Button>}
-                  {away && <IconButton aria-label="回到聊天室" title="回到聊天室" className="-mr-1" onClick={back}><X className="size-4" /></IconButton>}
+                  {doer && <Button size="sm" variant="ghost" className="shrink-0 text-sm" onClick={() => openAgent(doer.id, 'goals')}>所有目標</Button>}
+                  {away && <IconButton aria-label="回到對話" title="回到對話" className="-mr-1" onClick={back}><X className="size-4" /></IconButton>}
                 </div>
-                {room && panel.kind === 'room' && <Tabs label={room.name} tabs={TABS[room.kind]} value={panel.tab} onChange={(tab) => go({ ...panel, tab }, false)} />}
+                {room && panel.kind === 'room' && <Tabs label={room.name} tabs={TABS[room.kind].map((tab) => (tab.id === 'goals' ? { ...tab, label: goalsLabel } : tab))} value={panel.tab} onChange={(tab) => go({ ...panel, tab }, false)} />}
               </div>
               {!connected && <p role="status" className="shrink-0 border-b border-border px-4 py-2 text-sm text-warning">已斷線，恢復連線前不能操作。</p>}
               {/* It stays mounted while hidden: a terminal opened once is not opened again. */}
               <div className={cn('flex min-h-0 flex-1 flex-col', !showsTerminal && 'hidden')}>
-                <CanvasTerminals current={terminal} live={live} visible={active && showsTerminal} readOnly={!connected} empty={agent ? `${agent.name}睡著了，沒有終端機。到「對話」喚醒它。` : '設計者沒有在執行。到「主題」跟它說要改什麼，就會繼續。'} toolbar={<span className="min-w-0 flex-1 text-xs text-muted-foreground">可以直接在這裡輸入，但不會出現在「對話」裡。</span>} />
+                <CanvasTerminals current={terminal} live={live} visible={active && showsTerminal} readOnly={!connected} empty="設計者沒有在執行。到「主題」跟它說要改什麼，就會繼續。" toolbar={taken
+                  ? <><span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">在這裡說的話不會出現在「對話」裡。</span><Button size="sm" variant="outline" className="h-7 shrink-0 text-xs" onClick={giveBack}>關閉並交還</Button></>
+                  : <span className="min-w-0 flex-1 text-xs text-muted-foreground">可以直接在這裡輸入。</span>} />
               </div>
               {!missing && !showsTerminal && (
                 // As a box of its own a fieldset does not pass its height on, and what is in it could not scroll.
                 <fieldset disabled={!connected} className="contents">
-                  {room && panel.kind === 'room' && panel.tab === 'chat' && <RoomChat key={room.id} room={room} agents={agents} onTerminal={(id) => openAgent(id, 'terminal')} />}
+                  {room && panel.kind === 'room' && panel.tab === 'chat' && <RoomChat key={room.id} room={room} agents={agents} onTakeOver={() => setError(null)} onGoal={(agentId, text) => go({ kind: 'newGoal', agentId, text })} />}
+                  {agent && panel.kind === 'room' && panel.tab === 'goals' && <GoalList agent={agent} goals={goals} onOpen={(id) => go({ kind: 'goal', id })} onNew={() => go({ kind: 'newGoal', agentId: agent.id })} />}
                   {room && panel.kind === 'room' && panel.tab === 'files' && <RoomFiles key={room.id} room={room} active={active} />}
-                  {agent && panel.kind === 'room' && panel.tab === 'memory' && <AgentMemory key={agent.id} agent={agent} onDirty={markDirty} />}
+                  {agent && panel.kind === 'room' && panel.tab === 'memory' && <MemoryEditor key={agent.id} id={agent.id} name={`${agent.name}的記憶`} note={`${agent.name}自己寫下的事，只有它會讀。你可以修改，它下次讀取時就會照新的內容。`} onDirty={markDirty} />}
                   {agent && drawn && panel.kind === 'room' && panel.tab === 'settings' && (
-                    <AgentForm key={agent.id} start={draftOf(agent)} themeId={drawn.id} theme={drawn.theme} onDraft={onDraft} onSaved={() => undefined} onDeleted={() => { dirty.current = false; setPanel(chatOf(LOBBY)) }} />
+                    <AgentForm key={agent.id} start={draftOf(agent, habitatState.characters[agent.id])} themeId={drawn.id} theme={drawn.theme} onDraft={onDraft} onSaved={() => undefined} onDeleted={() => { dirty.current = false; setPanel(chatOf(LOBBY)) }} />
                   )}
                   {room?.kind === 'group' && panel.kind === 'room' && panel.tab === 'settings' && <RoomForm key={room.id} room={room} agents={agents} onDirty={markDirty} onSaved={() => undefined} />}
                   {panel.kind === 'newRoom' && <RoomForm agents={agents} onDirty={markDirty} onSaved={(id) => setPanel(chatOf(id))} onCancel={back} />}
                   {panel.kind === 'newAgent' && (
                     <>
                       {!welcome && <Button size="sm" variant="outline" className="mx-4 mt-3 shrink-0 self-start text-sm" onClick={() => { setWelcome(true); back() }}>從建議的角色挑選</Button>}
-                      <AgentForm key="new" start={startNew} themeId={drawn?.id ?? state.activeTheme} theme={drawn?.theme ?? null} onDraft={onDraft} onCancel={back} onSaved={(id) => { setWelcome(false); setPanel(chatOf(directRoomId(id))) }} />
+                      <AgentForm key="new" start={startNew} themeId={drawn?.id ?? habitatState.activeTheme} theme={drawn?.theme ?? null} onDraft={onDraft} onCancel={back} onSaved={(id) => { setWelcome(false); setPanel(chatOf(directThreadId(id))) }} />
                     </>
                   )}
-                  {panel.kind === 'themes' && panel.at === 'list' && <ThemeList state={state} onNew={() => go({ kind: 'themes', at: 'new' })} onTerminal={(themeId) => go({ kind: 'designer', themeId })} />}
-                  {panel.kind === 'themes' && panel.at === 'new' && <ThemeForm state={state} onDirty={markDirty} onCreated={() => setPanel({ kind: 'themes', at: 'list' })} onCancel={() => go({ kind: 'themes', at: 'list' })} />}
+                  {goal && doer && <GoalPanel key={goal.id} goal={goal} agent={doer} at={panel.kind === 'goal' ? panel.at : undefined} connected={connected} onDirty={markDirty} onDeleted={() => { dirty.current = false; setPanel({ kind: 'room', id: directThreadId(doer.id), tab: 'goals' }) }} />}
+                  {panel.kind === 'newGoal' && <GoalForm agents={agents} start={panel} limits={server.settings.limits} onDirty={markDirty} onSaved={(id) => setPanel({ kind: 'goal', id })} onCancel={back} />}
+                  {panel.kind === 'place' && panel.at === 'waits' && (
+                    <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 py-3">
+                      {waits.length === 0 && <li className="px-2 text-sm text-muted-foreground">沒有事等你處理。</li>}
+                      {waits.map((w) => (
+                        <li key={w.key}>
+                          <button type="button" onClick={() => go(w.goalId ? { kind: 'goal', id: w.goalId } : chatOf(w.threadId))} className="flex w-full flex-col gap-0.5 rounded-md px-2 py-2 text-left outline-none hover:bg-foreground/5 focus-visible:ring-[3px] focus-visible:ring-ring/50">
+                            <span className="text-sm font-medium">{w.name}：{w.title}</span>
+                            <span className="line-clamp-2 text-xs leading-5 text-warning">{w.reason}</span>
+                          </button>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  {panel.kind === 'place' && panel.at === 'proposals' && <Proposals proposals={server.proposals} agents={agents} onSource={(id, at) => go({ kind: 'goal', id, at })} />}
+                  {panel.kind === 'place' && panel.at === 'user' && <MemoryEditor key="user" id="user" name="關於你" note="你的偏好和習慣，所有 agent 都會讀到。它們只能提案，由你確認後才會寫進來；你也可以直接寫。" onDirty={markDirty} />}
+                  {panel.kind === 'place' && panel.at === 'triggers' && <TriggerList state={server} onNew={(what) => go({ kind: 'trigger', what })} onEdit={(id) => go({ kind: 'trigger', what: 'schedule', id })} />}
+                  {panel.kind === 'place' && panel.at === 'server' && <ServerSettingsPanel state={server} />}
+                  {panel.kind === 'trigger' && <TriggerForm key={`${panel.what}-${panel.id}`} kind={panel.what} state={server} start={server.schedules.find((s) => s.id === panel.id)} onDirty={markDirty} onDone={() => go({ kind: 'place', at: 'triggers' })} />}
+                  {panel.kind === 'themes' && panel.at === 'list' && <ThemeList state={habitatState} onNew={() => go({ kind: 'themes', at: 'new' })} onTerminal={(themeId) => go({ kind: 'designer', themeId })} />}
+                  {panel.kind === 'themes' && panel.at === 'new' && <ThemeForm state={habitatState} onDirty={markDirty} onCreated={() => setPanel({ kind: 'themes', at: 'list' })} onCancel={() => go({ kind: 'themes', at: 'list' })} />}
                 </fieldset>
               )}
             </section>
@@ -235,7 +298,7 @@ export function HabitatPage({ view, onViewChange, onNewTask, active }: {
                   theme={drawn.theme}
                   look={drawn.theme.look}
                   residents={residents}
-                  selected={agent?.id ?? null}
+                  selected={agent?.id ?? doer?.id ?? null}
                   active={active}
                   onPick={pick}
                   onTrouble={setError}

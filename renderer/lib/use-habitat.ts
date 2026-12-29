@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState } from 'react'
 
-import type { HabitatRoomEntry, HabitatSnapshot, RoomMessage } from '../../packages/core/src/habitat'
+import type { ThreadView } from '../../packages/agent-server/src/types'
+import type { HabitatSnapshot } from '../../packages/core/src/habitat'
 import type { HabitatTheme } from '../../packages/core/src/habitat-theme'
 import { habitatApi } from '@/lib/api'
 import { errorText } from '@/lib/use-canvas'
@@ -13,19 +14,24 @@ export function habitat() {
   return api
 }
 
-/** The habitat as core holds it, kept current from its pushes; null until loaded. */
-export function useHabitat(): { state: HabitatSnapshot | null; error: string | null } {
-  const [state, setState] = useState<HabitatSnapshot | null>(null)
+interface Pushing<T> {
+  state(): Promise<T>
+  onChanged(callback: (next: T) => void): () => void
+}
+
+/** A state its owner holds and pushes; null until loaded. `find` must be the same function every time. */
+export function usePushed<T>(find: () => Pushing<T> | null): { state: T | null; error: string | null } {
+  const [state, setState] = useState<T | null>(null)
   const [error, setError] = useState<string | null>(null)
   useEffect(() => {
-    const api = habitatApi()
+    const api = find()
     if (!api) {
       setError('未連線到 VibeFlow core')
       return
     }
     let mounted = true
     let pushes = 0
-    const show = (next: HabitatSnapshot) => {
+    const show = (next: T) => {
       setState(next)
       setError(null)
     }
@@ -46,9 +52,12 @@ export function useHabitat(): { state: HabitatSnapshot | null; error: string | n
       off()
       window.removeEventListener(CONNECTION_EVENT, onConnection)
     }
-  }, [])
+  }, [find])
   return { state, error }
 }
+
+/** The habitat's themes and characters as core holds them. */
+export const useHabitat = () => usePushed<HabitatSnapshot>(habitatApi)
 
 export interface DrawnTheme {
   id: string
@@ -78,29 +87,10 @@ export function useDrawnTheme(state: HabitatSnapshot | null): { drawn: DrawnThem
   return { drawn, error }
 }
 
-/** What was said in a room, read again whenever its revision rises; null until loaded. */
-export function useRoomMessages(id: string, revision: number): { messages: RoomMessage[] | null; error: string | null } {
-  const [read, setRead] = useState<{ id: string; messages: RoomMessage[] } | null>(null)
-  const [error, setError] = useState<string | null>(null)
-  useEffect(() => {
-    let current = true
-    void habitatApi()?.readRoom(id).then(
-      (messages) => {
-        if (!current) return
-        setError(null)
-        setRead({ id, messages })
-      },
-      (err: unknown) => { if (current) setError(errorText(err)) }
-    )
-    return () => { current = false }
-  }, [id, revision])
-  return { messages: read?.id === id ? read.messages : null, error }
-}
-
-const SEEN = 'vibeflow:habitat:seen'
+const SEEN = 'vibeflow:agents:seen'
 
 /** Rooms with something the person has not looked at, on this browser. `open` is the one on screen now. */
-export function useUnread(rooms: readonly HabitatRoomEntry[], open: string | null): ReadonlySet<string> {
+export function useUnread(rooms: readonly ThreadView[], open: string | null): ReadonlySet<string> {
   const [seen, setSeen] = useState<Record<string, number>>({})
   useEffect(() => {
     try {
@@ -132,7 +122,7 @@ export function useUnread(rooms: readonly HabitatRoomEntry[], open: string | nul
   return new Set(rooms.filter((r) => r.id !== open && r.revision > (seen[r.id] ?? 0)).map((r) => r.id))
 }
 
-/** One thing at a time that core is asked to do, and why it failed. */
+/** One thing at a time that the host is asked to do, and why it failed. */
 export function useAction() {
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState<string | null>(null)

@@ -41,6 +41,10 @@ export const LOBBY = 'all'
 export const directThreadId = (agentId: string): string => `dm-${agentId}`
 export const goalThreadId = (goalId: string): string => `goal-${goalId}`
 
+/** The terminal session an agent's own conversation is taken over in. */
+export const takeoverKey = (agentId: string): string => `agent_t_${agentId}`
+export const isAgentTerminalKey = (key: string): boolean => /^agent_t_[A-Za-z0-9-]+$/.test(key)
+
 /** The record of a room that VibeFlow writes into its shared folder. */
 export const ROOM_LOG = 'LOG.md'
 
@@ -203,8 +207,6 @@ export interface ThreadState {
   talk?: Talk
   /** The conversation is open in a terminal: nothing runs in it. */
   takeover?: { agentId: string; key: string }
-  /** Its record could not be read; nothing is added to it. */
-  broken?: string
   /** Times in a row an agent planned something here without a person taking part. */
   wakes?: number
 }
@@ -336,6 +338,7 @@ export interface ThreadView {
   talking: string[]
   talk?: { round: number; rounds: number }
   takeover?: { agentId: string; key: string }
+  /** Its record could not be read; nothing is added to it. */
   broken?: string
   waiting?: { agentId: string; request: PermissionRequest }[]
 }

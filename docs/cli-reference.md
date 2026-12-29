@@ -290,6 +290,22 @@ defaults to `VIBEFLOW_TASK_ID`; any column; master cards are refused). `task cre
 `VIBEFLOW_TASK_ID` is set. This only keeps an agent from calling them by mistake: anyone with a
 shell can unset the variable, so it is not a security boundary.
 
+## CLI agents (agent-server)
+
+`vibeflow agent` drives the Agent Server of the running host ([spec](features/agent-server/spec.md)); `vibeflow agent --help`
+lists every option. An agent or room is named by its id or its name, a goal by its id.
+
+- `agent list | create | delete | stop`, `agent say <agent|room> <text>` (`--queue` waits for the turn, `--instead` stops it, `--rounds` for a room)
+- `agent goal create --agent <a> --text <t> [--criterion file:… | command:… | judge:…]…`: without a criterion the agent drafts them
+  and the goal waits for `goal confirm`. Then `goal list | show | watch | answer | allow | deny | stop | resume | report | delete`
+- `agent schedule`, `agent hook` (its secret is printed once), `agent memory show | versions | restore`
+- `POST http://127.0.0.1:<port>/hooks/<id>` with `Authorization: Bearer <secret>`: this computer only, 64 KB, 10 a minute
+
+Inside a run the agent has `vf-agent report | plan | handoff | later`, which works for that run only.
+
+`vibeflow autostart on|off|status` starts the host at login without a browser: a LaunchAgent on macOS, a Run key on
+Windows. Only for the globally installed npm package, because a checkout or an npx cache may be gone at the next login.
+
 ## CLI canvas (agent-canvas)
 
 `vibeflow canvas research route <quick|standard|large|clarify> [--kind <kind>] [--with ux,architect] [--reason <text>]`,

@@ -39,6 +39,9 @@ export function removeFolder(dir: string): void {
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 }
 
+/** What an agent writes only to hand it in with `vf-agent`: no result of its work. */
+export const HANDED_IN = ['.criteria.json', '.plan.md', '.order.md']
+
 /** Files below `dir` as relative paths, links not followed. */
 export function listFiles(dir: string, max = 200): string[] {
   const out: string[] = []
@@ -46,7 +49,7 @@ export function listFiles(dir: string, max = 200): string[] {
     if (!fs.existsSync(at)) return
     for (const entry of fs.readdirSync(at, { withFileTypes: true })) {
       if (out.length >= max) return
-      if (['node_modules', '.git'].includes(entry.name)) continue
+      if (['node_modules', '.git', ...HANDED_IN].includes(entry.name)) continue
       const full = path.join(at, entry.name)
       if (entry.isDirectory()) walk(full)
       else if (entry.isFile()) out.push(path.relative(dir, full).split(path.sep).join('/'))

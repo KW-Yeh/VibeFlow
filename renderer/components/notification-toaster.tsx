@@ -13,6 +13,8 @@ export interface Toast {
   body: string
   /** The task is a canvas task: opening it goes to the canvas, not the board. */
   canvas?: boolean
+  /** `taskId` is an agent's goal: opening it goes to the habitat. */
+  goal?: boolean
 }
 
 /** How long a toast stays before it dismisses itself. */

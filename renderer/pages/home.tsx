@@ -22,6 +22,8 @@ import { InboxView, type InboxTab } from '@/components/inbox-view'
 import { CanvasPage } from '@/components/canvas/canvas-page'
 import { handToFactory, requestFactoryFocus, type FactoryFocus } from '@/lib/factory-draft'
 import { useFactoryWaiting } from '@/lib/use-canvas'
+import { agentWaits } from '@/lib/agent-view'
+import { agentsApi, useAgentServer } from '@/lib/use-agents'
 import { MoreMenuContext, type MoreEntry } from '@/components/more-menu'
 import type { BoardView } from '@/components/ui/view-tabs'
 import { AttentionProvider } from '@/lib/attention-context'
@@ -319,6 +321,9 @@ export default function HomePage() {
   }, [])
 
   // Switched off, the page is left and its scene let go; it is mounted again the next time it is opened.
+  const [openGoal, setOpenGoal] = useState<{ goalId: string; nonce: number } | null>(null)
+  const { state: agentServerState } = useAgentServer()
+  const agentsWaiting = React.useMemo(() => (agentServerState ? agentWaits(agentServerState).length : 0), [agentServerState])
   const [habitatOpened, setHabitatOpened] = useState(false)
   useEffect(() => {
     if (!loaded) return
@@ -554,6 +559,32 @@ export default function HomePage() {
     })
   }, [openCanvasTask])
 
+  const openAgentGoal = useCallback((goalId: string) => {
+    setOpenGoal((prev) => ({ goalId, nonce: (prev?.nonce ?? 0) + 1 }))
+    setView('habitat')
+  }, [])
+  useEffect(() => {
+    let seq = 0
+    return agentsApi()?.onNotify(({ goalId, title, kind, reason }) => {
+      const prefs = notificationsRef.current
+      if (!prefs.enabled) return
+      // The habitat shows it, in its list of what waits and at the goal itself.
+      if (document.visibilityState === 'visible' && document.hasFocus() && viewRef.current === 'habitat') return
+      const body = kind === 'done' ? '完成了' : kind === 'incomplete' ? `沒有完成：${reason ?? ''}` : `在等你：${reason ?? ''}`
+      const toast: Toast = { id: `goal-${Date.now()}-${seq++}`, taskId: goalId, title, body, goal: true }
+      setToasts((prev) => [...prev, toast].slice(-5))
+      const canDesktop = prefs.desktop && typeof Notification !== 'undefined' && Notification.permission === 'granted'
+      if (canDesktop && !document.hasFocus()) {
+        const n = new Notification(title, { body, tag: `goal:${goalId}:${kind}` })
+        n.onclick = () => {
+          window.focus()
+          openAgentGoal(goalId)
+          n.close()
+        }
+      }
+    })
+  }, [openAgentGoal])
+
   const openNewTaskSheet = (initial: NewTaskInitial | null) => {
     setCreateError(null)
     setNewTaskInitial(initial)
@@ -764,7 +795,7 @@ export default function HomePage() {
     () => [
       { id: 'inbox', label: '收件匣', icon: Inbox, page: 'github' },
       { id: 'terminals', label: '終端機', icon: Terminal, page: 'terminals' },
-      ...(agentHabitat ? [{ id: 'habitat', label: 'Agent 棲地', icon: PawPrint, badge: '實驗', page: 'habitat' as const }] : []),
+      ...(agentHabitat ? [{ id: 'habitat', label: 'Agent 棲地', icon: PawPrint, badge: '實驗', waiting: agentsWaiting, page: 'habitat' as const }] : []),
       {
         id: 'release',
         label: `下班派工（${tonight}）`,
@@ -782,7 +813,7 @@ export default function HomePage() {
       },
       { id: 'reports', label: '晨報', icon: FileText, onSelect: () => setReportsOpen(true) },
     ],
-    [tonight, release?.enabled, concurrency, agentHabitat]
+    [tonight, release?.enabled, concurrency, agentHabitat, agentsWaiting]
   )
 
   const openSettings = (category: SettingsCategory = 'general') => {
@@ -938,7 +969,7 @@ export default function HomePage() {
                 </div>
                 {habitatOpened && (
                   <div className={view === 'habitat' ? 'h-full' : 'hidden'}>
-                    <HabitatPage view={view} onViewChange={selectView} onNewTask={handleOpenNewTask} active={view === 'habitat'} />
+                    <HabitatPage view={view} onViewChange={selectView} onNewTask={handleOpenNewTask} active={view === 'habitat'} open={openGoal} />
                   </div>
                 )}
                 </TerminalHostProvider>
@@ -1068,7 +1099,7 @@ export default function HomePage() {
             </AnimatePresence>
             <NotificationToaster
               toasts={toasts}
-              onOpen={(toast) => (toast.canvas ? openCanvasTask(toast.taskId) : openTaskRef.current(toast.taskId))}
+              onOpen={(toast) => (toast.goal ? openAgentGoal(toast.taskId) : toast.canvas ? openCanvasTask(toast.taskId) : openTaskRef.current(toast.taskId))}
               onDismiss={dismissToast}
             />
           </AppHeaderContext.Provider>

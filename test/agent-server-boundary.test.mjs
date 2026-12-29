@@ -32,7 +32,7 @@ test('core knows nothing of agent-server', () => {
 })
 
 test('what the page uses of agent-server has no Node in it', () => {
-  for (const name of ['types.ts', 'client.ts']) for (const { type, spec } of imports(path.join(own, name))) assert.ok(type || spec === './types', `${name} → ${spec}`)
+  for (const name of ['types.ts', 'client.ts', 'words.ts']) for (const { type, spec } of imports(path.join(own, name))) assert.ok(type || spec === './types', `${name} → ${spec}`)
 })
 
 test('agent-server is TypeScript Node can run by stripping the types', () => {

@@ -2,7 +2,7 @@ import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
-import { claudeArgs, claudeExecutor, readClaude, rulePath } from '../packages/agent-server/src/executors/claude.ts'
+import { claudeArgs, claudeExecutor, claudeSettings, readClaude, rulePath } from '../packages/agent-server/src/executors/claude.ts'
 import { readCodex, threadParams, turnParams } from '../packages/agent-server/src/executors/codex.ts'
 import { grantFor } from '../packages/agent-server/src/permissions.ts'
 import { makeTmpDirSync } from './support/tmp.mjs'
@@ -51,17 +51,19 @@ test('Claude: a permission, a limit, a lost conversation and an interrupt', () =
 })
 
 test('Claude: may write where it works and nowhere in the project; who checks may only read', () => {
-  const args = claudeArgs(options, 'new-id')
-  const settings = JSON.parse(args[args.indexOf('--settings') + 1])
+  const files = { system: '/t/system.md', settings: '/t/settings.json' }
+  const args = claudeArgs({ ...options, systemPrompt: '第一行\n第二行' }, 'new-id', files)
+  assert.ok(args.every((a) => !a.includes('\n')), 'cmd.exe ends a command at a line break')
+  const settings = claudeSettings(options)
   assert.ok(settings.permissions.allow.includes('Write(//shared/**)') && settings.permissions.allow.includes('Edit(//a/MEMORY.md)'))
   assert.deepEqual(settings.permissions.deny, ['Edit(//proj/**)', 'Write(//proj/**)'])
   assert.equal(args[args.indexOf('--permission-mode') + 1], 'default')
   assert.equal(args[args.indexOf('--session-id') + 1], 'new-id')
   assert.equal(rulePath('C:\\Users\\a'), '//c/Users/a')
-  const check = claudeArgs({ ...options, readOnly: true, schema: { type: 'object' }, sessionId: 'old' }, 'new-id')
+  const check = claudeArgs({ ...options, readOnly: true, schema: { type: 'object' }, sessionId: 'old' }, 'new-id', files)
   assert.equal(check[check.indexOf('--tools') + 1], 'Read,Glob,Grep')
   assert.equal(check.includes('--permission-prompt-tool'), false)
-  assert.deepEqual(JSON.parse(check[check.indexOf('--settings') + 1]).permissions.allow, [])
+  assert.deepEqual(claudeSettings({ ...options, readOnly: true }).permissions.allow, [])
   assert.equal(check[check.indexOf('--resume') + 1], 'old')
 })
 

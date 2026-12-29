@@ -1,5 +1,8 @@
 /* Claude Code without a screen: stream-json both ways. */
 import { randomUUID } from 'node:crypto'
+import fs from 'node:fs'
+import os from 'node:os'
+import path from 'node:path'
 import type { Executor, PermissionAsk, TurnEvent, TurnOptions, TurnResult } from './types'
 import { openLines, type Lines } from './lines'
 
@@ -15,22 +18,28 @@ const NO_SCREEN = ['AskUserQuestion', 'EnterPlanMode', 'ExitPlanMode', 'Schedule
 /** An absolute path as Claude's rules write it: `//` in front, and C:\x as /c/x. */
 export const rulePath = (dir: string): string => `/${dir.replace(/\\/g, '/').replace(/^([A-Za-z]):/, (_, d: string) => `/${d.toLowerCase()}`)}`
 
-export function claudeArgs(o: TurnOptions, fresh: string): string[] {
+/** What is too long, or has too many lines, for a command line: cmd.exe ends one at the first line break. */
+export interface ClaudeFiles { system: string; settings: string }
+
+export function claudeSettings(o: TurnOptions): Record<string, unknown> {
   const write = (where: string) => [`Edit(${where})`, `Write(${where})`]
-  const settings = {
+  return {
     permissions: {
       allow: o.readOnly ? [] : ['Bash(vf-agent *)', ...o.writeDirs.flatMap((d) => write(`${rulePath(d)}/**`)), ...o.writeFiles.flatMap((f) => write(rulePath(f)))],
       deny: o.denyDirs.flatMap((d) => write(`${rulePath(d)}/**`)),
     },
   }
+}
+
+export function claudeArgs(o: TurnOptions, fresh: string, files: ClaudeFiles): string[] {
   const dirs = [...o.readDirs, ...o.writeDirs, ...(o.library && !o.readOnly ? [o.library.libraryDir] : [])].filter((d) => d !== o.cwd)
   return [
     '-p', '--input-format', 'stream-json', '--output-format', 'stream-json', '--verbose', '--replay-user-messages',
     ...(o.sessionId ? ['--resume', o.sessionId] : ['--session-id', fresh]),
     ...(o.model ? ['--model', o.model] : []),
     ...(o.effort && o.effort !== 'auto' ? ['--effort', o.effort] : []),
-    '--settings', JSON.stringify(settings),
-    '--append-system-prompt', o.systemPrompt,
+    '--settings', files.settings,
+    '--append-system-prompt-file', files.system,
     ...(o.readOnly
       ? ['--tools', 'Read,Glob,Grep', '--strict-mcp-config', '--permission-mode', 'default', '--permission-prompts', 'none']
       : ['--include-partial-messages', '--permission-mode', o.autoMode ? 'auto' : 'default', '--permission-prompt-tool', 'stdio', '--disallowedTools', NO_SCREEN.join(',')]),
@@ -144,7 +153,12 @@ export const claudeExecutor: Executor = {
       settle(result)
     })
     const say = (uuid: string, text: string) => lines?.send({ type: 'user', uuid, message: { role: 'user', content: text } })
-    lines = openLines('claude', claudeArgs(options, randomUUID()), {
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vibeflow-turn-'))
+    const files = { system: path.join(dir, 'system.md'), settings: path.join(dir, 'settings.json') }
+    fs.writeFileSync(files.system, options.systemPrompt, { mode: 0o600 })
+    fs.writeFileSync(files.settings, JSON.stringify(claudeSettings(options)), { mode: 0o600 })
+    void done.finally(() => fs.rm(dir, { recursive: true, force: true }, () => {}))
+    lines = openLines('claude', claudeArgs(options, randomUUID(), files), {
       cwd: options.cwd,
       env: options.env,
       onMessage: reader.message,
