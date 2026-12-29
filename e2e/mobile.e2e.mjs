@@ -374,7 +374,6 @@ describe('手機遠端', { concurrency: true }, () => {
     await phone.getByRole('button', { name: '送出' }).filter({ visible: true }).click()
     await phone.getByText('這是第 1 則訊息。').waitFor()
     await assertFits(phone, 'a chat')
-    if (process.env.SHOT) await phone.screenshot({ path: process.env.SHOT })
     assert.deepEqual(problems, [], 'no errors on the phone')
     finish()
   })
