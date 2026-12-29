@@ -128,5 +128,10 @@ test('the list keeps the names holding what was typed, and picking writes the wh
   assert.deepEqual(membersMatching(members, ''), members)
   assert.deepEqual(membersMatching(members, 'WANG'), [members[1]])
   assert.deepEqual(membersMatching(members, 'zz'), [])
+  const longerFirst = [{ name: 'Alex Wang' }, { name: 'Alex' }]
+  assert.deepEqual(membersMatching(longerFirst, 'al'), longerFirst)
+  assert.deepEqual(membersMatching(longerFirst, 'ALEX'), [longerFirst[1], longerFirst[0]])
+  assert.deepEqual(membersMatching(longerFirst, 'alex '), [longerFirst[1], longerFirst[0]])
+  assert.deepEqual(membersMatching(members, 'Alex Wang '), [])
   assert.deepEqual(insertMention('請＠al幫忙', { start: 1, query: 'al' }, 'Alex'), { text: '請@Alex 幫忙', caret: 7 })
 })

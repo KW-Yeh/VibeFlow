@@ -250,7 +250,11 @@ export function mentionAt(text: string, caret: number): Mention | null {
 
 export function membersMatching<T extends { name: string }>(members: readonly T[], query: string): T[] {
   const wanted = query.toLowerCase()
-  return members.filter((m) => m.name.toLowerCase().includes(wanted))
+  const found = members.filter((m) => m.name.toLowerCase().includes(wanted))
+  if (!found.length) return found
+  // Enter picks the first: a name typed in full must not turn into a longer one, even with its space typed.
+  const typed = (m: T) => m.name.toLowerCase() === wanted.trimEnd()
+  return [...members.filter(typed), ...found.filter((m) => !typed(m))]
 }
 
 /** The `@` and what was typed of the name, up to the caret, made the whole name. */
