@@ -17,6 +17,15 @@ export interface LookUniforms {
   uNormal: { value: number }
   uRough: { value: number }
   uSub: { value: number }
+  uCaustic: { value: number }
+  /** Light along the edges of characters. */
+  uRim: { value: THREE.Color }
+}
+
+export interface Kind {
+  skinned?: boolean
+  /** 0 to 1: how far a wall that steps aside is gone. Its shadow stays. */
+  cut?: { value: number }
 }
 
 export type Uniforms = Record<string, { value: unknown }>
@@ -50,6 +59,8 @@ uniform float uNoise;
 uniform float uNormal;
 uniform float uRough;
 uniform float uSub;
+uniform float uCaustic;
+uniform vec3 uRim;
 uniform float uTime;
 uniform vec2 uWind;
 uniform vec3 uSunDir;
@@ -129,7 +140,24 @@ vec3 habTint = vec3(1.0);
 const LIGHT: Chunk[] = [
   ['lights_physical_pars_fragment', /* glsl */ `
 #include <lights_physical_pars_fragment>
-void RE_Direct_Habitat(const in IncidentLight directLight, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight) {
+// The net of light under moving water: where two drifting waves both focus.
+float habNet(vec2 p) {
+  float sum = 0.0;
+  for (int i = 0; i < 2; i++) {
+    vec2 q = p * (i == 0 ? 1.0 : 1.37) + (i == 0 ? vec2(0.0) : vec2(3.1, 1.7));
+    float t = uTime * (i == 0 ? 0.5 : -0.42);
+    q += 0.55 * sin(q.yx * 1.9 + t) + 0.3 * sin(q.yx * 3.7 - t * 1.3 + 1.1);
+    float a = abs(sin(q.x * 2.1 + t)) , b = abs(sin(q.y * 2.3 - t * 0.8));
+    sum += pow(1.0 - min(a, b), 5.0);
+  }
+  return sum * 0.75;
+}
+void RE_Direct_Habitat(const in IncidentLight light, const in vec3 geometryPosition, const in vec3 geometryNormal, const in vec3 geometryViewDir, const in vec3 geometryClearcoatNormal, const in PhysicalMaterial material, inout ReflectedLight reflectedLight) {
+  IncidentLight directLight = light;
+  if (uCaustic > 0.0 && dot(directLight.direction, normalize((viewMatrix * vec4(uSunDir, 0.0)).xyz)) > 0.999) {
+    vec3 at = transpose(mat3(viewMatrix)) * geometryPosition + cameraPosition;
+    directLight.color *= mix(1.0, 0.35 + 2.4 * habNet(at.xz - uSunDir.xz * at.y / max(uSunDir.y, 0.2)), uCaustic);
+  }
   RE_Direct_Physical(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
   if (habSub > 0.002) {
     float nl = dot(geometryNormal, directLight.direction);
@@ -148,6 +176,13 @@ if (habSub > 0.002) {
   float through = pow(saturate(dot(geometryViewDir, -normalize(sun + normal * 0.35))), 4.0) * 1.6 + saturate(-dot(normal, sun)) * 0.45;
   reflectedLight.directDiffuse += uSunColor * habTint * through * habSub * (0.18 + 0.82 * habSun) * HAB_OPEN;
 }
+#ifdef HAB_RIM
+{
+  float edge = pow(1.0 - saturate(dot(normal, geometryViewDir)), 2.6);
+  vec3 up = (viewMatrix * vec4(0.0, 1.0, 0.0, 0.0)).xyz;
+  reflectedLight.directDiffuse += uRim * edge * (0.45 + 0.55 * saturate(dot(normal, up) + 0.4)) * (0.35 + 0.65 * diffuseColor.rgb);
+}
+#endif
 `],
 ]
 
@@ -253,9 +288,11 @@ else totalEmissiveRadiance = diffuseColor.rgb * vFx.y;
 ]
 
 export interface MaterialKit {
-  solid(accent: THREE.Color, skinned?: boolean): THREE.MeshStandardMaterial
-  foliage(accent: THREE.Color, skinned?: boolean): THREE.MeshStandardMaterial
-  glass(accent: THREE.Color, skinned?: boolean): THREE.MeshStandardMaterial
+  solid(accent: THREE.Color, kind?: Kind): THREE.MeshStandardMaterial
+  foliage(accent: THREE.Color, kind?: Kind): THREE.MeshStandardMaterial
+  glass(accent: THREE.Color, kind?: Kind): THREE.MeshStandardMaterial
+  /** Words cut out by `writing` (world/writing.ts). */
+  text(accent: THREE.Color, writing: THREE.Texture | null, kind?: Kind): THREE.MeshStandardMaterial
   fur(accent: THREE.Color): THREE.MeshStandardMaterial
   ground(own: Uniforms): THREE.MeshStandardMaterial
   grass(own: Uniforms): THREE.MeshStandardMaterial
@@ -280,7 +317,14 @@ export function createMaterials(shared: SharedUniforms, look: LookUniforms, maps
     material.addEventListener('dispose', () => made.delete(material))
     return material
   }
-  const surface = (accent: THREE.Color) => ({ ...common, uAccent: { value: accent } })
+  const surface = (accent: THREE.Color, kind?: Kind) => ({ ...common, uAccent: { value: accent }, uCut: kind?.cut ?? { value: 0 } })
+  const name = (kind?: Kind) => `${!!kind?.skinned}-${!!kind?.cut}`
+  const sway = (kind?: Kind) => (kind?.skinned ? '' : STATIC_SWAY)
+  const head = (kind?: Kind) => `${kind?.skinned ? '#define HAB_RIM\n' : ''}${SURFACE_FRAGMENT_HEAD}\nuniform float uCut;\n`
+  /** Thinned out by an even grain until nothing is left of it. */
+  const cut = (kind: Kind | undefined, chunks: Chunk[]): Chunk[] => (kind?.cut
+    ? [['clipping_planes_fragment', '#include <clipping_planes_fragment>\nif (fract(52.9829189 * fract(dot(gl_FragCoord.xy, vec2(0.06711056, 0.00583715)))) < uCut) discard;'], ...chunks]
+    : chunks)
 
   const depth = (leaf: boolean) => patch(new THREE.MeshDepthMaterial({ side: leaf ? THREE.DoubleSide : THREE.FrontSide }), {
     key: `depth-${leaf}`,
@@ -292,22 +336,22 @@ export function createMaterials(shared: SharedUniforms, look: LookUniforms, maps
   })
 
   return {
-    solid: (accent, skinned) => keep(patch(new THREE.MeshStandardMaterial(), {
-      key: `solid-${!!skinned}`,
-      uniforms: surface(accent),
+    solid: (accent, kind) => keep(patch(new THREE.MeshStandardMaterial(), {
+      key: `solid-${name(kind)}`,
+      uniforms: surface(accent, kind),
       vertexHead: SURFACE_VERTEX_HEAD,
-      vertex: SURFACE_VERTEX(skinned ? '' : STATIC_SWAY),
-      fragmentHead: SURFACE_FRAGMENT_HEAD,
-      fragment: SURFACE_FRAGMENT,
+      vertex: SURFACE_VERTEX(sway(kind)),
+      fragmentHead: head(kind),
+      fragment: cut(kind, SURFACE_FRAGMENT),
     })),
 
-    glass: (accent, skinned) => keep(patch(new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false, premultipliedAlpha: true }), {
-      key: `glass-${!!skinned}`,
-      uniforms: surface(accent),
+    glass: (accent, kind) => keep(patch(new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false, premultipliedAlpha: true }), {
+      key: `glass-${name(kind)}`,
+      uniforms: surface(accent, kind),
       vertexHead: SURFACE_VERTEX_HEAD,
-      vertex: SURFACE_VERTEX(skinned ? '' : STATIC_SWAY),
-      fragmentHead: SURFACE_FRAGMENT_HEAD,
-      fragment: [
+      vertex: SURFACE_VERTEX(sway(kind)),
+      fragmentHead: head(kind),
+      fragment: cut(kind, [
         ...SURFACE_FRAGMENT,
         // Reflections stay at full strength however clear the pane is.
         ['opaque_fragment', /* glsl */ `
@@ -315,16 +359,16 @@ float pane = mix(0.1, 0.6, pow(1.0 - saturate(dot(normal, normalize(vViewPositio
 gl_FragColor = vec4((totalDiffuse + totalEmissiveRadiance) * pane + totalSpecular, pane);
 `],
         ['premultiplied_alpha_fragment', ''],
-      ],
+      ]),
     })),
 
-    foliage: (accent, skinned) => keep(patch(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), {
-      key: `foliage-${!!skinned}`,
-      uniforms: { ...surface(accent), uLeaves: { value: leaves } },
+    foliage: (accent, kind) => keep(patch(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), {
+      key: `foliage-${name(kind)}`,
+      uniforms: { ...surface(accent, kind), uLeaves: { value: leaves } },
       vertexHead: `#define HAB_LEAF\n${SURFACE_VERTEX_HEAD}`,
-      vertex: SURFACE_VERTEX(skinned ? '' : STATIC_SWAY),
-      fragmentHead: `${SURFACE_FRAGMENT_HEAD}\nuniform sampler2D uLeaves;\n`,
-      fragment: [
+      vertex: SURFACE_VERTEX(sway(kind)),
+      fragmentHead: `${head(kind)}\nuniform sampler2D uLeaves;\n`,
+      fragment: cut(kind, [
         ['map_fragment', /* glsl */ `
 vec4 card = texture2D(uLeaves, vT.xy);
 {
@@ -359,7 +403,22 @@ nonPerturbedNormal = normal;
         ['emissivemap_fragment', 'totalEmissiveRadiance = diffuseColor.rgb * vFx.y;'],
         ['aomap_fragment', 'reflectedLight.indirectDiffuse *= vTN.w; reflectedLight.indirectSpecular *= vTN.w * vTN.w; reflectedLight.directSpecular *= 0.6;'],
         ...LIGHT,
-      ],
+      ]),
+    })),
+
+    text: (accent, writing, kind) => keep(patch(new THREE.MeshStandardMaterial({ alphaTest: 0.5, alphaToCoverage: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }), {
+      key: `text-${name(kind)}`,
+      uniforms: { ...surface(accent, kind), uWriting: { value: writing } },
+      vertexHead: SURFACE_VERTEX_HEAD,
+      vertex: SURFACE_VERTEX(sway(kind)),
+      fragmentHead: `${head(kind)}\nuniform sampler2D uWriting;\n`,
+      fragment: cut(kind, [
+        ['map_fragment', `diffuseColor = vec4(vA.rgb, texture2D(uWriting, vT.xy).a);\n${SUB('vFx.x')}`],
+        ['roughnessmap_fragment', 'float roughnessFactor = vA.a;'],
+        ['metalnessmap_fragment', 'float metalnessFactor = vB.a;'],
+        ['emissivemap_fragment', 'totalEmissiveRadiance = diffuseColor.rgb * vFx.y;'],
+        ...LIGHT,
+      ]),
     })),
 
     // Hairs cut out of FUR_SHELLS copies of the skin, each further out. The order of
@@ -380,7 +439,7 @@ vec3 lie = vec3(0.0, -0.75, -0.55);
 lie -= normal * min(0.0, dot(lie, normal));
 transformed += (normal * vShell + lie * vShell * vShell * 0.75) * hFur;
 `),
-      fragmentHead: `${SURFACE_FRAGMENT_HEAD}\nvarying float vShell;\n`,
+      fragmentHead: `${head({ skinned: true })}\nvarying float vShell;\n`,
       fragment: [
         ['map_fragment', /* glsl */ `
 if (vShell <= 0.0) discard;

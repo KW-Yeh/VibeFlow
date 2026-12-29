@@ -263,6 +263,37 @@ void main() {
   gl_FragColor = vec4(sum / total, 1.0);
 }`
 
+/** Near and far go soft: every pixel gathers from those whose blur reaches it (after Gustafsson). */
+const FOCUS = /* glsl */`
+${SCENE_GLSL}
+uniform float uFocus, uSharp, uAspect;
+${VIEW_GLSL}${NOISE_GLSL}
+// Radius of the blur, as a share of the picture's height.
+float soft(float z) {
+  float off = (z - uSharp) / max(z, 0.1);
+  return clamp((abs(off) - 0.14) * 0.034, 0.0, off < 0.0 ? 0.009 : 0.011) * uFocus;
+}
+void main() {
+  float z = min(depthAt(vUv), 300.0);
+  float own = soft(z);
+  vec3 sum = sceneAt(vUv);
+  float total = 1.0;
+  const float MOST = 0.011;
+  float turn = grain(gl_FragCoord.xy) * 6.2831853;
+  float widest = MOST * uFocus;
+  for (int i = 0; i < 26; i++) {
+    float r = sqrt((float(i) + 0.5) / 26.0) * widest, a = turn + float(i) * 2.39996323;
+    vec2 at = vUv + vec2(cos(a) / uAspect, sin(a)) * r;
+    float far = min(depthAt(at), 300.0), theirs = soft(far);
+    // What lies behind a sharp edge does not run over it.
+    if (far > z) theirs = min(theirs, own * 2.0);
+    float m = smoothstep(r - 0.0012, r + 0.0012, theirs);
+    sum += mix(sum / total, min(sceneAt(at), vec3(24.0)), m);
+    total += 1.0;
+  }
+  gl_FragColor = vec4(sum / total, 1.0);
+}`
+
 const BRIGHT = /* glsl */`
 ${SCENE_GLSL}
 uniform vec2 uTexel;
@@ -340,6 +371,7 @@ export interface PostLights {
 }
 
 const LEVELS = 5
+const spot = new THREE.Vector3()
 const NEUTRAL = new THREE.Color(1, 1, 1)
 const luma = (c: THREE.Color) => c.r * 0.2126 + c.g * 0.7152 + c.b * 0.0722
 /** The hue of a tint without its brightness. */
@@ -370,11 +402,14 @@ export class Post {
   private readonly blur: THREE.ShaderMaterial
   private readonly compose: THREE.ShaderMaterial
   private readonly smear: THREE.ShaderMaterial
+  private readonly focus: THREE.ShaderMaterial
   private readonly bright: THREE.ShaderMaterial
   private readonly shrink: THREE.ShaderMaterial
   private readonly grow: THREE.ShaderMaterial
   private readonly finish: THREE.ShaderMaterial
   private ao = 0
+  /** The middle of the scene, which stays sharp. */
+  private readonly middle = new THREE.Vector3()
 
   constructor(renderer: THREE.WebGLRenderer, screen: Screen, hdr: boolean) {
     this.renderer = renderer
@@ -399,6 +434,7 @@ export class Post {
     this.blur = screenMaterial(BLUR, { ...view, tSource: { value: null }, uStep: { value: new THREE.Vector2() } })
     this.compose = screenMaterial(COMPOSE, { ...view, ...air, uHalf, tScene: { value: this.scene.texture }, tNear: { value: this.half[0].texture }, uAo: { value: 0 } })
     this.smear = screenMaterial(SMEAR, { ...view, uFull, uAspect, tScene: { value: null }, tMoved: { value: this.moved.texture }, uBeforeFromView: { value: new THREE.Matrix4() }, uShutter: { value: 1 } })
+    this.focus = screenMaterial(FOCUS, { ...view, uAspect, tScene: { value: null }, uFocus: { value: 0 }, uSharp: { value: 10 } })
     const texel = () => ({ tSource: { value: null as THREE.Texture | null }, uTexel: { value: new THREE.Vector2() } })
     this.bright = screenMaterial(BRIGHT, { tScene: { value: null }, uTexel: { value: new THREE.Vector2() }, uKnee: { value: hdr ? 1.15 : 0.9 } })
     this.shrink = screenMaterial(SHRINK, texel())
@@ -428,7 +464,9 @@ export class Post {
     // Squared: thin air is where most scenes live.
     this.air.uAir.value = look.volumetric * (0.005 + 0.07 * density * density) * Math.min(1, density * 8)
     this.near.uniforms.uAirColor.value.set(style.air.color)
+    this.focus.uniforms.uFocus.value = style.effects?.focus ?? 0
     const u = this.finish.uniforms
+    u.uBloom.value = (style.effects?.bloom ?? 0.3) * 0.533
     const { grade } = style
     const g = look.grade
     u.uExposure.value = Math.pow(grade.exposure, g)
@@ -441,6 +479,8 @@ export class Post {
     tint(grade.shadows, 0.35 * g, u.uShadowTint.value)
     tint(grade.highlights, 0.35 * g, u.uLightTint.value)
   }
+
+  setMiddle(at: readonly [number, number, number]): void { this.middle.set(...at) }
 
   /** The first `shaded` lamps cast shadows. */
   setLamps(lamps: readonly (THREE.PointLight | THREE.SpotLight)[], shaded: number, floor: number): void {
@@ -464,6 +504,7 @@ export class Post {
     this.view.uLens.value.set(p[0], p[5], p[8], p[9])
     this.view.uCameraWorld.value.copy(camera.matrixWorld)
     this.air.uEye.value.setFromMatrixPosition(camera.matrixWorld)
+    this.focus.uniforms.uSharp.value = Math.max(0.5, -spot.copy(this.middle).applyMatrix4(camera.matrixWorldInverse).z)
   }
 
   /** `before` takes a point in view space to where it stood on the last frame's screen; null leaves motion out. */
@@ -522,6 +563,12 @@ export class Post {
       screen.draw(this.smear, next)
       image = next
     }
+    if (this.focus.uniforms.uFocus.value > 0) {
+      const next = image === full[0] ? full[1] : full[0]
+      this.focus.uniforms.tScene.value = image.texture
+      screen.draw(this.focus, next)
+      image = next
+    }
     this.drawBloom(image.texture)
     this.finish.uniforms.tScene.value = image.texture
     screen.draw(this.finish, null)
@@ -556,6 +603,6 @@ export class Post {
   dispose(): void {
     this.scene.depthTexture?.dispose()
     for (const target of [this.scene, this.moved, ...this.half, ...this.full, ...this.bloom]) target.dispose()
-    for (const material of [this.near, this.blur, this.compose, this.smear, this.bright, this.shrink, this.grow, this.finish]) material.dispose()
+    for (const material of [this.near, this.blur, this.compose, this.smear, this.focus, this.bright, this.shrink, this.grow, this.finish]) material.dispose()
   }
 }

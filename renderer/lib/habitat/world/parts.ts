@@ -3,7 +3,9 @@ import * as THREE from 'three'
 import type { ThemePart, Vec2 } from '../../../../packages/core/src/habitat-theme'
 import type { MeshBuffer, Stuff } from './buffer'
 import { clamp, fbm3, hashText, mix, noise3, seeded, smooth } from './noise'
+import { cushion, curtain, drape, petal, tube } from './shapes'
 import { LEAF_CELLS, SURFACE_DEFAULTS } from './surfaces'
+import type { Writing } from './writing'
 
 /** Plain parts: each shape becomes triangles in the object's own space. */
 
@@ -35,7 +37,7 @@ function grainAxes(size: ArrayLike<number>, directed: boolean): [number, number,
   return size[0] >= size[2] ? [1, 0, 2] : [0, 2, 1]
 }
 
-class Shaper {
+export class Shaper {
   private readonly m: Float64Array
   private readonly axes: [number, number, number]
   private readonly shift: [number, number, number]
@@ -268,7 +270,7 @@ function foliage(buffer: MeshBuffer, part: ThemePart, stuff: Stuff, options: Par
       const l = Math.hypot(ox, oy, oz) || 1
       ox /= l; oy /= l; oz /= l
       const depth = Math.hypot(lx / w, ly / h, lz / d) * 2
-      const open = smooth(0.35, 1.05, depth) * mix(0.62, 1, clamp(ly / h + 0.5, 0, 1))
+      const open = smooth(0.2, 1, depth) * mix(0.74, 1, clamp(ly / h + 0.5, 0, 1))
       const py = m[1] * lx + m[5] * ly + m[9] * lz + m[13]
       buffer.vertex(
         [m[0] * lx + m[4] * ly + m[8] * lz + m[12], py, m[2] * lx + m[6] * ly + m[10] * lz + m[14]],
@@ -286,7 +288,33 @@ function tapered(part: ThemePart, outline: Vec2[]): Vec2[] {
   return outline.map(([r, y]) => [r * taperAt(part, (y - 0.5) * part.size[1])[0], y])
 }
 
-export function addPart(buffer: MeshBuffer, part: ThemePart, stuff: Stuff, options: PartOptions): void {
+const MELTING = new Set(['box', 'sphere', 'capsule', 'cylinder', 'cone', 'torus', 'lathe'])
+/** Whether a part can be one body with its neighbours: cloth, leaves and wires cannot. */
+export const melts = (part: ThemePart): boolean => part.blend !== undefined && part.blend > 0 && MELTING.has(part.shape)
+
+/** A material a little darker (-1) or lighter (1). */
+export function toned(stuff: Stuff, tone = 0): Stuff {
+  if (!tone) return stuff
+  const shift = (c: number, i: number) => (i === 3 ? c : tone > 0 ? c + (255 - c) * tone * 0.45 : c * (1 + tone * 0.6))
+  return { ...stuff, a: stuff.a.map(shift) as Stuff['a'], b: stuff.b.map(shift) as Stuff['b'] }
+}
+
+/** Words as large as fit their part, facing +z; the letters are cut out when drawn. */
+export function addText(buffer: MeshBuffer, part: ThemePart, stuff: Stuff, writing: Writing, options: PartOptions): void {
+  const spot = writing.find(part)
+  if (!spot) return
+  const [w, h] = part.size, tall = Math.min(h, w / spot.shape), wide = tall * spot.shape
+  const m = partMatrix(part).elements, start = buffer.count, own = toned(stuff, part.tone)
+  for (let k = 0; k < 4; k++) {
+    const u = k & 1, v = k >> 1, x = (u - 0.5) * wide, y = (v - 0.5) * tall
+    const py = m[1] * x + m[5] * y + m[13]
+    buffer.vertex([m[0] * x + m[4] * y + m[12], py, m[2] * x + m[6] * y + m[14]], [m[8], m[9], m[10]], [spot.x + u * spot.w, spot.y + v * spot.h, 0], [0, 0, 1], own, 1, options.sway?.(py) ?? 0)
+  }
+  buffer.index.push(start, start + 1, start + 2, start + 1, start + 3, start + 2)
+}
+
+export function addPart(buffer: MeshBuffer, part: ThemePart, material: Stuff, options: PartOptions): void {
+  const stuff = toned(material, part.tone)
   const [w, h, d] = part.size
   if (part.shape === 'foliage') return foliage(buffer, part, stuff, options)
   const s = new Shaper(buffer, part, stuff, options)
@@ -301,6 +329,11 @@ export function addPart(buffer: MeshBuffer, part: ThemePart, stuff: Stuff, optio
       return sphere(s, part, detail, 0, dot)
     case 'capsule': return sphere(s, part, detail, Math.max(0, h - Math.min(w, d)), dot)
     case 'torus': return torus(s, part, detail)
+    case 'tube': return tube(s, part, detail)
+    case 'petal': return petal(s, part, detail)
+    case 'cushion': return cushion(s, part, detail)
+    case 'drape': return drape(s, part, detail)
+    case 'curtain': return curtain(s, part, detail)
     case 'lathe': return turned(s, part, part.profile ?? [[1, 0], [1, 1]], segments(wide, detail, 8, 40), 0)
     case 'cylinder': {
       const bark = stuff.surface === 'bark'

@@ -6,33 +6,10 @@
  * A loft with no roof and two open sides, so the camera sees in; its tall windows
  * stand at +x, where the morning sun is.
  */
+import {
+  ball, box, curtain, cushion, drape, leaves, pair, part, petal, pill, r3, ring, rod, say, times, tip, turned, wire, type Extra,
+} from './habitat-build'
 import type { HabitatTheme, ThemeCharacter, ThemePart, ThemePlacement, ThemeStation, Vec2, Vec3 } from './habitat-theme'
-
-type Extra = Omit<ThemePart, 'shape' | 'size' | 'at' | 'material'>
-
-const r3 = (n: number) => Math.round(n * 1000) / 1000
-
-function part(shape: ThemePart['shape'], size: Vec3, at: Vec3, material: string, extra: Extra = {}): ThemePart {
-  return { shape, size: size.map(r3) as Vec3, at: at.map(r3) as Vec3, material, ...extra }
-}
-const box = (size: Vec3, at: Vec3, material: string, extra?: Extra) => part('box', size, at, material, extra)
-const ball = (size: Vec3, at: Vec3, material: string, extra?: Extra) => part('sphere', size, at, material, extra)
-const pill = (size: Vec3, at: Vec3, material: string, extra?: Extra) => part('capsule', size, at, material, extra)
-const rod = (size: Vec3, at: Vec3, material: string, extra?: Extra) => part('cylinder', size, at, material, extra)
-const leaves = (size: Vec3, at: Vec3, material: string, extra?: Extra) => part('foliage', size, at, material, extra)
-
-/** A flat ring `across` metres wide whose tube is `thick` metres. */
-const ring = (across: number, thick: number, at: Vec3, material: string, extra?: Extra) =>
-  part('torus', [across, thick, across], at, material, { tube: r3(thick / (across - thick)), ...extra })
-
-/** A left part (+x) and its mirror image on the right. */
-function pair(left: ThemePart): ThemePart[] {
-  const [x, y, z] = left.at ?? [0, 0, 0]
-  const right: ThemePart = { ...left, at: [-x, y, z] }
-  if (left.turn) right.turn = [left.turn[0], -left.turn[1], -left.turn[2]]
-  if (left.joint) right.joint = left.joint.replace(/L$/, 'R')
-  return [left, right]
-}
 
 // ---- People: feet at the origin, facing +z, their left at +x ----
 
@@ -304,8 +281,21 @@ const objects: HabitatTheme['objects'] = {
     ],
   },
   curtain: {
-    parts: [0, 1, 2, 3].map((i) => pill([0.13, 3.3, 0.11], [(i - 1.5) * 0.095, 2.05, (i % 2) * 0.035], 'sheer', { blend: 0.03 })),
+    parts: [
+      curtain([0.62, 3.35, 0.13], [0, 2.02, 0.03], 'sheer', { folds: 5 }),
+      rod([0.03, 0.8, 0.03], [0, 3.72, 0.03], 'brass', { turn: [0, 0, 90] }), ...pair(ball([0.06, 0.06, 0.06], [0.4, 3.72, 0.03], 'brass')),
+    ],
     sway: 0.04,
+  },
+  // Bulbs on a slack line from beam to beam.
+  stringLights: {
+    parts: [
+      wire([[-0.05, 3.96, -2.87], [0, 3.62, -1.5], [0, 3.5, 0], [0, 3.62, 1.5], [0.05, 3.96, 2.87]], 0.016, 'blackPlastic'),
+      ...[-2.4, -1.8, -1.2, -0.6, 0, 0.6, 1.2, 1.8, 2.4].flatMap((z) => {
+        const y = r3(3.5 + 0.055 * z * z)
+        return [rod([0.035, 0.07, 0.035], [0, y - 0.05, z], 'blackPlastic'), ball([0.085, 0.1, 0.085], [0, y - 0.12, z], 'bulb')]
+      }),
+    ],
   },
   // Reaches in from the window wall, held by a brace, so nothing crosses the open sides.
   beam: {
@@ -326,9 +316,9 @@ const objects: HabitatTheme['objects'] = {
   },
   pendant: {
     parts: [
-      rod([0.012, 1.5, 0.012], [0, 3.25, 0], 'blackPlastic'),
-      part('lathe', [0.46, 0.24, 0.46], [0, 2.42, 0], 'enamel', { profile: [[1, 0], [0.93, 0.3], [0.6, 0.72], [0.18, 0.92], [0.12, 1], [0, 1]] }),
-      ball([0.13, 0.13, 0.13], [0, 2.38, 0], 'bulb'),
+      wire([[0, 4, 0], [0.012, 3.4, 0.006], [0, 2.6, 0]], 0.014, 'blackPlastic'),
+      turned([[0.3, 0], [0.285, 0.05], [0.2, 0.15], [0.07, 0.21], [0.035, 0.26], [0, 0.26]], [0, 2.32, 0], 'enamel'), ring(0.6, 0.016, [0, 2.325, 0], 'brass'),
+      ball([0.14, 0.14, 0.14], [0, 2.37, 0], 'bulb'),
     ],
   },
   door: {
@@ -369,7 +359,7 @@ const objects: HabitatTheme['objects'] = {
     parts: [
       ...chairFoot,
       rod([0.05, 0.3, 0.05], [0, 0.24, 0], 'steel'),
-      box([0.46, 0.08, 0.45], [0, 0.4, 0], 'chairFabric', { round: 0.8 }),
+      cushion([0.49, 0.12, 0.48], [0, 0.395, 0], 'chairFabric', { round: 0.55 }),
       box([0.44, 0.56, 0.06], [0, 0.79, -0.245], 'chairFabric', { round: 0.8, turn: [-7, 0, 0] }),
       box([0.05, 0.3, 0.03], [0, 0.5, -0.255], 'steel', { turn: [-4, 0, 0] }),
       box([0.05, 0.03, 0.2], [0, 0.365, -0.17], 'steel'),
@@ -407,8 +397,8 @@ const objects: HabitatTheme['objects'] = {
   keyboard: {
     parts: [
       box([0.38, 0.018, 0.13], [0, 0.009, 0], 'whitePlastic', { round: 0.4 }),
-      ...[-0.036, -0.007, 0.022].map((z) => box([0.35, 0.008, 0.024], [0, 0.021, z], 'steel', { round: 0.4 })),
-      box([0.16, 0.008, 0.022], [0, 0.021, 0.048], 'steel', { round: 0.4 }),
+      box([0.023, 0.01, 0.023], [-0.168, 0.021, -0.04], 'enamel', { round: 0.4, repeat: [times(13, [0.028, 0, 0]), times(3, [0, 0, 0.028])] }),
+      box([0.16, 0.01, 0.022], [0, 0.021, 0.046], 'mustard', { round: 0.4 }), ...pair(box([0.05, 0.01, 0.022], [0.14, 0.021, 0.046], 'enamel', { round: 0.4 })),
       ball([0.062, 0.034, 0.1], [-0.28, 0.012, 0.005], 'whitePlastic'),
     ],
   },
@@ -453,7 +443,7 @@ const objects: HabitatTheme['objects'] = {
   succulent: {
     parts: [
       part('lathe', [0.1, 0.09, 0.1], [0, 0.045, 0], 'ceramic', { profile: [[0, 0], [0.75, 0], [1, 1], [0.86, 1], [0.8, 0.8], [0, 0.8]] }),
-      leaves([0.15, 0.12, 0.15], [0, 0.12, 0], 'plantLeaf'),
+      ...Array.from({ length: 11 }, (_, i) => petal([0.04, 0.075, 0.02], [r3(Math.sin(i * 2.4) * 0.022), 0.105 + (i > 6 ? 0.012 : 0), r3(Math.cos(i * 2.4) * 0.022)], 'plantLeaf', { turn: tip(r3((i * 137.5) % 360), i > 6 ? 18 : 56), round: 0.5 })),
     ],
   },
   tablet: {
@@ -489,12 +479,12 @@ const objects: HabitatTheme['objects'] = {
       box([2.1, 1.25, 0.05], [0, 1.55, 0], 'aluminium', { round: 0.1 }),
       box([2.02, 1.17, 0.02], [0, 1.55, 0.022], 'whitePlastic'),
       box([1.5, 0.03, 0.09], [0, 0.93, 0.06], 'aluminium'),
+      say('本週計畫', [0.5, 0.13], [-0.68, 2.06, 0.0345], 'navyWool'),
+      ...['想法', '開發', '上線'].map((word, i) => say(word, [0.24, 0.12], [-0.7 + i * 0.6, 1.855, 0.0385], i === 1 ? 'redCanvas' : 'navyWool')),
       // Yesterday's plan: boxes, arrows and notes.
       ...([[-0.7, 1.86, 'navyWool'], [-0.1, 1.86, 'redCanvas'], [0.5, 1.86, 'navyWool']] as [number, number, string][]).flatMap(([x, y, ink]) => [
         ...[0.11, -0.11].map((dy) => box([0.36, 0.014, 0.006], [x, y + dy, 0.034], ink)),
         ...[0.173, -0.173].map((dx) => box([0.014, 0.22, 0.006], [x + dx, y, 0.034], ink)),
-        box([0.2, 0.012, 0.006], [x, y + 0.02, 0.034], ink),
-        box([0.13, 0.012, 0.006], [x - 0.03, y - 0.03, 0.034], ink),
       ]),
       ...[-0.4, 0.2].map((x) => box([0.2, 0.014, 0.006], [x, 1.86, 0.034], 'navyWool')),
       ...([[-0.75, 'mustard'], [-0.55, 'sage'], [-0.35, 'noteRose'], [-0.15, 'mustard'], [0.15, 'noteRose'], [0.35, 'mustard']] as [number, string][])
@@ -571,25 +561,23 @@ const objects: HabitatTheme['objects'] = {
   sofa: {
     parts: [
       box([2.1, 0.2, 0.86], [0, 0.2, 0], 'sofaFabric', { round: 0.4 }),
-      ...pair(box([0.83, 0.16, 0.7], [0.42, 0.35, 0.06], 'sofaFabric', { round: 0.7 })),
-      ...pair(box([0.83, 0.48, 0.2], [0.42, 0.62, -0.3], 'sofaFabric', { round: 0.75, turn: [-10, 0, 0] })),
-      ...pair(box([0.2, 0.5, 0.86], [0.95, 0.35, 0], 'sofaFabric', { round: 0.7 })),
-      box([1.9, 0.55, 0.14], [0, 0.42, -0.38], 'sofaFabric', { round: 0.6 }),
-      ...pair(rod([0.04, 0.11, 0.04], [0.92, 0.055, 0.34], 'darkOak')),
-      ...pair(rod([0.04, 0.11, 0.04], [0.92, 0.055, -0.34], 'darkOak')),
-      box([0.42, 0.4, 0.14], [0.66, 0.62, -0.13], 'mustard', { round: 0.9, turn: [-18, -12, 6] }),
+      ...pair(cushion([0.87, 0.22, 0.76], [0.42, 0.35, 0.07], 'sofaFabric', { round: 0.4 })),
+      ...pair(cushion([0.86, 0.26, 0.5], [0.42, 0.64, -0.26], 'sofaFabric', { round: 0.5, turn: [76, 0, 0] })),
+      ...pair(box([0.22, 0.52, 0.88], [0.96, 0.35, 0], 'sofaFabric', { round: 0.8 })),
+      box([1.9, 0.6, 0.16], [0, 0.44, -0.39], 'sofaFabric', { round: 0.8 }),
+      ...pair(rod([0.04, 0.11, 0.04], [0.92, 0.055, 0.34], 'darkOak')), ...pair(rod([0.04, 0.11, 0.04], [0.92, 0.055, -0.34], 'darkOak')),
+      cushion([0.46, 0.17, 0.46], [0.6, 0.66, -0.06], 'mustard', { turn: [66, -14, 8] }), cushion([0.36, 0.15, 0.36], [0.3, 0.6, 0.02], 'noteRose', { turn: [62, 12, -6] }),
+      // A throw over the arm.
+      drape([0.38, 0.4, 0.62], [0.96, 0.43, 0.04], 'throwWool', { taper: 0.72, folds: 7, round: 0.5 }),
     ],
     solid: 0.95,
   },
   armchair: {
     parts: [
-      box([0.62, 0.16, 0.64], [0, 0.34, 0.03], 'leatherCognac', { round: 0.7 }),
-      box([0.6, 0.62, 0.15], [0, 0.68, -0.3], 'leatherCognac', { round: 0.75, turn: [-14, 0, 0] }),
-      ...pair(box([0.07, 0.05, 0.66], [0.36, 0.56, 0], 'darkOak', { round: 0.6 })),
-      ...pair(box([0.05, 0.56, 0.05], [0.36, 0.28, 0.28], 'darkOak', { round: 0.4 })),
-      ...pair(box([0.05, 0.56, 0.05], [0.36, 0.28, -0.28], 'darkOak', { round: 0.4 })),
-      box([0.7, 0.05, 0.05], [0, 0.25, 0.28], 'darkOak'),
-      box([0.7, 0.05, 0.05], [0, 0.25, -0.28], 'darkOak'),
+      cushion([0.66, 0.2, 0.68], [0, 0.345, 0.03], 'leatherCognac', { round: 0.45, folds: 3 }),
+      cushion([0.64, 0.2, 0.68], [0, 0.69, -0.28], 'leatherCognac', { round: 0.45, folds: 3, turn: [74, 0, 0] }),
+      ...pair(wire([[0.36, 0, 0.34], [0.36, 0.52, 0.3], [0.36, 0.57, 0], [0.36, 0.56, -0.3], [0.36, 0, -0.36]], 0.055, 'darkOak')),
+      box([0.72, 0.05, 0.05], [0, 0.25, 0.32], 'darkOak'), box([0.72, 0.05, 0.05], [0, 0.25, -0.33], 'darkOak'),
     ],
   },
   coffeeTable: {
@@ -618,6 +606,37 @@ const objects: HabitatTheme['objects'] = {
       box([3.6, 0.04, 2.7], [0, 0.02, 0], 'rugWool', { round: 0.5 }),
       ...[-1.05, 1.05].map((z) => box([3.4, 0.004, 0.12], [0, 0.041, z], 'rugStripe')),
       ...[-0.8, 0.8].map((z) => box([3.4, 0.004, 0.05], [0, 0.041, z], 'rugStripe')),
+      // Fringes.
+      ...pair(pill([0.022, 0.14, 0.014], [1.86, 0.012, -1.3], 'rugWool', { turn: [0, 0, 90], vary: 0.8, repeat: [times(38, [0, 0, 0.07])] })),
+    ],
+  },
+  // Braided rounds for the open floor.
+  roundRug: {
+    parts: [
+      rod([0.4, 0.03, 0.4], [0, 0.016, 0], 'rugWool'),
+      ...Array.from({ length: 9 }, (_, i) => ring(0.62 + i * 0.27, 0.15, [0, 0.0, 0], ['throwWool', 'rugWool', 'rugStripe', 'rugWool', 'mustard', 'rugWool', 'throwWool', 'rugWool', 'rugStripe'][i])).map((p) => ({ ...p, size: [p.size[0], 0.06, p.size[2]] as Vec3 })),
+    ],
+  },
+  pouf: { parts: [cushion([0.66, 0.42, 0.66], [0, 0.22, 0], 'mustard', { round: 0.9, folds: 3 }), ball([0.06, 0.03, 0.06], [0, 0.415, 0], 'leatherCognac')], solid: 0.36 },
+  poufGreen: { parts: [cushion([0.7, 0.4, 0.7], [0, 0.21, 0], 'sofaFabric', { round: 0.9, folds: 3 }), ball([0.06, 0.03, 0.06], [0, 0.4, 0], 'leatherCognac')], solid: 0.36 },
+  // Low table with a board game left half played.
+  gameTable: {
+    parts: [
+      turned([[0.42, 0], [0.45, 0.015], [0.45, 0.035], [0.43, 0.045], [0, 0.045]], [0, 0.32, 0], 'oak'),
+      ...[45, 165, 285].map((angle) => rod([0.04, 0.33, 0.04], [r3(Math.sin((angle * Math.PI) / 180) * 0.28), 0.17, r3(Math.cos((angle * Math.PI) / 180) * 0.28)], 'darkOak')),
+      box([0.4, 0.02, 0.4], [0, 0.377, 0], 'darkOak', { round: 0.2 }),
+      box([0.044, 0.004, 0.044], [-0.161, 0.388, -0.161], 'paper', { repeat: [times(4, [0.092, 0, 0]), times(8, [0, 0, 0.046], 0.5)] }),
+      ...([[-0.11, -0.07, 0], [0.03, -0.11, 1], [0.12, 0.02, 0], [-0.02, 0.07, 1], [-0.15, 0.12, 1], [0.08, 0.15, 0]] as Vec3[]).map(([x, z, side]) => turned([[0.017, 0], [0.018, 0.008], [0.008, 0.02], [0.01, 0.035], [0.013, 0.045], [0, 0.055]], [x, 0.39, z], side ? 'redCanvas' : 'enamel')),
+      turned([[0.036, 0], [0.042, 0.01], [0.042, 0.095], [0.036, 0.095], [0.035, 0.07], [0, 0.07]], [0.31, 0.365, 0.16], 'sage'),
+    ],
+    solid: 0.48,
+  },
+  // Words in light, on a wall.
+  neon: {
+    parts: [
+      say('VIBE FLOW', [2.3, 0.52], [0, 3.32, 0.05], 'neon'),
+      ...pair(rod([0.02, 0.05, 0.02], [1, 3.32, 0.02], 'steel', { turn: [90, 0, 0] })),
+      wire([[-1.15, 3.02, 0.05], [0, 2.97, 0.055], [1.15, 3.02, 0.05]], 0.026, 'neon'),
     ],
   },
   floorLamp: {
@@ -648,9 +667,9 @@ const objects: HabitatTheme['objects'] = {
   windowBench: {
     parts: [
       box([2.5, 0.36, 0.44], [0, 0.18, 0], 'oak', { round: 0.06 }),
-      box([2.46, 0.08, 0.42], [0, 0.395, 0], 'chairFabric', { round: 0.7 }),
-      box([0.36, 0.1, 0.38], [-0.9, 0.475, 0], 'mustard', { round: 0.9 }),
-      box([0.34, 0.32, 0.11], [1.02, 0.58, -0.12], 'sofaFabric', { round: 0.9, turn: [-14, -8, 0] }),
+      cushion([2.46, 0.13, 0.44], [0, 0.385, 0], 'chairFabric', { round: 0.3, folds: 8 }),
+      cushion([0.42, 0.15, 0.4], [-0.9, 0.475, 0], 'mustard'),
+      cushion([0.4, 0.16, 0.4], [1.02, 0.6, -0.1], 'noteRose', { turn: [72, -8, 0] }),
     ],
     solid: 0.6,
   },
@@ -659,10 +678,10 @@ const objects: HabitatTheme['objects'] = {
       box([0.92, 0.1, 2.05], [0, 0.23, 0], 'oak', { round: 0.2 }),
       ...pair(box([0.06, 0.2, 0.06], [0.4, 0.1, 0.92], 'darkOak')),
       ...pair(box([0.06, 0.2, 0.06], [0.4, 0.1, -0.92], 'darkOak')),
-      box([0.86, 0.15, 1.98], [0, 0.345, 0], 'rugWool', { round: 0.6 }),
-      box([0.6, 0.1, 0.34], [0, 0.455, -0.76], 'whiteCotton', { round: 0.9 }),
-      // A folded blanket past the feet.
-      box([0.8, 0.05, 0.2], [0, 0.44, 0.88], 'mustard', { round: 0.8 }),
+      cushion([0.9, 0.19, 2.0], [0, 0.335, 0], 'whiteCotton', { round: 0.25, folds: 5 }),
+      cushion([0.64, 0.17, 0.4], [0, 0.46, -0.74], 'whiteCotton'), cushion([0.36, 0.14, 0.3], [0.05, 0.52, -0.6], 'noteRose', { turn: [28, 12, 0] }),
+      // The blanket, folded back over the feet.
+      drape([1.06, 0.26, 0.74], [0, 0.325, 0.6], 'throwWool', { taper: 0.84, folds: 9, round: 0.12 }),
     ],
     solid: 0.75,
   },
@@ -677,12 +696,21 @@ const objects: HabitatTheme['objects'] = {
     solid: 0.3, sway: 0.05,
   },
   snakePlant: {
-    parts: potPlant([[0, 0, 0.85], [0.08, 0.04, 0.7], [-0.08, 0.05, 0.75], [0.04, -0.08, 0.62], [-0.06, -0.06, 0.68], [0.1, -0.04, 0.5]].map(([x, z, height]) =>
-      ball([0.075, height, 0.025], [x * 1.2, 0.32 + height / 2, z * 1.2], 'snakeLeaf', { turn: [z * 70, x * 700, -x * 70] }))),
+    parts: potPlant(Array.from({ length: 11 }, (_, i) => {
+      const height = 0.46 + ((i * 0.618) % 1) * 0.44, a = i * 137.5
+      return petal([0.095, height, 0.05], [r3(Math.sin((a * Math.PI) / 180) * 0.075), r3(0.32 + height / 2), r3(Math.cos((a * Math.PI) / 180) * 0.075)], 'snakeLeaf', { turn: tip(a % 360, 5 + (i % 3) * 4), round: 0.1 })
+    })),
     solid: 0.25,
   },
+  // Broad leaves on arching stalks.
   floorPlant: {
-    parts: potPlant([leaves([0.85, 0.7, 0.85], [0, 0.68, 0], 'plantLeaf'), leaves([0.55, 0.5, 0.55], [0.08, 0.98, 0], 'plantLeaf')]),
+    parts: potPlant(Array.from({ length: 13 }, (_, i) => {
+      const a = i * 137.5, c = Math.cos((a * Math.PI) / 180), n = Math.sin((a * Math.PI) / 180), up = 0.62 + (i / 13) * 0.62, out = 0.36 - (i / 13) * 0.2
+      return [
+        wire([[0, 0.34, 0], [r3(n * out * 0.35), r3(0.34 + (up - 0.34) * 0.7), r3(c * out * 0.35)], [r3(n * out), up, r3(c * out)]], 0.018, 'plantLeaf', { tone: 0.3 }),
+        petal([0.3, 0.38, 0.11], [r3(n * (out + 0.15)), r3(up - 0.02), r3(c * (out + 0.15))], 'plantLeaf', { turn: tip(r3(a % 360), 78 - (i / 13) * 40), round: 0.55, tone: r3((i % 4) * 0.12 - 0.15) }),
+      ]
+    }).flat()),
     solid: 0.3, sway: 0.05,
   },
   bin: { parts: [rod([0.24, 0.32, 0.24], [0, 0.16, 0], 'blackSteel', { taper: 1.18 }), ball([0.2, 0.09, 0.2], [0, 0.31, 0], 'paper')] },
@@ -713,6 +741,9 @@ const deskProps = (...things: ThemePlacement[]): ThemePlacement[] => [
 /** Hips above a cushion whose top is at 0.44. */
 const SEAT = 0.52
 
+/** Which way a wall looks out: it steps aside when the camera is on that side. */
+const RIGHT = 90, BACK = 180
+
 /** Four desks back to back. */
 const CLUSTER = { x: 4.1, z: -1.6 }
 const clusterSeat = (x: number, facing: 1 | -1, activity: string, ...things: ThemePlacement[]): ThemeStation => ({
@@ -732,23 +763,23 @@ export const OFFICE_THEME: HabitatTheme = {
     bounds: [8.5, 6.1],
   },
   sky: {
-    sunHeight: 19, sunTurn: 99, sunColor: '#ffe0b8', sunPower: 5,
-    zenith: '#6f9fd0', horizon: '#f3dfc6', clouds: 0.3, stars: 0, ambient: 0.9,
+    sunHeight: 27, sunTurn: 96, sunColor: '#ffe4c0', sunPower: 4.9,
+    zenith: '#6f9fd0', horizon: '#f3dfc6', clouds: 0.3, stars: 0, ambient: 1.15,
   },
   ground: { size: [90, 90], material: 'oakFloor' },
   materials: {
-    oakFloor: { color: '#b98a59', color2: '#9a6d42', surface: 'wood', roughness: 0.35, grain: 1.4 },
+    oakFloor: { color: '#d0a474', color2: '#b98a5b', surface: 'wood', roughness: 0.4, grain: 1.4 },
     oak: { color: '#c69a68', color2: '#a87c4d', surface: 'wood', roughness: 0.5, grain: 0.7 },
     darkOak: { color: '#6b4a32', color2: '#4f3524', surface: 'wood', roughness: 0.55, grain: 0.7 },
     bark: { color: '#75604c', color2: '#544335', surface: 'bark', roughness: 0.95, grain: 0.4 },
-    plaster: { color: '#ece4d8', color2: '#dcd2c3', surface: 'plaster', roughness: 0.92, grain: 1.5 },
-    brick: { color: '#b0705a', color2: '#8f5544', surface: 'brick', roughness: 0.9, grain: 1 },
+    plaster: { color: '#ece4d8', color2: '#dcd2c3', surface: 'plaster', roughness: 0.92, grain: 0.4 },
+    brick: { color: '#c98a72', color2: '#b0705b', surface: 'brick', roughness: 0.9, grain: 1 },
     whiteTile: { color: '#eef0ec', color2: '#dfe5e0', surface: 'tile', roughness: 0.18, grain: 0.4 },
     counterStone: { color: '#d8d3ca', color2: '#a9a49b', surface: 'stone', roughness: 0.3, grain: 0.6 },
-    paving: { color: '#a8a39a', color2: '#8d887f', surface: 'tile', roughness: 0.85, grain: 2.4 },
+    paving: { color: '#c4bdb0', color2: '#a9a296', surface: 'tile', roughness: 0.85, grain: 2.4 },
     lawn: { color: '#7d9a4f', color2: '#a3a75c', surface: 'grass', roughness: 0.95, grain: 1.6 },
     gardenLeaf: { color: '#68913f', color2: '#9bb150', surface: 'leaf', roughness: 0.62, subsurface: 0.85, grain: 0.3 },
-    plantLeaf: { color: '#4c8a48', color2: '#7bae55', surface: 'leaf', roughness: 0.42, subsurface: 0.75, grain: 0.2 },
+    plantLeaf: { color: '#5a9a50', color2: '#8abb60', surface: 'leaf', roughness: 0.42, subsurface: 0.75, grain: 0.2 },
     snakeLeaf: { color: '#5a8a50', color2: '#c0c46a', surface: 'leaf', roughness: 0.45, subsurface: 0.5, grain: 0.15 },
     pottingSoil: { color: '#46362a', surface: 'soil', roughness: 1, grain: 0.2 },
     ceramic: { color: '#e9e2d6', color2: '#d3c8b8', surface: 'tile', roughness: 0.35, grain: 4 },
@@ -765,14 +796,16 @@ export const OFFICE_THEME: HabitatTheme = {
     lampShade: { color: '#ffe3b8', surface: 'fabric', roughness: 0.9, subsurface: 0.8, glow: 0.9, grain: 0.15 },
     frosted: { color: '#dfe9e8', surface: 'glass', roughness: 0.3, grain: 1 },
     paper: { color: '#f5f1e8', surface: 'paper', roughness: 0.85, subsurface: 0.3, grain: 0.3 },
-    noteRose: { color: '#e8947f', surface: 'paper', roughness: 0.85, grain: 0.2 },
+    noteRose: { color: '#eb9d8a', surface: 'fabric', roughness: 0.88, grain: 0.09 },
     mustard: { color: '#d9a441', color2: '#c48d30', surface: 'fabric', roughness: 0.8, grain: 0.12 },
     sage: { color: '#7f9a86', color2: '#6f8a77', surface: 'plaster', roughness: 0.6, grain: 0.8 },
     feltGreen: { color: '#4f7f6b', surface: 'fabric', roughness: 0.95, grain: 0.14 },
     orange: { color: '#e88a2e', surface: 'skin', roughness: 0.45, subsurface: 0.3, grain: 0.08 },
     sheer: { color: '#f8f1e4', surface: 'fabric', roughness: 0.95, subsurface: 1, grain: 0.1 },
     chairFabric: { color: '#5c6a72', color2: '#4c5860', surface: 'fabric', roughness: 0.92, grain: 0.1 },
-    sofaFabric: { color: '#5b8276', color2: '#4b6f65', surface: 'fabric', roughness: 0.95, grain: 0.16 },
+    neon: { color: '#ffb28a', surface: 'plain', roughness: 0.4, glow: 3 },
+    throwWool: { color: '#d98f6c', color2: '#efd9bd', surface: 'fabric', roughness: 0.96, subsurface: 0.2, grain: 0.2 },
+    sofaFabric: { color: '#6f9a8b', color2: '#5c8577', surface: 'fabric', roughness: 0.95, grain: 0.16 },
     leatherCognac: { color: '#a8653a', color2: '#8a4f2c', surface: 'skin', roughness: 0.42, grain: 0.25 },
     rugWool: { color: '#e2d3ba', color2: '#d0bd9f', surface: 'carpet', roughness: 1, grain: 0.3 },
     rugStripe: { color: '#a65f48', surface: 'carpet', roughness: 1, grain: 0.3 },
@@ -808,27 +841,29 @@ export const OFFICE_THEME: HabitatTheme = {
     { object: 'outside' },
 
     // Back wall: plaster by the kitchen, brick for the rest; the windows stand on the right.
-    { object: 'plasterWall', at: [-7.4, 0, -6.62] },
-    ...[-4.3, -1.3, 1.7, 4.7, 7.7].map((x) => ({ object: 'brickWall', at: [x, 0, -6.62] as Vec3 })),
-    { object: 'skirting', at: [0, 0, -6.485] },
-    ...[-5.2, -2.6, 0, 2.6, 5.2].map((z) => ({ object: 'windowBay', at: [9.12, 0, z] as Vec3, turn: -90 })),
-    ...[-6.1, -1.3, 3.9, 6.2].map((z) => ({ object: 'curtain', at: [8.84, 0, z] as Vec3, turn: 90 })),
-    ...[-1.75, 4].map((z) => ({ object: 'beam', at: [9, 0, z] as Vec3 })),
-    { object: 'pendant', at: [3.3, 0, -1.75] },
-    { object: 'pendant', at: [4.9, 0, -1.75] },
-    { object: 'pendant', at: [5, 0, 4] },
+    { object: 'plasterWall', at: [-7.4, 0, -6.62], cutaway: BACK },
+    ...[-4.3, -1.3, 1.7, 4.7, 7.7].map((x) => ({ object: 'brickWall', at: [x, 0, -6.62] as Vec3, cutaway: BACK })),
+    { object: 'skirting', at: [0, 0, -6.485], cutaway: BACK },
+    ...[-5.2, -2.6, 0, 2.6, 5.2].map((z) => ({ object: 'windowBay', at: [9.12, 0, z] as Vec3, turn: -90, cutaway: RIGHT })),
+    ...[-6.1, -3.9, -1.3, 1.3, 3.9, 6.15].map((z) => ({ object: 'curtain', at: [8.86, 0, z] as Vec3, turn: 90, cutaway: RIGHT })),
+    ...[-1.75, 4].map((z) => ({ object: 'beam', at: [9, 0, z] as Vec3, cutaway: RIGHT })),
+    ...[2.75, 5.7].map((x) => ({ object: 'stringLights', at: [x, 0, 1.125] as Vec3, cutaway: RIGHT })),
+    { object: 'pendant', at: [3.3, 0, -1.75], cutaway: RIGHT },
+    { object: 'pendant', at: [4.9, 0, -1.75], cutaway: RIGHT },
+    { object: 'pendant', at: [5, 0, 4], cutaway: RIGHT },
 
     // Along the back wall.
     { object: 'kitchen', at: [-7.35, 0, -6.18] },
-    { object: 'door', at: [-4.85, 0, -6.47] },
+    { object: 'door', at: [-4.85, 0, -6.47], cutaway: BACK },
     { object: 'bookcase', at: [-3.4, 0, -6.3] },
     { object: 'bookcase', at: [-2.2, 0, -6.3] },
     { object: 'figTree', at: [-1.15, 0, -6.05], turn: 40, scale: 1.1 },
-    { object: 'poster', at: [-0.3, 0, -6.47] },
-    { object: 'whiteboard', at: [2.1, 0, -6.46] },
+    { object: 'poster', at: [-0.3, 0, -6.47], cutaway: BACK },
+    { object: 'neon', at: [-2.35, 0, -6.49], cutaway: BACK },
+    { object: 'whiteboard', at: [2.1, 0, -6.46], cutaway: BACK },
     { object: 'sideboard', at: [5.2, 0, -6.22] },
-    { object: 'clock', at: [5.2, 0, -6.49] },
-    { object: 'poster', at: [7.4, 0, -6.47] },
+    { object: 'clock', at: [5.2, 0, -6.49], cutaway: BACK },
+    { object: 'poster', at: [7.4, 0, -6.47], cutaway: BACK },
     { object: 'snakePlant', at: [5.85, 0.7, -6.22], scale: 0.7 },
     { object: 'floorPlant', at: [7.9, 0, -5.7], scale: 1.2 },
 
@@ -848,6 +883,12 @@ export const OFFICE_THEME: HabitatTheme = {
     { object: 'daybed', at: [-8.35, 0, -2.5] },
     { object: 'snakePlant', at: [-8.45, 0, -0.9], scale: 1.15 },
 
+    // The open floor: a round of poufs about a game.
+    { object: 'roundRug', at: [-0.4, 0, 2.3] },
+    { object: 'gameTable', at: [-0.4, 0.03, 2.3] },
+    { object: 'pouf', at: [0.55, 0.03, 2.65] },
+    { object: 'poufGreen', at: [-0.7, 0.03, 3.3] },
+
     // Meeting corner.
     { object: 'roundTable', at: [5, 0, 4] },
     { object: 'woodChair', at: [5, 0, 5.3], turn: 180 },
@@ -862,10 +903,10 @@ export const OFFICE_THEME: HabitatTheme = {
     { object: 'planter', at: [-8.65, 0, 5], turn: 90 },
 
     // Garden behind the glass; gaps between the trees let the sun through.
-    { object: 'gardenTree', at: [13.5, 0.03, -5.6], turn: 40 },
-    { object: 'gardenTree', at: [15.5, 0.03, 4.9], turn: 170, scale: 1.1 },
-    { object: 'gardenTree', at: [1, 0.03, -11], turn: 80, scale: 1.3 },
-    { object: 'gardenTree', at: [-6.5, 0.03, -12], turn: 200, scale: 1.4 },
+    { object: 'gardenTree', at: [13.5, 0.03, -5.6], turn: 40, cutaway: RIGHT },
+    { object: 'gardenTree', at: [15.5, 0.03, 4.9], turn: 170, scale: 1.1, cutaway: RIGHT },
+    { object: 'gardenTree', at: [1, 0.03, -11], turn: 80, scale: 1.3, cutaway: BACK },
+    { object: 'gardenTree', at: [-6.5, 0.03, -12], turn: 200, scale: 1.4, cutaway: BACK },
     ...Array.from({ length: 13 }, (_, i) => ({ object: 'hedge', at: [11.6, 0.03, r3(-9 + i * 1.5)] as Vec3, turn: 90 + (i % 2) * 180 })),
     { object: 'gardenTree', scatter: { count: 20, area: [31, 0, 12, 70], seed: 31, scale: [1.2, 1.9] } },
     { object: 'gardenTree', scatter: { count: 26, area: [-4, -28, 60, 14], seed: 32, scale: [1.3, 2.1] } },
@@ -913,6 +954,7 @@ export const OFFICE_THEME: HabitatTheme = {
         { object: 'keyboard', at: [0, 1.0625, 0.52] },
       ],
     },
+    { at: [-1.1, 0.03, 1.55], turn: 43, pose: 'sit', seat: 0.5, activity: '腦力激盪', props: [{ object: 'pouf' }] },
     { at: [2.1, 0, -5.55], turn: 180, pose: 'stand', activity: '規劃里程碑' },
     { at: [-7.5, 0, -5.3], turn: 180, pose: 'stand', activity: '沖煮咖啡' },
     { at: [-2.8, 0, -5.45], turn: 180, pose: 'stand', activity: '查找參考書' },
@@ -937,8 +979,9 @@ export const OFFICE_THEME: HabitatTheme = {
     { kind: 'steam', color: '#ffffff', count: 14, size: 0.12, at: [-7.55, 1.3, -5.96], area: [0.2, 0.4, 0.1], speed: 0.3 },
   ],
   style: {
-    grade: { exposure: 1.08, temperature: 0.02, contrast: 1.07, saturation: 1.04, shadows: '#3f5563', highlights: '#ffe6c4', vignette: 0.24 },
-    air: { color: '#ffeedb', density: 0.17 },
+    grade: { exposure: 1.18, temperature: 0.03, contrast: 1.02, saturation: 1.06, shadows: '#56666e', highlights: '#ffecd0', vignette: 0.14 },
+    air: { color: '#ffeedb', density: 0.15 },
+    effects: { focus: 0.45, rim: { color: '#ffe8c6', strength: 0.4 }, bloom: 0.38 },
   },
   look: {
     noise: 0.55, normal: 0.8, roughness: 0.75, ao: 0.7, sky: 0.75, shadow: 0.22,

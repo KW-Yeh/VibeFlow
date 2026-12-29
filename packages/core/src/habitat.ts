@@ -64,7 +64,7 @@ export interface HabitatApi {
   setLook(themeId: string, look: Partial<Look> | null): Promise<void>
 }
 
-export const BUILTIN_THEMES = ['farm', 'office'] as const
+export const BUILTIN_THEMES = ['farm', 'office', 'washitsu'] as const
 export const HABITAT_LIMITS = { themes: 24, name: 24, brief: 4000 } as const
 
 /** Session keys: also what the page attaches a terminal to. */
