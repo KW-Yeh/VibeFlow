@@ -197,7 +197,8 @@ test('two errors in a row stop the goal; one is tried again', async () => {
 
 test('a file condition never looks outside the work folder', async () => {
   const h = makeAgents(async (turn, cli) => {
-    fs.symlinkSync('/etc/hostname', path.join(turn.options.cwd, 'link.txt'))
+    fs.writeFileSync(path.join(h.dir, 'outside.txt'), 'x')
+    fs.symlinkSync(path.join(h.dir, 'outside.txt'), path.join(turn.options.cwd, 'link.txt'))
     await cli.report('done')
     return ''
   })

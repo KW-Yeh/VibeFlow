@@ -19,7 +19,7 @@ const TYPES_ONLY = ['agents', 'client']
 test('agent-server takes only the listed parts of core', () => {
   const wrong = files(own).flatMap((file) => imports(file).flatMap(({ type, spec }) => {
     if (spec.startsWith('node:')) return []
-    const to = path.relative(root, path.resolve(path.dirname(file), spec))
+    const to = path.relative(root, path.resolve(path.dirname(file), spec)).replaceAll('\\', '/')
     const name = path.basename(to)
     const allowed = spec.startsWith('.') && (to.startsWith('agent-server/src') || (to.startsWith('core/src/') && (FROM_CORE.includes(name) || (type && [...FROM_CORE, ...TYPES_ONLY].includes(name)))))
     return allowed ? [] : [`${path.relative(own, file)} → ${spec}`]
