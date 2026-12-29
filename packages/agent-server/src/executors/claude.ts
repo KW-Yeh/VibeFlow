@@ -146,18 +146,24 @@ export const claudeExecutor: Executor = {
     let settle: (result: TurnResult) => void = () => {}
     let over = false
     const done = new Promise<TurnResult>((resolve) => { settle = resolve })
+    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vibeflow-turn-'))
     const reader = readClaude(on, (result) => {
       if (over) return
       over = true
       lines?.end()
+      // Before anyone hears of the end: the host may exit right after it.
+      try {
+        fs.rmSync(dir, { recursive: true, force: true })
+      } catch {
+        // Windows, while the CLI still has a file open.
+        fs.rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }, () => {})
+      }
       settle(result)
     })
     const say = (uuid: string, text: string) => lines?.send({ type: 'user', uuid, message: { role: 'user', content: text } })
-    const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'vibeflow-turn-'))
     const files = { system: path.join(dir, 'system.md'), settings: path.join(dir, 'settings.json') }
     fs.writeFileSync(files.system, options.systemPrompt, { mode: 0o600 })
     fs.writeFileSync(files.settings, JSON.stringify(claudeSettings(options)), { mode: 0o600 })
-    void done.finally(() => fs.rm(dir, { recursive: true, force: true }, () => {}))
     lines = openLines('claude', claudeArgs(options, randomUUID(), files), {
       cwd: options.cwd,
       env: options.env,

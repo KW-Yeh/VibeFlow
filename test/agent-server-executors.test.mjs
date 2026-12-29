@@ -1,6 +1,7 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import fs from 'node:fs'
+import os from 'node:os'
 import path from 'node:path'
 import { claudeArgs, claudeExecutor, claudeSettings, readClaude, rulePath } from '../packages/agent-server/src/executors/claude.ts'
 import { readCodex, threadParams, turnParams } from '../packages/agent-server/src/executors/codex.ts'
@@ -109,7 +110,9 @@ test('what counts as the same kind of action is narrow', () => {
 
 test('a CLI that is not there is an error, not a hang', async () => {
   const dir = makeTmpDirSync('vf-exec-')
+  const left = () => fs.readdirSync(os.tmpdir()).filter((f) => f.startsWith('vibeflow-turn-'))
   const r = await claudeExecutor.start({ ...options, cwd: dir, env: { PATH: dir } }, () => {}).done
+  assert.deepEqual(left(), [], 'its instructions are gone by the time it is over')
   assert.equal(r.outcome, 'error')
   assert.match(r.error, /claude/)
 })
