@@ -3,7 +3,7 @@ import assert from 'node:assert/strict'
 import fs from 'node:fs'
 import path from 'node:path'
 import { spawn } from 'node:child_process'
-import { endRun, listProcesses, MARK_ENV, startedAt } from '../packages/agent-server/src/processes.ts'
+import { ofRun, endRun, listProcesses, MARK_ENV, startedAt } from '../packages/agent-server/src/processes.ts'
 import { createStore } from '../packages/agent-server/src/store.ts'
 import { makeAgents, NOW, until } from './support/agents.mjs'
 import { makeTmpDirSync } from './support/tmp.mjs'
@@ -191,4 +191,12 @@ test('everything a run started is found and ended, also what left its process gr
   await new Promise((r) => setTimeout(r, 120))
   assert.equal(fs.statSync(file).size, size)
   assert.equal(await endRun({ mark: 'nobody', pid: process.pid, pidStarted: 'another time' }), true, 'a pid that went to another process is not touched')
+})
+
+test('on Windows, children of a CLI that ended are its own only when they began after it', () => {
+  const all = [{ pid: 7, ppid: 5, started: '200', marked: false }, { pid: 8, ppid: 5, started: '050', marked: false }, { pid: 9, ppid: 7, started: '210', marked: false }]
+  const found = (run, on = 'win32') => ofRun(all, run, on).map((p) => p.pid)
+  assert.deepEqual(found({ pid: 5, pidStarted: '100' }), [7, 9])
+  assert.deepEqual(found({ pid: 5 }), [], 'not known when it began: the number may have been someone else\'s')
+  assert.deepEqual(found({ pid: 5, pidStarted: '100' }, 'linux'), [])
 })

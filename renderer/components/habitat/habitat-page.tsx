@@ -104,7 +104,13 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
     const then = () => {
       setError(null)
       setPanel(next)
-      if (focus) requestAnimationFrame(() => heading.current?.focus({ preventScroll: true }))
+      if (!focus) return
+      const before = document.activeElement
+      requestAnimationFrame(() => {
+        // A slow frame comes after the person has gone into a field: what they type stays theirs.
+        const now = document.activeElement
+        if (now === before || now === document.body) heading.current?.focus({ preventScroll: true })
+      })
     }
     if (dirty.current) setLeaving(() => then)
     else then()

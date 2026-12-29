@@ -3079,8 +3079,17 @@ test('Web UI: habitat — on by default, switched off and on again, an agent goe
   // From elsewhere, by the list of what waits.
   await roster.getByRole('button', { name: /首席分析師/ }).click()
   await waits.getByRole('button').click()
+  // Where frames are slow the person types before the new panel takes the focus: it stays with them.
+  await page.evaluate(() => {
+    const frame = window.requestAnimationFrame.bind(window)
+    window.slowFrames = () => { window.requestAnimationFrame = frame }
+    window.requestAnimationFrame = (draw) => window.setTimeout(() => frame(draw), 200)
+  })
   await panel.getByRole('button', { name: /首席分析師：寫一份離線同步的建議/ }).click()
-  await say('回答首席分析師', '中文')
+  await panel.getByRole('textbox', { name: '回答首席分析師' }).fill('中文')
+  await page.waitForTimeout(500)
+  await page.keyboard.press('Enter')
+  await page.evaluate(() => window.slowFrames())
   const ask = panel.getByRole('region', { name: '首席分析師要你允許' })
   await ask.getByText('publish 報告.md').waitFor()
   await ask.getByRole('button', { name: '允許一次' }).click()

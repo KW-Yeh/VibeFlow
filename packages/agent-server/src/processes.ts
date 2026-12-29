@@ -78,7 +78,7 @@ export interface RunProcesses {
 }
 
 /** Everything of the run in `all`, parents before children. Never this process or what it hangs from. */
-export function ofRun(all: readonly Proc[], { pid, pidStarted }: Omit<RunProcesses, 'mark'>): Proc[] {
+export function ofRun(all: readonly Proc[], { pid, pidStarted }: Omit<RunProcesses, 'mark'>, platform: string = process.platform): Proc[] {
   const known = all.find((p) => p.pid === pid)
   const children = new Map<number, Proc[]>()
   for (const p of all) children.set(p.ppid, [...(children.get(p.ppid) ?? []), p])
@@ -89,8 +89,9 @@ export function ofRun(all: readonly Proc[], { pid, pidStarted }: Omit<RunProcess
     for (const c of children.get(p.pid) ?? []) walk(c)
   }
   if (known && known.started === pidStarted) walk(known)
-  // Windows keeps the number of a parent that ended, unless the number went to another process.
-  else if (!known && pid !== undefined && process.platform === 'win32') for (const c of children.get(pid) ?? []) if (!pidStarted || c.started >= pidStarted) walk(c)
+  // Windows keeps the number of a parent that ended. Numbers are used again, so without the time it began
+  // a child of that number may be anyone's and is left alone.
+  else if (!known && pid !== undefined && pidStarted && platform === 'win32') for (const c of children.get(pid) ?? []) if (c.started >= pidStarted) walk(c)
   for (const p of all) if (p.marked) walk(p)
   return [...found.values()]
 }
