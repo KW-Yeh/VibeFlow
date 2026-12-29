@@ -12,7 +12,7 @@ import { listFiles, readText, type Paths } from './files'
 import { grantFor } from './permissions'
 import { MARK_ENV, type RunProcesses } from './processes'
 import {
-  agentSystemPrompt, CONTINUE, directPrompt, draftPrompt, failedPrompt, isPass, recordText, roomPrompt, stepPrompt, VERIFY_SCHEMA, VERIFY_SYSTEM, verifyPrompt,
+  agentSystemPrompt, CONTINUE, directPrompt, draftPrompt, failedPrompt, isPass, mentionedIn, recordText, roomPrompt, stepPrompt, VERIFY_SCHEMA, VERIFY_SYSTEM, verifyPrompt,
 } from './prompts'
 import { occupies, pickNext, slotFor } from './queue'
 import type { Draft, Store } from './store'
@@ -232,10 +232,13 @@ export function createEngine(deps: EngineDeps) {
       if (!talk.out.includes(agentId)) talk.out.push(agentId)
     }
     d.state.jobs = d.state.jobs.filter((j) => j.agentId !== agentId || j.threadId !== threadId)
-    if (!why) return
+    // Without a reason it was stopped, which is only worth telling about one that was named.
+    const named = d.thread(threadId).named?.[agentId] !== undefined
+    if (!why && !named) return
     if (talk) talk.answered = true
     const direct = threadId === directThreadId(agentId)
-    d.add(threadId, { type: 'message', from: 'note', text: `${agentOf(agentId)?.name ?? ''}${direct ? '沒有回應' : '沒有加入討論'}：${why}` })
+    const failed = why && `${direct ? '沒有回應' : '沒有加入討論'}：${why}`
+    d.add(threadId, { type: 'message', from: 'note', text: `${agentOf(agentId)?.name ?? ''}${named ? `被點名了，但${failed || '還沒回覆就停下了。'}` : failed}` })
   }
 
   function beginRound(d: Draft, threadId: string, talk: Talk, who: readonly string[]): void {
@@ -322,7 +325,7 @@ export function createEngine(deps: EngineDeps) {
       const talk = store.state.threads[job.threadId]?.talk
       const members = store.state.agents.filter((a) => thread.members.includes(a.id))
       const all = messages(job.threadId).filter((m) => m.from !== 'note')
-      prompt = roomPrompt({ room: thread.name, shared: paths.shared(job.threadId), self: agent, members, messages: isFresh ? all.slice(-CONTEXT) : said, round: talk?.round ?? 1, rounds: talk?.rounds ?? 1, fresh: isFresh })
+      prompt = roomPrompt({ room: thread.name, shared: paths.shared(job.threadId), self: agent, members, messages: isFresh ? all.slice(-CONTEXT) : said, round: talk?.round ?? 1, rounds: talk?.rounds ?? 1, fresh: isFresh, mustReply: store.state.threads[job.threadId]?.named?.[agent.id] !== undefined })
     }
     // A conversation keeps the instructions it began with, so what changed since is said.
     const known = session && store.state.threads[job.threadId].heard[`${agent.id}~profile`]
@@ -591,7 +594,9 @@ export function createEngine(deps: EngineDeps) {
     const thread = threadOf(threadId)!
     const state = d.thread(threadId)
     const group = thread.kind === 'group' || thread.kind === 'lobby'
-    if (state.talk) state.talk.due = state.talk.due.filter((id) => id !== agent.id)
+    // Spoken to again while it was at this one: its next turn is still to come.
+    const more = d.state.jobs.some((j) => j.kind === 'reply' && j.agentId === agent.id && j.threadId === threadId)
+    if (state.talk && !more) state.talk.due = state.talk.due.filter((id) => id !== agent.id)
     if (!thread.members.includes(agent.id)) return
     if (!clean) return leaveOut(d, threadId, agent.id, '它啟動的指令沒有辦法結束，請先在工作管理員裡處理')
     if (result?.outcome === 'quota') {
@@ -605,7 +610,17 @@ export function createEngine(deps: EngineDeps) {
     }
     if (result.outcome === 'interrupted' && l.stop === 'person') return leaveOut(d, threadId, agent.id)
     const text = result.outcome === 'done' ? result.text.trim() : ''
-    if (text && !(group && isPass(text))) {
+    const passed = group && isPass(text)
+    // One begun before it was named does not answer that.
+    const asked = state.named?.[agent.id]
+    if (asked !== undefined && l.told >= asked) {
+      delete state.named![agent.id]
+      if (!text || passed) {
+        if (state.talk) state.talk.answered = true
+        d.add(threadId, { type: 'message', from: 'note', text: `${agent.name}被點名了，但${passed ? '回了略過' : '沒有回覆'}。` })
+      }
+    }
+    if (text && !passed) {
       if (state.talk) state.talk.answered = true
       say(d, threadId, agent, text)
     } else if (!group && result.outcome === 'done') d.add(threadId, { type: 'message', from: 'note', text: `${agent.name}這次沒有回應。` })
@@ -820,6 +835,8 @@ export function createEngine(deps: EngineDeps) {
         if (group) {
           const talk: Talk = { round: 1, rounds: Math.min(Math.max(1, o.rounds ?? 1), LIMITS.rounds), since: deps.now(), answered: false, due: [], out: [] }
           state.talk = talk
+          // Only words of the person's own: an agent names nobody.
+          if (personal || o.source === 'schedule') for (const a of mentionedIn(text, d.state.agents.filter((x) => thread.members.includes(x.id)))) (state.named ??= {})[a.id] = message.seq
           beginRound(d, threadId, talk, thread.members)
         } else if (goal) {
           const g = goalIn(d, goal.id)!
@@ -970,6 +987,7 @@ export function createEngine(deps: EngineDeps) {
       commit((d) => {
         const t = d.thread(threadId)
         d.state.jobs = d.state.jobs.filter((j) => j.threadId !== threadId || j.kind !== 'reply')
+        delete t.named
         if (t.talk) t.talk = { ...t.talk, rounds: t.talk.round, due: t.talk.due.filter((id) => runIn(id, threadId)), answered: true }
       })
       advance(threadId)

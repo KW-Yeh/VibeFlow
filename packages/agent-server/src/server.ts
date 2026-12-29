@@ -579,7 +579,8 @@ export function createAgentServer(deps: AgentServerDeps) {
         if (!room) return void d.state.rooms.push({ id, name, members, createdAt: deps.now() })
         Object.assign(room, { name, members })
         d.state.jobs = d.state.jobs.filter((j) => j.threadId !== id || members.includes(j.agentId))
-        const { talk } = d.thread(id)
+        const { talk, named } = d.thread(id)
+        for (const m of Object.keys(named ?? {})) if (!members.includes(m)) delete named![m]
         if (talk) talk.due = talk.due.filter((m) => members.includes(m))
       })
       engine.advance(id)

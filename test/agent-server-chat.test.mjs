@@ -4,6 +4,7 @@ import fs from 'node:fs'
 import { EventBus } from '../packages/core/src/events.ts'
 import { createLocalTransport } from '../packages/core/src/local-transport.ts'
 import { createAgentServerClient } from '../packages/agent-server/src/client.ts'
+import { mentionedIn } from '../packages/agent-server/src/prompts.ts'
 import { inOrder, pickNext } from '../packages/agent-server/src/queue.ts'
 import { makeAgents, NOW, until } from './support/agents.mjs'
 import { makeTmpDirSync } from './support/tmp.mjs'
@@ -283,4 +284,92 @@ test('with no agent nothing is started and nothing is written', async () => {
   assert.deepEqual(h.call('state').agents, [])
   await h.server.stop()
   assert.deepEqual(fs.readdirSync(h.dir), [])
+})
+
+const MUST = /你被點名了，一定要回覆/
+const MAY_PASS = /話不是對你說的，就只回覆「略過」/
+/** A room of 甲 and 乙; `act` gets the name of who is asked and how many times it was before. */
+function named(act, over) {
+  const heard = { 甲: [], 乙: [] }
+  const h = makeAgents((turn) => {
+    const who = turn.options.systemPrompt.includes('甲') ? '甲' : '乙'
+    heard[who].push(turn.prompt)
+    return act(who, heard[who].length, turn)
+  }, over)
+  const [a, b] = ['甲', '乙'].map((name) => h.agent({ name }))
+  const { id } = h.call('room:save', { name: '會議', members: [a, b] })
+  h.server.start()
+  return { h, a, b, id, heard, post: (text, rounds = 1) => h.call('post', { threadId: id, text, rounds }), notes: () => h.said(id).filter((x) => x.startsWith('note: ')) }
+}
+
+test('a mention takes the longest member name at each @, and nothing glued to letters or digits', () => {
+  const members = ['小明', '小明明', 'Al', 'Alex', 'Mary Jane', '甲', '甲'].map((name, id) => ({ id, name }))
+  const who = (text) => mentionedIn(text, members).map((m) => m.id)
+  assert.deepEqual(who('@小明幫我看'), [0])
+  assert.deepEqual(who('問＠小明明，和@al。'), [1, 2])
+  assert.deepEqual(who('@Alex'), [3])
+  assert.deepEqual(who('@Alexa @Al2 a@Al 3@小明'), [])
+  assert.deepEqual(who('@mary jane: hi'), [4])
+  assert.deepEqual(who('@Mary 在嗎 @路人 小明'), [])
+  assert.deepEqual(who('@甲'), [5, 6], 'all who share the name')
+})
+
+test('one named with @ must answer, once; the others are told and may pass; an agent names nobody', async () => {
+  const { h, heard, post, notes } = named((who, n) => (n > 1 ? '略過' : who === '甲' ? '@乙 你呢？' : '好了'))
+  post('@甲 看一下', 3)
+  await h.idle()
+  assert.match(heard.甲[0], MUST)
+  assert.doesNotMatch(heard.甲[0], MAY_PASS)
+  assert.match(heard.乙[0], /使用者這則訊息點名了 甲。/)
+  assert.match(heard.乙[0], MAY_PASS)
+  assert.ok(heard.甲.length > 1 && heard.乙.length > 1)
+  for (const p of [...heard.甲.slice(1), ...heard.乙]) assert.doesNotMatch(p, MUST)
+  assert.deepEqual(notes(), [])
+  await h.server.stop()
+})
+
+test('one named that passes, says nothing or fails is told of by name', async () => {
+  const answers = { 1: '略過', 2: '', 3: { outcome: 'error', error: '找不到 CLI' }, 4: '在' }
+  const { h, heard, post, notes } = named((who, n) => (who === '甲' ? answers[n] : '略過'))
+  for (const text of ['@甲 一', '@甲 二', '@甲 三', '四']) {
+    post(text)
+    await h.idle()
+  }
+  assert.deepEqual(notes().filter((x) => x.includes('點名')), ['note: 甲被點名了，但回了略過。', 'note: 甲被點名了，但沒有回覆。', 'note: 甲被點名了，但沒有加入討論：找不到 CLI'])
+  assert.match(heard.甲[3], MUST, 'it still owes the answer to the third')
+  await h.server.stop()
+})
+
+test('one named while it is at an earlier message is asked next, and that earlier answer does not count', async () => {
+  let first
+  const { h, id, heard, post, notes } = named((who, n, turn) => {
+    if (who === '甲' && n === 1) return void (first = turn)
+    return '略過'
+  })
+  post('第一件')
+  await until(() => first, 'it was told')
+  post('@甲 第二件')
+  first.finish('略過')
+  await h.idle()
+  assert.doesNotMatch(heard.甲[0], MUST)
+  assert.match(heard.甲[1], MUST)
+  assert.deepEqual(notes(), ['note: 甲被點名了，但回了略過。'], 'once, for the turn that was asked')
+  assert.equal(h.state().threads[id].talk, undefined)
+  await h.server.stop()
+})
+
+test('stopping the talk drops the mention; stopping only the agent says it did not answer', async () => {
+  const { h, a, heard, post, notes, id } = named((who, n) => (who === '甲' && n < 3 ? undefined : '好'))
+  post('@甲 在嗎')
+  await until(() => heard.甲.length === 1, 'it was told')
+  h.call('talk:stop', id)
+  h.turns.find((t) => t.options.systemPrompt.includes('甲')).finish('略過')
+  await h.idle()
+  assert.deepEqual(notes(), [])
+  post('@甲 再一次')
+  await until(() => heard.甲.length === 2, 'it was told again')
+  h.call('agent:stop', a)
+  await h.idle()
+  assert.deepEqual(notes(), ['note: 甲被點名了，但還沒回覆就停下了。'])
+  await h.server.stop()
 })

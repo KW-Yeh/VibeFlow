@@ -109,7 +109,7 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 | `habitat.test.mjs` | `packages/core/src/habitat-service.ts`, `habitat-store.ts`, `service.ts` (habitat handlers) | an agent's character in each theme and what an older version kept, ids that try to leave the folder, the feature switched off; themes with fake sessions: a good file, a bad one, a restart |
 | `agent-server-boundary.test.mjs` | `packages/agent-server/src/` | what it may import from core, that core does not know it, what the page may use of it |
 | `agent-server-goals.test.mjs` | `engine.ts`, `verify.ts`, `prompts.ts` | goals with a fake CLI (`support/agents.mjs`): criteria of every kind, drafts, corrections, limits, questions, permissions, what a run's token may do |
-| `agent-server-chat.test.mjs` | `engine.ts`, `queue.ts`, `client.ts` | the queue's order and slots, one conversation, steering, rooms and their rounds, two frontends seeing the same events |
+| `agent-server-chat.test.mjs` | `engine.ts`, `queue.ts`, `client.ts` | the queue's order and slots, one conversation, steering, rooms, their rounds and who is named with @, two frontends seeing the same events |
 | `agent-server-restart.test.mjs` | `store.ts`, `engine.ts`, `processes.ts` | the server ending at every point where it writes, nothing done twice, processes left behind |
 | `agent-server-executors.test.mjs` | `executors/claude.ts`, `executors/codex.ts`, `permissions.ts` | messages as the real CLIs sent them, arguments without line breaks, what may be written |
 | `agent-server-triggers.test.mjs` | `triggers.ts`, `server.ts` | cron in a time zone, missed and overlapping times, webhooks and what they refuse, factory orders |

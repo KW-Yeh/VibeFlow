@@ -205,6 +205,8 @@ export interface ThreadState {
   /** Up to which message each agent was told. */
   heard: Record<string, number>
   talk?: Talk
+  /** In a room: named with @ by the person and not answered yet, and the message that last named it. */
+  named?: Record<string, number>
   /** The conversation is open in a terminal: nothing runs in it. */
   takeover?: { agentId: string; key: string }
   /** Times in a row an agent planned something here without a person taking part. */
