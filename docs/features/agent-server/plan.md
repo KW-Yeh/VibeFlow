@@ -1,6 +1,6 @@
 # Plan：Agent Server
 
-規格：[spec.md](spec.md)。尚未開始實作。
+規格：[spec.md](spec.md)。實作中，進度見「分段」。
 
 ## 套件與邊界
 
@@ -12,7 +12,7 @@ packages/agent-server/src/
   store.ts            state.json；events.ts：JSONL 附加、讀取、訂閱、保留期限
   queue.ts            純函式：下一個該做的是誰
   loop.ts             執行迴圈；verify.ts：條件與驗證者；limits.ts
-  recover.ts          重啟接手；processes.ts：程序群組的記錄與清理
+  recover.ts          重啟接手；processes.ts：找出並結束一次執行留下的程序
   effects.ts          對外動作的「準備做／結果」記錄
   triggers.ts         排程、webhook、稍後再做
   memory.ts           兩層記憶、版本、提案；review.ts：回顧
@@ -76,12 +76,13 @@ interface Session {
 | 啟動 | `claude -p --input-format stream-json --output-format stream-json --verbose --replay-user-messages` | `codex app-server --listen stdio://`，初始化後 `thread/start` |
 | 接續 | `--resume <id>` | `thread/resume` |
 | 插話 | stdin 再寫一則 user 訊息，以重播的訊息確認已讀 | `turn/steer`（要帶目前的 turn id） |
-| 中斷 | 控制訊息；逾時 5 秒就結束整個程序群組 | `turn/interrupt` |
+| 中斷 | 控制訊息 `interrupt`，指令會跟著停 | `turn/interrupt`，**但指令會繼續跑**，所以接著結束程序並清理 |
 | 權限 | `--permission-prompt-tool stdio` 的 `can_use_tool` 請求 | `item/*/requestApproval` |
 | 驗證者 | `--tools Read,Glob,Grep --json-schema …` | `sandbox: read-only`、`outputSchema` |
 
-- CLI 以獨立的程序群組啟動（Windows 用 `taskkill /T`；主程式已結束時，樹狀關係可能不完整，第 1 段要實測，必要時改用 Job Object）。清理前比對 pid 與啟動時間，不符就不碰。
-- agent 自行切換到其他程序群組的指令抓不到。清理後工作資料夾仍有變動時，目標變成「等你」。
+- 一個 step 一個 CLI 程序，做完就結束。清理不能靠程序群組：Claude 把每個指令放進自己的群組，整組結束後指令還活著（已實測）。改用兩個線索一起找：每個 CLI 帶一個只屬於這次執行的環境變數，子程序都會繼承；再加上從 CLI 的 pid 往下的程序樹。清理前比對 pid 與啟動時間，不符就不碰。
+- Linux 從 `/proc/*/environ` 找標記，macOS 用 `ps -E`，Windows 沒有標記可查，只靠父子關係。macOS 與 Windows 還沒實測。
+- 每個 step 結束都清一次，所以 agent 在背景啟動的程式不會留到下一步。
 - 看到不認得的事件就記下類型並略過；缺少 `end` 或格式不符則視為執行者錯誤，重試一次後變成「等你」。
 
 ### 回報指令
@@ -136,6 +137,20 @@ agent 用 `vibeflow agent report <continue|done|ask|wait>`、`plan`、`handoff` 
 | 被 SIGKILL 的 CLI 所啟動的指令 | **繼續執行到結束並寫入檔案**。所以有 D5 |
 | 唯讀驗證者與 `--json-schema` | 可行。逐條回傳通過與否和證據，在 `structured_output` 欄位 |
 
-沒有測：Codex（這台沒有安裝）、Windows 與 macOS、額度滿、中斷控制訊息、長時間執行。
+### 第 0 段（2026-12-29）
+
+Codex CLI 0.180.0 沒有登入，用本機的假模型端點驅動真的 `codex app-server`，所以協定與程序行為是真的，模型的反應不是。
+
+| 項目 | 結果 |
+|---|---|
+| Codex 插話、接續、權限確認、`outputSchema` | 可行。`turn/steer` 的內容在指令結束後送進模型；`requestApproval` 回覆 `accept` 後繼續；換程序用 `thread/resume` 接續 |
+| Codex `turn/interrupt` | 這一輪立刻結束，**但執行中的指令繼續寫檔案** |
+| Codex 被 SIGKILL | 沙盒裡的指令跟著結束 |
+| Codex 協定型別 | `codex app-server generate-ts` 可以產生，之後升級時用來比對 |
+| Claude `interrupt` 控制訊息 | 立刻停下，指令也停；同一個程序可以繼續對話 |
+| Claude 對整個程序群組送 SIGKILL | **指令還活著**；用環境變數標記找得到它的每個子程序 |
+| Claude 額度 | `rate_limit_event` 帶有狀態與恢復時間。額度滿的實際事件沒有觸發過，以欄位推定 |
+
+沒有測：已登入的 Codex、`ANTHROPIC_API_KEY`（這台沒有）、Windows 與 macOS、真的額度滿。
 
 文件來源：[Claude Code headless](https://code.claude.com/docs/en/headless)、[CLI reference](https://code.claude.com/docs/en/cli-reference)、[Codex app-server](https://learn.chatgpt.com/docs/app-server)。`turn/steer`、`turn/interrupt` 與核准請求在 Codex 文件中沒有標成實驗性。

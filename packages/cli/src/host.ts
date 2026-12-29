@@ -17,6 +17,7 @@ import { createUpdateMonitor, UPDATE_CHECK_INTERVAL_MS } from './update-check'
 import { needsSudo, openUpdateTerminal } from './update-terminal'
 import { findBrew, openTmuxInstallTerminal, tmuxSetup } from './tmux-setup'
 import { hasTmux } from '../../core/src/tmux-backend'
+import { createAgentHost } from './agent-host'
 import { INSTALL_POLL_INTERVAL_MS, watchInstalledVersion } from './self-update'
 
 /**
@@ -102,6 +103,7 @@ export async function startHost(options: HostOptions): Promise<HostStart> {
     })
     const core = createCore({ sessions, bus, version: options.version, titleTranslator: claudeTitleTranslator })
     const remote = createRemote({ userDataDir: options.userDataDir, bus, port: core.remote, version: options.version })
+    const agents = await createAgentHost({ core, bus, userDataDir: options.userDataDir })
     let updateTimer: ReturnType<typeof setInterval> | null = null
     let installTimer: ReturnType<typeof setInterval> | null = null
     const packageRoot = options.cliEntry ? path.dirname(path.dirname(options.cliEntry)) : null
@@ -122,6 +124,7 @@ export async function startHost(options: HostOptions): Promise<HostStart> {
     const handlers: CoreHandlers = {
       ...core.handlers,
       ...remote.handlers,
+      ...agents.handlers,
       // `vibeflow shutdown`. Replies first, then stops.
       'host:shutdown': () => {
         setTimeout(() => void stop(), 50)
@@ -152,12 +155,14 @@ export async function startHost(options: HostOptions): Promise<HostStart> {
       staticDir: options.staticDir,
       port: options.port ?? DEFAULT_HOST_PORT,
       fallbackToFreePort: options.port === undefined,
+      onHook: agents.hook,
       backgroundFile: () => backgroundFile(path.dirname(getStorePath()), getSettings()),
     })
     lock.port = server.port
     updateLock(options.userDataDir, lock)
     const stopWatch = core.watchStore()
     core.warmModelCatalog()
+    agents.start()
     void remote.start().catch((err) => console.error('[remote] could not start:', (err as Error).message))
     let requestRestart: (version: string) => void = () => {}
     const restartRequested = new Promise<string>((resolve) => { requestRestart = resolve })
@@ -193,6 +198,8 @@ export async function startHost(options: HostOptions): Promise<HostStart> {
         if (installTimer) clearInterval(installTimer)
         stopWatch()
         remote.stop()
+        // Before core: what an agent's own commands reach must outlive them.
+        await agents.stop().catch((err: Error) => console.error('[agent-server]', err.message))
         core.shutdown()
         await server.close()
         releaseLock(options.userDataDir)

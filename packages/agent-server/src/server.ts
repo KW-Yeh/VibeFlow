@@ -1,0 +1,824 @@
+/*
+ * The Agent Server (docs/features/agent-server): what the frontends can ask of
+ * it, and what comes in on the clock. It runs inside the VibeFlow host, which
+ * gives it everything of the outside as `AgentServerDeps`.
+ */
+import fs from 'node:fs'
+import path from 'node:path'
+import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
+import type { AgentCliId } from '../../core/src/agents'
+import { createHeartbeat, type HeartbeatClock } from '../../core/src/heartbeat'
+import { createEngine, type EngineDeps, type Report } from './engine'
+import { createPaths, listFiles, readText, removeFolder } from './files'
+import { action, criteria, fail, invalid, limits, line, profile, record, text, when, whole } from './input'
+import { createMemory, NEW_MEMORY, USER } from './memory'
+import { REVIEW_SCHEMA, REVIEW_SYSTEM, recordText, reviewPrompt } from './prompts'
+import { gist, proposalsFrom } from './review'
+import { addShared, deleteShared, listShared, readBase64, readShared } from './shared'
+import { createStore, isId, writeDurable, type Draft } from './store'
+import { nextCron } from './triggers'
+import {
+  directThreadId, GOAL_OVER, goalThreadId, LIMITS, LOBBY,
+  type AgentView, type Effect, type Goal, type MemoryStat, type NoticePayload, type Schedule, type ServerAgent, type ServerSnapshot, type ThreadEvent, type ThreadView, type TriggerAction,
+} from './types'
+
+/** Later than this and the time was missed: the computer slept or VibeFlow was not running. */
+const LATE_MS = 5 * 60_000
+const KEEP_DETAIL_MS = 30 * 24 * 3600_000
+const QUOTA_MS = 15 * 60_000
+const DELTA_MS = 80
+const CHANGED_MS = 60
+
+export interface FactoryPort {
+  /** `origin` is the order's own number: the same one never makes a second order. */
+  submit(order: { origin: string; text: string; projectPath: string }): Promise<{ id: string }>
+  /** What became of an order; `settled` once all of it is over. */
+  find(origin: string): { id: string; settled?: string } | null
+}
+
+export interface TerminalPort {
+  /** Opens the agent's own conversation in a terminal session of that key. */
+  open(key: string, agent: ServerAgent, sessionId: string, cwd: string, dirs: { read: string[]; write: string[] }, ended: () => void): Promise<void>
+  /** One a host before this one opened is still there, and is followed again. */
+  resume(key: string, cwd: string, ended: () => void): Promise<boolean>
+  alive(key: string): Promise<boolean>
+  close(key: string): Promise<void>
+}
+
+export interface AgentServerDeps extends Pick<EngineDeps, 'executors' | 'autoMode' | 'env' | 'library' | 'startedAt' | 'endRun'> {
+  dir: string
+  now(): number
+  clock?: HeartbeatClock
+  emit(channel: string, payload: unknown): void
+  /** How the agents' own command is run, or null when there is no CLI to call. */
+  cli: { node: string; args: string[] } | null
+  probe(cli: AgentCliId): Promise<boolean>
+  factory?: FactoryPort
+  terminal?: TerminalPort
+  keepAwake?(on: boolean): void
+  saveSkill?(name: string, description: string, body: string): void
+}
+
+const hash = (secret: string) => createHash('sha256').update(secret).digest('hex')
+export const takeoverKey = (agentId: string): string => `agent_t_${agentId}`
+export const isAgentTerminalKey = (key: string): boolean => /^agent_t_[A-Za-z0-9-]+$/.test(key)
+
+/** `vf-agent`, first on the PATH of every run. */
+export function writeWrappers(bin: string, { node, args }: { node: string; args: string[] }): void {
+  const quote = (s: string) => `'${s.replace(/'/g, `'\\''`)}'`
+  const sh = `#!/bin/sh\nexec ${[node, ...args].map(quote).join(' ')} agent "$@"\n`
+  const cmd = `@echo off\r\n${[node, ...args].map((s) => `"${s.replace(/%/g, '%%')}"`).join(' ')} agent %*\r\n`
+  for (const [name, body] of [['vf-agent', sh], ['vf-agent.cmd', cmd]]) {
+    const file = path.join(bin, name)
+    if (readText(file) !== body) writeDurable(file, body)
+    fs.chmodSync(file, 0o755)
+  }
+}
+
+export type AgentServer = ReturnType<typeof createAgentServer>
+
+export function createAgentServer(deps: AgentServerDeps) {
+  const paths = createPaths(deps.dir)
+  const store = createStore(deps.dir, { now: deps.now, onEvent: (threadId, event) => deps.emit('agentServer:event', { threadId, event }) })
+  const memory = createMemory(paths, deps.now)
+  let closed = false
+
+  // ---------------------------------------------------------------- telling the frontends
+
+  let changing: ReturnType<typeof setTimeout> | null = null
+  let sent = ''
+  function changed(): void {
+    if (closed || changing) return
+    changing = setTimeout(() => {
+      changing = null
+      if (closed) return
+      const next = snapshot()
+      const json = JSON.stringify(next)
+      if (json === sent) return
+      sent = json
+      deps.keepAwake?.(next.running > 0)
+      deps.emit('agentServer:changed', next)
+    }, CHANGED_MS)
+    changing.unref?.()
+  }
+
+  const deltas = new Map<string, { threadId: string; agentId: string; text: string }>()
+  let sending: ReturnType<typeof setTimeout> | null = null
+  function delta(threadId: string, agentId: string, said: string): void {
+    const key = `${threadId} ${agentId}`
+    deltas.set(key, { threadId, agentId, text: (deltas.get(key)?.text ?? '') + said })
+    sending ??= setTimeout(() => {
+      sending = null
+      for (const d of deltas.values()) deps.emit('agentServer:delta', d)
+      deltas.clear()
+    }, DELTA_MS)
+  }
+
+  // ---------------------------------------------------------------- the engine
+
+  const engine = createEngine({
+    store, paths, now: deps.now, executors: deps.executors, autoMode: deps.autoMode, library: deps.library, startedAt: deps.startedAt, endRun: deps.endRun,
+    canReport: Boolean(deps.cli),
+    env() {
+      const env = deps.env()
+      if (!deps.cli) return env
+      writeWrappers(paths.bin, deps.cli)
+      const key = Object.keys(env).find((k) => k.toLowerCase() === 'path') ?? 'PATH'
+      return { ...env, [key]: [paths.bin, env[key]].filter(Boolean).join(path.delimiter) }
+    },
+    delta,
+    notice: (payload: NoticePayload) => deps.emit('agentServer:notify', payload),
+    quota: () => heartbeat.sync(),
+    changed,
+    wrote(agentId) {
+      const agent = store.state.agents.find((a) => a.id === agentId)
+      const why = agent && memory.settle(agent)
+      if (why) engine.commit((d) => d.add(directThreadId(agentId), { type: 'message', from: 'note', text: `${agent.name}寫進記憶的內容${why}，已經還原成上一個版本。` }))
+    },
+    versions: (agentId) => ({ agent: memory.latest(store.state.agents.find((a) => a.id === agentId)!), user: memory.latest(USER) }),
+    waitsForFactory: (goalId) => store.state.effects.some((e) => e.goalId === goalId && e.status !== 'settled'),
+    review: {
+      async options(job) {
+        const goal = store.state.goals.find((g) => g.id === job.goalId)
+        const agent = store.state.agents.find((a) => a.id === job.agentId)
+        if (!goal || !agent) return null
+        const prompt = reviewPrompt({ goal, record: recordText(store.events(goalThreadId(goal.id))), memory: memory.read(agent), user: memory.read(USER), rejected: store.state.rejected.slice(-30) })
+        return { prompt, systemPrompt: REVIEW_SYSTEM, schema: REVIEW_SCHEMA }
+      },
+      done(job, result) {
+        const goal = store.state.goals.find((g) => g.id === job.goalId)
+        if (!goal) return
+        const { rejected, proposals } = store.state
+        const made = proposalsFrom({ structured: result.structured, goal, events: store.events(goalThreadId(goal.id)), rejected, open: proposals, now: deps.now() })
+        if (made.length) engine.commit((d) => d.state.proposals.push(...made))
+      },
+    },
+  })
+
+  const heartbeat = createHeartbeat({
+    ...(deps.clock ? { clock: deps.clock } : {}),
+    waiting: () => (Object.entries(store.state.quota) as [AgentCliId, { since: number; resetsAt?: number; nextProbeAt?: number }][]).map(([agent, q]) => ({ taskId: agent, wait: { agent, phase: 'run' as const, ...q } })),
+    probe: deps.probe,
+    resume: async (cli) => {
+      engine.limitGone(cli as AgentCliId)
+      return 'done'
+    },
+    reschedule: (cli, nextProbeAt) => engine.commit((d) => { Object.assign(d.state.quota[cli as AgentCliId] ?? {}, { nextProbeAt }) }),
+    intervalMs: () => QUOTA_MS,
+  })
+
+  // ---------------------------------------------------------------- lookups
+
+  const needAgent = (id: unknown) => store.state.agents.find((a) => a.id === id) ?? fail('UNKNOWN_AGENT', '找不到這個 agent')
+  const needThread = (id: unknown) => engine.needThread(typeof id === 'string' ? id : '')
+  const needGoal = (id: unknown) => engine.needGoal(typeof id === 'string' ? id : '')
+  const needRoom = (id: unknown) => store.state.rooms.find((r) => r.id === id) ?? fail('UNKNOWN_ROOM', '只能更改或刪除自己建立的聊天室')
+  const needSchedule = (id: unknown) => store.state.schedules.find((s) => s.id === id) ?? fail('UNKNOWN_SCHEDULE', '找不到這個排程')
+  const needHook = (id: unknown) => store.state.hooks.find((h) => h.id === id) ?? fail('UNKNOWN_HOOK', '找不到這個 webhook')
+  const needProposal = (id: unknown) => store.state.proposals.find((p) => p.id === id) ?? fail('ALREADY_SETTLED', '這個提案已經處理過了')
+  const owner = (id: unknown) => (id === USER ? USER : needAgent(id))
+  const known = { agent: (id: unknown) => needAgent(id).id, thread: (id: unknown) => needThread(id).id }
+  const titleOf = (said: string) => {
+    const first = said.split('\n').map((l) => l.trim()).find(Boolean) ?? ''
+    return first.length > 60 ? `${first.slice(0, 60)}…` : first
+  }
+  const fullLimits = (given: ReturnType<typeof limits>) => {
+    const merged = { ...store.state.settings.limits, ...given }
+    if (!merged.outputTokens) delete merged.outputTokens
+    return merged
+  }
+
+  // ---------------------------------------------------------------- what a frontend sees
+
+  function agentView(agent: ServerAgent): AgentView {
+    const { state } = store
+    const taken = Object.entries(state.threads).find(([, t]) => t.takeover?.agentId === agent.id)
+    const runs = state.runs.filter((r) => r.job.agentId === agent.id)
+    const working = runs.find((r) => !r.waiting)
+    const asks = runs.find((r) => r.waiting)
+    const goal = state.goals.find((g) => g.agentId === agent.id && ((g.status === 'waiting' && ['question', 'permission', 'error'].includes(g.waiting!.kind)) || g.status === 'draft'))
+    const what = working && engine.saysNow(working.id)
+    const say = (said: string | undefined) => (said ? { line: said.replace(/\s+/g, ' ').slice(0, 160) } : {})
+    return {
+      ...agent,
+      canTakeOver: Boolean(deps.terminal) && agent.agentCli === 'claude' && Boolean(state.threads[directThreadId(agent.id)]?.sessions[agent.id]),
+      ...(taken ? { status: 'terminal', line: '對話在終端機裡', threadId: taken[0] }
+        : working ? { status: 'working', ...say(what), threadId: working.job.threadId }
+        : asks ? { status: 'waiting', ...say(`要你確認 ${asks.waiting!.tool}：${asks.waiting!.text}`), threadId: asks.job.threadId }
+        : goal ? { status: 'waiting', ...say(goal.waiting?.reason ?? '完成條件寫好了，等你確認'), threadId: goalThreadId(goal.id) }
+        : { status: 'idle', ...(state.quota[agent.agentCli] ? { line: '用量額度已滿，恢復後自動繼續' } : {}) }),
+    }
+  }
+
+  function threadView(id: string): ThreadView {
+    const t = engine.threadOf(id)!
+    const kept = store.state.threads[id]
+    const waiting = store.state.runs.flatMap((r) => (r.job.threadId === id && r.waiting ? [{ agentId: r.job.agentId, request: r.waiting }] : []))
+    const busy = new Set([...store.state.runs.map((r) => r.job), ...store.state.jobs].filter((j) => j.threadId === id && j.kind !== 'review').map((j) => j.agentId))
+    return {
+      id, name: t.name, kind: t.kind, members: t.members, revision: store.last(id).message, talking: t.members.filter((m) => busy.has(m)),
+      ...(kept?.talk ? { talk: { round: kept.talk.round, rounds: kept.talk.rounds } } : {}),
+      ...(kept?.takeover ? { takeover: kept.takeover } : {}),
+      ...(waiting.length ? { waiting } : {}),
+    }
+  }
+
+  function snapshot(): ServerSnapshot {
+    const { state } = store
+    const judged = state.goals.filter((g) => g.firstPass !== undefined)
+    return {
+      agents: state.agents.map(agentView),
+      threads: [LOBBY, ...state.rooms.map((r) => r.id), ...state.agents.map((a) => directThreadId(a.id)), ...state.goals.map((g) => goalThreadId(g.id))].map(threadView),
+      goals: state.goals, schedules: state.schedules, hooks: state.hooks.map(({ secretHash: _secret, ...h }) => h), proposals: state.proposals,
+      settings: state.settings, quota: state.quota, running: state.runs.length, queued: state.jobs.length,
+      firstPass: { passed: judged.filter((g) => g.firstPass).length, judged: judged.length },
+    }
+  }
+
+  // ---------------------------------------------------------------- triggers
+
+  /** Does it in the same write as `also`, so it is neither lost nor done twice. Answers why not. */
+  function fire(what: TriggerAction, trigger: string, source: 'schedule' | 'webhook', note: string, external: string | undefined, also: (d: Draft, seq?: number) => void): string | null {
+    const said = note ? `${what.text}\n\n（${note}）` : what.text
+    const given = external === undefined ? {} : { external }
+    if (what.kind === 'goal') {
+      if (!store.state.agents.some((a) => a.id === what.agentId)) return '負責的 agent 已經刪除'
+      if (store.state.goals.some((g) => g.trigger === trigger && !GOAL_OVER.includes(g.status))) return '上一次的目標還沒做完，這次略過'
+      if (store.state.goals.length >= LIMITS.goals) return `目標已經有 ${LIMITS.goals} 個，請先刪除不需要的`
+      engine.createGoal({ agentId: what.agentId, text: said, title: titleOf(what.text), criteria: what.criteria, limits: fullLimits({}), trigger, source, ...given, level: 4, also })
+      return null
+    }
+    const thread = engine.threadOf(what.threadId)
+    if (!thread?.members.length) return '對話已經刪除，或裡面沒有 agent'
+    engine.post(what.threadId, said, { source, ...given, ...(what.rounds ? { rounds: what.rounds } : {}), also: (d, seq) => also(d, seq) })
+    return null
+  }
+
+  function stillAnswering(s: Schedule): boolean {
+    if (s.action.kind !== 'say' || !s.lastSeq) return false
+    const thread = engine.threadOf(s.action.threadId)
+    const kept = store.state.threads[s.action.threadId]
+    if (!thread) return false
+    return thread.kind === 'direct' || thread.kind === 'goal' ? thread.members.some((m) => (kept?.heard[m] ?? 0) < s.lastSeq!) : Boolean(kept?.talk)
+  }
+
+  function runSchedule(s: Schedule, now: number): void {
+    const late = now - (s.nextAt ?? now) > LATE_MS
+    const nextAt = s.when.kind === 'cron' ? nextCron(s.when.cron, s.when.timezone, now) ?? undefined : undefined
+    const settle = (lastNote: string | undefined, d: Draft, seq?: number) => {
+      // What an agent planned is over once it was said; the person's own stays to be seen.
+      if (s.when.kind === 'once' && s.by === 'agent' && !lastNote) {
+        d.state.schedules = d.state.schedules.filter((x) => x.id !== s.id)
+        return
+      }
+      const mine = d.state.schedules.find((x) => x.id === s.id)
+      if (!mine) return
+      Object.assign(mine, { nextAt, lastAt: now, lastNote, enabled: nextAt !== undefined && mine.enabled, ...(seq ? { lastSeq: seq } : {}) })
+    }
+    const why = late && s.missed === 'skip' ? '錯過了時間，依設定略過'
+      : stillAnswering(s) ? '上一次還沒回應完，這次略過'
+      : fire(s.action, `schedule:${s.id}`, 'schedule', late ? `原本的時間是 ${new Date(s.nextAt!).toLocaleString('zh-TW', { ...(s.when.kind === 'cron' ? { timeZone: s.when.timezone } : {}) })}，當時 VibeFlow 沒有在執行` : '', undefined, (d, seq) => settle(undefined, d, seq))
+    if (why) engine.commit((d) => settle(why, d))
+  }
+
+  const calls = new Map<string, number[]>()
+  /** What a program on this computer sent to a webhook's address. */
+  function hook(id: string, secret: string, body: string): { status: number; text: string } {
+    const found = isId(id) ? store.state.hooks.find((h) => h.id === id) : undefined
+    const right = found && secret && timingSafeEqual(Buffer.from(hash(secret)), Buffer.from(found.secretHash))
+    // One answer for both, so ids cannot be tried out.
+    if (!found || !right) return { status: 401, text: 'Unknown webhook or wrong secret' }
+    if (!found.enabled) return { status: 403, text: 'This webhook is turned off' }
+    if (Buffer.byteLength(body) > LIMITS.hookBytes) return { status: 413, text: 'Too large' }
+    const now = deps.now()
+    const recent = (calls.get(id) ?? []).filter((at) => now - at < 60_000)
+    if (recent.length >= LIMITS.hookPerMinute) return { status: 429, text: 'Too many requests' }
+    calls.set(id, [...recent, now])
+    try {
+      const mark = (d: Draft, lastNote?: string) => Object.assign(d.state.hooks.find((h) => h.id === id) ?? {}, { lastAt: now, lastNote })
+      const why = fire(found.action, `hook:${id}`, 'webhook', '', body, (d) => mark(d))
+      if (!why) return { status: 202, text: 'Accepted' }
+      engine.commit((d) => mark(d, why))
+      return { status: 409, text: why }
+    } catch (err) {
+      return { status: 500, text: (err as Error).message }
+    }
+  }
+
+  // ---------------------------------------------------------------- the factory
+
+  /** Told to the thread that sent it, and the agent goes on. */
+  function settleOrder(e: Effect, factoryId: string, said: string): void {
+    const also = (d: Draft) => {
+      const mine = d.state.effects.find((x) => x.id === e.id)
+      if (mine) Object.assign(mine, { status: 'settled', factoryId })
+      if (engine.threadOf(e.threadId)) d.add(e.threadId, { type: 'effect', effectId: e.id, what: '工廠', status: 'done', detail: said.slice(0, 2_000), link: { kind: 'factory', id: factoryId } })
+    }
+    const goal = store.state.goals.find((g) => g.id === e.goalId)
+    if (!engine.threadOf(e.threadId) || (goal && GOAL_OVER.includes(goal.status))) return engine.commit(also)
+    engine.post(e.threadId, '你交給工廠的工作結束了。', {
+      source: 'factory', external: said, level: 2,
+      also(d) {
+        also(d)
+        const g = goal && d.state.goals.find((x) => x.id === goal.id)
+        if (g?.status === 'waiting' && g.waiting?.kind === 'factory') engine.carryOn(d, g)
+        // `post` answered it as talk; the goal itself goes on instead.
+        if (g) d.state.jobs = d.state.jobs.filter((j) => j.threadId !== e.threadId || j.kind !== 'reply')
+      },
+    })
+  }
+
+  const submitting = new Set<string>()
+  async function sendOrder(e: Effect): Promise<string> {
+    const { factory } = deps
+    if (!factory) fail('NO_FACTORY', '這個 VibeFlow 沒有工廠可以交付')
+    if (submitting.has(e.id)) return ''
+    submitting.add(e.id)
+    try {
+      const id = factory!.find(e.id)?.id ?? (await factory!.submit({ origin: e.id, text: e.text, projectPath: e.projectPath })).id
+      engine.commit((d) => {
+        const mine = d.state.effects.find((x) => x.id === e.id)
+        if (!mine || mine.status !== 'started') return
+        Object.assign(mine, { status: 'submitted', factoryId: id })
+        if (engine.threadOf(e.threadId)) d.add(e.threadId, { type: 'effect', effectId: e.id, what: '工廠', status: 'started', detail: e.text.slice(0, 2_000), link: { kind: 'factory', id } })
+      })
+      return id
+    } catch (err) {
+      // Refused: there is nothing to look for later.
+      engine.commit((d) => { d.state.effects = d.state.effects.filter((x) => x.id !== e.id) })
+      throw err
+    } finally {
+      submitting.delete(e.id)
+    }
+  }
+
+  function checkOrders(): void {
+    for (const e of store.state.effects) {
+      if (e.status === 'started') void sendOrder(e).catch((err: Error) => settleOrder(e, '', `工廠沒有收下工作單：${err.message}`))
+      if (e.status !== 'submitted' || !deps.factory) continue
+      const found = deps.factory.find(e.id)
+      if (!found) settleOrder(e, e.factoryId ?? '', '這張工作單已經從工廠刪除，沒有結果。')
+      else if (found.settled !== undefined) settleOrder(e, found.id, found.settled)
+    }
+  }
+
+  // ---------------------------------------------------------------- in a terminal
+
+  function released(agentId: string): void {
+    if (closed) return
+    engine.commit((d) => {
+      for (const [id, t] of Object.entries(d.state.threads)) {
+        if (t.takeover?.agentId !== agentId) continue
+        delete t.takeover
+        d.add(id, { type: 'message', from: 'note', text: '終端機關閉了，對話從這裡接著進行。在終端機裡說的話不會出現在這裡，但它記得。' })
+      }
+    })
+    engine.pump()
+  }
+
+  /** Its session's client went away: with the session, or only the client. */
+  const ended = (key: string, agentId: string) => () => {
+    void deps.terminal!.alive(key).then((alive) => alive || released(agentId)).catch(() => {})
+  }
+
+  async function resumeTerminals(): Promise<void> {
+    for (const { takeover: t } of Object.values(store.state.threads)) {
+      const agent = t && store.state.agents.find((a) => a.id === t.agentId)
+      if (t && !(agent && (await deps.terminal?.resume(t.key, paths.agent(agent), ended(t.key, agent.id))))) released(t.agentId)
+    }
+  }
+
+  async function checkTerminals(): Promise<void> {
+    for (const t of Object.values(store.state.threads)) if (t.takeover && !(await deps.terminal?.alive(t.takeover.key))) released(t.takeover.agentId)
+  }
+
+  // ---------------------------------------------------------------- what an agent reports
+
+  /** Only for the run whose token it is, and only what its kind of work may say. */
+  async function report(payload: unknown): Promise<Record<string, unknown>> {
+    const p = record(payload)
+    const { run, report: keep } = engine.runOf(p.token)
+    const { job } = run
+    const only = (...kinds: string[]) => { if (!kinds.includes(job.kind)) fail('NOT_ALLOWED', '這一輪不能用這個指令') }
+    const note = () => text(p.note ?? '', 'note', 4_000)
+    const said = (max = 4_000) => text(p.text, 'text', max, 1)
+    const end = '已記下。這一輪到這裡結束，不要再做其他事。'
+    const kept = (r: Report) => {
+      keep(r)
+      return { note: end }
+    }
+    switch (p.kind) {
+      case 'continue':
+      case 'done':
+        only('step')
+        return kept({ kind: p.kind, note: note() })
+      case 'ask':
+        only('step')
+        return kept({ kind: 'ask', text: said() })
+      case 'wait':
+        only('step')
+        return kept({ kind: 'wait', text: said(1_000), until: deps.now() + whole(p.minutes, 'minutes', 1, 30 * 24 * 60) * 60_000 })
+      case 'criteria': {
+        only('draft')
+        const items = criteria(p.criteria)
+        if (!items.length) invalid('至少要有一個完成條件')
+        return kept({ kind: 'criteria', items })
+      }
+      case 'plan':
+        only('step')
+        engine.plan(job.goalId!, said(20_000))
+        return { note: '計畫已更新，接著做。' }
+      case 'later': {
+        only('reply')
+        const minutes = whole(p.minutes, 'minutes', 1, 30 * 24 * 60)
+        const what = said(4_000)
+        if ((store.state.threads[job.threadId]?.wakes ?? 0) >= LIMITS.wakes) fail('TOO_MANY', `使用者沒有參與的情況下，最多連續約 ${LIMITS.wakes} 次。先回報使用者`)
+        if (store.state.schedules.length >= LIMITS.schedules) fail('TOO_MANY', '排程已經滿了，請使用者刪掉一些')
+        const at = deps.now() + minutes * 60_000
+        engine.commit((d) => {
+          const t = d.thread(job.threadId)
+          t.wakes = (t.wakes ?? 0) + 1
+          d.state.schedules.push({ id: randomUUID().slice(0, 8), name: titleOf(what), when: { kind: 'once', at }, action: { kind: 'say', threadId: job.threadId, text: `這是${needAgent(job.agentId).name}之前約定的事：${what}` }, missed: 'once', enabled: true, by: 'agent', nextAt: at, createdAt: deps.now() })
+        })
+        return { at: new Date(at).toISOString() }
+      }
+      case 'handoff': {
+        only('step', 'reply')
+        const agent = needAgent(job.agentId)
+        if (!agent.projectPath) fail('NO_PROJECT', '你沒有指定的專案，請使用者先在設定裡選一個')
+        const order = said(LIMITS.text)
+        // The same order for the same goal is the one already sent: a step that is done again asks again.
+        const before = store.state.effects.find((e) => e.threadId === job.threadId && e.text === order && (e.goalId || e.status !== 'settled'))
+        const effect: Effect = before ?? { id: randomUUID(), runId: run.id, threadId: job.threadId, ...(job.goalId ? { goalId: job.goalId } : {}), kind: 'factory', status: 'started', text: order, projectPath: agent.projectPath!, at: deps.now() }
+        if (!before) engine.commit((d) => d.state.effects.push(effect))
+        const id = before?.factoryId ?? await sendOrder(effect)
+        return { factoryId: id, note: before ? `這張工作單之前已經送出${before.status === 'settled' ? '，而且已經結束' : ''}，沒有重送。真的要再做一次，就寫明和上次有什麼不同。` : '已交給工廠。結束這一輪，做完會再叫你。' }
+      }
+      default:
+        return invalid('unknown report')
+    }
+  }
+
+  // ---------------------------------------------------------------- handlers
+
+  const removeGoals = async (match: (g: Goal) => boolean) => {
+    const ids = new Set(store.state.goals.filter(match).map((g) => g.id))
+    await engine.clear((j) => ids.has(j.goalId ?? '') || [...ids].some((id) => j.threadId === goalThreadId(id)))
+    engine.commit((d) => {
+      d.state.goals = d.state.goals.filter((g) => !ids.has(g.id))
+      d.state.effects = d.state.effects.filter((e) => !ids.has(e.goalId ?? ''))
+      d.state.proposals = d.state.proposals.filter((p) => !ids.has(p.goalId))
+      for (const id of ids) delete d.state.threads[goalThreadId(id)]
+    })
+    for (const id of ids) {
+      store.removeThread(goalThreadId(id))
+      removeFolder(paths.goal({ id }))
+    }
+  }
+  const removeThread = (id: string) => {
+    engine.commit((d) => {
+      delete d.state.threads[id]
+      d.state.schedules = d.state.schedules.filter((s) => s.action.kind !== 'say' || s.action.threadId !== id)
+    })
+    store.removeThread(id)
+    removeFolder(paths.shared(id))
+  }
+  const goalFile = (id: unknown, name: unknown) => {
+    const work = paths.work(needGoal(id))
+    if (typeof name !== 'string' || !listFiles(work, 10_000).includes(name)) fail('NO_FILE', '找不到這個檔案')
+    return path.join(work, name as string)
+  }
+
+  const handlers = {
+    'agentServer:state': () => snapshot(),
+    /** What came after `after`, oldest first. The page asks again from the last one it has. */
+    'agentServer:events': (payload: unknown) => {
+      const p = record(payload)
+      const { id } = needThread(p.threadId)
+      const all = store.events(id, p.after === undefined ? 0 : whole(p.after, 'after', 0, Number.MAX_SAFE_INTEGER))
+      const limit = p.limit === undefined ? 1000 : whole(p.limit, 'limit', 1, 5000)
+      // From the start only the end is worth having; from somewhere on there must be no gap.
+      return { events: p.after ? all.slice(0, limit) : all.slice(-limit), last: store.last(id).seq } satisfies { events: ThreadEvent[]; last: number }
+    },
+    'agentServer:output': (payload: unknown) => {
+      const p = record(payload)
+      const { id } = needThread(p.threadId)
+      if (!store.events(id).some((e) => e.type === 'tool-result' && e.full === p.file)) fail('NO_FILE', '找不到這份輸出')
+      return readText(path.join(paths.outputs(id), p.file as string)).slice(0, 2_000_000)
+    },
+    'agentServer:report': (payload: unknown) => report(payload),
+
+    'agentServer:agent:save': (payload: unknown) => {
+      const p = record(payload)
+      const input = profile(p)
+      const now = deps.now()
+      if (p.id !== undefined) {
+        const old = needAgent(p.id)
+        engine.commit((d) => {
+          const i = d.state.agents.findIndex((a) => a.id === old.id)
+          d.state.agents[i] = { id: old.id, ...input, createdAt: old.createdAt, updatedAt: now, ...(old.dir ? { dir: old.dir } : {}) }
+        })
+        return { id: old.id }
+      }
+      if (store.state.agents.length >= LIMITS.agents) fail('TOO_MANY', `最多 ${LIMITS.agents} 個 agent`)
+      const agent: ServerAgent = { id: randomUUID().slice(0, 8), ...input, createdAt: now, updatedAt: now }
+      writeDurable(paths.memory(agent), NEW_MEMORY)
+      memory.keep(agent, 'start')
+      engine.commit((d) => d.state.agents.push(agent))
+      return { id: agent.id }
+    },
+    'agentServer:agent:delete': async (id: unknown) => {
+      const agent = needAgent(id)
+      if (deps.terminal) await deps.terminal.close(takeoverKey(agent.id)).catch(() => {})
+      await removeGoals((g) => g.agentId === agent.id)
+      await engine.clear((j) => j.agentId === agent.id)
+      engine.commit((d) => {
+        d.state.agents = d.state.agents.filter((a) => a.id !== agent.id)
+        d.state.proposals = d.state.proposals.filter((p) => p.agentId !== agent.id)
+        d.state.schedules = d.state.schedules.filter((s) => s.action.kind !== 'goal' || s.action.agentId !== agent.id)
+        d.state.hooks = d.state.hooks.filter((h) => (h.action.kind === 'goal' ? h.action.agentId !== agent.id : h.action.threadId !== directThreadId(agent.id)))
+        for (const r of d.state.rooms) r.members = r.members.filter((m) => m !== agent.id)
+        for (const t of Object.values(d.state.threads)) {
+          delete t.sessions[agent.id]
+          if (t.takeover?.agentId === agent.id) delete t.takeover
+          if (t.talk) t.talk.due = t.talk.due.filter((m) => m !== agent.id)
+        }
+      })
+      removeThread(directThreadId(agent.id))
+      memory.forget(agent.id)
+      removeFolder(paths.agent(agent))
+    },
+    'agentServer:agent:stop': (id: unknown) => engine.stopAgent(needAgent(id).id),
+
+    'agentServer:room:save': (payload: unknown) => {
+      const p = record(payload)
+      const name = line(p.name, 'name', LIMITS.name, 1)
+      if (!Array.isArray(p.members) || p.members.length > LIMITS.agents) invalid('members must be a list of agents')
+      const members = [...new Set((p.members as unknown[]).map((id) => needAgent(id).id))]
+      if (p.id === undefined && store.state.rooms.length >= LIMITS.rooms) fail('TOO_MANY', `最多 ${LIMITS.rooms} 個聊天室`)
+      const id = p.id === undefined ? randomUUID().slice(0, 8) : needRoom(p.id).id
+      engine.commit((d) => {
+        const room = d.state.rooms.find((r) => r.id === id)
+        if (!room) return void d.state.rooms.push({ id, name, members, createdAt: deps.now() })
+        Object.assign(room, { name, members })
+        d.state.jobs = d.state.jobs.filter((j) => j.threadId !== id || members.includes(j.agentId))
+        const { talk } = d.thread(id)
+        if (talk) talk.due = talk.due.filter((m) => members.includes(m))
+      })
+      engine.advance(id)
+      return { id }
+    },
+    'agentServer:room:delete': async (value: unknown) => {
+      const { id } = needRoom(value)
+      await engine.clear((j) => j.threadId === id)
+      engine.commit((d) => { d.state.rooms = d.state.rooms.filter((r) => r.id !== id) })
+      removeThread(id)
+    },
+
+    'agentServer:post': (payload: unknown) => {
+      const p = record(payload)
+      const { id } = needThread(p.threadId)
+      if (p.mode !== undefined && !['steer', 'queue', 'instead'].includes(p.mode as string)) invalid('mode must be steer, queue or instead')
+      const rounds = p.rounds === undefined ? 1 : whole(p.rounds, 'rounds', 1, LIMITS.rounds)
+      return { seq: engine.post(id, text(p.text, 'text', LIMITS.text, 1), { rounds, ...(p.mode ? { mode: p.mode as 'steer' } : {}) }) }
+    },
+    'agentServer:talk:stop': (id: unknown) => engine.stopTalk(needThread(id).id),
+    'agentServer:answer': (payload: unknown) => {
+      const p = record(payload)
+      if (p.decision !== 'once' && p.decision !== 'goal' && p.decision !== 'deny') invalid('decision must be once, goal or deny')
+      engine.answer(text(p.requestId, 'requestId', 200, 1), p.decision as 'once')
+    },
+
+    'agentServer:files': (id: unknown) => {
+      const dir = paths.shared(needThread(id).id)
+      return { dir, files: listShared(dir) }
+    },
+    'agentServer:file:read': (payload: unknown) => {
+      const p = record(payload)
+      return readShared(paths.shared(needThread(p.threadId).id), p.name)
+    },
+    'agentServer:file:add': (payload: unknown) => {
+      const p = record(payload)
+      if (typeof p.dataBase64 !== 'string') invalid('dataBase64 must be a string')
+      return addShared(paths.shared(needThread(p.threadId).id), p.name, Buffer.from(p.dataBase64 as string, 'base64'))
+    },
+    'agentServer:file:delete': (payload: unknown) => {
+      const p = record(payload)
+      deleteShared(paths.shared(needThread(p.threadId).id), p.name)
+    },
+
+    'agentServer:goal:create': (payload: unknown) => {
+      const p = record(payload)
+      const agent = needAgent(p.agentId)
+      const said = text(p.text, 'text', LIMITS.text, 1)
+      if (store.state.goals.length >= LIMITS.goals) fail('TOO_MANY', `目標已經有 ${LIMITS.goals} 個，請先刪除不需要的`)
+      const title = p.title === undefined || p.title === '' ? titleOf(said) : line(p.title, 'title', 100, 1)
+      return { id: engine.createGoal({ agentId: agent.id, text: said, title, criteria: criteria(p.criteria), limits: fullLimits(limits(p.limits)), ...(p.priority === true ? { priority: true } : {}) }) }
+    },
+    'agentServer:goal:criteria': (payload: unknown) => {
+      const p = record(payload)
+      engine.setCriteria(needGoal(p.id).id, criteria(p.criteria))
+    },
+    'agentServer:goal:resume': (payload: unknown) => {
+      const p = record(payload)
+      engine.resumeGoal(needGoal(p.id).id, limits(p.limits))
+    },
+    'agentServer:goal:priority': (payload: unknown) => {
+      const p = record(payload)
+      const { id } = needGoal(p.id)
+      engine.commit((d) => {
+        for (const item of [engine.goalIn(d, id)!, ...d.state.jobs.filter((j) => j.goalId === id)]) item.priority = p.priority === true
+      })
+    },
+    'agentServer:goal:stop': (id: unknown) => engine.stopGoal(needGoal(id).id),
+    'agentServer:goal:delete': async (value: unknown) => {
+      const { id } = needGoal(value)
+      await removeGoals((g) => g.id === id)
+    },
+    'agentServer:goal:report': (id: unknown) => engine.readReport(needGoal(id).id),
+    'agentServer:goal:files': (id: unknown) => {
+      const dir = paths.work(needGoal(id))
+      return { dir, files: listFiles(dir) }
+    },
+    'agentServer:goal:file': (payload: unknown) => {
+      const p = record(payload)
+      const file = goalFile(p.id, p.name)
+      return readBase64(file, fs.statSync(file).size)
+    },
+
+    'agentServer:memory:read': (id: unknown) => memory.read(owner(id)),
+    'agentServer:memory:write': (payload: unknown) => {
+      const p = record(payload)
+      if (typeof p.text !== 'string') invalid('text must be a string')
+      memory.write(owner(p.id), p.text as string, 'person')
+      changed()
+    },
+    'agentServer:memory:versions': (id: unknown) => {
+      const who = owner(id)
+      if (who !== USER) memory.keep(who, 'agent')
+      const goals = store.state.goals.filter((g) => g.firstPass !== undefined && g.memory && (who === USER || g.agentId === who.id))
+      const stats = new Map<number, MemoryStat>()
+      for (const g of goals) {
+        const version = who === USER ? g.memory!.user : g.memory!.agent
+        const s = stats.get(version) ?? { version, judged: 0, passed: 0 }
+        stats.set(version, { version, judged: s.judged + 1, passed: s.passed + (g.firstPass ? 1 : 0) })
+      }
+      return { versions: memory.versions(who), stats: [...stats.values()] }
+    },
+    'agentServer:memory:version': (payload: unknown) => {
+      const p = record(payload)
+      return memory.readVersion(owner(p.id), whole(p.version, 'version', 1, 1e9))
+    },
+    'agentServer:proposal:accept': (payload: unknown) => {
+      const p = record(payload)
+      const proposal = needProposal(p.id)
+      // As the person changed it, if they did.
+      const body = p.text === undefined ? proposal.text : text(p.text, 'text', LIMITS.text, 1)
+      if (proposal.layer === 'skill') {
+        if (!deps.saveSkill) fail('NO_LIBRARY', '這個 VibeFlow 沒有 Library')
+        deps.saveSkill!(proposal.title, proposal.why, body)
+      } else memory.append(proposal.layer === 'user' ? USER : needAgent(proposal.agentId), body)
+      engine.commit((d) => { d.state.proposals = d.state.proposals.filter((x) => x.id !== proposal.id) })
+    },
+    'agentServer:proposal:reject': (id: unknown) => {
+      const proposal = needProposal(id)
+      engine.commit((d) => {
+        d.state.proposals = d.state.proposals.filter((x) => x.id !== proposal.id && gist(x.text) !== gist(proposal.text))
+        d.state.rejected = [...d.state.rejected, proposal.text].slice(-500)
+      })
+    },
+
+    'agentServer:schedule:save': (payload: unknown) => {
+      const p = record(payload)
+      const old = p.id === undefined ? undefined : needSchedule(p.id)
+      if (!old && store.state.schedules.length >= LIMITS.schedules) fail('TOO_MANY', `最多 ${LIMITS.schedules} 個排程`)
+      const at = when(p.when, deps.now())
+      if (p.missed !== undefined && p.missed !== 'once' && p.missed !== 'skip') invalid('missed must be once or skip')
+      const next: Schedule = {
+        id: old?.id ?? randomUUID().slice(0, 8), name: line(p.name, 'name', 100, 1), when: at, action: action(p.action, known), missed: (p.missed as 'once') ?? 'once',
+        enabled: p.enabled !== false, by: old?.by ?? 'person', createdAt: old?.createdAt ?? deps.now(), nextAt: at.kind === 'once' ? at.at : nextCron(at.cron, at.timezone, deps.now()) ?? undefined,
+        ...(old?.lastAt ? { lastAt: old.lastAt } : {}), ...(old?.lastNote ? { lastNote: old.lastNote } : {}), ...(old?.lastSeq ? { lastSeq: old.lastSeq } : {}),
+      }
+      engine.commit((d) => { d.state.schedules = old ? d.state.schedules.map((s) => (s.id === old.id ? next : s)) : [...d.state.schedules, next] })
+      return { id: next.id }
+    },
+    'agentServer:schedule:enable': (payload: unknown) => {
+      const p = record(payload)
+      const s = needSchedule(p.id)
+      const enabled = p.enabled === true
+      if (enabled && s.when.kind === 'once' && s.when.at <= deps.now()) fail('INVALID_REQUEST', '時間已經過了，請改成之後的時間')
+      const nextAt = s.when.kind === 'once' ? s.when.at : nextCron(s.when.cron, s.when.timezone, deps.now()) ?? undefined
+      engine.commit((d) => { Object.assign(d.state.schedules.find((x) => x.id === s.id)!, { enabled, ...(enabled ? { nextAt } : {}) }) })
+    },
+    'agentServer:schedule:delete': (value: unknown) => {
+      const { id } = needSchedule(value)
+      engine.commit((d) => { d.state.schedules = d.state.schedules.filter((s) => s.id !== id) })
+    },
+
+    /** Its secret is shown this once. */
+    'agentServer:hook:create': (payload: unknown) => {
+      const p = record(payload)
+      if (store.state.hooks.length >= LIMITS.hooks) fail('TOO_MANY', `最多 ${LIMITS.hooks} 個 webhook`)
+      const secret = randomBytes(24).toString('base64url')
+      const id = randomUUID().slice(0, 8)
+      const made = { id, name: line(p.name, 'name', 100, 1), secretHash: hash(secret), action: action(p.action, known), enabled: true, createdAt: deps.now() }
+      engine.commit((d) => d.state.hooks.push(made))
+      return { id, secret, path: `/hooks/${id}` }
+    },
+    'agentServer:hook:enable': (payload: unknown) => {
+      const p = record(payload)
+      const { id } = needHook(p.id)
+      engine.commit((d) => { d.state.hooks.find((h) => h.id === id)!.enabled = p.enabled === true })
+    },
+    'agentServer:hook:delete': (value: unknown) => {
+      const { id } = needHook(value)
+      engine.commit((d) => { d.state.hooks = d.state.hooks.filter((h) => h.id !== id) })
+    },
+
+    'agentServer:settings': (payload: unknown) => {
+      const p = record(payload)
+      const given = {
+        ...(p.maxRunning === undefined ? {} : { maxRunning: whole(p.maxRunning, 'maxRunning', 1, 8) }),
+        ...(p.review === undefined ? {} : { review: p.review === true }),
+      }
+      const merged = fullLimits(limits(p.limits))
+      engine.commit((d) => { d.state.settings = { ...d.state.settings, ...given, limits: merged } })
+      engine.pump()
+    },
+
+    'agentServer:terminal:open': async (id: unknown) => {
+      const agent = needAgent(id)
+      const threadId = directThreadId(agent.id)
+      const kept = store.state.threads[threadId]
+      if (kept?.takeover) return { key: kept.takeover.key }
+      if (!deps.terminal || agent.agentCli !== 'claude') fail('NOT_SUPPORTED', '只有 Claude 的對話可以在終端機接手')
+      const sessionId = kept?.sessions[agent.id]?.id
+      if (!sessionId) fail('NO_SESSION', '還沒有對話可以接手，先跟它說一句話')
+      if (store.state.runs.some((r) => r.job.agentId === agent.id)) fail('BUSY', '它正在做事，停下後才能接手')
+      const key = takeoverKey(agent.id)
+      // First, so that nothing starts in it meanwhile.
+      engine.commit((d) => { d.thread(threadId).takeover = { agentId: agent.id, key } })
+      try {
+        await deps.terminal!.open(key, agent, sessionId!, paths.agent(agent), { read: [...(agent.projectPath ? [agent.projectPath] : []), paths.dir], write: [paths.shared(threadId)] }, ended(key, agent.id))
+      } catch (err) {
+        released(agent.id)
+        throw err
+      }
+      return { key }
+    },
+    'agentServer:terminal:close': async (id: unknown) => {
+      const agent = needAgent(id)
+      await deps.terminal?.close(takeoverKey(agent.id))
+      released(agent.id)
+    },
+  }
+
+  let pruned = 0
+  return {
+    handlers,
+    store,
+    paths,
+    engine,
+    memory,
+    hook,
+    snapshot,
+    heartbeat,
+
+    async start(): Promise<void> {
+      await resumeTerminals()
+      await engine.start()
+      if (closed) return
+      heartbeat.sync()
+      this.tick()
+    },
+
+    /** On the host's clock, every few seconds. */
+    tick(): void {
+      if (closed) return
+      const now = deps.now()
+      for (const s of store.state.schedules) {
+        if (!s.enabled || !s.nextAt || s.nextAt > now) continue
+        try {
+          runSchedule(s, now)
+        } catch (err) {
+          console.error('[agent-server] schedule', err)
+        }
+      }
+      checkOrders()
+      engine.tick()
+      void checkTerminals().catch(() => {})
+      if (now - pruned > 24 * 3600_000) {
+        pruned = now
+        store.prune(now - KEEP_DETAIL_MS)
+      }
+    },
+
+    async stop(): Promise<void> {
+      closed = true
+      heartbeat.stop()
+      for (const timer of [changing, sending]) if (timer) clearTimeout(timer)
+      await engine.stop()
+      deps.keepAwake?.(false)
+    },
+  }
+}

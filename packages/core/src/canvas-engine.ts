@@ -236,6 +236,8 @@ export interface CreateResearchInput {
   batch?: { parentId: string; batchKey: string }
   /** Where its tasks run once the plan is confirmed. */
   cloud?: CloudEnvironment
+  /** The number the order is found again by; see factory-orders.ts. */
+  origin?: string
 }
 
 export interface SubmitInput extends Omit<CreateResearchInput, 'title' | 'background'> {
@@ -664,6 +666,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       ...(attachments.length ? { attachments } : {}),
       ...(input.schedule === 'night' ? { schedule: 'night' as const } : {}),
       ...(input.cloud ? { cloud: input.cloud } : {}),
+      ...(input.origin ? { origin: input.origin } : {}),
       ...(input.batch ?? {}),
       ...(planSha ? { planSha } : {}),
       baseline: await workingFiles(input.projectPath),
@@ -1340,7 +1343,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     if (!text) fail('MISSING_TEXT', '要先寫想完成什麼')
     const link = PR_LINK.exec(text)
     if (link) {
-      const task = await adoptPr(input.projectPath, Number(link[2]), link[1], input.attachments)
+      const task = await adoptPr(input.projectPath, Number(link[2]), link[1], input.attachments, input.origin)
       // Chinese follows a link without a space, often after a comma.
       const wanted = text.slice(link[0].length).replace(/^[\s>)\]，。；：、）」』,.;:]+/, '').trim()
       // The first event of its watch: the person asked for this now, whatever the PR says.
@@ -1353,7 +1356,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
   }
 
   /** 接手既有 PR (AC-18): straight to a confirmed task bound to the PR's branch. */
-  async function adoptPr(projectPath: string, prNumber: number, repo?: string, files?: AttachmentInput[]): Promise<CanvasTask> {
+  async function adoptPr(projectPath: string, prNumber: number, repo?: string, files?: AttachmentInput[], origin?: string): Promise<CanvasTask> {
     const pr = await deps.lookUpPr(projectPath, prNumber)
     if (repo && repo.toLowerCase() !== pr.repo.toLowerCase()) fail('OTHER_REPO', `這個 PR 屬於 ${repo}，不是選擇的專案（${pr.repo}）`)
     if (!pr.mine) fail('NOT_YOUR_PR', `PR #${pr.number} 不是你開的，工廠只處理你自己的 PR`)
@@ -1370,6 +1373,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       baseBranch: pr.base,
       adoptedBranch: pr.branch,
       pr: { number: pr.number, url: pr.url },
+      ...(origin ? { origin } : {}),
       after: [],
       ...(attachments.length ? { attachments } : {}),
       suggestedLoop: builtinTemplateId('pr'),

@@ -20,6 +20,7 @@ import { readCanvas } from '../../core/src/canvas-store'
 import { isHabitatKey } from '../../core/src/habitat'
 import { factoryLists, findItem } from '../../core/src/factory-view'
 import { runCanvasCommand } from './canvas-command'
+import { runAgentCommand } from './agent-command'
 import { runTagCommand } from './tag-command'
 import { isWebDir, loginUrl, startHost, type HostOptions, type RunningHost } from './host'
 import { connectToHost } from './remote'
@@ -49,6 +50,7 @@ Usage:
   vibeflow report …        Morning reports: list | show --report <id> (vibeflow report --help)
   vibeflow taste …         The taste loop: list | show | metrics | add | approve | reject | retire | enforce | retro
   vibeflow canvas …        What a canvas research or node session reports: research kind | research done | node done
+  vibeflow agent …         Persistent agents: goals, chat, schedules, memory (vibeflow agent --help)
 
 Options:
   --profile dev|prod       Store profile (dev = the "(development)" store npm run dev uses)
@@ -427,6 +429,7 @@ export async function main(argv: string[]): Promise<number> {
   if (argv[0] === 'report') return runReportCommand(argv.slice(1))
   if (argv[0] === 'taste') return runTasteCommand(argv.slice(1))
   if (argv[0] === 'canvas') return runCanvasCommand(argv.slice(1))
+  if (argv[0] === 'agent') return runAgentCommand(argv.slice(1))
   let parsed
   try {
     parsed = parse(argv)

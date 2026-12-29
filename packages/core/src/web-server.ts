@@ -22,6 +22,10 @@ import type { CoreHandlers } from './service'
  *  4. `Host` must name this server on loopback, which defeats DNS rebinding.
  *  5. The lock file that hands the token to the TUI is 0600 (lock.ts).
  *
+ * A webhook (`POST /hooks/<id>`) is the other way in: it cannot reach the
+ * handler table, only `onHook`, which checks that webhook's own secret. A page
+ * in the browser cannot send that header here without a preflight, which is refused.
+ *
  * The one exception is PUBLIC_FILES: what a browser needs to install the board
  * as the VibeFlow app. The installer fetches them without our cookie, and they
  * say nothing about the user's board.
@@ -38,6 +42,8 @@ export interface WebServerOptions {
   fallbackToFreePort?: boolean
   /** The uploaded background image served at `/appearance/background`, or null when there is none. */
   backgroundFile?: () => { file: string; contentType: string } | null
+  /** What a program on this computer sent to `/hooks/<id>`, with the secret it gave. */
+  onHook?: (id: string, secret: string, body: string) => { status: number; text: string }
 }
 
 export interface WebServer {
@@ -51,6 +57,8 @@ export const TOKEN_COOKIE = 'vf_token'
 const WS_PATH = '/ws'
 const BACKGROUND_PATH = '/appearance/background'
 const PUBLIC_FILES = new Set(['/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/logo.svg'])
+/** A little over what a webhook takes, so that the answer can say so. */
+const MAX_HOOK = 128 * 1024
 /** Attachments travel base64 in one message. */
 const MAX_PAYLOAD = 256 * 1024 * 1024
 
@@ -139,12 +147,45 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
     res.end(body)
   }
 
+  function handleHook(req: http.IncomingMessage, res: http.ServerResponse, id: string, take: NonNullable<WebServerOptions['onHook']>) {
+    if (req.method !== 'POST' || req.headers.origin !== undefined) {
+      send(res, req.method === 'POST' ? 403 : 405, req.method === 'POST' ? 'Not for web pages' : 'POST only', { Connection: 'close' })
+      return
+    }
+    const secret = bearer(req.headers.authorization) ?? ''
+    if (!secret) {
+      send(res, 401, 'Missing secret', { Connection: 'close' })
+      return
+    }
+    const chunks: Buffer[] = []
+    let size = 0
+    req.on('data', (chunk: Buffer) => {
+      size += chunk.length
+      if (size > MAX_HOOK) {
+        if (!res.headersSent) send(res, 413, 'Too large', { Connection: 'close' })
+        req.destroy()
+        return
+      }
+      chunks.push(chunk)
+    })
+    req.on('end', () => {
+      if (res.headersSent) return
+      const answer = take(id, secret, Buffer.concat(chunks).toString('utf8'))
+      send(res, answer.status, answer.text)
+    })
+    req.on('error', () => {})
+  }
+
   function handleHttp(req: http.IncomingMessage, res: http.ServerResponse) {
     if (!allowedHosts().has(req.headers.host ?? '')) {
       send(res, 403, 'Forbidden host')
       return
     }
     const url = new URL(req.url ?? '/', `http://127.0.0.1:${port}`)
+    if (options.onHook && url.pathname.startsWith('/hooks/')) {
+      handleHook(req, res, url.pathname.slice('/hooks/'.length), options.onHook)
+      return
+    }
     const queryToken = url.searchParams.get('token')
     if (queryToken !== null) {
       if (!sameToken(queryToken, token)) {

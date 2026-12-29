@@ -1,0 +1,7 @@
+{
+  "name": "@vibeflow/agent-server",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Persistent agents that run goals to a verified result, behind every VibeFlow frontend.",
+  "type": "module"
+}
