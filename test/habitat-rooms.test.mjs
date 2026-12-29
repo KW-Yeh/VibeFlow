@@ -9,7 +9,7 @@ import { createNodePlatform, setPlatform } from '../packages/core/src/platform.t
 import { getStore } from '../packages/core/src/store.ts'
 import { agentDir, readHabitat, roomPath, sharedDir } from '../packages/core/src/habitat-store.ts'
 import { claudeProjectDir, hookEventsDir } from '../packages/core/src/progress-tracker.ts'
-import { roomPrompt } from '../packages/core/src/habitat-prompts.ts'
+import { mentionedIn, roomPrompt } from '../packages/core/src/habitat-prompts.ts'
 import { makeTmpDir } from './support/tmp.mjs'
 
 /**
@@ -327,4 +327,134 @@ test('nobody can speak in another\'s name, and a long history is cut from its st
   const long = make(Array.from({ length: 30 }, (_, i) => ({ seq: i + 1, at: 0, from: 'person', text: `第${i + 1}則${'字'.repeat(1000)}` })))
   assert.ok(long.length < 14_000)
   assert.ok(long.includes('第30則') && !long.includes('第1則字') && /更早的 \d+ 則略去/.test(long))
+})
+
+const MUST = /你被點名了，一定要回覆/
+const MAY_PASS = /話不是對你說的，就只回覆「略過」/
+const notes = async (said, id) => (await said(id)).filter(([who]) => who === 'note').map(([, text]) => text)
+const prompts = (heard, name) => heard.filter((h) => h.name === name).map((h) => h.prompt)
+
+test('a mention takes the longest member name at each @, and nothing glued to letters or digits', () => {
+  const members = ['小明', '小明明', 'Al', 'Alex', 'Mary Jane', '甲', '甲'].map((name, id) => ({ id, name }))
+  const named = (text) => mentionedIn(text, members).map((m) => m.id)
+  assert.deepEqual(named('@小明幫我看'), [0])
+  assert.deepEqual(named('問＠小明明，和@al。'), [1, 2])
+  assert.deepEqual(named('@Alex'), [3])
+  assert.deepEqual(named('@Alexa @Al2 a@Al 3@小明'), [])
+  assert.deepEqual(named('@mary jane: hi'), [4])
+  assert.deepEqual(named('@Mary 在嗎 @路人 小明'), [])
+  assert.deepEqual(named('@甲'), [5, 6], 'all who share the name')
+})
+
+test('the prompt says who was named: the named one must answer, the others may still pass', () => {
+  const [a, b] = ['甲', '乙'].map((name) => ({ id: name, name, strengths: [] }))
+  const make = (self, text, mustReply, from = 'person') => roomPrompt({ mark: 'm', room: '全體', shared: '/s', self, members: [a, b], messages: [{ seq: 1, at: 0, from, name: '乙', text }], round: 1, rounds: 2, mustReply })
+  const named = make(a, '@甲 在嗎', true)
+  assert.match(named, MUST)
+  assert.doesNotMatch(named, MAY_PASS)
+  const other = make(b, '@甲 在嗎')
+  assert.match(other, /使用者這則訊息點名了 甲。/)
+  assert.match(other, MAY_PASS)
+  assert.doesNotMatch(other, MUST)
+  assert.equal(make(a, '在嗎'), make(a, '在嗎', false))
+  assert.doesNotMatch(make(a, '在嗎'), /點名/)
+  assert.doesNotMatch(make(a, '@甲 換你', false, 'agent'), /點名/, 'agents name nobody')
+})
+
+test('a named one that answered is not held to it again, and an agent naming another holds it to nothing', async (t) => {
+  const { call, agent, heard, settled, said } = await setup(t, { 甲: (_, n) => (n === 1 ? '@乙 你呢？' : '略過'), 乙: (_, n) => (n === 1 ? '@甲 好了' : '略過') })
+  await agent('甲')
+  await agent('乙')
+  await call('room:post', { id: 'all', text: '@甲 看一下', rounds: 3 })
+  await settled()
+  const [first, ...later] = prompts(heard, '甲')
+  assert.match(first, MUST)
+  assert.ok(later.length, 'there was another round')
+  for (const prompt of [...later, ...prompts(heard, '乙')]) assert.doesNotMatch(prompt, MUST)
+  assert.deepEqual(await notes(said), [])
+})
+
+test('a named one that passes is named for it, and its pass is not posted', async (t) => {
+  const { call, agent, said, settled } = await setup(t, { 甲: () => '略過' })
+  await agent('甲')
+  await call('room:post', { id: 'all', text: '@甲 在嗎', rounds: 3 })
+  await settled()
+  assert.deepEqual(await said(), [['person', '@甲 在嗎'], ['note', '甲被點名了，但回了略過。']])
+})
+
+test('a named one that cannot start is told of once, with the reason', async (t) => {
+  const { call, agent, said, sessions, settled } = await setup(t, { 甲: () => '好' })
+  await agent('甲')
+  await agent('乙')
+  sessions.refuse.add('乙')
+  await call('room:post', { id: 'all', text: '@乙 在嗎', rounds: 3 })
+  await settled()
+  assert.deepEqual(await notes(said), ['乙被點名了，但沒有加入討論：找不到 CLI'])
+})
+
+test('a named one whose session ends before it answers is told of', async (t) => {
+  const { call, agent, heard, said, settled } = await setup(t, { 甲: () => null })
+  const a = await agent('甲')
+  await call('room:post', { id: 'all', text: '@甲 在嗎', rounds: 3 })
+  await until(async () => heard.length === 1, 'it was told')
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  await call('agent:stop', a)
+  await settled()
+  assert.deepEqual(await notes(said), ['甲被點名了，但沒回覆工作階段就結束了。'])
+})
+
+test('one held up is said not to have answered, and what it says later is still posted', async (t) => {
+  const { call, agent, heard, said, settled, write, storeDir } = await setup(t, { 甲: () => null })
+  const a = await agent('甲')
+  await call('room:post', { id: 'all', text: '@甲 在嗎', rounds: 1 })
+  await until(async () => heard.length === 1, 'it was told')
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  const { sessionId } = readHabitat().agents[0]
+  await fs.writeFile(path.join(hookEventsDir(storeDir, `habitat_a_${a}`), `${Date.now()}-1-1.json`), JSON.stringify({ hook_event_name: 'Notification', notification_type: 'permission_prompt', session_id: sessionId }))
+  await until(async () => (await notes(said)).length === 1, 'the discussion ends without it')
+  assert.deepEqual(await notes(said), ['甲被點名了，還沒回覆。'])
+  await write(a, `habitat_a_${a}`, { reply: '晚到的回覆' })
+  await settled()
+  assert.deepEqual((await said()).at(-1), ['甲', '晚到的回覆'])
+})
+
+test('a mention not yet answered still holds after a message that names nobody', async (t) => {
+  const { call, agent, heard, settled, write } = await setup(t, { 甲: (text) => (text.includes('room-') ? '好' : null) })
+  const a = await agent('甲')
+  await call('agent:tell', { id: a, text: '私下做這個' })
+  await until(async () => (await call('state')).agents[0].status === 'working' && heard.length === 1, 'at work')
+  await call('room:post', { id: 'all', text: '@甲 在嗎', rounds: 1 })
+  await call('room:post', { id: 'all', text: '還有這件', rounds: 1 })
+  await new Promise((resolve) => setTimeout(resolve, 200))
+  await write(a, `habitat_a_${a}`, { reply: '私下的回答' })
+  await settled()
+  assert.equal(heard.length, 2)
+  assert.match(prompts(heard, '甲')[1], MUST)
+})
+
+test('one named while on an earlier message is handed it next, and that earlier answer does not count', async (t) => {
+  const { call, agent, heard, said, settled, write } = await setup(t, { 甲: (_, n) => (n === 1 ? null : '略過') })
+  const a = await agent('甲')
+  await call('room:post', { id: 'all', text: '第一件', rounds: 1 })
+  await until(async () => heard.length === 1, 'it was told')
+  await call('room:post', { id: 'all', text: '@甲 第二件', rounds: 1 })
+  await write(a, `habitat_a_${a}`, { reply: '略過' })
+  await settled()
+  assert.doesNotMatch(prompts(heard, '甲')[0], MUST)
+  assert.match(prompts(heard, '甲')[1], MUST)
+  assert.deepEqual(await notes(said), ['甲被點名了，但回了略過。'], 'once, for the turn that was asked')
+})
+
+test('stopping the discussion drops the mention: no note, and nothing forced next time', async (t) => {
+  const { call, agent, heard, said, settled, write } = await setup(t, { 甲: (_, n) => (n === 1 ? null : '好') })
+  const a = await agent('甲')
+  await call('room:post', { id: 'all', text: '@甲 在嗎', rounds: 3 })
+  await until(async () => heard.length === 1, 'it was told')
+  await call('room:stop', 'all')
+  await write(a, `habitat_a_${a}`, { reply: '略過' })
+  await settled()
+  await call('room:post', { id: 'all', text: '下一件', rounds: 1 })
+  await settled()
+  assert.doesNotMatch(prompts(heard, '甲')[1], MUST)
+  assert.deepEqual(await notes(said), [])
 })
