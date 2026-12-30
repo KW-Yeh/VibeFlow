@@ -34,10 +34,13 @@ interface LabelNode {
  * everything else reaches it as calls. Names are moved straight in the DOM,
  * every frame, without React.
  */
-export function HabitatScene({ themeId, changing, theme, look, residents, selected, active, following, onFollowing, onLetGo, onPick, onTrouble, onFail }: {
+export function HabitatScene({ themeId, changing, loadingName, loadingColors, theme, look, residents, selected, active, following, onFollowing, onLetGo, onPick, onTrouble, onFail }: {
   themeId: string
   /** Another theme was picked and is on its way. */
   changing: boolean
+  /** For the wait: the theme being built (null = something covers the scene, so nothing is said), and the colours of who lives there. */
+  loadingName: string | null
+  loadingColors: readonly string[]
   theme: HabitatTheme
   look: Look
   residents: Resident[]
@@ -170,7 +173,7 @@ export function HabitatScene({ themeId, changing, theme, look, residents, select
     }
     // A designer's change to the theme on screen shows at once.
     if (built === themeId) return build()
-    // Building holds up the page: the outline has to be painted before it.
+    // Building holds up the page: the waiting screen has to be painted before it.
     let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(build) })
     return () => cancelAnimationFrame(frame)
   }, [engine, theme, themeId])
@@ -231,13 +234,18 @@ export function HabitatScene({ themeId, changing, theme, look, residents, select
           <IconButton aria-label="看全景" title="看全景（0）" onClick={() => tell((e) => e.home())}><Maximize className="size-4" /></IconButton>
         </div>
       )}
-      <SceneSkeleton done={!changing && shown === themeId} />
+      <SceneLoading name={loadingName} colors={loadingColors} done={!changing && shown === themeId} />
     </div>
   )
 }
 
-/** The place in outline until it is drawn. Only opacity moves, which goes on while the scene holds up the page. */
-export function SceneSkeleton({ done = false }: { done?: boolean }) {
+const NOBODY = ['var(--muted-foreground)', 'var(--muted-foreground)', 'var(--muted-foreground)']
+
+/**
+ * What stands in for the scene until it is drawn: the first agents, in their colours, hopping in turn.
+ * Only transform and opacity move, which goes on while building holds up the page.
+ */
+export function SceneLoading({ name, colors, done = false }: { name: string | null; colors: readonly string[]; done?: boolean }) {
   const [gone, setGone] = useState(false)
   useEffect(() => {
     if (!done) return setGone(false)
@@ -245,22 +253,24 @@ export function SceneSkeleton({ done = false }: { done?: boolean }) {
     return () => clearTimeout(faded)
   }, [done])
   if (gone && done) return null
-  const block = 'absolute animate-pulse motion-reduce:animate-none'
   return (
-    <div data-habitat-skeleton className={cn('pointer-events-none absolute inset-0 overflow-hidden bg-card', done && 'opacity-0 transition-opacity duration-500 motion-reduce:duration-0')}>
-      <div aria-hidden="true">
-        <div className="absolute inset-x-0 bottom-0 top-[38%] bg-foreground/5" />
-        <div className={cn(block, 'left-[52%] top-[16%] h-[30%] w-[30%] rounded-lg bg-foreground/10')} />
-        <div className={cn(block, 'left-[12%] top-[20%] aspect-square w-[16%] rounded-full bg-foreground/10')} />
-        <div className={cn(block, 'bottom-[12%] left-[56%] h-[16%] w-[34%] rounded-full bg-foreground/10')} />
-        {['left-[24%] top-[58%]', 'left-[44%] top-[66%]', 'left-[74%] top-[54%]'].map((at) => (
-          <div key={at} className={cn(block, at, 'flex flex-col items-center gap-2')}>
-            <div className="h-5 w-16 rounded-full bg-foreground/15" />
-            <div className="size-9 rounded-full bg-foreground/15" />
+    <div data-habitat-loading className={cn('pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-4 bg-card px-6 text-center', done && 'opacity-0 transition-opacity duration-500 motion-reduce:duration-0')}>
+      {name !== null && (
+        <>
+          <div aria-hidden="true" className="flex gap-3.5">
+            {[...colors, ...NOBODY].slice(0, 3).map((color, i) => (
+              <span key={i} className="flex w-5 flex-col items-center gap-1.5">
+                <span className="habitat-hop size-5 rounded-full" style={{ background: color, animationDelay: `${i * 160}ms` }} />
+                <span className="habitat-hop-shadow h-1 w-4 rounded-full bg-foreground/25" style={{ animationDelay: `${i * 160}ms` }} />
+              </span>
+            ))}
           </div>
-        ))}
-      </div>
-      {!done && <p role="status" className="absolute inset-x-0 bottom-4 text-center text-sm text-muted-foreground">正在布置場景…</p>}
+          <div role="status" className="space-y-1">
+            <p className="text-sm font-medium text-foreground">正在布置「{name}」</p>
+            <p className="text-xs leading-5 text-muted-foreground">正在準備模型與光影，畫好就會出現。</p>
+          </div>
+        </>
+      )}
     </div>
   )
 }

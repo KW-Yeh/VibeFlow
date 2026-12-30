@@ -322,3 +322,19 @@
     backdrop-filter: blur(calc(4px + (1 - var(--glass-visibility)) * 14px)) saturate(1.5);
   }
 }
+
+/* The wait for the habitat's scene. Transform and opacity only: the page itself is held up meanwhile. */
+@keyframes habitat-hop {
+  0%, 50%, 100% { transform: translateY(0) scale(1.12, 0.88); animation-timing-function: cubic-bezier(0.2, 0.7, 0.4, 1); }
+  25% { transform: translateY(-18px) scale(0.96, 1.04); animation-timing-function: cubic-bezier(0.6, 0, 0.8, 0.3); }
+  60% { transform: translateY(0) scale(1); }
+}
+@keyframes habitat-hop-shadow {
+  0%, 50%, 100% { transform: scaleX(1); opacity: 1; }
+  25% { transform: scaleX(0.55); opacity: 0.45; }
+}
+.habitat-hop { transform-origin: 50% 100%; animation: habitat-hop 1.3s infinite; }
+.habitat-hop-shadow { animation: habitat-hop-shadow 1.3s ease-in-out infinite; }
+@media (prefers-reduced-motion: reduce) {
+  .habitat-hop, .habitat-hop-shadow { animation: none; }
+}

@@ -10,7 +10,7 @@ import { AgentForm } from '@/components/habitat/agent-form'
 import { MemoryEditor, Proposals } from '@/components/habitat/agent-panel'
 import { ServerSettingsPanel, TriggerForm, TriggerList } from '@/components/habitat/automation-panel'
 import { GoalForm, GoalList, GoalPanel } from '@/components/habitat/goal-panel'
-import { HabitatScene, SceneSkeleton } from '@/components/habitat/habitat-scene'
+import { HabitatScene, SceneLoading } from '@/components/habitat/habitat-scene'
 import { Avatar, Problem, Status, SURFACE, Tabs } from '@/components/habitat/parts'
 import { RoomFiles } from '@/components/habitat/room-files'
 import { MemberRow, RoomChat, RoomForm } from '@/components/habitat/room-panel'
@@ -193,6 +193,9 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
     '--column': showsTerminal ? 'min(680px, 55%)' : 'min(440px, 45%)',
     ...(accent ? { '--primary': accent, '--primary-foreground': inkOn(accent), '--ring': accent } : {}),
   } as CSSProperties
+  // The suggested roles lie over the scene and would let it shine through.
+  const loadingName = welcome ? null : habitatState?.themes.find((t) => t.id === habitatState.activeTheme)?.name ?? '棲地'
+  const loadingColors = agents.slice(0, 3).map((a) => a.color)
   const designerBusy = habitatState?.themes.find((t) => t.id === habitatState.activeTheme)?.designer?.status
   const problem = error ?? themeError
   const isNew = panel.kind === 'newAgent'
@@ -308,11 +311,13 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
             </section>
 
             <div className={cn('@container/habitat relative isolate min-w-0 overflow-hidden @min-[760px]/page:flex-1 @max-[760px]/page:order-first @max-[760px]/page:shrink-0', welcome ? '@max-[760px]/page:h-[46%]' : failure ? '@max-[760px]/page:h-28' : '@max-[760px]/page:h-[30%]')}>
-              {!failure && !drawn && !themeError && <SceneSkeleton />}
+              {!failure && !drawn && !themeError && <SceneLoading name={loadingName} colors={loadingColors} />}
               {!failure && drawn && (
                 <HabitatScene
                   themeId={drawn.id}
                   changing={habitatState.activeTheme !== drawn.id && !themeError}
+                  loadingName={loadingName}
+                  loadingColors={loadingColors}
                   theme={drawn.theme}
                   look={drawn.theme.look}
                   residents={residents}
