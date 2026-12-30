@@ -14,6 +14,7 @@ packages/agent-server/src/
   verify.ts, review.ts, memory.ts   檢查條件、做完後的回顧、記憶與版本
   processes.ts        找出並結束一次執行留下的程序
   files.ts, shared.ts 工作資料夾與聊天室共用的檔案
+  scope.ts            agent 可以使用的資料夾裡有哪些專案、工作單是給哪一個
   prompts.ts          給 agent、驗證者、回顧者的文字
   from-habitat.ts     搬移棲地原本的 agent
   executors/          claude.ts、codex.ts、lines.ts

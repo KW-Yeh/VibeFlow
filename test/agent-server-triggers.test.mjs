@@ -182,15 +182,50 @@ test('without a project of its own, or refused by the factory, no order is kept'
     await cli.report('handoff', { text: 'x' }).catch((err) => notes.push(err.message))
     return '好'
   }, { deps: { factory: { submit: async () => { throw new Error('專案不是 Git 倉庫') }, find: () => null } } })
-  const [a, b] = [h.agent(), h.agent({ projectPath: h.dir })]
+  const [a, b] = [h.agent(), h.agent({ projectPath: makeTmpDirSync('vf-proj-') })]
   await h.server.start()
   for (const id of [a, b]) {
     h.call('post', { threadId: `dm-${id}`, text: '做' })
     await h.idle()
   }
-  assert.match(notes[0], /沒有指定的專案/)
+  assert.match(notes[0], /沒有可以使用的資料夾/)
   assert.match(notes[1], /不是 Git 倉庫/)
   assert.deepEqual(h.state().effects, [])
+  await h.server.stop()
+})
+
+test('a folder with several projects: each order names its own, and none outside the folder', async () => {
+  const root = makeTmpDirSync('vf-scope-')
+  const folder = path.join(root, 'work')
+  for (const repo of ['work/api', 'work/apps/web', 'work/.hidden', 'other']) fs.mkdirSync(path.join(root, repo, '.git'), { recursive: true })
+  fs.mkdirSync(path.join(folder, 'notes'))
+  fs.symlinkSync(path.join(root, 'other'), path.join(folder, 'link'), 'junction')
+  const orders = []
+  const refused = {}
+  const factory = { submit: async (o) => (orders.push(o), { id: `f${orders.length}` }), find: (origin) => (orders.some((o) => o.origin === origin) ? { id: 'f' } : null) }
+  const h = makeAgents(async (turn, cli) => {
+    if (turn.prompt.includes('單一專案')) return void (await cli.report('handoff', { text: '改' })) ?? '好'
+    for (const project of [undefined, '../other', path.join(root, 'other'), 'link', 'notes', 'nowhere']) {
+      await cli.report('handoff', { text: '改', ...(project ? { project } : {}) }).catch((err) => { refused[project ?? 'none'] = err })
+    }
+    await cli.report('handoff', { text: '改', project: 'api' })
+    await cli.report('handoff', { text: '改', project: path.join(folder, 'apps', 'web') })
+    assert.match((await cli.report('handoff', { text: '改', project: './api/' })).note, /沒有重送/)
+    return '好'
+  }, { deps: { factory } })
+  const agentId = h.agent({ projectPath: folder })
+  await h.server.start()
+  h.call('post', { threadId: `dm-${agentId}`, text: '做' })
+  await h.idle()
+  assert.deepEqual(orders.map((o) => o.projectPath), [path.join(folder, 'api'), path.join(folder, 'apps', 'web')])
+  assert.deepEqual(Object.values(refused).map((e) => e.code), ['WHICH_PROJECT', 'OUT_OF_SCOPE', 'OUT_OF_SCOPE', 'OUT_OF_SCOPE', 'NOT_A_PROJECT', 'NO_PROJECT'])
+  assert.ok(refused.none.message.endsWith(`- api\n- ${path.join('apps', 'web')}`), refused.none.message)
+  // The only project there is needs no name.
+  const single = h.agent({ projectPath: path.join(folder, 'apps') })
+  h.call('post', { threadId: `dm-${single}`, text: '單一專案' })
+  await h.idle()
+  assert.equal(orders.at(-1).projectPath, path.join(folder, 'apps', 'web'))
+  assert.throws(() => h.agent({ projectPath: path.dirname(h.dir) }), /VibeFlow 自己的資料/)
   await h.server.stop()
 })
 

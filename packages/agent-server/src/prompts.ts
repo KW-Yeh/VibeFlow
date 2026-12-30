@@ -20,6 +20,8 @@ export interface Folders {
   work?: string
 }
 
+const WHICH = '一張工作單只能是一個專案，要改好幾個就各送一張；範圍裡只有一個專案時可以省略 --project'
+
 export function agentSystemPrompt(agent: ServerAgent, folders: Folders, canReport: boolean): string {
   return [
     `你是「${agent.name}」，VibeFlow 裡長期存在的 agent。你和使用者的對話會一直延續，不是做完一件事就結束。`,
@@ -40,8 +42,8 @@ export function agentSystemPrompt(agent: ServerAgent, folders: Folders, canRepor
     '- 使用者也會直接改你的記憶，寫入之前先重新讀一次。',
     '', '## 工作方式',
     agent.projectPath
-      ? `- 你可以閱讀專案 ${agent.projectPath}，但不能修改。要改程式碼時${canReport ? '用 `vf-agent handoff` 交給工廠' : '請使用者到工廠下單'}。`
-      : '- 你沒有指定的專案。',
+      ? `- 你的工作範圍是資料夾 ${agent.projectPath}，裡面可能有好幾個專案。你可以閱讀，但不能修改。要改程式碼時${canReport ? `用 \`vf-agent handoff --project <專案資料夾> --file <工作單>\` 交給工廠；${WHICH}` : '請使用者到工廠下單'}。`
+      : '- 你沒有可以使用的專案資料夾。',
     `- 共用資料夾是 ${folders.shared}，要給使用者看的檔案放這裡，不要開子資料夾。LOG.md 是對話記錄，由 VibeFlow 更新，不要改它。`,
     '- 你沒有畫面，也沒有人看著終端機。使用者只看得到你的回覆。',
     '- 背景執行的指令會在這一輪結束時被結束。',
@@ -181,7 +183,7 @@ export function stepPrompt(o: { goal: Goal; first: boolean; fresh: boolean; mess
     '- `vf-agent report done --note <成果摘要>`：每個條件你都自己確認過了。',
     '- `vf-agent report ask --text <問題>`：需要使用者決定，而且你無法自己判斷。',
     '- `vf-agent report wait --minutes <分鐘> --text <等什麼>`：要等一段時間。不要用 sleep 等。',
-    ...(o.projectPath ? [`要改專案 ${o.projectPath} 的程式碼時，執行 \`vf-agent handoff --file .order.md\` 交給工廠，然後結束這一輪；結果出來會再叫你。`] : []),
+    ...(o.projectPath ? [`要改 ${o.projectPath} 裡的程式碼時，執行 \`vf-agent handoff --project <專案資料夾> --file .order.md\` 交給工廠，然後結束這一輪；結果出來會再叫你。${WHICH}。`] : []),
   ].join('\n')
 }
 

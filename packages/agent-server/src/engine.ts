@@ -334,7 +334,7 @@ export function createEngine(deps: EngineDeps) {
     const cwd = goal ? paths.work(goal) : paths.agent(agent)
     const shared = sharedOf(agent.id)
     for (const dir of [cwd, path.dirname(f.memory), ...shared]) fs.mkdirSync(dir, { recursive: true })
-    if (agent.projectPath && !fs.existsSync(agent.projectPath)) fail('NO_PROJECT', `找不到專案資料夾 ${agent.projectPath}，請先在設定裡改掉`)
+    if (agent.projectPath && !fs.existsSync(agent.projectPath)) fail('NO_PROJECT', `找不到它可以使用的資料夾 ${agent.projectPath}，請先在設定裡改掉`)
     const common = {
       cwd, model: agent.model, effort: agent.effort, autoMode: deps.autoMode(),
       env: { ...deps.env(), [MARK_ENV]: run.mark, VIBEFLOW_AGENT_RUN: l.token },
