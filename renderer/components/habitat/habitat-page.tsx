@@ -311,6 +311,8 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
               {!failure && !drawn && !themeError && <SceneSkeleton />}
               {!failure && drawn && (
                 <HabitatScene
+                  themeId={drawn.id}
+                  changing={habitatState.activeTheme !== drawn.id && !themeError}
                   theme={drawn.theme}
                   look={drawn.theme.look}
                   residents={residents}

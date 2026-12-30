@@ -34,7 +34,10 @@ interface LabelNode {
  * everything else reaches it as calls. Names are moved straight in the DOM,
  * every frame, without React.
  */
-export function HabitatScene({ theme, look, residents, selected, active, following, onFollowing, onLetGo, onPick, onTrouble, onFail }: {
+export function HabitatScene({ themeId, changing, theme, look, residents, selected, active, following, onFollowing, onLetGo, onPick, onTrouble, onFail }: {
+  themeId: string
+  /** Another theme was picked and is on its way. */
+  changing: boolean
   theme: HabitatTheme
   look: Look
   residents: Resident[]
@@ -56,8 +59,10 @@ export function HabitatScene({ theme, look, residents, selected, active, followi
   const nodes = useRef(new Map<string, LabelNode>())
   const pointer = useRef<{ x: number; y: number } | null>(null)
   const [engine, setEngine] = useState<HabitatEngine | null>(null)
-  /** Something of the scene is on the canvas: the engine alone still has shaders to compile. */
-  const [shown, setShown] = useState(false)
+  /** The theme the engine has, and the one a frame was drawn of since: between the two it builds and compiles shaders. */
+  const [built, setBuilt] = useState<string | null>(null)
+  const [shown, setShown] = useState<string | null>(null)
+  const awaited = useRef<string | null>(null)
   const reducedMotion = useReducedMotion() ?? false
 
   const now = useRef({ theme, residents, selected, active, onLetGo, onPick, onTrouble, onFail })
@@ -84,7 +89,9 @@ export function HabitatScene({ theme, look, residents, selected, active, followi
     }
 
     const onLabels = (spots: readonly LabelSpot[]) => {
-      if (!drawnAt) setShown(true)
+      // A theme that could not be shown leaves the one before it drawing, which ends the wait as well.
+      if (awaited.current) setShown(awaited.current)
+      awaited.current = null
       drawnAt = performance.now()
       const { theme: shown, residents: all, selected: chosen } = now.current
       const always = shown.ui.labels === 'always'
@@ -154,11 +161,23 @@ export function HabitatScene({ theme, look, residents, selected, active, followi
     }
   }
   useEffect(() => tell((e) => e.setReducedMotion(reducedMotion)), [engine, reducedMotion])
-  useEffect(() => tell((e) => e.setTheme(theme)), [engine, theme])
+  useEffect(() => {
+    if (!engine) return
+    const build = () => {
+      awaited.current = themeId
+      tell((e) => e.setTheme(theme))
+      setBuilt(themeId)
+    }
+    // A designer's change to the theme on screen shows at once.
+    if (built === themeId) return build()
+    // Building holds up the page: the outline has to be painted before it.
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(build) })
+    return () => cancelAnimationFrame(frame)
+  }, [engine, theme, themeId])
   useEffect(() => tell((e) => e.setLook(look)), [engine, look])
   useEffect(() => tell((e) => e.setResidents(residents)), [engine, residents])
   // Another theme starts from its whole view, so the one looked at is gone to again.
-  useEffect(() => tell((e) => e.focus(following ? selected : null)), [engine, selected, following, theme.name])
+  useEffect(() => tell((e) => e.focus(following ? selected : null)), [engine, selected, following, built, theme.name])
   useEffect(() => tell((e) => e.setActive(active)), [engine, active])
 
   // After every render, as the page moves its panels by rendering; between renders, when one or the window changes size.
@@ -212,7 +231,7 @@ export function HabitatScene({ theme, look, residents, selected, active, followi
           <IconButton aria-label="看全景" title="看全景（0）" onClick={() => tell((e) => e.home())}><Maximize className="size-4" /></IconButton>
         </div>
       )}
-      <SceneSkeleton done={shown} />
+      <SceneSkeleton done={!changing && shown === themeId} />
     </div>
   )
 }
@@ -221,14 +240,14 @@ export function HabitatScene({ theme, look, residents, selected, active, followi
 export function SceneSkeleton({ done = false }: { done?: boolean }) {
   const [gone, setGone] = useState(false)
   useEffect(() => {
-    if (!done) return
+    if (!done) return setGone(false)
     const faded = setTimeout(() => setGone(true), 500)
     return () => clearTimeout(faded)
   }, [done])
-  if (gone) return null
+  if (gone && done) return null
   const block = 'absolute animate-pulse motion-reduce:animate-none'
   return (
-    <div data-habitat-skeleton className={cn('pointer-events-none absolute inset-0 overflow-hidden bg-card transition-opacity duration-500 motion-reduce:duration-0', done && 'opacity-0')}>
+    <div data-habitat-skeleton className={cn('pointer-events-none absolute inset-0 overflow-hidden bg-card', done && 'opacity-0 transition-opacity duration-500 motion-reduce:duration-0')}>
       <div aria-hidden="true">
         <div className="absolute inset-x-0 bottom-0 top-[38%] bg-foreground/5" />
         <div className={cn(block, 'left-[52%] top-[16%] h-[30%] w-[30%] rounded-lg bg-foreground/10')} />
