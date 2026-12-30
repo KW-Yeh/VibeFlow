@@ -14,7 +14,7 @@ const MAX_STEP = 0.1
 const reason = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
 const INERT: HabitatEngine = {
-  setTheme() {}, setLook() {}, setResidents() {}, setCamera() {}, focus() {}, setInset() {}, setActive() {}, setReducedMotion() {}, dispose() {},
+  setTheme() {}, setLook() {}, setResidents() {}, setCamera() {}, focus() {}, zoom() {}, home() {}, setInset() {}, setActive() {}, setReducedMotion() {}, dispose() {},
 }
 
 export const createEngine: CreateEngine = (canvas, events) => {
@@ -59,6 +59,7 @@ export const createEngine: CreateEngine = (canvas, events) => {
   const rig = createCameraRig(canvas, camera, {
     onClick: (x, y) => events.onPick(residents.pick(camera, x, y)),
     onCamera: (mode) => events.onCamera(mode),
+    onLetGo: () => events.onLetGo(),
     hit: (at) => residents.hover(at && residents.pick(camera, at.x, at.y)),
     crowd: residents.bodies,
   })
@@ -189,6 +190,8 @@ export const createEngine: CreateEngine = (canvas, events) => {
     focus(id) {
       rig.follow(id === null ? null : (out) => residents.place(id, out))
     },
+    zoom: rig.zoom,
+    home: rig.home,
     setInset: rig.setInset,
     setActive(next) {
       active = next

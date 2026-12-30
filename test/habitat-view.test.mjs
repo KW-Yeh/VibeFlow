@@ -4,7 +4,7 @@ import assert from 'node:assert/strict'
 import { LIMITS } from '../packages/agent-server/src/types.ts'
 import { FLAT_LOOK, LOOK_KEYS, resolveLook } from '../packages/core/src/habitat-theme.ts'
 import {
-  AGENT_COLORS, EXAMPLES, EXAMPLES_SHOWN, addStrengths, contrast, freeColor, inkOn, insertMention, insetOf, labelReach, lookAtRealism, membersMatching, mentionAt, ownLook, placeLabels, readableAccent, realismOf, residentsOf, turnPage,
+  AGENT_COLORS, answers, EXAMPLES, EXAMPLES_SHOWN, addStrengths, contrast, freeColor, inkOn, insertMention, insetOf, labelReach, lookAtRealism, membersMatching, mentionAt, ownLook, placeLabels, readableAccent, realismOf, residentsOf, speakerOf, turnPage,
 } from '../renderer/lib/habitat-view.ts'
 
 const look = Object.fromEntries(LOOK_KEYS.map((key, i) => [key, i / 20 + 0.2]))
@@ -134,4 +134,17 @@ test('the list keeps the names holding what was typed, and picking writes the wh
   assert.deepEqual(membersMatching(longerFirst, 'alex '), [longerFirst[1], longerFirst[0]])
   assert.deepEqual(membersMatching(members, 'Alex Wang '), [])
   assert.deepEqual(insertMention('請＠al幫忙', { start: 1, query: 'al' }, 'Alex'), { text: '請@Alex 幫忙', caret: 7 })
+})
+
+test('the scene follows who answers, and moves only when someone else does', () => {
+  const agent = (id, status = 'working', threadId = 'r') => ({ id, status, threadId })
+  const who = (agents, last = null, round = 1, speaking = []) => speakerOf({ id: 'r', talk: { round, rounds: 3 } }, agents, new Set(speaking), last)
+  assert.equal(who([agent('a', 'idle'), agent('b')]), 'b')
+  assert.equal(who([agent('a'), agent('b')], 'b'), 'b', 'two at once: it stays')
+  assert.equal(who([agent('a', 'idle'), agent('b', 'idle')], 'b'), 'b', 'the last one stays in view')
+  assert.equal(who([agent('a', 'working', 'other'), agent('b', 'waiting')]), null)
+  assert.equal(who([agent('a'), agent('b', 'idle')], 'b', 2), 'b', 'it may only be about to pass')
+  assert.equal(who([agent('a'), agent('b', 'idle')], 'b', 2, ['a']), 'a')
+  assert.equal(who([agent('a', 'idle')], 'gone'), null)
+  assert.deepEqual(['', '（', '略', '略過', '「略過」', '可以', '略為調整就好'].map(answers), [false, false, false, false, false, true, true])
 })

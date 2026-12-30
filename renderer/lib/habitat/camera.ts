@@ -10,8 +10,12 @@ import { createNav, pushOut, type Circle, type Nav } from './residents/nav'
 export interface CameraRig {
   setTheme(theme: HabitatTheme, world: World): void
   setMode(mode: CameraMode): void
-  /** Fills in where to look each frame, false when it is gone; null lets go. */
+  /** Fills in where to look each frame, false when it is gone; null goes back to the whole scene. */
   follow(target: ((out: FollowSpot) => boolean) | null): void
+  /** Nearer (below 0) or farther, round what is looked at; one step of the wheel is about 0.3. */
+  zoom(amount: number): void
+  /** The whole scene, as at the start. */
+  home(): void
   /** Forgets keys and pointers held down. */
   release(): void
   resize(width: number, height: number): void
@@ -25,17 +29,16 @@ export interface CameraHooks {
   /** A press that did not drag, in normalised device coordinates. */
   onClick(x: number, y: number): void
   onCamera(mode: CameraMode): void
+  /** The person moved off the one it followed. */
+  onLetGo(): void
   /** Whether something under the pointer can be clicked; null when the pointer left. */
   hit(at: { x: number; y: number } | null): boolean
   /** Others on the ground a walking person bumps into. */
   crowd(): readonly Circle[]
 }
 
-/**
- * For now the scene is seen from one place above it and only turns (agent-habitat, D13):
- * no first person, zoom, panning or following. `false` brings all of them back.
- */
-const TURN_ONLY: boolean = true
+/** Walking through the scene has no way in for now (agent-habitat, D14); `true` brings it back. */
+const FIRST_PERSON: boolean = false
 const FROM_ABOVE = 48 * Math.PI / 180
 /** What an arrow key turns the scene by. */
 const KEY_TURN = Math.PI / 12
@@ -53,6 +56,12 @@ const RAD = Math.PI / 180
 const KEYS: Record<string, [side: number, ahead: number]> = {
   KeyW: [0, 1], ArrowUp: [0, 1], KeyS: [0, -1], ArrowDown: [0, -1],
   KeyA: [-1, 0], ArrowLeft: [-1, 0], KeyD: [1, 0], ArrowRight: [1, 0],
+}
+
+/** What a key does to the view of the whole scene. */
+const ORBIT_KEYS: Record<string, { turn?: number; lift?: number; zoom?: number } | 'home'> = {
+  ArrowLeft: { turn: -KEY_TURN }, ArrowRight: { turn: KEY_TURN }, ArrowUp: { lift: KEY_TURN / 2 }, ArrowDown: { lift: -KEY_TURN / 2 },
+  '+': { zoom: -0.5 }, '=': { zoom: -0.5 }, '-': { zoom: 0.5 }, 0: 'home', Home: 'home',
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
@@ -83,6 +92,8 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
   /** Metres still to walk from the wheel or a pinch. */
   let push = 0
 
+  const ray = new THREE.Raycaster()
+  const aim = new THREE.Vector2()
   const keys = new Set<string>()
   const pointers = new Map<number, { x: number; y: number }>()
   let travelled = 0
@@ -96,14 +107,22 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
     return { x: to[0], y: to[1], z: to[2], turn: Math.atan2(dx, dz), lift: Math.asin(clamp(dy / far, -1, 1)), far }
   }
 
-  const home = () => {
+  /** Where the whole scene is seen from; `now` still has to go there. */
+  const overview = () => {
     if (!theme) return
-    const { orbit, first } = theme.camera
+    const { orbit } = theme.camera
     Object.assign(goal, orbitFrom(orbit.from, orbit.to))
-    if (TURN_ONLY) goal.lift = FROM_ABOVE
+    goal.lift = FROM_ABOVE
     farthest = Math.max(goal.far * 1.8, 6)
     limit()
+  }
+
+  /** At once, for a scene just built. */
+  const place = () => {
+    if (!theme) return
+    overview()
     Object.assign(now, goal)
+    const { first } = theme.camera
     eye.x = first.from[0]
     eye.z = first.from[2]
     eye.turn = eye.goalTurn = Math.atan2(first.to[0] - eye.x, first.to[2] - eye.z)
@@ -142,7 +161,7 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
   }
 
   const change = (next: CameraMode) => {
-    if (next === mode || (TURN_ONLY && next !== 'orbit')) return
+    if (next === mode || (!FIRST_PERSON && next === 'first')) return
     mode = next
     if (next === 'first') target = null
     push = 0
@@ -155,9 +174,21 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
     if (!target) return
     target = null
     Object.assign(goal, now)
+    hooks.onLetGo()
   }
 
-  const device = (e: PointerEvent) => {
+  const goHome = () => {
+    const followed = target !== null
+    target = null
+    // The short way round.
+    now.turn = wrap(now.turn)
+    overview()
+    goal.turn = now.turn + wrap(goal.turn - now.turn)
+    haste = 4
+    if (followed) hooks.onLetGo()
+  }
+
+  const device = (e: MouseEvent) => {
     const box = canvas.getBoundingClientRect()
     return { x: ((e.clientX - box.left) / box.width) * 2 - 1, y: 1 - ((e.clientY - box.top) / box.height) * 2 }
   }
@@ -170,15 +201,15 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
       eye.goalTilt = clamp(eye.goalTilt + dy * rate * 1.3, -80 * RAD, 80 * RAD)
       return
     }
-    letGo()
+    // Round the one it follows too: only panning lets go.
     haste = 14
     goal.turn -= (dx / height) * Math.PI * 1.2
-    if (!TURN_ONLY) goal.lift += (dy / height) * Math.PI * 0.9
+    goal.lift += (dy / height) * Math.PI * 0.9
     limit()
   }
 
   const panBy = (dx: number, dy: number) => {
-    if (mode === 'first' || TURN_ONLY) return turnBy(dx, dy)
+    if (mode === 'first') return turnBy(dx, dy)
     letGo()
     haste = 14
     const metres = (2 * goal.far * Math.tan((camera.fov * RAD) / 2)) / height
@@ -189,12 +220,23 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
     limit()
   }
 
-  const zoomBy = (amount: number) => {
-    if (TURN_ONLY) return
+  /** `at`: what the pointer is on stays under it, so the wheel goes into the detail pointed at. */
+  const zoomBy = (amount: number, at?: { x: number; y: number }) => {
     if (mode === 'first') { push = clamp(push - amount * 1.6, -4, 4); return }
-    letGo()
     haste = 12
+    const before = goal.far
     goal.far *= Math.exp(amount * 0.55)
+    limit()
+    if (!at || target) return
+    ray.setFromCamera(aim.set(at.x, at.y), camera)
+    const { origin, direction } = ray.ray
+    const long = direction.y < -0.02 ? (goal.y - origin.y) / direction.y : -1
+    // Towards the horizon there is nothing to go to.
+    if (long <= 0 || long > farthest * 2) return
+    const k = goal.far / before
+    const x = origin.x + direction.x * long, z = origin.z + direction.z * long
+    goal.x = x + (goal.x - x) * k
+    goal.z = z + (goal.z - z) * k
     limit()
   }
 
@@ -236,7 +278,8 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
       const next = spread()
       if (pinch > 0 && next > 0) zoomBy(-Math.log(next / pinch) * 1.8)
       pinch = next
-      if (mode === 'orbit') panBy(dx / 2, dy / 2)
+      // A pinch on the one it follows only comes nearer.
+      if (mode === 'orbit' && !target) panBy(dx / 2, dy / 2)
     }
   }
 
@@ -258,17 +301,23 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
     e.preventDefault()
     const lines = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? height : 1
     // A trackpad pinch arrives as a wheel with ctrl held, in much smaller steps.
-    zoomBy(clamp((e.deltaY * lines * (e.ctrlKey ? 6 : 1)) / 300, -0.6, 0.6))
+    zoomBy(clamp((e.deltaY * lines * (e.ctrlKey ? 6 : 1)) / 300, -0.6, 0.6), device(e))
   }
 
   const onKeyDown = (e: KeyboardEvent) => {
-    if (TURN_ONLY && (e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+    if (e.ctrlKey || e.metaKey || e.altKey) return
+    if (mode === 'orbit') {
+      const does = Object.hasOwn(ORBIT_KEYS, e.key) ? ORBIT_KEYS[e.key] : null
+      if (!does) return
       e.preventDefault()
+      if (does === 'home') return goHome()
       haste = 8
-      goal.turn += e.key === 'ArrowLeft' ? -KEY_TURN : KEY_TURN
-      return
+      goal.turn += does.turn ?? 0
+      goal.lift += does.lift ?? 0
+      if (does.zoom) zoomBy(does.zoom)
+      return limit()
     }
-    if (mode !== 'first' || e.ctrlKey || e.metaKey || e.altKey || !Object.hasOwn(KEYS, e.code)) return
+    if (!Object.hasOwn(KEYS, e.code)) return
     e.preventDefault()
     keys.add(e.code)
   }
@@ -355,7 +404,7 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
   return {
     setTheme(next, built) {
       const same = theme?.name === next.name && JSON.stringify(theme.camera) === JSON.stringify(next.camera)
-      const start = !theme || theme.name !== next.name ? (TURN_ONLY ? 'orbit' : next.camera.start) : mode
+      const start = !theme || theme.name !== next.name ? (FIRST_PERSON ? next.camera.start : 'orbit') : mode
       theme = next
       world = built
       const [x, z] = next.camera.bounds
@@ -365,7 +414,7 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
       })
       if (!same) {
         target = null
-        home()
+        place()
       }
       if (start !== mode) {
         change(start)
@@ -375,8 +424,11 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
     },
     setMode: change,
     follow(next) {
-      if (TURN_ONLY) return
-      if (!next) return letGo()
+      if (!next) {
+        if (!target) return
+        target = null
+        return goHome()
+      }
       if (!next(spot)) return
       if (mode === 'first') {
         change('orbit')
@@ -394,6 +446,8 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
       const off = wrap(now.turn - spot.heading)
       goal.turn = now.turn - off + clamp(off, -45 * RAD, 45 * RAD)
     },
+    zoom: (amount) => zoomBy(amount),
+    home: goHome,
     release,
     resize(w, h) {
       width = w

@@ -10,7 +10,7 @@ import { AgentForm } from '@/components/habitat/agent-form'
 import { MemoryEditor, Proposals } from '@/components/habitat/agent-panel'
 import { ServerSettingsPanel, TriggerForm, TriggerList } from '@/components/habitat/automation-panel'
 import { GoalForm, GoalList, GoalPanel } from '@/components/habitat/goal-panel'
-import { HabitatScene } from '@/components/habitat/habitat-scene'
+import { HabitatScene, SceneLoading } from '@/components/habitat/habitat-scene'
 import { Avatar, Problem, Status, SURFACE, Tabs } from '@/components/habitat/parts'
 import { RoomFiles } from '@/components/habitat/room-files'
 import { MemberRow, RoomChat, RoomForm } from '@/components/habitat/room-panel'
@@ -23,7 +23,7 @@ import { IconButton } from '@/components/ui/icon-button'
 import { ViewTabs, type BoardView } from '@/components/ui/view-tabs'
 import { agentWaits } from '@/lib/agent-view'
 import { blankDraft, draftOf, freeColor, inkOn, readableAccent, residentsOf, type AgentDraft } from '@/lib/habitat-view'
-import { agentServer, useAgentServer } from '@/lib/use-agents'
+import { agentServer, useAgentServer, useSpeaker } from '@/lib/use-agents'
 import { useConnected } from '@/lib/use-canvas'
 import { useDrawnTheme, useHabitat, useUnread } from '@/lib/use-habitat'
 import { cn } from '@/lib/utils'
@@ -166,6 +166,15 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
   const residents = useMemo(() => (drawn ? residentsOf(agents, habitatState?.characters ?? {}, drawn.id, drawn.theme, draft) : []), [server?.agents, habitatState?.characters, drawn, draft])
   useEffect(() => { if (server && welcome === null) setWelcome(server.agents.length === 0) }, [server, welcome])
 
+  // The view goes to whoever is answering. Moving it away holds that off until the next talk or another room.
+  const speaker = useSpeaker(room, agents)
+  const [follows, setFollows] = useState(true)
+  const [paused, setPaused] = useState(false)
+  const selected = agent?.id ?? doer?.id ?? null
+  const discussing = Boolean(room?.talk)
+  useEffect(() => { setPaused(false) }, [room?.id, selected])
+  useEffect(() => { if (discussing) setPaused(false) }, [discussing])
+
   // ── Terminals ──
   // A conversation taken over is a terminal until it is given back.
   const taken = room?.takeover && panel.kind === 'room' && panel.tab === 'chat' ? room.takeover.key : null
@@ -184,6 +193,9 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
     '--column': showsTerminal ? 'min(680px, 55%)' : 'min(440px, 45%)',
     ...(accent ? { '--primary': accent, '--primary-foreground': inkOn(accent), '--ring': accent } : {}),
   } as CSSProperties
+  // The suggested roles lie over the scene and would let it shine through.
+  const loadingName = welcome ? null : habitatState?.themes.find((t) => t.id === habitatState.activeTheme)?.name ?? '棲地'
+  const loadingColors = agents.slice(0, 3).map((a) => a.color)
   const designerBusy = habitatState?.themes.find((t) => t.id === habitatState.activeTheme)?.designer?.status
   const problem = error ?? themeError
   const isNew = panel.kind === 'newAgent'
@@ -299,13 +311,21 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
             </section>
 
             <div className={cn('@container/habitat relative isolate min-w-0 overflow-hidden @min-[760px]/page:flex-1 @max-[760px]/page:order-first @max-[760px]/page:shrink-0', welcome ? '@max-[760px]/page:h-[46%]' : failure ? '@max-[760px]/page:h-28' : '@max-[760px]/page:h-[30%]')}>
+              {!failure && !drawn && !themeError && <SceneLoading name={loadingName} colors={loadingColors} />}
               {!failure && drawn && (
                 <HabitatScene
+                  themeId={drawn.id}
+                  changing={habitatState.activeTheme !== drawn.id && !themeError}
+                  loadingName={loadingName}
+                  loadingColors={loadingColors}
                   theme={drawn.theme}
                   look={drawn.theme.look}
                   residents={residents}
-                  selected={agent?.id ?? doer?.id ?? null}
+                  selected={selected ?? speaker}
                   active={active}
+                  following={follows && !paused}
+                  onFollowing={(on) => { setFollows(on); setPaused(false) }}
+                  onLetGo={() => setPaused(true)}
                   onPick={pick}
                   onTrouble={setError}
                   onFail={(reason) => { setError(null); setFailure(reason) }}

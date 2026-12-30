@@ -151,6 +151,9 @@ conventions"). Each note pins the decisions behind one feature; its spec under
     Confirming criteria, limits, permissions and proposals have no report.
   - Text from a webhook, a file or the factory travels as `external` and is quoted as data in the prompt. A proposal
     about the person that rests on such text alone is refused.
+  - A room's message goes through a `route` job first (`routing.ts`), whose agentId is `ROUTER`, no agent's; `Talk.picked`
+    is who takes part and `held` lets one of them speak at a time. The habitat's camera relies on that: `speakerOf` in
+    `habitat-view.ts` moves the view only when someone else speaks.
   - A factory order carries the effect's id as `origin`; after a crash `find(origin)` says whether it was sent.
   - The phone gets it through `agent-phone.ts`, as items like any other, checked against the ask's id at the moment it acts.
 - **The habitat's themes** (`habitat-service.ts`, `habitat-store.ts`, `habitat-prompts.ts`; spec: `docs/features/agent-habitat/`):

@@ -5,6 +5,7 @@ import { EventBus } from '../packages/core/src/events.ts'
 import { createLocalTransport } from '../packages/core/src/local-transport.ts'
 import { createAgentServerClient } from '../packages/agent-server/src/client.ts'
 import { mentionedIn } from '../packages/agent-server/src/prompts.ts'
+import { addressed, routed, routedPlainly } from '../packages/agent-server/src/routing.ts'
 import { inOrder, pickNext } from '../packages/agent-server/src/queue.ts'
 import { makeAgents, NOW, until } from './support/agents.mjs'
 import { makeTmpDirSync } from './support/tmp.mjs'
@@ -171,7 +172,7 @@ test('a usage limit: everything of that CLI waits, a restart keeps the time, and
   await next.server.stop()
 })
 
-test('a room: everyone answers, hears the others next round, and says nothing by passing', async () => {
+test('a room: one after another, each hearing who spoke before, and saying nothing by passing', async () => {
   const h = makeAgents(async (turn) => {
     const me = turn.options.systemPrompt.match(/你是「(.)」/)[1]
     if (me === '丙') return '（略過）'
@@ -182,9 +183,10 @@ test('a room: everyone answers, hears the others next round, and says nothing by
   await h.server.start()
   h.call('post', { threadId: id, text: '怎麼看', rounds: 2 })
   await h.idle()
-  assert.deepEqual(h.said(id).sort(), ['person: 怎麼看', '乙: 乙的意見', '甲: 甲的意見'])
-  assert.equal(h.turns.length, 6, '丙 hears both, though it passed')
-  const second = h.turns.slice(3).find((t) => t.options.systemPrompt.includes('「甲」')).prompt
+  assert.deepEqual(h.said(id), ['person: 怎麼看', '甲: 甲的意見', '乙: 乙的意見'])
+  assert.match(h.turns[1].prompt, /【agent 甲】\n> 甲的意見/, '乙 knows what 甲 said before it speaks')
+  assert.equal(h.turns.length, 4, 'only 甲 has something new to hear')
+  const second = h.turns[3].prompt
   assert.match(second, /【agent 乙】\n> 乙的意見/)
   assert.doesNotMatch(second, /怎麼看/)
   assert.equal(h.state().threads[id].talk, undefined)
@@ -218,6 +220,11 @@ test('a room does not wait for ever for one member, nor for one at its limit', a
   const { id } = h.call('room:save', { name: '會議', members })
   await h.server.start()
   h.call('post', { threadId: id, text: '怎麼看', rounds: 1 })
+  await until(() => h.state().runs.some((r) => r.job.kind === 'reply'))
+  h.server.tick()
+  assert.deepEqual(h.said(id), ['person: 怎麼看'], 'nobody talks over it at first')
+  h.now += 5 * 60_000
+  h.server.tick()
   await until(() => h.said(id).some((m) => m.includes('滿沒有加入討論：用量額度已滿')))
   await until(() => h.said(id).includes('快: 我的看法'))
   assert.ok(h.state().threads[id].talk)
@@ -314,7 +321,7 @@ test('a mention takes the longest member name at each @, and nothing glued to le
   assert.deepEqual(who('@甲'), [5, 6], 'all who share the name')
 })
 
-test('one named with @ must answer, once; the others are told and may pass; an agent names nobody', async () => {
+test('one named with @ must answer, once; nobody else is asked, but one an agent asks with @ joins and may pass', async () => {
   const { h, heard, post, notes } = named((who, n) => (n > 1 ? '略過' : who === '甲' ? '@乙 你呢？' : '好了'))
   post('@甲 看一下', 3)
   await h.idle()
@@ -322,7 +329,8 @@ test('one named with @ must answer, once; the others are told and may pass; an a
   assert.doesNotMatch(heard.甲[0], MAY_PASS)
   assert.match(heard.乙[0], /使用者這則訊息點名了 甲。/)
   assert.match(heard.乙[0], MAY_PASS)
-  assert.ok(heard.甲.length > 1 && heard.乙.length > 1)
+  assert.match(heard.乙[0], /甲用 @ 問了你/)
+  assert.deepEqual([heard.甲.length, heard.乙.length, h.routes.length], [2, 1, 0], '甲 hears the answer; nothing was left to decide')
   for (const p of [...heard.甲.slice(1), ...heard.乙]) assert.doesNotMatch(p, MUST)
   assert.deepEqual(notes(), [])
   await h.server.stop()
@@ -372,4 +380,114 @@ test('stopping the talk drops the mention; stopping only the agent says it did n
   await h.idle()
   assert.deepEqual(notes(), ['note: 甲被點名了，但還沒回覆就停下了。'])
   await h.server.stop()
+})
+
+/** A room of three; everyone says their name, and `route` decides who is asked. */
+function trio(route, act = (who) => `${who}說`) {
+  const h = makeAgents((turn) => act(turn.options.systemPrompt.match(/你是「([^」]+)」/)[1], turn), { route })
+  const members = [['架構師', '系統設計'], ['UX 設計師', '介面'], ['開發者', '實作']].map(([name, s]) => h.agent({ name, strengths: [s] }))
+  const { id } = h.call('room:save', { name: '會議', members })
+  return { h, id, members, post: (text, rounds = 3) => h.call('post', { threadId: id, text, rounds }), heard: (name) => h.turns.filter((t) => t.options.systemPrompt.includes(`你是「${name}」`)).map((t) => t.prompt) }
+}
+
+test('who answers is decided first: only that one is asked, told its part, and the others hear it when it is their turn', async () => {
+  const { h, id, post, heard } = trio((turn, n) => (n === 1 ? [['架構師', '做不做得到']] : ['UX 設計師']))
+  await h.server.start()
+  post('離線同步做得到嗎')
+  await h.idle()
+  assert.deepEqual(h.said(id), ['person: 離線同步做得到嗎', '架構師: 架構師說'])
+  assert.equal(h.turns.length, 1, 'no second round with oneself')
+  assert.match(heard('架構師')[0], /這次要你回答的是：做不做得到/)
+  const { options, prompt } = h.routes[0]
+  assert.deepEqual([options.readOnly, options.model, options.sessionId], [true, 'haiku', undefined])
+  assert.match(prompt, /UX 設計師，專長：介面/)
+  assert.match(prompt, /要判斷的話\n【使用者】\n> 離線同步做得到嗎/)
+  post('那畫面呢')
+  await h.idle()
+  assert.match(h.routes[1].prompt, /之前的對話[^]*架構師說[^]*要判斷的話\n【使用者】\n> 那畫面呢/)
+  assert.match(heard('UX 設計師')[0], /離線同步做得到嗎[^]*架構師說[^]*那畫面呢/)
+  assert.equal(h.turns.length, 2)
+  await h.server.stop()
+})
+
+test('nobody is asked when nothing needs an answer, and the room says so', async () => {
+  const { h, id, post } = trio(() => [])
+  await h.server.start()
+  post('謝謝，知道了')
+  await h.idle()
+  assert.equal(h.turns.length, 0)
+  assert.deepEqual(h.said(id), ['person: 謝謝，知道了', 'note: 這句話看起來不需要回應。要找誰就用 @ 點名。'])
+  assert.equal(h.state().threads[id].talk, undefined)
+  await h.server.stop()
+})
+
+test('undecided after a while, or with no sense in it, whoever is called by name answers, else everyone', async () => {
+  const { h, id, post } = trio((_turn, n) => (n === 1 ? undefined : ['沒有這個人']))
+  await h.server.start()
+  post('想問架構師一件事', 1)
+  await until(() => h.routes.length)
+  assert.equal(h.call('state').threads.find((t) => t.id === id).talk.routing, true)
+  h.server.tick()
+  assert.equal(h.routes[0].interrupted, false)
+  h.now += 45_000
+  h.server.tick()
+  await h.idle()
+  assert.deepEqual(h.said(id).slice(1), ['架構師: 架構師說'])
+  post('怎麼看', 1)
+  await h.idle()
+  assert.deepEqual(h.said(id).slice(3), ['架構師: 架構師說', 'UX 設計師: UX 設計師說', '開發者: 開發者說'])
+  await h.server.stop()
+})
+
+test('said again before it is decided: both are decided together; stopping the talk asks nobody', async () => {
+  let first
+  const { h, id, post } = trio((turn, n) => (n === 1 || n === 3 ? void (first = turn) : ['開發者']))
+  await h.server.start()
+  post('第一句')
+  await until(() => first)
+  post('第二句')
+  first.finish({ outcome: 'done', structured: { replies: [] } })
+  await h.idle()
+  assert.match(h.routes[1].prompt, /要判斷的話\n【使用者】\n> 第一句[^]*> 第二句/)
+  assert.deepEqual(h.said(id), ['person: 第一句', 'person: 第二句', '開發者: 開發者說'])
+  first = null
+  post('第三句')
+  await until(() => first)
+  h.call('talk:stop', id)
+  await h.idle()
+  assert.equal(h.turns.length, 1)
+  assert.equal(h.state().threads[id].talk, undefined)
+  await h.server.stop()
+})
+
+test('a restart while it is being decided decides again', async () => {
+  const { h, id, post } = trio(() => undefined)
+  await h.server.start()
+  post('怎麼看')
+  await until(() => h.routes.length)
+  const copy = makeTmpDirSync('vf-crash-')
+  fs.cpSync(h.dir, copy, { recursive: true })
+  await h.server.stop()
+  const next = makeAgents(async () => '在', { dir: copy, route: () => ['開發者'] })
+  await next.server.start()
+  await next.idle()
+  assert.deepEqual(next.said(id), ['person: 怎麼看', '開發者: 在'])
+  await next.server.stop()
+})
+
+test('@ to an agent or to everyone needs no deciding; names and answers are read strictly', async () => {
+  const { h, id, post } = trio(() => assert.fail('not asked'))
+  await h.server.start()
+  post('@大家 報到', 1)
+  await h.idle()
+  assert.deepEqual(h.said(id).length, 4)
+  assert.equal(h.routes.length, 0)
+  await h.server.stop()
+  const members = [{ id: 'a', name: '架構師' }, { id: 'b', name: '大家長' }]
+  assert.deepEqual(addressed('@大家長 在嗎', members).who.map((m) => m.id), ['b'])
+  assert.deepEqual(addressed('@all', members).who.length, 2)
+  assert.equal(addressed('大家好 @allen', members), null)
+  assert.deepEqual(routed({ replies: [{ id: 'a', part: ' x\n y ' }, { id: 'a', part: '' }, { id: 'z', part: '' }] }, members), [{ id: 'a', part: 'x y' }])
+  for (const bad of [undefined, {}, { replies: 'a' }, { replies: [{ id: 'z' }] }, { replies: [null] }]) assert.equal(routed(bad, members), null)
+  assert.deepEqual(routedPlainly('架構師在嗎', members).map((p) => p.id), ['a'])
 })

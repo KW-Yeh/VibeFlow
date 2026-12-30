@@ -219,7 +219,7 @@ export function createAgentServer(deps: AgentServerDeps) {
     const busy = new Set([...store.state.runs.map((r) => r.job), ...store.state.jobs].filter((j) => j.threadId === id && j.kind !== 'review').map((j) => j.agentId))
     return {
       id, name: t.name, kind: t.kind, members: t.members, revision: message, talking: t.members.filter((m) => busy.has(m)),
-      ...(kept?.talk ? { talk: { round: kept.talk.round, rounds: kept.talk.rounds } } : {}),
+      ...(kept?.talk ? { talk: { round: kept.talk.round, rounds: kept.talk.rounds, ...(kept.talk.routing ? { routing: true as const } : {}) } } : {}),
       ...(kept?.takeover ? { takeover: kept.takeover } : {}),
       ...(broken ? { broken: `這個對話的記錄損壞，不能再新增內容（${broken}）` } : {}),
       ...(waiting.length ? { waiting } : {}),
@@ -319,7 +319,10 @@ export function createAgentServer(deps: AgentServerDeps) {
     }
     const goal = store.state.goals.find((g) => g.id === e.goalId)
     if (!engine.threadOf(e.threadId) || (goal && GOAL_OVER.includes(goal.status))) return engine.commit(also)
+    // In a room it is for the one who sent it.
+    const started = store.events(e.threadId).find((x) => x.type === 'run-started' && x.runId === e.runId)
     engine.post(e.threadId, '你交給工廠的工作結束了。', {
+      ...(started?.type === 'run-started' ? { to: started.agentId } : {}),
       source: 'factory', external: said, level: 2,
       also(d) {
         also(d)
@@ -578,7 +581,7 @@ export function createAgentServer(deps: AgentServerDeps) {
         const room = d.state.rooms.find((r) => r.id === id)
         if (!room) return void d.state.rooms.push({ id, name, members, createdAt: deps.now() })
         Object.assign(room, { name, members })
-        d.state.jobs = d.state.jobs.filter((j) => j.threadId !== id || members.includes(j.agentId))
+        d.state.jobs = d.state.jobs.filter((j) => j.threadId !== id || j.kind === 'route' || members.includes(j.agentId))
         const { talk, named } = d.thread(id)
         for (const m of Object.keys(named ?? {})) if (!members.includes(m)) delete named![m]
         if (talk) talk.due = talk.due.filter((m) => members.includes(m))

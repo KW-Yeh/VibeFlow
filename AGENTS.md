@@ -286,7 +286,7 @@ docs/                      everything that is not code (index: docs/README.md)
   into batches; a story is one task, one branch, one Draft PR. Roles are job titles with working
   rules, no personas, and the name of the method they come from stays out of the UI and commands
   ([spec](docs/features/factory-roles/spec.md)). A role text change keeps `SOURCES.md` true.
-- **The Agent Server** (`packages/agent-server`, `vibeflow agent`, page: Agent 棲地) is neither board nor factory: goals run to a verified result and survive a restart, code changes go to the factory as orders. State is changed only through `engine.commit` ([spec](docs/features/agent-server/spec.md), [notes](docs/architecture-notes.md)).
+- **The Agent Server** (`packages/agent-server`, `vibeflow agent`, page: Agent 棲地) is neither board nor factory: goals run to a verified result and survive a restart, code changes go to the factory as orders. In a room it is first decided who answers (`routing.ts`), and one speaks at a time. State is changed only through `engine.commit` ([spec](docs/features/agent-server/spec.md), [notes](docs/architecture-notes.md)).
   The habitat (experimental) is its page plus themes; three.js loads only through the dynamic import in `habitat-scene.tsx` ([spec](docs/features/agent-habitat/spec.md)).
 - **Terminal layouts**: see [architecture notes](docs/architecture-notes.md). Moving a pane must never remount a terminal.
 - **Each Task carries its own `projectPath`/`projectName`.** Anything touching a

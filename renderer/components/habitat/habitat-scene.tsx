@@ -1,12 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useReducedMotion } from 'motion/react'
+import { LocateFixed, Maximize, ZoomIn, ZoomOut } from 'lucide-react'
 
 import type { HabitatStatus } from '../../../packages/core/src/habitat'
 import type { HabitatTheme, Look } from '../../../packages/core/src/habitat-theme'
-import { Status } from '@/components/habitat/parts'
+import { Status, SURFACE } from '@/components/habitat/parts'
+import { IconButton } from '@/components/ui/icon-button'
 import type { HabitatEngine, Inset, LabelSpot, Resident } from '@/lib/habitat/contract'
 import { insetOf, labelReach, placeLabels, STATUS_WORD, type LabelBox } from '@/lib/habitat-view'
 import { errorText } from '@/lib/use-canvas'
+import { cn } from '@/lib/utils'
 
 /** After an error, how long without a frame before the scene counts as gone. */
 const STILL_MS = 2000
@@ -31,12 +34,24 @@ interface LabelNode {
  * everything else reaches it as calls. Names are moved straight in the DOM,
  * every frame, without React.
  */
-export function HabitatScene({ theme, look, residents, selected, active, onPick, onTrouble, onFail }: {
+export function HabitatScene({ themeId, changing, loadingName, loadingColors, theme, look, residents, selected, active, following, onFollowing, onLetGo, onPick, onTrouble, onFail }: {
+  themeId: string
+  /** Another theme was picked and is on its way. */
+  changing: boolean
+  /** For the wait: the theme being built (null = something covers the scene, so nothing is said), and the colours of who lives there. */
+  loadingName: string | null
+  loadingColors: readonly string[]
   theme: HabitatTheme
   look: Look
   residents: Resident[]
+  /** The one the view goes to and stays with. */
   selected: string | null
   active: boolean
+  /** The view goes to `selected`; off = it stays where the person has it. */
+  following: boolean
+  onFollowing: (on: boolean) => void
+  /** The person moved the view off the one it followed. */
+  onLetGo: () => void
   onPick: (id: string | null) => void
   /** Something went wrong, and what was there is still drawn. */
   onTrouble: (message: string) => void
@@ -47,10 +62,14 @@ export function HabitatScene({ theme, look, residents, selected, active, onPick,
   const nodes = useRef(new Map<string, LabelNode>())
   const pointer = useRef<{ x: number; y: number } | null>(null)
   const [engine, setEngine] = useState<HabitatEngine | null>(null)
+  /** The theme the engine has, and the one a frame was drawn of since: between the two it builds and compiles shaders. */
+  const [built, setBuilt] = useState<string | null>(null)
+  const [shown, setShown] = useState<string | null>(null)
+  const awaited = useRef<string | null>(null)
   const reducedMotion = useReducedMotion() ?? false
 
-  const now = useRef({ theme, residents, selected, active, onPick, onTrouble, onFail })
-  now.current = { theme, residents, selected, active, onPick, onTrouble, onFail }
+  const now = useRef({ theme, residents, selected, active, onLetGo, onPick, onTrouble, onFail })
+  now.current = { theme, residents, selected, active, onLetGo, onPick, onTrouble, onFail }
 
   useEffect(() => {
     let live = true
@@ -73,6 +92,9 @@ export function HabitatScene({ theme, look, residents, selected, active, onPick,
     }
 
     const onLabels = (spots: readonly LabelSpot[]) => {
+      // A theme that could not be shown leaves the one before it drawing, which ends the wait as well.
+      if (awaited.current) setShown(awaited.current)
+      awaited.current = null
       drawnAt = performance.now()
       const { theme: shown, residents: all, selected: chosen } = now.current
       const always = shown.ui.labels === 'always'
@@ -116,8 +138,9 @@ export function HabitatScene({ theme, look, residents, selected, active, onPick,
       made = createEngine(canvas.current, {
         onPick: (id) => now.current.onPick(id),
         onLabels,
-        // One view for now (camera.ts, TURN_ONLY).
+        // First person has no way in for now (camera.ts, FIRST_PERSON).
         onCamera: () => undefined,
+        onLetGo: () => now.current.onLetGo(),
         onError,
       })
       setEngine(made)
@@ -141,10 +164,23 @@ export function HabitatScene({ theme, look, residents, selected, active, onPick,
     }
   }
   useEffect(() => tell((e) => e.setReducedMotion(reducedMotion)), [engine, reducedMotion])
-  useEffect(() => tell((e) => e.setTheme(theme)), [engine, theme])
+  useEffect(() => {
+    if (!engine) return
+    const build = () => {
+      awaited.current = themeId
+      tell((e) => e.setTheme(theme))
+      setBuilt(themeId)
+    }
+    // A designer's change to the theme on screen shows at once.
+    if (built === themeId) return build()
+    // Building holds up the page: the waiting screen has to be painted before it.
+    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(build) })
+    return () => cancelAnimationFrame(frame)
+  }, [engine, theme, themeId])
   useEffect(() => tell((e) => e.setLook(look)), [engine, look])
   useEffect(() => tell((e) => e.setResidents(residents)), [engine, residents])
-  useEffect(() => tell((e) => e.focus(selected)), [engine, selected])
+  // Another theme starts from its whole view, so the one looked at is gone to again.
+  useEffect(() => tell((e) => e.focus(following ? selected : null)), [engine, selected, following, built, theme.name])
   useEffect(() => tell((e) => e.setActive(active)), [engine, active])
 
   // After every render, as the page moves its panels by rendering; between renders, when one or the window changes size.
@@ -186,11 +222,55 @@ export function HabitatScene({ theme, look, residents, selected, active, onPick,
       }}
       onPointerLeave={() => { pointer.current = null }}
     >
-      <canvas ref={canvas} role="application" aria-label={`${theme.name}：${residents.length} 個 agent。左右方向鍵旋轉，用名冊選取每一個。`} className="absolute inset-0 size-full touch-none outline-none focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-ring/50" />
+      <canvas ref={canvas} role="application" aria-label={`${theme.name}：${residents.length} 個 agent。方向鍵轉動，加號與減號縮放，0 看全景；用名冊選取每一個。`} className="absolute inset-0 size-full touch-none outline-none focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-ring/50" />
       {residents.map((resident) => (
         <SceneLabel key={resident.id} id={resident.id} name={resident.name} color={resident.color} status={resident.mood} selected={resident.id === selected} nodes={nodes.current} onPick={onPick} />
       ))}
-      {!engine && <p role="status" className="absolute inset-x-0 top-1/2 text-center text-sm text-muted-foreground">正在布置場景…</p>}
+      {engine && (
+        <div role="group" aria-label="視角" className={cn(SURFACE, 'absolute right-3 top-3 flex items-center gap-0.5 p-1')}>
+          <IconButton aria-label="跟著說話的人" aria-pressed={following} title={following ? '跟著說話的人：開。移動畫面會暫停' : '跟著說話的人：關'} onClick={() => onFollowing(!following)} className={cn(following && 'bg-accent text-foreground')}><LocateFixed className="size-4" /></IconButton>
+          <IconButton aria-label="放大" title="放大（滾輪或 +）" onClick={() => tell((e) => e.zoom(-0.7))}><ZoomIn className="size-4" /></IconButton>
+          <IconButton aria-label="縮小" title="縮小（滾輪或 -）" onClick={() => tell((e) => e.zoom(0.7))}><ZoomOut className="size-4" /></IconButton>
+          <IconButton aria-label="看全景" title="看全景（0）" onClick={() => tell((e) => e.home())}><Maximize className="size-4" /></IconButton>
+        </div>
+      )}
+      <SceneLoading name={loadingName} colors={loadingColors} done={!changing && shown === themeId} />
+    </div>
+  )
+}
+
+const NOBODY = ['var(--muted-foreground)', 'var(--muted-foreground)', 'var(--muted-foreground)']
+
+/**
+ * What stands in for the scene until it is drawn: the first agents, in their colours, hopping in turn.
+ * Only transform and opacity move, which goes on while building holds up the page.
+ */
+export function SceneLoading({ name, colors, done = false }: { name: string | null; colors: readonly string[]; done?: boolean }) {
+  const [gone, setGone] = useState(false)
+  useEffect(() => {
+    if (!done) return setGone(false)
+    const faded = setTimeout(() => setGone(true), 500)
+    return () => clearTimeout(faded)
+  }, [done])
+  if (gone && done) return null
+  return (
+    <div data-habitat-loading className={cn('pointer-events-none absolute inset-0 flex flex-col items-center justify-center gap-4 bg-card px-6 text-center', done && 'opacity-0 transition-opacity duration-500 motion-reduce:duration-0')}>
+      {name !== null && (
+        <>
+          <div aria-hidden="true" className="flex gap-3.5">
+            {[...colors, ...NOBODY].slice(0, 3).map((color, i) => (
+              <span key={i} className="flex w-5 flex-col items-center gap-1.5">
+                <span className="habitat-hop size-5 rounded-full" style={{ background: color, animationDelay: `${i * 160}ms` }} />
+                <span className="habitat-hop-shadow h-1 w-4 rounded-full bg-foreground/25" style={{ animationDelay: `${i * 160}ms` }} />
+              </span>
+            ))}
+          </div>
+          <div role="status" className="space-y-1">
+            <p className="text-sm font-medium text-foreground">正在布置「{name}」</p>
+            <p className="text-xs leading-5 text-muted-foreground">正在準備模型與光影，畫好就會出現。</p>
+          </div>
+        </>
+      )}
     </div>
   )
 }
