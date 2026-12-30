@@ -107,6 +107,7 @@ import { WAIT_ACTIONS, planActions, type DecideAction, type PlanAction } from '.
 import { createAdjusting } from './canvas-adjusting'
 import { QUIT_AT_ONCE, nightOpenings } from './canvas-night'
 import type { PreflightResult } from './canvas-preflight'
+import type { InstallResult, WorktreeDependencies } from './worktree-deps'
 import { batchViews, givenFiles, MAX_SEND_BACKS, parseBatches, storyProblems, nextRole, planOrder, rolesBefore, sizeOf, STAGE_FILES, STAGE_LABELS, stageOf, stageProblems, type StageFiles, type StageRole } from './canvas-stages'
 import { plannerOf, readsCold, roleAgent, stepMethods, withRoleAgents, type MethodId, type RoleId, type RolesSettings } from './canvas-roles'
 import { createShift } from './canvas-shift'
@@ -141,6 +142,7 @@ export interface ProvisionedTask {
   worktreePath: string
   workspacePath: string
   baseBranch?: string
+  dependencies?: WorktreeDependencies
 }
 
 export interface CanvasDeps {
@@ -184,6 +186,8 @@ export interface CanvasDeps {
 
   /** A worktree for the task: on its own `branch` where that is set, which exists then, else on a new one. */
   provision(task: CanvasTask): Promise<ProvisionedTask>
+  installDependencies(task: CanvasTask): Promise<InstallResult>
+  cancelInstall(worktreePath: string): Promise<void>
   removeWorktree(projectPath: string, worktreePath: string): Promise<void>
   deleteBranch(projectPath: string, branch: string): Promise<void>
   git(cwd: string, args: string[]): Promise<string>
@@ -1881,7 +1885,24 @@ export function createCanvasEngine(deps: CanvasDeps) {
     }
   }
 
+  /** False when it was cancelled: the task was stopped, or the host is ending, and the next start installs again. */
+  async function installPending(taskId: string): Promise<boolean> {
+    const task = requireTask(taskId)
+    if (!task.dependencies) return true
+    // A failure is told for as long as the step that began without them.
+    let failed: WorktreeDependencies | undefined
+    if (task.dependencies.status === 'pending' && hasFolder(task)) {
+      const result = await deps.installDependencies(task)
+      if (result.status === 'cancelled') return false
+      if (result.status === 'failed') failed = result
+    }
+    patchTask(taskId, (t) => ({ ...t, dependencies: failed }))
+    deps.changed()
+    return true
+  }
+
   async function beginRun(taskId: string, node: LoopNode, feedback?: string, prEvent?: string): Promise<void> {
+    if (!(await installPending(taskId))) return
     const settled = await settle(taskId)
     const task = findTask(taskId)
     if (!task?.placement || !task.worktreePath) return
@@ -3309,7 +3330,11 @@ export function createCanvasEngine(deps: CanvasDeps) {
     adoptPr,
     place,
     continueTask,
-    stopLoop: (id: string) => atOnce(id, () => stopLoop(id)),
+    stopLoop: (id: string) => {
+      const worktree = findTask(id)?.worktreePath
+      if (worktree) later(deps.cancelInstall(worktree))
+      return atOnce(id, () => stopLoop(id))
+    },
     rerun: (id: string) => atOnce(id, () => rerun(id)),
     goBack: (id: string, nodeId: string, note?: string) => atOnce(id, () => goBack(id, nodeId, note)),
     decide,

@@ -322,6 +322,7 @@ function TaskPane({ item, task, state, files, now, progress, open, onOpen, onOpe
         {task.kindReason && <p><span className="text-muted-foreground">為什麼選這個：</span>{task.kindReason}</p>}
         {task.approval?.by === 'auto' && <p><span className="text-muted-foreground">規格自動通過：</span>{task.approval.reason}</p>}
         {task.launchError && task.status !== 'waiting' && <p className="text-destructive">{task.launchError}</p>}
+        {task.dependencies?.status === 'failed' && <p role="alert" className="break-words text-warning">依賴安裝失敗，流程照常進行：{task.dependencies.reason}</p>}
         {(task.cloud || cloud) && (
           <p className="flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="min-w-0 break-words"><span className="text-muted-foreground">執行位置：</span>{task.cloud ? `${AGENT_LABELS[task.cloud.agent]} 雲端「${task.cloud.name}」` : '本機'}</span>

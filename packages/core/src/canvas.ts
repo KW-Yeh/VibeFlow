@@ -11,6 +11,7 @@ import type { PermissionRequest } from './permission-request'
 import type { QuotaWait } from './store'
 import type { AdjustEffect, AdjustPlan } from './canvas-adjust'
 import type { PrWatchEvent } from './pr-watcher'
+import type { WorktreeDependencies } from './worktree-deps'
 import type { PlanBatch, PlanStage, StageRole } from './canvas-stages'
 import { ROLE_FOR_KIND, ROLE_IDS, type RoleId, type RolesSettings } from './canvas-roles'
 
@@ -493,6 +494,7 @@ export interface CanvasTask {
   worktreePath?: string
   workspacePath?: string
   provisionedAt?: number
+  dependencies?: WorktreeDependencies
   /** HEAD when the worktree was made: what the task's diff is taken against. */
   baseSha?: string
   /** A task that took over an existing PR keeps its branch. */

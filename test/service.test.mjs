@@ -12,6 +12,7 @@ import { createTaskFromInput } from '../packages/core/src/tasks.ts'
 import { executorSessionId } from '../packages/core/src/launch.ts'
 import { agentArtifactsPath } from '../packages/core/src/artifacts.ts'
 import { claudeProjectDir } from '../packages/core/src/progress-tracker.ts'
+import { makeNpmRepo } from './support/npm.mjs'
 import { exists, git, makeRepo, writeFile } from './support/repo.mjs'
 import { removeSync } from './support/tmp.mjs'
 
@@ -1441,4 +1442,92 @@ test('watchStore announces each change once, whoever wrote it', async (t) => {
   await settle()
   assert.equal(states.length, 1, 'a write by another process is announced')
   assert.equal(states[0].projectPath, '/from/the/cli')
+})
+
+const INSTALLED = async (dir) => JSON.parse(await fs.readFile(path.join(dir, 'node_modules/dep/package.json'), 'utf8')).version
+const anyCard = (core, id) => Object.values(core.handlers['vibeflow:getState']().board).flat().find((c) => c.id === id)
+
+async function until(check) {
+  for (let i = 0; i < 500; i += 1) {
+    if (await check()) return
+    await new Promise((resolve) => setTimeout(resolve, 20))
+  }
+  assert.fail('timed out')
+}
+
+async function npmCards(t, { cards = 1, ...repo } = {}) {
+  const { projectPath, cleanup } = await makeNpmRepo(repo)
+  t.after(cleanup)
+  const sessions = fakeSessions()
+  const start = () => {
+    const core = createCore({ sessions, bus: new EventBus(), version: '9.9.9', prStatus: async () => null })
+    t.after(() => core.shutdown())
+    return core
+  }
+  const core = start()
+  const tasks = []
+  for (let i = 0; i < cards; i += 1) {
+    tasks.push((await core.handlers['vibeflow:createTask']({ title: `npm card ${i}`, projectPath, baseBranch: 'main', agentCli: 'claude' })).task)
+  }
+  return { core, start, sessions, projectPath, tasks }
+}
+
+test('the agent and a shell start only once the worktree has its own dependencies (worktree-deps-sync AC-1, AC-3)', async (t) => {
+  const { core, sessions, tasks: [task] } = await npmCards(t)
+  const agent = core.handlers['pty:start']({ taskId: task.id, launch: {} })
+  await until(() => anyCard(core, task.id).dependencies?.status === 'pending')
+  const shell = core.handlers['pty:start']({ taskId: task.id, sessionKey: `${task.id}:2` })
+  assert.equal(sessions.starts.length, 0)
+  await Promise.all([agent, shell])
+  assert.equal(sessions.starts.length, 2)
+  const card = anyCard(core, task.id)
+  assert.equal(card.dependencies, undefined)
+  assert.equal(await INSTALLED(card.worktreePath), '2.0.0')
+})
+
+test('a failed install starts the agent anyway and is told until the next launch (worktree-deps-sync AC-4)', async (t) => {
+  const { core, sessions, projectPath, tasks: [task] } = await npmCards(t)
+  const pkg = path.join(projectPath, 'package.json')
+  await fs.writeFile(pkg, JSON.stringify({ name: 'app', version: '1.0.0', dependencies: { other: '1.0.0' } }))
+  await git(projectPath, 'commit', '-am', 'lockfile left behind')
+  await core.handlers['pty:start']({ taskId: task.id, launch: {} })
+  const card = anyCard(core, task.id)
+  assert.equal(sessions.starts.length, 1)
+  assert.equal(card.dependencies.status, 'failed')
+  assert.match(card.dependencies.reason, /lock file|package-lock/)
+  assert.equal(await exists(path.join(card.worktreePath, 'node_modules')), false)
+  sessions.alive.clear()
+  await core.handlers['pty:start']({ taskId: task.id, launch: { resume: true } })
+  assert.equal(anyCard(core, task.id).dependencies, undefined)
+})
+
+test('cards of one project install side by side, and deleting one ends its install (worktree-deps-sync AC-5, AC-6)', async (t) => {
+  const { core, sessions, tasks } = await npmCards(t, { cards: 2, slow: true })
+  const launches = tasks.map((task) => core.handlers['pty:start']({ taskId: task.id, launch: {} }).then(() => 'started', () => 'ended'))
+  await until(() => tasks.every((task) => anyCard(core, task.id).dependencies?.status === 'pending'))
+  const folders = tasks.map((task) => anyCard(core, task.id).worktreePath)
+  for (const task of tasks) await core.handlers['vibeflow:deleteTask'](task.id)
+  assert.deepEqual(await Promise.all(launches), ['ended', 'ended'])
+  assert.equal(sessions.starts.length, 0)
+  for (const folder of folders) assert.equal(await exists(folder), false)
+})
+
+test('an install the host did not finish is done by the next start, on the same branch (worktree-deps-sync AC-7)', async (t) => {
+  const { core, start, sessions, projectPath, tasks: [task] } = await npmCards(t, { slow: true })
+  const launch = core.handlers['pty:start']({ taskId: task.id, launch: {} })
+  await until(() => anyCard(core, task.id).dependencies?.status === 'pending')
+  const { worktreePath, branch } = anyCard(core, task.id)
+  core.shutdown()
+  await assert.rejects(launch)
+  assert.equal(anyCard(core, task.id).dependencies.status, 'pending')
+  const pkg = path.join(worktreePath, 'package.json')
+  const { scripts, ...rest } = JSON.parse(await fs.readFile(pkg, 'utf8'))
+  await fs.writeFile(pkg, JSON.stringify(rest))
+  const next = start()
+  await next.handlers['pty:start']({ taskId: task.id, launch: {} })
+  const card = anyCard(next, task.id)
+  assert.deepEqual([card.worktreePath, card.branch, card.dependencies], [worktreePath, branch, undefined])
+  assert.equal(await INSTALLED(worktreePath), '2.0.0')
+  assert.equal(sessions.starts.length, 1)
+  assert.equal((await git(projectPath, 'branch', '--list', `${branch}*`)).split('\n').length, 1)
 })

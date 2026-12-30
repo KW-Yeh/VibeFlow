@@ -80,6 +80,7 @@ One directory per feature, each with a `spec.md` (what and why) and a
 | [time-cost-ux](features/time-cost-ux/spec.md) ([plan](features/time-cost-ux/plan.md)) | Show a deleting / finishing state on the card while the host deletes or cleans it up, and a toast when it fails |
 | [ux-improvements](features/ux-improvements/spec.md) ([plan](features/ux-improvements/plan.md)) | Readable first view of the factory, running cards open the workspace, empty search results say so, the finish confirmation counts unsaved work, `/` and `n` shortcuts |
 | [mobile-remote](features/mobile-remote/spec.md) ([plan](features/mobile-remote/plan.md), [direction](features/mobile-remote/direction.md), [setup](features/mobile-remote/setup.md)) | Released in 5.9.0; some criteria still need a real phone. A phone PWA that shows what waits for you on the board and in the factory, answers it, sends messages and adds work, through an end-to-end encrypted relay on the user's own Cloudflare account (no WebRTC); replaces the PeerJS remote; [design](https://claude.ai/artifact/6Q8hNskYb8bWWavNmDrGxF) |
+| [worktree-deps-sync](features/worktree-deps-sync/spec.md) ([plan](features/worktree-deps-sync/plan.md)) | Install npm dependencies from the worktree's own lockfile before the agent starts, instead of copying the main checkout's `node_modules` |
 
 ## Adding a document
 

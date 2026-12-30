@@ -2,13 +2,12 @@
  * The check before a night shift: the plan's own commands on a throwaway
  * worktree of the base, so nothing the task owns exists yet.
  */
-import { spawn } from 'node:child_process'
 import fs from 'node:fs'
 import os from 'node:os'
 import path from 'node:path'
+import { runCommand } from './command-run'
 import { runGit } from './git'
 
-const OUTPUT_TAIL = 4000
 const PREFIX = 'vf-preflight-'
 const STOPPED = '檢查已取消'
 export const PREFLIGHT_COMMAND_MS = 15 * 60_000
@@ -26,7 +25,7 @@ export async function runPreflight(input: { projectPath: string; base: string; c
     if (unknown.length) return { ok: false, command: unknown[0], output: '這個指令不在專案的文件或設定檔裡，所以沒有執行。' }
     for (const command of input.commands) {
       if (input.signal?.aborted) return { ok: false, command, output: STOPPED }
-      const failed = await run(command, dir, input.timeoutMs ?? PREFLIGHT_COMMAND_MS, input.signal)
+      const failed = await runCommand(command, dir, { timeoutMs: input.timeoutMs ?? PREFLIGHT_COMMAND_MS, signal: input.signal, stopped: STOPPED })
       if (failed !== null) return { ok: false, command, output: failed }
     }
     return { ok: true }
@@ -37,12 +36,6 @@ export async function runPreflight(input: { projectPath: string; base: string; c
     await fs.promises.rm(parent, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }).catch(() => {})
     await runGit(input.projectPath, ['worktree', 'prune']).catch(() => {})
   }
-}
-
-function commandEnv(): NodeJS.ProcessEnv {
-  const env: NodeJS.ProcessEnv = { ...process.env, CI: '1', NODE_OPTIONS: '' }
-  for (const name of Object.keys(env)) if (name.toUpperCase().startsWith('VIBEFLOW_')) delete env[name]
-  return env
 }
 
 const LISTING_FILES = ['AGENTS.md', 'CLAUDE.md', 'README.md', 'CONTRIBUTING.md', 'DEVELOPMENT.md', 'Makefile', 'justfile', 'Taskfile.yml', 'composer.json', 'pyproject.toml', 'tox.ini']
@@ -109,39 +102,4 @@ function alive(pid: number): boolean {
   } catch (err) {
     return (err as NodeJS.ErrnoException).code === 'EPERM'
   }
-}
-
-/** The end of the output when the command failed, null when it passed. */
-function run(command: string, cwd: string, timeoutMs: number, signal?: AbortSignal): Promise<string | null> {
-  return new Promise((resolve) => {
-    const posix = process.platform !== 'win32'
-    const child = spawn(command, { cwd, shell: true, detached: posix, windowsHide: true, env: commandEnv(), stdio: ['ignore', 'pipe', 'pipe'] })
-    let tail = ''
-    let why = ''
-    const keep = (chunk: Buffer) => {
-      tail = (tail + chunk.toString('utf8')).slice(-OUTPUT_TAIL)
-    }
-    child.stdout.on('data', keep)
-    child.stderr.on('data', keep)
-    const stop = (reason: string) => {
-      why = reason
-      if (!child.pid) return
-      try {
-        if (posix) process.kill(-child.pid, 'SIGKILL')
-        else spawn('taskkill', ['/pid', String(child.pid), '/T', '/F'], { windowsHide: true })
-      } catch {
-        // It ended by itself in the meantime.
-      }
-    }
-    const timer = setTimeout(() => stop(`超過 ${Math.round(timeoutMs / 60_000)} 分鐘沒有結束`), timeoutMs)
-    const abort = () => stop(STOPPED)
-    signal?.addEventListener('abort', abort, { once: true })
-    const done = (result: string | null) => {
-      clearTimeout(timer)
-      signal?.removeEventListener('abort', abort)
-      resolve(result)
-    }
-    child.on('error', (err) => done(err.message))
-    child.on('close', (code) => done(code === 0 && !why ? null : `${tail.trim()}${why ? `\n${why}` : `\n（結束代碼 ${code ?? '無'}）`}`.trim()))
-  })
 }

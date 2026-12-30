@@ -67,6 +67,7 @@ import {
   getWorktreeDiffFile,
   assertBranchAvailable,
   initRepository,
+  npmInstallsFor,
   provisionExistingBranch,
   provisionWorktree,
   taskStartPoint,
@@ -143,6 +144,7 @@ import { FARM_THEME } from './habitat-farm'
 import { OFFICE_THEME } from './habitat-office'
 import { WASHITSU_THEME } from './habitat-washitsu'
 import { runPreflight } from './canvas-preflight'
+import { cancelAllInstalls, cancelInstall, installDependencies, type InstallResult } from './worktree-deps'
 import { shiftOpen } from './canvas-night'
 import { createKeepAwake } from './keep-awake'
 import { builtinPrScripts, createPrWatcher } from './pr-watcher'
@@ -1215,9 +1217,11 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         const at = /already (?:used by worktree|checked out) at '([^']+)'/.exec((err as Error).message)?.[1]
         throw at ? new CanvasError('BRANCH_IN_USE', `分支「${branch}」正在 ${at} 使用。先在那裡切到別的分支，再重試`) : err
       })
-      return { branch: made.branch, worktreePath: made.worktreePath, workspacePath, baseBranch: made.baseBranch }
+      return { branch: made.branch, worktreePath: made.worktreePath, workspacePath, baseBranch: made.baseBranch, dependencies: made.dependencies }
     },
-    removeWorktree,
+    installDependencies: (task) => installFor(task.projectPath, task.worktreePath!),
+    cancelInstall,
+    removeWorktree: removeSettledWorktree,
     deleteBranch,
     git: runGit,
     prStatus: (worktree) => prStatus(worktree),
@@ -1705,8 +1709,18 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     return path.join(os.homedir(), '.claude', 'projects', munged, `${sessionId}.jsonl`)
   }
 
+  function installFor(projectPath: string, worktreePath: string): Promise<InstallResult> {
+    return installDependencies(worktreePath, () => npmInstallsFor(projectPath, worktreePath))
+  }
+
+  async function removeSettledWorktree(projectPath: string, worktreePath: string): Promise<void> {
+    await cancelInstall(worktreePath)
+    await removeWorktree(projectPath, worktreePath)
+  }
+
   async function removeTaskWorktree(task: Task): Promise<void> {
     if (!task.projectPath || !task.worktreePath || task.inPlace) return
+    await cancelInstall(task.worktreePath)
     const live = !task.noBranch && fs.existsSync(task.worktreePath) ? await checkedOutBranch(task.worktreePath) : null
     await removeWorktree(task.projectPath, task.worktreePath)
     deleteArtifacts(task.workspacePath ?? path.dirname(task.worktreePath), task.worktreePath)
@@ -1724,7 +1738,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   }
 
   // One provisioning per card at a time: the agent launch and a shell tab can
-  // both ask while `fetch` is still running.
+  // both ask while `fetch` or an install is still running.
   const provisioning = new Map<string, Promise<Task>>()
   // One provisioning per project at a time (agent-pipeline D14): two cards of
   // a repo starting together would both see a branch name as free.
@@ -1748,23 +1762,41 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
    * sends the card back to Backlog unstarted, where it can be edited and retried.
    */
   function ensureProvisioned(task: Task): Promise<Task> {
-    if (task.worktreePath) return Promise.resolve(task)
     const pending = provisioning.get(task.id)
     if (pending) return pending
+    if (!unprepared(task)) return Promise.resolve(task)
     const run = (async () => {
-      try {
-        updateTask(task.id, { ...(await provisionInTurn(task)), launchError: undefined })
-        bus.emit('state:changed', getState())
-      } catch (err) {
-        returnUnstarted(task.id, (err as Error).message)
-        throw err
+      if (!task.worktreePath) {
+        try {
+          updateTask(task.id, { ...(await provisionInTurn(task)), launchError: undefined })
+          bus.emit('state:changed', getState())
+        } catch (err) {
+          returnUnstarted(task.id, (err as Error).message)
+          throw err
+        }
       }
+      await installPending(task.id)
       const provisioned = findTask(task.id)
       if (!provisioned) throw new Error('找不到要執行的任務')
       return provisioned
     })().finally(() => provisioning.delete(task.id))
     provisioning.set(task.id, run)
     return run
+  }
+
+  function unprepared(task: Task): boolean {
+    return !task.worktreePath || task.dependencies?.status === 'pending'
+  }
+
+  /** Outside the project's turn, so cards of one project install side by side. */
+  async function installPending(taskId: string): Promise<void> {
+    const task = findTask(taskId)
+    if (task?.dependencies?.status !== 'pending' || !task.projectPath || !task.worktreePath) return
+    const result = await installFor(task.projectPath, task.worktreePath)
+    // Left pending: whoever starts the card next installs again.
+    if (result.status === 'cancelled') throw new Error('依賴安裝已取消')
+    updateTask(taskId, { dependencies: result.status === 'failed' ? result : undefined })
+    bus.emit('state:changed', getState())
   }
 
   function returnUnstarted(taskId: string, launchError: string): void {
@@ -1848,7 +1880,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
     // shell must never fall back to the project checkout — work done there
     // would land on whatever branch the project has out.
     const pending = provisioning.get(requested.id)
-    const task = p.launch ? await ensureProvisioned(requested) : pending ? await pending : requested
+    const task = p.launch || (requested.worktreePath && unprepared(requested)) ? await ensureProvisioned(requested) : pending ? await pending : requested
     const cwd = task.worktreePath
     if (!cwd) throw new Error('任務尚未開始執行，還沒有 worktree')
     let command: string | undefined
@@ -1861,6 +1893,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         fresh = false
       } else {
         command = (await launchCommand(task, intent, continuation)).replace(/\r$/, '')
+        // Told during the run before this one; its agent has had time to install by itself.
+        if (requested.dependencies?.status === 'failed') updateTask(task.id, { dependencies: undefined })
         // Until this launch's hooks say they read the inbox, messages are typed.
         if (key === task.id) prepareInbox(inboxDir(cwd))
       }
@@ -2311,6 +2345,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
           worktreePath: undefined,
           pushed: undefined,
           provisionedAt: undefined,
+          dependencies: undefined,
           launchedAt: undefined,
         }
       }
@@ -2466,7 +2501,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         const requested = requireTask(p.taskId)
         const column = columnOf(requested.id)
         // A master has no project to fall back to: its folder is the only place it works.
-        const task = !requested.worktreePath && (column === 'in_progress' || isRepolessTask(requested))
+        const task = unprepared(requested) && (column === 'in_progress' || isRepolessTask(requested))
           ? await ensureProvisioned(requested)
           : requested
         cwd = str(
@@ -2843,6 +2878,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       // left to read, and must not blank the snapshot taken the first time.
       updateTask(task.id, {
         worktreePath: undefined,
+        dependencies: undefined,
         ...(outcome ? { outcome } : {}),
         ...(usage ? { usage } : {}),
       })
@@ -3413,6 +3449,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       cloudPicker.cancel()
       taste.stop()
       canvas.stopAll()
+      cancelAllInstalls()
       habitat.stopAll()
       cancelJiraLogin()
       sessions.shutdown()

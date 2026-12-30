@@ -12,6 +12,7 @@ import { recentProjectsFromBoard, type RecentProject } from './recent-projects'
 import type { TagColor } from './tag-colors'
 import type { ManualEffort } from './effort'
 import type { StatusKey } from './status-keys'
+import type { WorktreeDependencies } from './worktree-deps'
 import {
   reconcileWorkspace,
   removeFromWorkspace,
@@ -103,6 +104,8 @@ export interface Task {
    * the branch is still only a name.
    */
   provisionedAt?: number
+  /** The worktree's npm dependencies while they are still to be installed, or could not be. */
+  dependencies?: WorktreeDependencies
   /**
    * Why the last start could not create the card's branch/worktree. The card
    * was sent back to Backlog unstarted; cleared by the next successful start

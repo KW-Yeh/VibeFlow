@@ -247,6 +247,9 @@ docs/                      everything that is not code (index: docs/README.md)
   in `launchError`. A shell `pty:start` on an unprovisioned card is refused rather
   than falling back to the project checkout. Attachments of an unprovisioned card
   live in `<workspace>/.attachments/<taskId>/` (`taskAttachmentStagingPath`).
+  npm dependencies are installed from the worktree's own lockfile (`worktree-deps.ts`), never copied
+  from the main checkout; `dependencies: { status: 'pending' }` on the card or factory task keeps every
+  session waiting and survives a host that ended mid-install. Remove a worktree only after `cancelInstall`.
   An `inPlace` card runs in the user's own folder: `gitWorktree()` returns nothing
   for it, and nothing that tears a card down may remove or rewrite that folder.
 - **Column names shown to people come from `column-labels.ts`** (待辦 / 進行中 /
