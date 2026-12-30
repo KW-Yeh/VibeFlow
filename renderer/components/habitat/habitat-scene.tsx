@@ -231,7 +231,7 @@ export function HabitatScene({ themeId, changing, loadingName, loadingColors, th
           <IconButton aria-label="跟著說話的人" aria-pressed={following} title={following ? '跟著說話的人：開。移動畫面會暫停' : '跟著說話的人：關'} onClick={() => onFollowing(!following)} className={cn(following && 'bg-accent text-foreground')}><LocateFixed className="size-4" /></IconButton>
           <IconButton aria-label="放大" title="放大（滾輪或 +）" onClick={() => tell((e) => e.zoom(-0.7))}><ZoomIn className="size-4" /></IconButton>
           <IconButton aria-label="縮小" title="縮小（滾輪或 -）" onClick={() => tell((e) => e.zoom(0.7))}><ZoomOut className="size-4" /></IconButton>
-          <IconButton aria-label="看全景" title="看全景（0）" onClick={() => tell((e) => e.home())}><Maximize className="size-4" /></IconButton>
+          <IconButton aria-label="看全景" title="看全景（0）。按住空白鍵拖曳可以平移" onClick={() => tell((e) => e.home())}><Maximize className="size-4" /></IconButton>
         </div>
       )}
       <SceneLoading name={loadingName} colors={loadingColors} done={!changing && shown === themeId} />

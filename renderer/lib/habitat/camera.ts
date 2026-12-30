@@ -92,12 +92,12 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
   /** Metres still to walk from the wheel or a pinch. */
   let push = 0
 
-  const ray = new THREE.Raycaster()
-  const aim = new THREE.Vector2()
   const keys = new Set<string>()
   const pointers = new Map<number, { x: number; y: number }>()
   let travelled = 0
   let panning = false
+  /** Space is down: a drag moves the picture instead of turning it. */
+  let space = false
   let pinch = 0
   let hover: { x: number; y: number } | null = null
 
@@ -135,9 +135,10 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
     goal.lift = clamp(goal.lift, 3 * RAD, 86 * RAD)
     goal.far = clamp(goal.far, 1.2, farthest)
     if (!theme) return
-    const [w, d] = theme.ground.size
-    goal.x = clamp(goal.x, -w / 2, w / 2)
-    goal.z = clamp(goal.z, -d / 2, d / 2)
+    // Where people walk, not the ground: that runs on far past everything there is to see.
+    const { bounds: [w, d], orbit: { to } } = theme.camera
+    goal.x = clamp(goal.x, Math.min(-w, to[0]), Math.max(w, to[0]))
+    goal.z = clamp(goal.z, Math.min(-d, to[2]), Math.max(d, to[2]))
   }
 
   const applyFov = () => {
@@ -220,23 +221,11 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
     limit()
   }
 
-  /** `at`: what the pointer is on stays under it, so the wheel goes into the detail pointed at. */
-  const zoomBy = (amount: number, at?: { x: number; y: number }) => {
+  /** Only the distance: the point the scene turns round stays put, and panning is what moves it. */
+  const zoomBy = (amount: number) => {
     if (mode === 'first') { push = clamp(push - amount * 1.6, -4, 4); return }
     haste = 12
-    const before = goal.far
     goal.far *= Math.exp(amount * 0.55)
-    limit()
-    if (!at || target) return
-    ray.setFromCamera(aim.set(at.x, at.y), camera)
-    const { origin, direction } = ray.ray
-    const long = direction.y < -0.02 ? (goal.y - origin.y) / direction.y : -1
-    // Towards the horizon there is nothing to go to.
-    if (long <= 0 || long > farthest * 2) return
-    const k = goal.far / before
-    const x = origin.x + direction.x * long, z = origin.z + direction.z * long
-    goal.x = x + (goal.x - x) * k
-    goal.z = z + (goal.z - z) * k
     limit()
   }
 
@@ -251,7 +240,7 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
     pointers.set(e.pointerId, { x: e.clientX, y: e.clientY })
     if (pointers.size === 1) {
       travelled = 0
-      panning = e.button === 2 || e.button === 1 || e.shiftKey
+      panning = e.button === 2 || e.button === 1 || e.shiftKey || space
     } else {
       travelled = SLOP + 1
       if (pointers.size === 2) pinch = spread()
@@ -289,7 +278,7 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
     panning = false
     if (pointers.size) return
     canvas.style.cursor = 'grab'
-    if (e.type === 'pointerup' && travelled <= SLOP && e.button === 0) {
+    if (e.type === 'pointerup' && travelled <= SLOP && e.button === 0 && !space) {
       const { x, y } = device(e)
       hooks.onClick(x, y)
     }
@@ -301,7 +290,7 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
     e.preventDefault()
     const lines = e.deltaMode === 1 ? 16 : e.deltaMode === 2 ? height : 1
     // A trackpad pinch arrives as a wheel with ctrl held, in much smaller steps.
-    zoomBy(clamp((e.deltaY * lines * (e.ctrlKey ? 6 : 1)) / 300, -0.6, 0.6), device(e))
+    zoomBy(clamp((e.deltaY * lines * (e.ctrlKey ? 6 : 1)) / 300, -0.6, 0.6))
   }
 
   const onKeyDown = (e: KeyboardEvent) => {
@@ -324,6 +313,14 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
   const onKeyUp = (e: KeyboardEvent) => { keys.delete(e.code) }
   let running = false
   const onShift = (e: KeyboardEvent) => { running = e.shiftKey }
+  // On the window: the scene is often pointed at while the focus is still elsewhere.
+  const onSpace = (e: KeyboardEvent) => {
+    if (e.code !== 'Space') return
+    space = e.type === 'keydown'
+    // Elsewhere it still types a space or presses a button.
+    if (e.target === canvas) e.preventDefault()
+  }
+  const noSpace = () => { space = false }
   const release = () => { keys.clear(); pointers.clear(); running = false; push = 0 }
   const noMenu = (e: Event) => e.preventDefault()
 
@@ -337,6 +334,9 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
     ['keydown', onKeyDown], ['keyup', onKeyUp], ['keydown', onShift], ['keyup', onShift], ['blur', release],
   ]
   for (const [name, fn, options] of listeners) canvas.addEventListener(name, fn as EventListener, options)
+  window.addEventListener('keydown', onSpace)
+  window.addEventListener('keyup', onSpace)
+  window.addEventListener('blur', noSpace)
 
   const updateOrbit = (dt: number) => {
     if (target) {
@@ -461,10 +461,13 @@ export function createCameraRig(canvas: HTMLCanvasElement, camera: THREE.Perspec
       if (mode === 'first') updateFirst(dt)
       else updateOrbit(dt)
       camera.updateMatrixWorld()
-      if (!pointers.size) canvas.style.cursor = hover && hooks.hit(hover) ? 'pointer' : 'grab'
+      if (!pointers.size) canvas.style.cursor = space ? 'move' : hover && hooks.hit(hover) ? 'pointer' : 'grab'
     },
     dispose() {
       for (const [name, fn] of listeners) canvas.removeEventListener(name, fn as EventListener)
+      window.removeEventListener('keydown', onSpace)
+      window.removeEventListener('keyup', onSpace)
+      window.removeEventListener('blur', noSpace)
       canvas.style.touchAction = touchAction
       canvas.style.cursor = cursor
     },
