@@ -408,3 +408,7 @@ feature branch — exactly the failure mode this rule is designed to prevent.
 - Commit messages in English; conventional-commit prefixes (`feat:`, `fix:`, `chore:`,
   `docs:`, `build:`). End the body with the `Co-Authored-By` trailer.
 - Push only when asked. Do not `npm install` new deps without flagging it.
+- **Merging a higher `package.json` version into `main` publishes to npm**, then tags it and
+  writes the GitHub release (`.github/workflows/release.yml`). Raise the version only when the
+  user asks for a release, in a commit of its own (`npm version <x.y.z> --no-git-tag-version`),
+  and never push the tag yourself.

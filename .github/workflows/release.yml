@@ -2,12 +2,17 @@ name: CI & Release
 
 # Test on Linux, macOS and Windows, then publish the npm package (`@kw-yeh/vibeflow`, with
 # provenance) from Linux.
-# Trigger: push a tag like `v0.1.0` (must match the version in package.json),
-# or run manually from the Actions tab (workflow_dispatch tests and builds but
-# does not publish). Pull requests run the test job only. A tag whose content already
-# passed on its pull request skips the tests and goes straight to the package.
+# To release: merge a pull request that raises the version in package.json. A push to
+# `main` whose version has no tag yet is published, then tagged and given a GitHub release
+# with generated notes; any other push to `main` ends after the `version` job. Pushing a tag
+# like `v0.1.0` (must match package.json) by hand still publishes that commit.
+# A manual run from the Actions tab tests and builds. Pull requests run the test job only.
+# Content that already passed on its pull request skips the tests and goes straight to the
+# package.
 on:
   push:
+    branches:
+      - main
     tags:
       - 'v*'
   pull_request:
@@ -28,12 +33,41 @@ permissions:
   contents: read
 
 jobs:
-  # `passed` is true when the tagged commit came from a pull request whose head holds
+  # `tag` is the tag to make, set only when this push to `main` is a release. It asks whether
+  # the version is out, not whether this commit changed it, so a run that was superseded or
+  # failed is made up for by the next one.
+  version:
+    if: github.event_name == 'push' && github.ref_type == 'branch'
+    runs-on: ubuntu-latest
+    outputs:
+      tag: ${{ steps.look.outputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+
+      - id: look
+        run: |
+          version=$(node -p "require('./package.json').version")
+          if ! [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "$version is not a plain version; nothing to release." | tee -a "$GITHUB_STEP_SUMMARY"
+            exit 0
+          fi
+          # 0 = the tag exists, 2 = it does not; anything else is a failure to ask.
+          code=0
+          git ls-remote --exit-code origin "refs/tags/v$version" || code=$?
+          case $code in
+            0) echo "v$version is already released." | tee -a "$GITHUB_STEP_SUMMARY" ;;
+            2) echo "Releasing v$version." | tee -a "$GITHUB_STEP_SUMMARY"
+               echo "tag=v$version" >> "$GITHUB_OUTPUT" ;;
+            *) exit "$code" ;;
+          esac
+
+  # `passed` is true when the released commit came from a pull request whose head holds
   # exactly the same files and whose run of this workflow succeeded, or when it only
   # changes the version on top of such a commit. Anything else, an error here included,
   # leaves it unset and the tests run.
   already-tested:
-    if: github.ref_type == 'tag' && github.event_name == 'push'
+    needs: version
+    if: ${{ !cancelled() && github.event_name == 'push' && (github.ref_type == 'tag' || needs.version.outputs.tag) }}
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -60,7 +94,8 @@ jobs:
             exit 0
           fi
           # An annotated tag names a tag object; this answers the commit for both kinds.
-          commit=$(gh api "repos/$REPO/commits/$GITHUB_REF_NAME" --jq .sha)
+          if [ "$GITHUB_REF_TYPE" = tag ]; then ref=$GITHUB_REF_NAME; else ref=$GITHUB_SHA; fi
+          commit=$(gh api "repos/$REPO/commits/$ref" --jq .sha)
           # Empty unless the commit changes nothing but the version.
           parent=$(node scripts/version-only-commit.mjs) || parent=
           for candidate in $commit $parent; do
@@ -81,8 +116,10 @@ jobs:
   # macOS stays one job: its runners are few, and each more is another wait for one.
   test:
     name: test (${{ matrix.name }})
-    needs: already-tested
-    if: ${{ !cancelled() && needs.already-tested.outputs.passed != 'true' }}
+    needs: [version, already-tested]
+    if: >-
+      ${{ !cancelled() && needs.already-tested.outputs.passed != 'true' &&
+      (github.event_name != 'push' || github.ref_type == 'tag' || needs.version.outputs.tag) }}
     strategy:
       fail-fast: false
       matrix:
@@ -169,20 +206,21 @@ jobs:
         with:
           limit-access-to-actor: true
 
+  # What a user gets, tried on each platform. The release does not wait for macOS and
+  # Windows: the package is the same on every platform, and a macOS runner can take so long
+  # to get that GitHub gives the job up.
   npm-package:
-    needs: [already-tested, test]
-    if: >-
+    needs: [version, already-tested, test]
+    if: &package-if >-
       ${{ !cancelled() && github.event_name != 'pull_request' &&
+      (github.event_name != 'push' || github.ref_type == 'tag' || needs.version.outputs.tag) &&
       (needs.test.result == 'success' || needs.already-tested.outputs.passed == 'true') }}
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        os: [macos-latest, windows-latest]
     runs-on: ${{ matrix.os }}
-    permissions:
-      contents: read
-      id-token: write # npm trusted publishing (OIDC) + provenance
-    steps:
+    steps: &package-steps
       - uses: actions/checkout@v5
 
       - uses: actions/setup-node@v5
@@ -202,8 +240,7 @@ jobs:
           npm run build:web -- --webpack
           npm run build:npm
 
-      # What a user gets: pack, install globally from the tarball in a clean
-      # prefix, and start it.
+      # Pack, install globally from the tarball in a clean prefix, and start it.
       - name: Install from the tarball and run it
         shell: bash
         run: |
@@ -213,9 +250,42 @@ jobs:
           "$BIN/vibeflow" --version
           "$BIN/vibeflow" doctor --skip agents --store-path "$RUNNER_TEMP/store"
 
-      # From Linux: the package is the same on every platform, and a macOS runner can
-      # take so long to get that GitHub gives the job up. npm's trusted publishing
-      # takes GitHub-hosted runners only.
+      # Only in the `publish` job, the one on Linux. A version already on npm is left alone, so a release that
+      # stopped halfway can be run again. npm's trusted publishing takes GitHub-hosted runners only.
       - name: Publish to npm
-        if: github.ref_type == 'tag' && runner.os == 'Linux'
-        run: npm publish ./dist-npm --provenance --access public
+        if: runner.os == 'Linux' && github.event_name == 'push'
+        shell: bash
+        run: |
+          package=$(node -p "const p = require('./dist-npm/package.json'); p.name + '@' + p.version")
+          if npm view "$package" version 2>/dev/null | grep -q .; then
+            echo "$package is already on npm."
+          else
+            npm publish ./dist-npm --provenance --access public
+          fi
+
+  publish:
+    needs: [version, already-tested, test]
+    if: *package-if
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # npm trusted publishing (OIDC) + provenance
+    steps: *package-steps
+
+  # A tag made with this token starts no other run. The job runs nothing from the
+  # repository, as it is the only one that may write to it.
+  github-release:
+    needs: [version, publish]
+    if: ${{ !cancelled() && needs.version.outputs.tag && needs.publish.result == 'success' }}
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - name: Tag the commit and write the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ needs.version.outputs.tag }}
+        run: |
+          if gh release view "$TAG" > /dev/null 2>&1; then echo "$TAG is already there."; exit 0; fi
+          gh release create "$TAG" --target "$GITHUB_SHA" --title "$TAG" --generate-notes
