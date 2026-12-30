@@ -135,8 +135,13 @@ test('permission requests — the exact request, kept through the later notifica
   append(path.join(projectDir, `${SESSION}.jsonl`), lines.slice(0, lines.findIndex((l) => l.includes('"name":"Write"')) + 1))
   tracker.track({ taskId: 'card', agent: 'claude', worktreePath: worktree, sessionId: SESSION, since: RUN_START })
   let n = 0
+  let at = 0
   const hook = (event) => {
-    fs.writeFileSync(path.join(worktree, PROGRESS_EVENTS_DIR, `${(n += 1)}.json`), JSON.stringify({ session_id: SESSION, ...event }))
+    const file = path.join(worktree, PROGRESS_EVENTS_DIR, `${(n += 1)}.json`)
+    fs.writeFileSync(file, JSON.stringify({ session_id: SESSION, ...event }))
+    // A file's own time comes from a coarser clock, which can be behind the answer given just before it.
+    at = Math.max(at, Date.now()) + 1
+    fs.utimesSync(file, at / 1000, at / 1000)
     return tracker.snapshot('card').activity
   }
   const ask = (command) => hook({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command, description: 'why' } })
