@@ -290,7 +290,7 @@ export function TellBox({ of, label, placeholder, busy, members = [], onSend, in
         onSelect={(event) => follow(event.currentTarget)}
         onBlur={() => setCaret(null)}
         onKeyDown={onKeyDown}
-        className={cn(FIELD, 'block resize-none pr-11')}
+        className={cn(FIELD, 'block resize-none pr-11 [scrollbar-width:none]')}
       />
       <IconButton aria-label="送出" title="送出（Enter）" disabled={busy || !text.trim()} onClick={() => void send()} className="absolute bottom-1.5 right-1.5 bg-primary text-primary-foreground hover:bg-primary/90 hover:text-primary-foreground">
         <ArrowUp className="size-4" />
