@@ -339,7 +339,7 @@ async function createMasterTask(input: CreateTaskInput): Promise<CreateTaskResul
   return { task, storePath: store.path }
 }
 
-export type ProvisionedFields = Pick<Task, 'branch' | 'worktreePath' | 'baseBranch' | 'pushed' | 'provisionedAt'
+export type ProvisionedFields = Pick<Task, 'branch' | 'worktreePath' | 'baseBranch' | 'pushed' | 'provisionedAt' | 'dependencies'
 >
 
 /**
@@ -396,6 +396,7 @@ export async function provisionTaskWorktree(task: Task): Promise<ProvisionedFiel
       baseBranch: result.baseBranch,
       pushed: result.pushed,
       provisionedAt: Date.now(),
+      dependencies: result.dependencies,
     }
   } catch (err) {
     throw Object.assign(

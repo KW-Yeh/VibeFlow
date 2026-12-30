@@ -9,6 +9,7 @@ import { parseGithubRepo } from './github'
 import { runAgentPrint } from './agent-print'
 import { ATTACHMENTS_DIR } from './attachments'
 import { ARTIFACTS_FALLBACK_DIR } from './artifacts'
+import { planInstalls, type NpmInstall, type WorktreeDependencies } from './worktree-deps'
 import type { OutcomeCommit, OutcomeFile, OutcomePr, TaskOutcome } from './store'
 
 const pexec = promisify(execFile)
@@ -228,6 +229,8 @@ export interface ProvisionResult {
   worktreePath: string
   pushed: boolean
   baseBranch: string
+  /** Set when npm dependencies are still to be installed, which is the caller's to do. */
+  dependencies?: WorktreeDependencies
 }
 
 /** Worktree directory name for a branch — `/` flattened so the directory
@@ -622,6 +625,19 @@ function copyIgnoredDependenciesInBackground(
   })()
 }
 
+/** What git does not bring into a new worktree. npm's folders are left out: they are installed from the worktree's lockfile. */
+async function fillWorktree(projectPath: string, worktreePath: string): Promise<Pick<ProvisionResult, 'dependencies'>> {
+  const entries = await copySmallIgnoredFiles(projectPath, worktreePath)
+  const installs = await planInstalls(worktreePath, entries)
+  const npm = new Set(installs.flatMap((i) => i.modules))
+  copyIgnoredDependenciesInBackground(projectPath, worktreePath, entries.filter((entry) => !npm.has(entry)))
+  return installs.length ? { dependencies: { status: 'pending' } } : {}
+}
+
+export async function npmInstallsFor(projectPath: string, worktreePath: string): Promise<NpmInstall[]> {
+  return planInstalls(worktreePath, await listIgnoredCopyEntries(projectPath))
+}
+
 /** Whether a folder holds anything; an empty one is as good as none. */
 const occupied = (dir: string) => fs.readdir(dir).then((names) => names.length > 0, () => fs.access(dir).then(() => true, () => false))
 
@@ -668,10 +684,9 @@ async function adoptRemoteBranch(
 
   await addWorktree(projectPath, worktreePath, ['--track', '-b', branch, worktreePath, `origin/${branch}`], branch)
 
-  const ignoredEntries = await copySmallIgnoredFiles(projectPath, worktreePath)
-  copyIgnoredDependenciesInBackground(projectPath, worktreePath, ignoredEntries)
+  const rest = await fillWorktree(projectPath, worktreePath)
 
-  return { branch, worktreePath, pushed: true, baseBranch: base }
+  return { branch, worktreePath, pushed: true, baseBranch: base, ...rest }
 }
 
 /**
@@ -725,9 +740,8 @@ export async function provisionDetachedWorktree(
   const base = baseBranch || info.defaultBase || info.currentBranch || 'HEAD'
   const startPoint = await freshStartPoint(projectPath, base, info.hasRemote)
   await addWorktree(projectPath, worktreePath, ['--detach', worktreePath, startPoint])
-  const ignoredEntries = await copySmallIgnoredFiles(projectPath, worktreePath)
-  copyIgnoredDependenciesInBackground(projectPath, worktreePath, ignoredEntries)
-  return { worktreePath, pushed: false, baseBranch: base }
+  const rest = await fillWorktree(projectPath, worktreePath)
+  return { worktreePath, pushed: false, baseBranch: base, ...rest }
 }
 
 /** What a new task branch would start from now. */
@@ -767,10 +781,9 @@ export async function provisionWorktree(
 
   await addWorktree(projectPath, worktreePath, ['--no-track', '-b', branch, worktreePath, startPoint], branch)
 
-  const ignoredEntries = await copySmallIgnoredFiles(projectPath, worktreePath)
-  copyIgnoredDependenciesInBackground(projectPath, worktreePath, ignoredEntries)
+  const rest = await fillWorktree(projectPath, worktreePath)
 
-  return { branch, worktreePath, pushed: false, baseBranch: base }
+  return { branch, worktreePath, pushed: false, baseBranch: base, ...rest }
 }
 
 /**
@@ -789,9 +802,8 @@ export async function provisionExistingBranch(
   const local = await git(projectPath, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}`]).then(() => true, () => false)
   if (!local) return adoptRemoteBranch(projectPath, worktreePath, branch, base)
   await addWorktree(projectPath, worktreePath, [worktreePath, branch])
-  const ignoredEntries = await copySmallIgnoredFiles(projectPath, worktreePath)
-  copyIgnoredDependenciesInBackground(projectPath, worktreePath, ignoredEntries)
-  return { branch, worktreePath, pushed: false, baseBranch: base }
+  const rest = await fillWorktree(projectPath, worktreePath)
+  return { branch, worktreePath, pushed: false, baseBranch: base, ...rest }
 }
 
 /**

@@ -941,7 +941,9 @@ export function TaskWorkspacePanel({
   // A master has no project; before its first run, the folder it will get stands in.
   const cwd = task.worktreePath ?? task.projectPath ?? (repoless ? task.workDir ?? task.workspacePath : undefined) ?? null
   const provisionNotice =
-    task.worktreePath
+    task.dependencies?.status === 'pending'
+      ? '正在安裝依賴，完成後 agent 會自動啟動…'
+      : task.worktreePath
       ? null
       : repoless
         ? '正在準備工作資料夾，完成後 agent 會自動啟動…'
@@ -1261,6 +1263,11 @@ export function TaskWorkspacePanel({
         <>
           <DecisionBar taskId={task.id} />
           <ResumeSummary task={task} progress={progress ?? null} />
+          {task.dependencies?.status === 'failed' && (
+            <p role="alert" className="shrink-0 border-b border-border bg-card/60 px-4 py-2 text-xs break-words text-warning">
+              依賴安裝失敗，agent 已照常啟動：{task.dependencies.reason}
+            </p>
+          )}
         </>
       }
       cwd={cwd}

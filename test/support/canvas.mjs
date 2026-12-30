@@ -6,7 +6,8 @@ import path from 'node:path'
 import { createCanvasEngine } from '../../packages/core/src/canvas-engine.ts'
 import { currentNode, defaultCanvasState, nodeSessionKey, parseCanvasKey } from '../../packages/core/src/canvas.ts'
 import { roleText } from '../../packages/core/src/roles.ts'
-import { deleteBranch, provisionExistingBranch, provisionWorktree, removeWorktree, runGit } from '../../packages/core/src/git.ts'
+import { cancelInstall, installDependencies } from '../../packages/core/src/worktree-deps.ts'
+import { deleteBranch, npmInstallsFor, provisionExistingBranch, provisionWorktree, removeWorktree, runGit } from '../../packages/core/src/git.ts'
 import { git, makeRepo, writeFile } from './repo.mjs'
 
 const tick = () => new Promise((r) => setTimeout(r, 0))
@@ -60,8 +61,10 @@ export async function harness(t, { templates, withRemote = false } = {}) {
       const made = branch
         ? await provisionExistingBranch(task.projectPath, workspacePath, branch, task.baseBranch ?? 'main')
         : await provisionWorktree(task.projectPath, workspacePath, task.id, task.baseBranch ?? null, null)
-      return { branch: made.branch, worktreePath: made.worktreePath, workspacePath, baseBranch: made.baseBranch }
+      return { branch: made.branch, worktreePath: made.worktreePath, workspacePath, baseBranch: made.baseBranch, dependencies: made.dependencies }
     },
+    installDependencies: (task) => installDependencies(task.worktreePath, () => npmInstallsFor(task.projectPath, task.worktreePath)),
+    cancelInstall,
     removeWorktree,
     deleteBranch,
     git: runGit,

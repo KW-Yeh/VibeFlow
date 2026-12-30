@@ -233,7 +233,7 @@ function BoardView({ opts, initial, initialMessage, onAction }: BoardViewProps) 
         setSel({ column: move.column, index: 0 })
         if (move.effect === 'launch') {
           if (!move.task.worktreePath) {
-            setMessage(`正在為「${move.task.title}」從最新的 ${move.task.baseBranch ?? '基準分支'} 建立分支 ${move.task.branch} 與 worktree，需要幾秒鐘…`)
+            setMessage(`正在為「${move.task.title}」從最新的 ${move.task.baseBranch ?? '基準分支'} 建立分支 ${move.task.branch} 與 worktree；npm 專案會接著安裝依賴，完成後才啟動…`)
           }
           await api.term.start({ taskId: move.task.id, launch: {} })
           setMessage(`已啟動「${move.task.title}」的 agent。Enter 可進入終端。`)

@@ -99,6 +99,7 @@ export function tokenView(task: CanvasTask, tasks: readonly CanvasTask[], now: n
   if (task.quotaWait) return { label: quotaLine(task.quotaWait), tone: 'idle' }
   const run = currentRun(task)
   if (task.provisionedAt && currentNode(task)?.kind === 'watch_pr' && (!run || run.idleAt)) return { label: '監看中 · 等 PR 的新狀況', tone: 'idle' }
+  if (task.provisionedAt && task.dependencies?.status === 'pending' && (!run || run.endedAt)) return { label: '正在安裝依賴', tone: 'fresh' }
   if (!task.provisionedAt || !run) return { label: '正在建立 worktree', tone: 'fresh' }
   if (inCloud(task)) return run.cloud ? { label: `雲端執行中 · ${duration(now - run.startedAt)}`, tone: 'run' } : { label: '正在開雲端 session', tone: 'fresh' }
   const attempt = task.runs.filter((r) => r.nodeId === run.nodeId).length

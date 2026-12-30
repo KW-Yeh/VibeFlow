@@ -147,6 +147,7 @@ export class World {
     this.skip = skip
     this.trace = trace ? [] : null
     this.pending = []
+    this.installs = new Map()
     this.events = []
     this.open = 0
     this.violations = []
@@ -362,6 +363,7 @@ export class World {
   boot() {
     this.gen += 1
     this.pending = []
+    this.installs = new Map()
     this.events = []
     this.open = 0
     this.engine = createCanvasEngine(this.deps())
@@ -394,6 +396,8 @@ export class World {
       },
       canWrite: () => this.io('canWrite', () => true),
       startSession: (key, cwd, command) => {
+        const waiting = this.tasks.find((x) => x.worktreePath === cwd && x.dependencies?.status === 'pending')
+        if (waiting) this.violation('starts-before-its-dependencies-are-installed', { id: waiting.id, key })
         const go = () => this.startSession(key, norm(cwd), JSON.parse(command))
         // node-pty spawns at once, tmux when its server answers.
         if (d().backend === 'tmux') return this.io('start', go)
@@ -445,8 +449,14 @@ export class World {
         if (!kept) while (d().heads[branch]) branch += 'x'
         const base = task.baseBranch ?? 'main'
         const worktreePath = this.addWorktree(branch, d().remotes[branch] ?? this.resolve(base, this.worktree(PROJECT)))
-        return { branch, worktreePath, workspacePath: WORKSPACE, baseBranch: base }
+        return { branch, worktreePath, workspacePath: WORKSPACE, baseBranch: base, dependencies: { status: 'pending' } }
       }),
+      installDependencies: (task) => {
+        const install = { cancelled: false }
+        this.installs.set(task.worktreePath, install)
+        return this.io('install', () => ({ status: install.cancelled ? 'cancelled' : 'installed' })).catch((err) => ({ status: 'failed', reason: err.message }))
+      },
+      cancelInstall: async (dir) => { const install = this.installs.get(dir); if (install) install.cancelled = true },
       // Both are best effort in git.ts: they never throw.
       removeWorktree: (_project, dir) => this.io('removeWorktree', () => this.dropWorktree(dir)).catch(() => {}),
       deleteBranch: (_project, branch) => this.io('deleteBranch', () => this.dropBranch(branch)).catch(() => {}),
@@ -1239,7 +1249,7 @@ export const OPS = {
   restart: [2.5, (w, rng) => restart(w, rng)],
   fail: [3, (w, rng) => {
     // Failing between two writes of one step leaves it half done, which hides everything else.
-    const what = rng.pick(['deliver', 'start', 'provision', 'git', 'pr', 'gh', 'command', 'rm', 'preflight', 'taste', 'kill', 'removeWorktree', 'store', 'write', 'canWrite', 'alive'])
+    const what = rng.pick(['deliver', 'start', 'provision', 'install', 'git', 'pr', 'gh', 'command', 'rm', 'preflight', 'taste', 'kill', 'removeWorktree', 'store', 'write', 'canWrite', 'alive'])
     w.d.fail[what] = 1 + rng.int(2)
     w.log('> will fail', what, w.d.fail[what])
     w.count(`will fail ${what}`)

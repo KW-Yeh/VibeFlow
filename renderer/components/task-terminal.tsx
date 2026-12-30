@@ -105,8 +105,8 @@ interface TaskTerminalProps {
   /** Bump whenever a new agent command needs to replace the current PTY. */
   launchNonce?: number
   /**
-   * Shown while a launch is still creating the card's branch and worktree,
-   * which takes a fetch. Absent once the card has a worktree.
+   * Shown while a launch is still creating the card's branch and worktree, or
+   * installing its dependencies. Absent once the agent can start.
    */
   provisionNotice?: string | null
   /**
@@ -287,6 +287,11 @@ export function TaskTerminal({
     },
     [taskId, sessionKey]
   )
+
+  // The wait has stages: a launch that is still pending says when it reaches the next one.
+  useEffect(() => {
+    if (termRef.current && runningCommandRef.current && !readyRef.current) writeProvisionNotice(termRef.current, provisionNotice)
+  }, [provisionNotice])
 
   const restartInteractiveShell = useCallback(() => {
     const startCwd = cwdRef.current
