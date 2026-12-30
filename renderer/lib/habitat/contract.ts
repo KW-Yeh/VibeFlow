@@ -48,8 +48,12 @@ export interface HabitatEngine {
   setLook(look: Look): void
   setResidents(residents: Resident[]): void
   setCamera(mode: CameraMode): void
-  /** Ease the camera to a resident and follow it; null lets go. */
+  /** Ease the camera to a resident and follow it; null, after one, goes back to the whole scene. */
   focus(id: string | null): void
+  /** Nearer (below 0) or farther. */
+  zoom(amount: number): void
+  /** Back to the whole scene. */
+  home(): void
   /** Centre the view in what the panels leave free. */
   setInset(inset: Inset): void
   /** Draws only while active. */
@@ -66,6 +70,8 @@ export interface EngineEvents {
   onLabels(spots: readonly LabelSpot[]): void
   /** The camera changed mode by itself (a focus leaves first person). */
   onCamera(mode: CameraMode): void
+  /** The person moved the view off the one it followed. */
+  onLetGo(): void
   onError(message: string): void
 }
 

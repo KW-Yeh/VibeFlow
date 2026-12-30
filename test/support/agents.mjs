@@ -18,10 +18,12 @@ export async function until(check, what = 'it') {
  * A server over a store of its own whose CLI is `act`: called for every turn
  * with the options and what a CLI can do. What it returns is the reply, or a
  * whole TurnResult. Never answering = a turn that goes on until stopped.
+ * Who answers in a room is asked of `over.route` instead, and kept in `routes`:
+ * it returns names or [name, part]s; without it nothing is decided, so everyone is asked.
  */
 export function makeAgents(act, over = {}) {
   const dir = over.dir ?? makeTmpDirSync('vf-agents-')
-  const h = { dir, now: over.now ?? NOW, turns: [], events: [], emitted: [], ended: [] }
+  const h = { dir, now: over.now ?? NOW, turns: [], routes: [], events: [], emitted: [], ended: [] }
   const usage = { input: 10, output: 5 }
   const executor = {
     start(options, on) {
@@ -30,8 +32,17 @@ export function makeAgents(act, over = {}) {
       const answers = new Map()
       const turn = { options, prompt: options.prompt, steered: [], interrupted: false, on }
       const finish = (r) => settle(typeof r === 'string' ? { outcome: 'done', text: r, usage } : { text: '', usage, ...r })
-      h.turns.push(turn)
       turn.finish = finish
+      if (options.schema?.properties.replies) {
+        h.routes.push(turn)
+        queueMicrotask(async () => {
+          const who = await (over.route ? over.route(turn, h.routes.length) : null)
+          const idOf = (name) => h.state().agents.find((a) => a.name === name)?.id ?? name
+          if (who !== undefined) finish({ outcome: 'done', ...(who ? { structured: { replies: who.map((w) => (Array.isArray(w) ? { id: idOf(w[0]), part: w[1] } : { id: idOf(w), part: '' })) } } : {}) })
+        })
+        return { done, steer: async () => false, answer: () => false, interrupt: () => { turn.interrupted = true; finish({ outcome: 'interrupted' }) } }
+      }
+      h.turns.push(turn)
       on({ type: 'session', id: options.sessionId ?? `session-${h.turns.length}` })
       const report = (kind, more = {}) => h.server.handlers['agentServer:report']({ token: options.env.VIBEFLOW_AGENT_RUN, kind, ...more })
       const ask = (command) => new Promise((resolve) => {

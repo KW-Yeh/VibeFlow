@@ -15,6 +15,7 @@ import {
   agentSystemPrompt, CONTINUE, directPrompt, draftPrompt, failedPrompt, isPass, mentionedIn, recordText, roomPrompt, stepPrompt, VERIFY_SCHEMA, VERIFY_SYSTEM, verifyPrompt,
 } from './prompts'
 import { occupies, pickNext, slotFor } from './queue'
+import { addressed, ROUTE_MS, ROUTE_SCHEMA, ROUTE_SYSTEM, routed, routedPlainly, routePrompt, ROUTER, type Reply } from './routing'
 import type { Draft, Store } from './store'
 import {
   directThreadId, GOAL_OVER, goalThreadId, LIMITS, LOBBY, ROOM_LOG,
@@ -23,7 +24,7 @@ import {
 } from './types'
 import { checkFile, judged, numbered, runCheck, sameFailure } from './verify'
 
-/** A round goes on without who takes longer; what it says is still posted. */
+/** A room goes on without who takes longer; what it says is still posted. */
 const HOLD_MS = 5 * 60_000
 /** Told to an agent that starts without a conversation. */
 const CONTEXT = 20
@@ -241,9 +242,11 @@ export function createEngine(deps: EngineDeps) {
     d.add(threadId, { type: 'message', from: 'note', text: `${agentOf(agentId)?.name ?? ''}${named ? `被點名了，但${failed || '還沒回覆就停下了。'}` : failed}` })
   }
 
+  /** They answer in this order, one after another (`held`), so that each knows what was said before it. */
   function beginRound(d: Draft, threadId: string, talk: Talk, who: readonly string[]): void {
     talk.since = deps.now()
     for (const agentId of who) {
+      if (talk.picked && !talk.picked.includes(agentId)) talk.picked.push(agentId)
       if (!talk.due.includes(agentId)) talk.due.push(agentId)
       enqueue(d, { kind: 'reply', agentId, threadId, level: 1 })
     }
@@ -253,11 +256,11 @@ export function createEngine(deps: EngineDeps) {
   function advance(threadId: string): void {
     const room = threadOf(threadId)
     const talk = store.state.threads[threadId]?.talk
-    if (!talk || !room) return
+    if (!talk || !room || talk.routing) return
     const blocked = (id: string) => Boolean(runIn(id, threadId)?.waiting)
     const holding = talk.due.filter((id) => room.members.includes(id) && !blocked(id))
     if (holding.length && deps.now() - talk.since < HOLD_MS) return
-    const next = talk.round >= talk.rounds ? [] : room.members.filter((id) => !talk.out.includes(id) && !talk.due.includes(id) && unheard(threadId, id).length)
+    const next = talk.round >= talk.rounds ? [] : room.members.filter((id) => (talk.picked?.includes(id) ?? true) && !talk.out.includes(id) && !talk.due.includes(id) && unheard(threadId, id).length)
     if (!next.length && talk.due.length) return
     commit((d) => {
       const t = d.thread(threadId).talk!
@@ -271,6 +274,31 @@ export function createEngine(deps: EngineDeps) {
     writeLog(threadId)
   }
 
+  const isRoom = (threadId: string) => ['group', 'lobby'].includes(threadOf(threadId)?.kind ?? '')
+
+  /** Deciding who answers is small work: Claude's fastest model when there is a Claude agent in the room. */
+  function routerCli(threadId: string): AgentCliId | undefined {
+    const members = threadOf(threadId)?.members ?? []
+    const clis = members.flatMap((id) => agentOf(id)?.agentCli ?? []).filter((cli) => !store.state.quota[cli])
+    return clis.find((cli) => cli === 'claude') ?? clis[0]
+  }
+
+  function finishRoute(d: Draft, threadId: string, result: TurnResult | null): void {
+    const talk = d.thread(threadId).talk
+    // Stopped, or more was said meanwhile and all of it is decided together.
+    if (!talk?.routing || d.state.jobs.some((j) => j.kind === 'route' && j.threadId === threadId)) return
+    const members = threadOf(threadId)!.members.map((id) => agentOf(id)!)
+    const asked = messages(threadId).filter((m) => m.seq >= talk.routing! && m.from === 'person')
+    delete talk.routing
+    const picks: Reply[] = (result?.outcome === 'done' ? routed(result.structured, members) : null) ?? routedPlainly(asked.map((m) => m.text).join('\n'), members)
+    if (!picks.length && !talk.due.length) {
+      talk.answered = true
+      d.add(threadId, { type: 'message', from: 'note', text: '這句話看起來不需要回應。要找誰就用 @ 點名。' })
+    }
+    for (const { id, part } of picks) if (part) (talk.parts ??= {})[id] = part
+    beginRound(d, threadId, talk, picks.map((p) => p.id))
+  }
+
   // ---------------------------------------------------------------- a run
 
   function folders(threadId: string, agent: ServerAgent, goal?: Goal) {
@@ -282,8 +310,22 @@ export function createEngine(deps: EngineDeps) {
 
   async function optionsFor(run: RunRecord, l: Live, fresh: boolean): Promise<TurnOptions | null> {
     const { job } = run
-    const agent = agentOf(job.agentId)
     const thread = threadOf(job.threadId)
+    if (job.kind === 'route') {
+      const talk = store.state.threads[job.threadId]?.talk
+      const cli = routerCli(job.threadId)
+      if (!thread || !cli || !talk?.routing) return null
+      // A folder of its own with nothing in it: what agents wrote in the shared one must not tell it anything.
+      const cwd = path.join(paths.dir, ROUTER)
+      fs.mkdirSync(cwd, { recursive: true })
+      const all = messages(job.threadId).filter((m) => m.from !== 'note')
+      return {
+        cwd, ...(cli === 'claude' ? { model: 'haiku' } : { effort: 'low' as const }), autoMode: false, env: { ...deps.env(), [MARK_ENV]: run.mark },
+        prompt: routePrompt({ members: thread.members.map((id) => agentOf(id)!), before: all.filter((m) => m.seq < talk.routing!).slice(-8), asked: all.filter((m) => m.seq >= talk.routing! && m.from === 'person') }),
+        systemPrompt: ROUTE_SYSTEM, readDirs: [], writeDirs: [], writeFiles: [], denyDirs: [], readOnly: true, schema: ROUTE_SCHEMA,
+      }
+    }
+    const agent = agentOf(job.agentId)
     if (!agent || !thread) return null
     const goal = goalOf(job.goalId) ?? thread.goal
     const f = folders(job.threadId, agent, goal)
@@ -325,7 +367,7 @@ export function createEngine(deps: EngineDeps) {
       const talk = store.state.threads[job.threadId]?.talk
       const members = store.state.agents.filter((a) => thread.members.includes(a.id))
       const all = messages(job.threadId).filter((m) => m.from !== 'note')
-      prompt = roomPrompt({ room: thread.name, shared: paths.shared(job.threadId), self: agent, members, messages: isFresh ? all.slice(-CONTEXT) : said, round: talk?.round ?? 1, rounds: talk?.rounds ?? 1, fresh: isFresh, mustReply: store.state.threads[job.threadId]?.named?.[agent.id] !== undefined })
+      prompt = roomPrompt({ room: thread.name, shared: paths.shared(job.threadId), self: agent, members, messages: isFresh ? all.slice(-CONTEXT) : said, round: talk?.round ?? 1, rounds: talk?.rounds ?? 1, fresh: isFresh, ...(talk?.round === 1 ? { part: talk.parts?.[agent.id] } : {}), mustReply: store.state.threads[job.threadId]?.named?.[agent.id] !== undefined })
     }
     // A conversation keeps the instructions it began with, so what changed since is said.
     const known = session && store.state.threads[job.threadId].heard[`${agent.id}~profile`]
@@ -345,6 +387,8 @@ export function createEngine(deps: EngineDeps) {
   function onEvent(run: RunRecord, l: Live, e: TurnEvent): void {
     if (closed) return
     const { threadId, agentId, goalId } = run.job
+    // It says nothing to anyone: only what comes of it counts.
+    if (run.job.kind === 'route' && e.type !== 'process') return
     switch (e.type) {
       case 'process':
         void deps.startedAt(e.pid).then((pidStarted) => {
@@ -451,7 +495,7 @@ export function createEngine(deps: EngineDeps) {
       const options = await optionsFor(run, l, fresh)
       if (!options) return null
       if (l.stop || closed) return { outcome: 'interrupted', text: '', usage: { input: 0, output: 0 } }
-      const cli = agentOf(run.job.agentId)!.agentCli
+      const cli = run.job.kind === 'route' ? routerCli(run.job.threadId)! : agentOf(run.job.agentId)!.agentCli
       if (options.systemPrompt && !options.readOnly) {
         const profile = profileOf(options.systemPrompt)
         if (store.state.threads[run.job.threadId]?.heard[`${run.job.agentId}~profile`] !== profile) commit((d) => { d.thread(run.job.threadId).heard[`${run.job.agentId}~profile`] = profile })
@@ -514,7 +558,7 @@ export function createEngine(deps: EngineDeps) {
     if (closed) return
     if (l.waitingSince !== undefined) l.waited += deps.now() - l.waitingSince
     const active = Math.max(0, deps.now() - run.startedAt - l.waited)
-    if (run.job.kind !== 'verify' && run.job.kind !== 'review') deps.wrote(run.job.agentId)
+    if (!['verify', 'review', 'route'].includes(run.job.kind)) deps.wrote(run.job.agentId)
     finish(run, l, result, active, clean)
     writeLog(run.job.threadId)
     if (threadOf(run.job.threadId)) advance(run.job.threadId)
@@ -551,6 +595,14 @@ export function createEngine(deps: EngineDeps) {
     if (result?.outcome === 'quota' && agent) {
       commit((d) => { d.state.quota[agent.agentCli] ??= { since: deps.now(), ...(result.resetsAt ? { resetsAt: result.resetsAt } : {}) } })
       deps.quota(agent.agentCli)
+    }
+    if (job.kind === 'route' && threadOf(job.threadId)) {
+      commit((d) => {
+        d.state.runs = d.state.runs.filter((r) => r.id !== run.id)
+        d.add(job.threadId, { type: 'run-ended', runId: run.id, outcome: result?.outcome ?? 'interrupted', ...(result?.error ? { detail: result.error.slice(0, 500) } : {}) })
+        finishRoute(d, job.threadId, result)
+      })
+      return
     }
     if (!threadOf(job.threadId) || !agent) {
       commit((d) => { d.state.runs = d.state.runs.filter((r) => r.id !== run.id) })
@@ -596,7 +648,11 @@ export function createEngine(deps: EngineDeps) {
     const group = thread.kind === 'group' || thread.kind === 'lobby'
     // Spoken to again while it was at this one: its next turn is still to come.
     const more = d.state.jobs.some((j) => j.kind === 'reply' && j.agentId === agent.id && j.threadId === threadId)
-    if (state.talk && !more) state.talk.due = state.talk.due.filter((id) => id !== agent.id)
+    if (state.talk) {
+      if (!more) state.talk.due = state.talk.due.filter((id) => id !== agent.id)
+      // The next one's time starts now.
+      state.talk.since = deps.now()
+    }
     if (!thread.members.includes(agent.id)) return
     if (!clean) return leaveOut(d, threadId, agent.id, '它啟動的指令沒有辦法結束，請先在工作管理員裡處理')
     if (result?.outcome === 'quota') {
@@ -623,6 +679,9 @@ export function createEngine(deps: EngineDeps) {
     if (text && !passed) {
       if (state.talk) state.talk.answered = true
       say(d, threadId, agent, text)
+      // Asked by it with an `@`, one who was not part of this yet joins; whoever is hears it next round anyway.
+      const { talk } = state
+      if (group && talk?.picked) beginRound(d, threadId, talk, mentionedIn(text, thread.members.map((id) => agentOf(id)!)).map((a) => a.id).filter((id) => id !== agent.id && !talk.picked!.includes(id) && !talk.out.includes(id)))
     } else if (!group && result.outcome === 'done') d.add(threadId, { type: 'message', from: 'note', text: `${agent.name}這次沒有回應。` })
     // Said while it was finishing, or instead of what it was at.
     if (!group) d.state.jobs = d.state.jobs.filter((j) => j.threadId !== threadId || j.kind !== 'reply')
@@ -725,6 +784,9 @@ export function createEngine(deps: EngineDeps) {
   // ---------------------------------------------------------------- the pump
 
   function held(job: Job): boolean {
+    if (job.kind === 'route') return false
+    // One at a time in a room, so nobody says what another is just saying.
+    if (job.kind === 'reply' && isRoom(job.threadId) && store.state.runs.some((r) => r.job.threadId === job.threadId && r.job.kind === 'reply' && occupies(r) && deps.now() - r.startedAt < HOLD_MS)) return true
     const agent = agentOf(job.agentId)
     if (!agent) return true
     if (store.state.quota[agent.agentCli]) return true
@@ -748,6 +810,7 @@ export function createEngine(deps: EngineDeps) {
     if (!open || closed) return
     const now = deps.now()
     for (const run of store.state.runs) {
+      if (run.job.kind === 'route' && now - run.startedAt >= ROUTE_MS) stopRun(run.id, 'limit')
       const l = live.get(run.id)
       const goal = goalOf(run.job.goalId)
       if (!l || !goal || run.job.kind === 'review' || run.waiting) continue
@@ -785,10 +848,11 @@ export function createEngine(deps: EngineDeps) {
         d.state.runs = d.state.runs.filter((r) => r.id !== run.id)
         const { job } = run
         const thread = threadOf(job.threadId)
+        if (thread && job.kind === 'route') return enqueue(d, { ...job })
         if (!thread || !agentOf(job.agentId)) return
         d.add(job.threadId, { type: 'run-ended', runId: run.id, outcome: 'interrupted', detail: 'VibeFlow 重新啟動' })
         const goal = job.goalId ? goalIn(d, job.goalId) : undefined
-        if (goal && job.kind !== 'reply' && job.kind !== 'review') {
+        if (goal && job.kind !== 'reply' && job.kind !== 'review' && job.kind !== 'route') {
           if (GOAL_OVER.includes(goal.status)) return
           if (!clean) return goalWaits(d, goal, { kind: 'error', redo: job.kind, reason: 'VibeFlow 重新啟動時，它先前啟動的指令沒有辦法結束。請先結束那個程序，再按繼續' })
           // What was to be said first is still to be said.
@@ -821,7 +885,7 @@ export function createEngine(deps: EngineDeps) {
       await Promise.race([Promise.all(executing.values()), new Promise((resolve) => setTimeout(resolve, 3_000).unref?.())])
     },
 
-    post(threadId: string, text: string, o: { rounds?: number; mode?: 'steer' | 'queue' | 'instead'; source?: Source; external?: string; level?: Job['level']; also?(d: Draft, seq: number): void } = {}): number {
+    post(threadId: string, text: string, o: { rounds?: number; mode?: 'steer' | 'queue' | 'instead'; source?: Source; external?: string; level?: Job['level']; /** In a room: who it is for, when that is known. */ to?: string; also?(d: Draft, seq: number): void } = {}): number {
       const thread = needThread(threadId)
       if (!thread.members.length) fail('EMPTY_ROOM', '這個聊天室裡還沒有 agent')
       const personal = !o.source || o.source === 'person'
@@ -833,11 +897,21 @@ export function createEngine(deps: EngineDeps) {
         const state = d.thread(threadId)
         if (personal) state.wakes = 0
         if (group) {
-          const talk: Talk = { round: 1, rounds: Math.min(Math.max(1, o.rounds ?? 1), LIMITS.rounds), since: deps.now(), answered: false, due: [], out: [] }
+          const before = state.talk
+          // Asked earlier and not begun yet: they still answer.
+          const due = before?.due.filter((id) => d.state.jobs.some((j) => j.kind === 'reply' && j.agentId === id && j.threadId === threadId)) ?? []
+          const talk: Talk = { round: 1, rounds: Math.min(Math.max(1, o.rounds ?? 1), LIMITS.rounds), since: deps.now(), answered: false, due, out: [], picked: [...due], ...(before?.routing ? { routing: before.routing } : {}) }
           state.talk = talk
-          // Only words of the person's own: an agent names nobody.
-          if (personal || o.source === 'schedule') for (const a of mentionedIn(text, d.state.agents.filter((x) => thread.members.includes(x.id)))) (state.named ??= {})[a.id] = message.seq
-          beginRound(d, threadId, talk, thread.members)
+          const members = d.state.agents.filter((x) => thread.members.includes(x.id))
+          // Only words of the person's own oblige anyone to answer.
+          const said = personal || o.source === 'schedule' ? addressed(text, members) : null
+          for (const a of said?.named ?? []) (state.named ??= {})[a.id] = message.seq
+          const who = o.to && thread.members.includes(o.to) ? [o.to] : said ? said.who.map((a) => a.id) : members.length === 1 ? [members[0].id] : null
+          if (who) beginRound(d, threadId, talk, who)
+          else {
+            talk.routing ??= message.seq
+            enqueue(d, { kind: 'route', agentId: ROUTER, threadId, level: 1 })
+          }
         } else if (goal) {
           const g = goalIn(d, goal.id)!
           if (personal) g.wakes = 0
@@ -986,10 +1060,15 @@ export function createEngine(deps: EngineDeps) {
       needThread(threadId)
       commit((d) => {
         const t = d.thread(threadId)
-        d.state.jobs = d.state.jobs.filter((j) => j.threadId !== threadId || j.kind !== 'reply')
+        d.state.jobs = d.state.jobs.filter((j) => j.threadId !== threadId || (j.kind !== 'reply' && j.kind !== 'route'))
         delete t.named
-        if (t.talk) t.talk = { ...t.talk, rounds: t.talk.round, due: t.talk.due.filter((id) => runIn(id, threadId)), answered: true }
+        if (!t.talk) return
+        // Nobody joins any more, whoever the one still speaking asks.
+        t.talk = { ...t.talk, rounds: t.talk.round, due: t.talk.due.filter((id) => runIn(id, threadId)), out: [...(threadOf(threadId)?.members ?? [])], answered: true }
+        delete t.talk.routing
       })
+      const deciding = runIn(ROUTER, threadId)
+      if (deciding) stopRun(deciding.id, 'person')
       advance(threadId)
       pump()
     },

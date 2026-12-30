@@ -9,6 +9,7 @@ import { Button } from '@/components/ui/button'
 import { HoldButton } from '@/components/ui/hold-button'
 import { Select } from '@/components/ui/select'
 import { AGENT_WORD, stamp } from '@/lib/agent-view'
+import { EVERYONE } from '@/lib/habitat-view'
 import { agentServer, useThread } from '@/lib/use-agents'
 import { useAction } from '@/lib/use-habitat'
 import { cn } from '@/lib/utils'
@@ -91,6 +92,9 @@ export function RoomChat({ room, agents, onTakeOver, onGoal }: {
   const answering = talking.filter((a) => !asks.some((w) => w.agentId === a.id))
   /** Its answer, or that it does something, is on its way. */
   const at = direct && room.talking.length > 0 && direct.threadId === room.id
+  const speaking = answering.filter((a) => a.status === 'working' && a.threadId === room.id)
+  const next = answering.filter((a) => !speaking.includes(a))
+  const names = (list: readonly Agent[]) => list.map((a) => a.name).join('、')
   const writing = members.filter((a) => typing[a.id])
 
   useLayoutEffect(() => {
@@ -111,7 +115,7 @@ export function RoomChat({ room, agents, onTakeOver, onGoal }: {
   const agreed = messages?.findLast((m) => m.from === 'agent')
   const empty = direct
     ? [direct.personality, direct.strengths.length && `專長：${direct.strengths.join('、')}`].filter(Boolean).join('\n') || `跟${direct.name}說第一句話。`
-    : members.length ? '還沒有訊息。說一句話，聊天室裡的 agent 都會回應，再接著討論彼此的意見。'
+    : members.length ? '還沒有訊息。說一句話，會由最適合的 agent 回答；用 @ 可以指定人，@大家 會請每個人都說。'
       : room.kind === 'lobby' ? '還沒有 agent。先從左邊的「＋」新增，它們會自動加入這裡。' : '這個聊天室裡還沒有 agent，到「設定」加入。'
   return (
     <div className="flex min-h-0 flex-1 flex-col">
@@ -144,13 +148,14 @@ export function RoomChat({ room, agents, onTakeOver, onGoal }: {
           <div className="flex items-start gap-2 text-xs text-muted-foreground">
             <p role="status" className="min-w-0 flex-1 break-words leading-6">
               {room.talk && room.talk.rounds > 1 && `第 ${room.talk.round} 輪／最多 ${room.talk.rounds} 輪。`}
-              {answering.length > 0 && (at && direct.line ? `${direct.name}：${direct.line}` : `${answering.map((a) => a.name).join('、')}還沒回應。`)}
+              {room.talk?.routing && '正在看這句話該由誰回答…'}
+              {answering.length > 0 && (at && direct.line ? `${direct.name}：${direct.line}` : `${speaking.length ? `${names(speaking)}回答中` : ''}${speaking.length && next.length ? '，接著是' : ''}${next.length ? `${names(next)}${speaking.length ? '' : '還沒回應'}` : ''}。`)}
             </p>
             {room.talk && !direct && <Button size="sm" variant="outline" className="shrink-0 text-sm" title="不再進行下一輪；正在回答的會說完" onClick={() => void run(() => agentServer().stopTalk(room.id))}>停止討論</Button>}
           </div>
         )}
         <Problem>{error}</Problem>
-        <TellBox key={room.id} of={`room:${room.id}`} label={direct ? `傳訊息給${direct.name}` : `傳訊息到${room.name}`} placeholder={direct ? `跟${direct.name}說話` : members.length ? `傳訊息給 ${members.length} 個 agent` : '還沒有成員'} busy={busy || !members.length} members={direct ? undefined : members} onSend={post} {...(at ? { instead: (text: string) => post(text, 'instead') } : {})} />
+        <TellBox key={room.id} of={`room:${room.id}`} label={direct ? `傳訊息給${direct.name}` : `傳訊息到${room.name}`} placeholder={direct ? `跟${direct.name}說話` : members.length ? '說一句話，或用 @ 指定誰回答' : '還沒有成員'} busy={busy || !members.length} members={direct ? undefined : members.length > 1 ? [...members, EVERYONE] : members} onSend={post} {...(at ? { instead: (text: string) => post(text, 'instead') } : {})} />
         {direct
           ? (
             <div className="flex items-center gap-2">

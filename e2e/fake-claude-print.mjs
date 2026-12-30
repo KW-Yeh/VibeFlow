@@ -32,6 +32,8 @@ else {
     // The checker: everything it is asked about is there.
     if (args.includes('--json-schema')) {
       if (flag('--json-schema').includes('proposals')) return { structured: { proposals: [] } }
+      // Who answers in a room: undecided, so everyone is asked.
+      if (flag('--json-schema').includes('replies')) return { structured: {} }
       return { structured: { results: [...new Set(text.match(/\bC\d+\b/g))].map((id) => ({ id, pass: true, evidence: '報告.md 第一段', sameAsBefore: false })) } }
     }
     if (text.includes('怎樣算完成')) {
@@ -52,7 +54,7 @@ else {
       return { text: '寫好了。' }
     }
     // In a room it answers its person, and has nothing to add to what another agent says.
-    if (text.includes('你在聊天室')) return { text: text.includes('【agent') ? '略過' : `聊天室聽到了，這是第 ${messages.length} 則。` }
+    if (text.includes('你在聊天室')) return { text: !text.includes('【使用者】\n') ? '略過' : `聊天室聽到了，這是第 ${messages.length} 則。` }
     return { text: `這是第 ${messages.length} 則訊息。` }
   }
 

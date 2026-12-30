@@ -76,7 +76,7 @@ export interface TimelineEntry {
   full?: string
 }
 
-const WHAT = { reply: '回覆', step: '執行一步', draft: '草擬完成條件', verify: '驗證', review: '回顧' } as const
+const WHAT = { reply: '回覆', step: '執行一步', draft: '草擬完成條件', verify: '驗證', review: '回顧', route: '決定由誰回答' } as const
 const FROM: Partial<Record<NonNullable<Extract<ThreadEvent, { type: 'message' }>['source']>, string>> = { schedule: '排程', webhook: 'Webhook', factory: '工廠', server: 'VibeFlow' }
 
 /** A goal's record as lines, oldest first; what only repeats another is left out. */

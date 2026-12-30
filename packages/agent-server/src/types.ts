@@ -60,7 +60,7 @@ export type Source = 'person' | 'schedule' | 'webhook' | 'factory' | 'server'
 
 export type EventBody =
   | { type: 'message'; from: 'person' | 'agent' | 'note'; agentId?: string; name?: string; text: string; source?: Source; external?: string }
-  | { type: 'run-started'; runId: string; agentId: string; what: 'reply' | 'step' | 'draft' | 'verify' | 'review' }
+  | { type: 'run-started'; runId: string; agentId: string; what: 'reply' | 'step' | 'draft' | 'verify' | 'review' | 'route' }
   | { type: 'run-ended'; runId: string; outcome: 'done' | 'interrupted' | 'quota' | 'error'; detail?: string }
   | { type: 'said'; runId: string; text: string }
   | { type: 'tool'; runId: string; name: string; text: string }
@@ -168,7 +168,8 @@ export type Level = 1 | 2 | 3 | 4 | 5
 
 export interface Job {
   id: string
-  kind: 'reply' | 'step' | 'draft' | 'verify' | 'review'
+  /** route = decides who answers in a room; its agentId is no agent's (routing.ts). */
+  kind: 'reply' | 'step' | 'draft' | 'verify' | 'review' | 'route'
   agentId: string
   threadId: string
   goalId?: string
@@ -198,6 +199,12 @@ export interface Talk {
   due: string[]
   /** Stopped or failed: left alone until a person speaks again. */
   out: string[]
+  /** Who takes part: only they hear the others and may answer again. Absent (an older version's) = everyone. */
+  picked?: string[]
+  /** What of the message is each one's to answer. */
+  parts?: Record<string, string>
+  /** Still being decided who answers, from this message on. */
+  routing?: number
 }
 
 export interface ThreadState {
@@ -338,7 +345,7 @@ export interface ThreadView {
   revision: number
   /** Members still to answer. */
   talking: string[]
-  talk?: { round: number; rounds: number }
+  talk?: { round: number; rounds: number; /** Who answers is still being decided. */ routing?: true }
   takeover?: { agentId: string; key: string }
   /** Its record could not be read; nothing is added to it. */
   broken?: string

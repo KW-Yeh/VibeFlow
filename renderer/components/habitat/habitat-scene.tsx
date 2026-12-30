@@ -1,12 +1,15 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react'
 import { useReducedMotion } from 'motion/react'
+import { LocateFixed, Maximize, ZoomIn, ZoomOut } from 'lucide-react'
 
 import type { HabitatStatus } from '../../../packages/core/src/habitat'
 import type { HabitatTheme, Look } from '../../../packages/core/src/habitat-theme'
-import { Status } from '@/components/habitat/parts'
+import { Status, SURFACE } from '@/components/habitat/parts'
+import { IconButton } from '@/components/ui/icon-button'
 import type { HabitatEngine, Inset, LabelSpot, Resident } from '@/lib/habitat/contract'
 import { insetOf, labelReach, placeLabels, STATUS_WORD, type LabelBox } from '@/lib/habitat-view'
 import { errorText } from '@/lib/use-canvas'
+import { cn } from '@/lib/utils'
 
 /** After an error, how long without a frame before the scene counts as gone. */
 const STILL_MS = 2000
@@ -31,12 +34,18 @@ interface LabelNode {
  * everything else reaches it as calls. Names are moved straight in the DOM,
  * every frame, without React.
  */
-export function HabitatScene({ theme, look, residents, selected, active, onPick, onTrouble, onFail }: {
+export function HabitatScene({ theme, look, residents, selected, active, following, onFollowing, onLetGo, onPick, onTrouble, onFail }: {
   theme: HabitatTheme
   look: Look
   residents: Resident[]
+  /** The one the view goes to and stays with. */
   selected: string | null
   active: boolean
+  /** The view goes to `selected`; off = it stays where the person has it. */
+  following: boolean
+  onFollowing: (on: boolean) => void
+  /** The person moved the view off the one it followed. */
+  onLetGo: () => void
   onPick: (id: string | null) => void
   /** Something went wrong, and what was there is still drawn. */
   onTrouble: (message: string) => void
@@ -47,10 +56,12 @@ export function HabitatScene({ theme, look, residents, selected, active, onPick,
   const nodes = useRef(new Map<string, LabelNode>())
   const pointer = useRef<{ x: number; y: number } | null>(null)
   const [engine, setEngine] = useState<HabitatEngine | null>(null)
+  /** Something of the scene is on the canvas: the engine alone still has shaders to compile. */
+  const [shown, setShown] = useState(false)
   const reducedMotion = useReducedMotion() ?? false
 
-  const now = useRef({ theme, residents, selected, active, onPick, onTrouble, onFail })
-  now.current = { theme, residents, selected, active, onPick, onTrouble, onFail }
+  const now = useRef({ theme, residents, selected, active, onLetGo, onPick, onTrouble, onFail })
+  now.current = { theme, residents, selected, active, onLetGo, onPick, onTrouble, onFail }
 
   useEffect(() => {
     let live = true
@@ -73,6 +84,7 @@ export function HabitatScene({ theme, look, residents, selected, active, onPick,
     }
 
     const onLabels = (spots: readonly LabelSpot[]) => {
+      if (!drawnAt) setShown(true)
       drawnAt = performance.now()
       const { theme: shown, residents: all, selected: chosen } = now.current
       const always = shown.ui.labels === 'always'
@@ -116,8 +128,9 @@ export function HabitatScene({ theme, look, residents, selected, active, onPick,
       made = createEngine(canvas.current, {
         onPick: (id) => now.current.onPick(id),
         onLabels,
-        // One view for now (camera.ts, TURN_ONLY).
+        // First person has no way in for now (camera.ts, FIRST_PERSON).
         onCamera: () => undefined,
+        onLetGo: () => now.current.onLetGo(),
         onError,
       })
       setEngine(made)
@@ -144,7 +157,8 @@ export function HabitatScene({ theme, look, residents, selected, active, onPick,
   useEffect(() => tell((e) => e.setTheme(theme)), [engine, theme])
   useEffect(() => tell((e) => e.setLook(look)), [engine, look])
   useEffect(() => tell((e) => e.setResidents(residents)), [engine, residents])
-  useEffect(() => tell((e) => e.focus(selected)), [engine, selected])
+  // Another theme starts from its whole view, so the one looked at is gone to again.
+  useEffect(() => tell((e) => e.focus(following ? selected : null)), [engine, selected, following, theme.name])
   useEffect(() => tell((e) => e.setActive(active)), [engine, active])
 
   // After every render, as the page moves its panels by rendering; between renders, when one or the window changes size.
@@ -186,11 +200,48 @@ export function HabitatScene({ theme, look, residents, selected, active, onPick,
       }}
       onPointerLeave={() => { pointer.current = null }}
     >
-      <canvas ref={canvas} role="application" aria-label={`${theme.name}：${residents.length} 個 agent。左右方向鍵旋轉，用名冊選取每一個。`} className="absolute inset-0 size-full touch-none outline-none focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-ring/50" />
+      <canvas ref={canvas} role="application" aria-label={`${theme.name}：${residents.length} 個 agent。方向鍵轉動，加號與減號縮放，0 看全景；用名冊選取每一個。`} className="absolute inset-0 size-full touch-none outline-none focus-visible:outline-3 focus-visible:-outline-offset-3 focus-visible:outline-ring/50" />
       {residents.map((resident) => (
         <SceneLabel key={resident.id} id={resident.id} name={resident.name} color={resident.color} status={resident.mood} selected={resident.id === selected} nodes={nodes.current} onPick={onPick} />
       ))}
-      {!engine && <p role="status" className="absolute inset-x-0 top-1/2 text-center text-sm text-muted-foreground">正在布置場景…</p>}
+      {engine && (
+        <div role="group" aria-label="視角" className={cn(SURFACE, 'absolute right-3 top-3 flex items-center gap-0.5 p-1')}>
+          <IconButton aria-label="跟著說話的人" aria-pressed={following} title={following ? '跟著說話的人：開。移動畫面會暫停' : '跟著說話的人：關'} onClick={() => onFollowing(!following)} className={cn(following && 'bg-accent text-foreground')}><LocateFixed className="size-4" /></IconButton>
+          <IconButton aria-label="放大" title="放大（滾輪或 +）" onClick={() => tell((e) => e.zoom(-0.7))}><ZoomIn className="size-4" /></IconButton>
+          <IconButton aria-label="縮小" title="縮小（滾輪或 -）" onClick={() => tell((e) => e.zoom(0.7))}><ZoomOut className="size-4" /></IconButton>
+          <IconButton aria-label="看全景" title="看全景（0）" onClick={() => tell((e) => e.home())}><Maximize className="size-4" /></IconButton>
+        </div>
+      )}
+      <SceneSkeleton done={shown} />
+    </div>
+  )
+}
+
+/** The place in outline until it is drawn. Only opacity moves, which goes on while the scene holds up the page. */
+export function SceneSkeleton({ done = false }: { done?: boolean }) {
+  const [gone, setGone] = useState(false)
+  useEffect(() => {
+    if (!done) return
+    const faded = setTimeout(() => setGone(true), 500)
+    return () => clearTimeout(faded)
+  }, [done])
+  if (gone) return null
+  const block = 'absolute animate-pulse motion-reduce:animate-none'
+  return (
+    <div data-habitat-skeleton className={cn('pointer-events-none absolute inset-0 overflow-hidden bg-card transition-opacity duration-500 motion-reduce:duration-0', done && 'opacity-0')}>
+      <div aria-hidden="true">
+        <div className="absolute inset-x-0 bottom-0 top-[38%] bg-foreground/5" />
+        <div className={cn(block, 'left-[52%] top-[16%] h-[30%] w-[30%] rounded-lg bg-foreground/10')} />
+        <div className={cn(block, 'left-[12%] top-[20%] aspect-square w-[16%] rounded-full bg-foreground/10')} />
+        <div className={cn(block, 'bottom-[12%] left-[56%] h-[16%] w-[34%] rounded-full bg-foreground/10')} />
+        {['left-[24%] top-[58%]', 'left-[44%] top-[66%]', 'left-[74%] top-[54%]'].map((at) => (
+          <div key={at} className={cn(block, at, 'flex flex-col items-center gap-2')}>
+            <div className="h-5 w-16 rounded-full bg-foreground/15" />
+            <div className="size-9 rounded-full bg-foreground/15" />
+          </div>
+        ))}
+      </div>
+      {!done && <p role="status" className="absolute inset-x-0 bottom-4 text-center text-sm text-muted-foreground">正在布置場景…</p>}
     </div>
   )
 }

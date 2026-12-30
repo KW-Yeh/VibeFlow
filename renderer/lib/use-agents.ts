@@ -1,7 +1,8 @@
 import { useEffect, useRef, useState } from 'react'
 
 import type { AgentServerClient } from '../../packages/agent-server/src/client'
-import type { ServerSnapshot, ThreadEvent } from '../../packages/agent-server/src/types'
+import type { AgentView, ServerSnapshot, ThreadEvent, ThreadView } from '../../packages/agent-server/src/types'
+import { answers, speakerOf } from '@/lib/habitat-view'
 import { errorText } from '@/lib/use-canvas'
 import { usePushed } from '@/lib/use-habitat'
 import { CONNECTION_EVENT } from '@/lib/web-bridge'
@@ -55,4 +56,36 @@ export function useThread(threadId: string): { events: ThreadEvent[] | null; typ
     }
   }, [threadId])
   return { events: read?.id === threadId ? read.events : null, typing, error }
+}
+
+/** Who the scene follows in this room; the last one to answer until someone else does. Null in no room. */
+export function useSpeaker(room: ThreadView | null, agents: readonly AgentView[]): string | null {
+  const id = room?.id ?? null
+  const [speaking, setSpeaking] = useState<{ id: string | null; who: ReadonlySet<string> }>({ id, who: new Set() })
+  const said = useRef(new Map<string, string>())
+  const last = useRef<{ id: string | null; who: string | null }>({ id, who: null })
+  useEffect(() => {
+    said.current.clear()
+    setSpeaking({ id, who: new Set() })
+    const api = agentsApi()
+    if (!api || !id) return
+    return api.onDelta((d) => {
+      if (d.threadId !== id) return
+      const before = said.current.get(d.agentId) ?? ''
+      // Its first words tell; the rest would only render the page again.
+      if (answers(before)) return
+      said.current.set(d.agentId, before + d.text)
+      if (answers(before + d.text)) setSpeaking((prev) => ({ id, who: new Set(prev.who).add(d.agentId) }))
+    })
+  }, [id])
+  useEffect(() => {
+    // Done with that answer: its next one is judged anew.
+    const over = [...said.current.keys()].filter((who) => !agents.some((a) => a.id === who && a.status === 'working' && a.threadId === id))
+    if (!over.length) return
+    for (const who of over) said.current.delete(who)
+    setSpeaking((prev) => ({ id, who: new Set([...prev.who].filter((who) => !over.includes(who))) }))
+  }, [agents, id])
+  const who = room ? speakerOf(room, agents, speaking.id === id ? speaking.who : new Set(), last.current.id === id ? last.current.who : null) : null
+  last.current = { id, who }
+  return who
 }

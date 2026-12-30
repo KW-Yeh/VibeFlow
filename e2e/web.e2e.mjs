@@ -3127,7 +3127,7 @@ test('Web UI: habitat — on by default, switched off and on again, an agent goe
   const tell = panel.getByRole('textbox', { name: '傳訊息到全體聊天室' })
   const mentions = panel.getByRole('listbox', { name: '點名成員' })
   await tell.pressSequentially('請@')
-  assert.equal(await mentions.getByRole('option').count(), 2)
+  assert.equal(await mentions.getByRole('option').count(), 3, 'both of them, and everyone')
   await tell.pressSequentially('架構')
   assert.equal(await mentions.getByRole('option').count(), 1)
   // An input method's Enter is its own.
@@ -3146,6 +3146,7 @@ test('Web UI: habitat — on by default, switched off and on again, an agent goe
   assert.equal(await tell.inputValue(), `@${second.slice(1)} `)
   await mentions.waitFor({ state: 'detached' })
   await tell.pressSequentially('@')
+  await page.keyboard.press('ArrowUp')
   await page.keyboard.press('ArrowUp')
   await page.keyboard.press('Tab')
   assert.equal(await tell.inputValue(), `@${second.slice(1)} @${second.slice(1)} `)
