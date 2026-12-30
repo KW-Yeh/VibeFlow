@@ -194,14 +194,16 @@ cd VibeFlow
 
 ### 發佈新版本（Maintainers）
 
-推送 `v*` tag 會觸發 [CI](.github/workflows/release.yml)：在 Linux、macOS 與 Windows 上平行跑測試、端對端測試與 `vibeflow doctor`（typecheck 只在 Linux 跑），都通過後在 Linux 打包、實際安裝驗證，再以 npm Trusted Publishing（OIDC，不需要 token）發佈 `@kw-yeh/vibeflow`。
+把 `package.json` 的版本號調高，開 PR 合併進 `main` 就會發版。**合併版本號 PR 等於發佈到 npm，發佈後無法收回同一個版本號。**
 
 ```bash
-npm version <x.y.z> -m "chore: release v%s"
-git push origin main --follow-tags
+npm version <x.y.z> --no-git-tag-version
+git commit -am "chore: release v<x.y.z>"
 ```
 
-內容和測試通過的 PR 完全一樣，或只比它多一個版本號 commit 時，tag 不會重跑測試，直接打包發佈。
+`main` 每次更新時，[CI](.github/workflows/release.yml) 會看目前的版本號有沒有對應的 `v*` tag；沒有就在 Linux 打包、實際安裝驗證，以 npm Trusted Publishing（OIDC，不需要 token）發佈 `@kw-yeh/vibeflow`，再自動開 tag 與附說明的 GitHub release。macOS 與 Windows 的安裝驗證同時進行，不會擋住發佈。
+
+內容和測試通過的 PR 完全一樣時不會重跑測試；PR 還沒跑完或落後 `main` 就合併，會先跑完整測試，全部通過才發佈。中途失敗可在 Actions 頁面重跑。手動推送 `v*` tag 仍然可以發佈該 commit，但不會建立 GitHub release。
 
 本地驗證打包：`npm run build:npm && npm pack ./dist-npm`。
 
