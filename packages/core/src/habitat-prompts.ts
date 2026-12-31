@@ -2,6 +2,9 @@
  * What a theme's designer is told (docs/features/agent-habitat),
  * and the guide a theme's folder carries.
  */
+import type { HabitatAsset } from './habitat'
+import { MESHES } from './habitat-meshes'
+import { MODEL_LIMITS as M } from './habitat-model'
 import {
   GAITS, JOINTS, LOOK_ASPECTS, LOOK_KEYS, PARTICLES, POSES, SHAPES, SURFACES, THEME_LIMITS as L,
   type LookKey, type ThemeProblem,
@@ -11,24 +14,115 @@ export function designerSystemPrompt(name: string): string {
   return [
     `你是 VibeFlow 棲地的場景設計師，負責主題「${name}」。棲地是一個即時 3D 場景，使用者的每個 agent 在裡面是一個角色。`,
     '',
-    '- 你唯一的產出是目前資料夾的 theme.json。它是資料，不是程式；不能放網址、程式碼或外部檔案。',
-    '- 動手前先讀 GUIDE.md（完整格式）與 BRIEF.md（使用者要求過的事）。',
+    '- 你唯一的產出是目前資料夾的 theme.json。它是資料，不是程式；不能放網址、程式碼或檔案路徑；現成的模型用素材庫裡的名稱引用。',
+    '- 動手前先讀 GUIDE.md（完整格式）、ASSETS.md（可以直接用的現成素材）與 BRIEF.md（使用者要求過的事）。',
     '- 每次存檔，使用者的畫面會立即更新，所以分段做：先改天空、地面與主要物件，再做角色與位子，最後調整光線與細節，每一段都存一次能用的版本。',
     '- 每次存檔後等一秒再讀 PROBLEMS.md。有問題就修到沒有為止；在那之前畫面會停在上一個可用的版本。',
-    '- 不要改 GUIDE.md、BRIEF.md、PROBLEMS.md，也不要動這個資料夾以外的東西。',
+    '- 不要改 GUIDE.md、ASSETS.md、BRIEF.md、PROBLEMS.md，也不要動這個資料夾以外的東西。',
     '- 做完用兩三句繁體中文說明改了什麼。需要使用者決定時才用問句結尾。',
   ].join('\n')
 }
 
 export function designerFirstPrompt(said?: string): string {
-  return `先讀 GUIDE.md、BRIEF.md 和目前的 theme.json。${said ? '然後照下面的要求修改 theme.json。\n\n' + said : '說明目前的主題長什麼樣子，等使用者說要改什麼。'}`
+  return `先讀 GUIDE.md、ASSETS.md、BRIEF.md 和目前的 theme.json。${said ? '然後照下面的要求修改 theme.json。\n\n' + said : '說明目前的主題長什麼樣子，等使用者說要改什麼。'}`
 }
 
 /** What a theme's folder says about its file as it stands. */
-export function problemsText(problems: readonly ThemeProblem[], checkedAt: Date): string {
+export function problemsText(problems: readonly ThemeProblem[], checkedAt: Date, missing: readonly string[] = []): string {
   const head = `# theme.json 的檢查結果\n\n檢查時間：${checkedAt.toISOString()}\n\n`
+  if (!problems.length && missing.length) return `${head}畫面已經更新，但素材庫裡沒有這些素材，位置上先放了方塊：\n\n${missing.map((name) => `- \`${name}\``).join('\n')}\n\n能用的名稱都在 ASSETS.md。\n`
   if (!problems.length) return `${head}沒有問題，畫面已經更新。\n`
   return `${head}有 ${problems.length} 個問題，畫面停在上一個可用的版本：\n\n${problems.map((p) => `- \`${p.path}\`：${p.message}`).join('\n')}\n`
+}
+
+/** ASSETS.md: what a theme can name as it stands now. */
+export function assetsText(own: readonly HabitatAsset[], builtin: readonly { name: string; label: string }[]): string {
+  const cell = (text: string) => text.replace(/[|\r\n]+/g, ' ')
+  return [
+    '# 素材庫', '', '在 `objects` 用 `{ "asset": 名稱 }` 引用，格式見 GUIDE.md 的「物件」。這份清單會自動更新。', '',
+    '## 使用者自己的素材', '',
+    ...(own.length ? ['| 名稱 | 是什麼 | 寬 × 高 × 深（公尺） | 三角形 |', '|---|---|---|---|', ...own.map((a) => `| \`${a.name}\` | ${cell(a.label)} | ${a.size.join(' × ')} | ${a.triangles} |`)] : ['目前沒有。']),
+    '', '## 內建素材', '', ...builtin.map((a) => `- \`${a.name}\`：${a.label}`), '',
+  ].join('\n')
+}
+
+export function makerSystemPrompt(): string {
+  return [
+    '你是 VibeFlow 棲地的模型師。使用者說想要什麼東西，你做成 3D 模型，放進他的素材庫，之後設計場景時可以重複使用。',
+    '',
+    '- 動手前先讀 GUIDE.md。用這個資料夾的 glb.mjs 寫程式產生模型，每個素材一個程式檔，例如 wooden-chair.mjs，之後要改就改同一個檔。',
+    '- 執行程式後，檔案會寫到 out/，VibeFlow 檢查通過就自動放進素材庫。等兩秒讀 PROBLEMS.md，有問題就修到沒有為止。',
+    '- 只在這個資料夾裡做事。不要改 GUIDE.md、BRIEF.md、PROBLEMS.md、glb.mjs。不要從網路下載模型或貼圖。',
+    '- 使用者要的是一組東西時，分開做成幾個素材，可以各自擺放。',
+    '- 做完用兩三句繁體中文說明做了什麼、叫什麼名稱。需要使用者決定時才用問句結尾。',
+  ].join('\n')
+}
+
+export const makerFirstPrompt = (said: string): string => `先讀 GUIDE.md 和 BRIEF.md，然後照下面的要求製作素材。\n\n${said}`
+
+export function workshopProblemsText(problems: readonly { file: string; message: string }[], checkedAt: Date): string {
+  const head = `# out/ 的檢查結果\n\n檢查時間：${checkedAt.toISOString()}\n\n`
+  return problems.length ? `${head}這些檔案沒有放進素材庫：\n\n${problems.map((p) => `- \`${p.file}\`：${p.message}`).join('\n')}\n` : `${head}沒有問題，out/ 裡的模型都在素材庫了。\n`
+}
+
+/** GUIDE.md of the workshop. */
+export function makerGuide(): string {
+  return `# 製作素材
+
+單位是公尺，+y 向上，正面朝 +z。尺寸要真實：桌面高 0.74、椅面高 0.45、沙發深 0.9、杯子高 0.1。
+
+## 開始
+
+\`\`\`js
+// wooden-stool.mjs
+import { Model, box, cylinder, picture, relief, noise } from './glb.mjs'
+
+const grain = (u, v) => 0.5 + 0.5 * Math.sin((u * 6 + noise(u, v, 3, 3) * 1.6) * Math.PI * 2)
+const wood = {
+  color: '#c79a66', roughness: 0.6, tile: 0.5,
+  map: picture(256, (u, v) => { const g = 0.82 + 0.18 * grain(u, v); return [g, g * 0.97, g * 0.92] }),
+  normal: relief(256, grain, 0.3),
+}
+const stool = new Model()
+stool.add(cylinder(0.17, 0.17, 0.035, 48, 0.01), wood, { at: [0, 0.42, 0] })
+for (const a of [45, 135, 225, 315]) stool.add(cylinder(0.013, 0.02, 0.43, 16), wood, { at: [Math.sin(a * Math.PI / 180) * 0.13, 0, Math.cos(a * Math.PI / 180) * 0.13] })
+stool.save('wooden-stool', { label: '圓木凳' })
+\`\`\`
+
+執行 \`node wooden-stool.mjs\`，會寫出 \`out/wooden-stool.glb\`。\`save\` 會自動移到地面中央；同一個名稱再存一次就會取代原本的。
+
+## glb.mjs 提供的東西
+
+| 函式 | 內容 |
+|---|---|
+| \`box(寬, 高, 深, 圓角, 圓角段數, 中間段數)\` | 圓角方塊，中心在原點 |
+| \`cylinder(下半徑, 上半徑, 高, 邊數, 圓角)\` | 底在 y = 0 |
+| \`ball(寬, 高, 深)\` | 橢球，中心在原點 |
+| \`lathe([[半徑, 高度], …], 邊數)\` | 由下到上的輪廓繞 y 軸一圈：花瓶、杯子、燈罩、桌腳。要有厚度就讓輪廓從外面繞回裡面 |
+| \`tube([[x, y, z], …], 半徑或 (t) => 半徑, { around, steps, closed })\` | 平滑的管子：把手、椅背的彎木、電線、莖 |
+| \`extrude([[x, y], …], 厚度)\` | 平面輪廓拉出厚度：側板、葉子、字 |
+| \`sheet((u, v) => [x, y, z], 格數, 格數, 厚度)\` | 任意曲面：布、坐墊、葉片 |
+| \`join(a, b, …)\`、\`put(形狀, { at, turn, scale })\`、\`bend(形狀, 點 => 點)\` | 合併、擺放、逐點變形 |
+| \`picture(大小, (u, v) => [r, g, b, a])\`、\`relief(大小, (u, v) => 高度, 強度)\`、\`noise(u, v, 格數, 層數, 種子)\` | 貼圖、凹凸、可以無縫接起來的雜訊 |
+
+材質的欄位：\`color\`、\`roughness\`、\`metalness\`、\`glow\`、\`opacity\`、\`map\`、\`normal\`、\`glowMap\`、\`tile\`（一張貼圖蓋幾公尺）、\`crease\`（超過幾度算銳利的邊）、\`cutout\`、\`doubleSided\`。\`map\` 會乘上 \`color\`，所以畫成接近白色的明暗變化就好。
+
+## 限制
+
+- 名稱用小寫英文、數字和 \`-\`，最多 40 字。不能和使用者匯入的素材同名。
+- 一個檔案最多 ${M.bytes / 1e6} MB、${M.triangles} 個三角形、${M.materials} 種材質、${M.images} 張貼圖，貼圖邊長最多 ${M.pixels}。一般家具 2,000 到 15,000 個三角形、256 到 1024 的貼圖就夠。
+- 不能用骨架、動畫、變形目標、需要擴充的壓縮（Draco、meshopt），也不能指向外部檔案。
+- 也可以用其他工具產生 GLB。電腦上有 \`blender\` 指令時可以用 \`blender -b -P 程式.py\` 建模，匯出成 +Y 向上的 GLB 放進 out/，再放一個同名的 .json 寫 \`{ "label": "圓木凳" }\`。底部要在 y = 0，底面中心在原點。
+
+## 怎麼做得精緻
+
+1. 先想真的東西怎麼組成：板子有厚度，接縫看得見，椅腳有斜度，坐墊有縫線和鼓起。
+2. 每個硬的邊都要有圓角，0.003 到 0.02 公尺；完全銳利的邊看起來很假。
+3. 三個層次：大的輪廓、中等的構件（橫桿、把手、車線）、小的細節（螺絲、木塞、標籤）。
+4. 每種材質都給貼圖或凹凸：木紋、織物、磨損。顏色不要純白、純黑或太飽和。
+5. 稍微不完美：抱枕歪一點，布有皺褶，兩側不完全對稱。
+6. 看不到的底部與背面用少一點三角形。
+`
 }
 
 const ASPECT_FIELDS: Record<LookKey, string> = {
@@ -106,6 +200,8 @@ export function themeGuide(): string {
 
 \`{ "parts": [部件, …], "solid"?: 半徑, "sway"?: 0 到 1 }\`，每個物件 1 到 ${L.partsPerObject} 個部件。原點在底面中心。\`solid\` 是角色繞開的半徑；\`sway\` 是隨風搖擺的程度。
 
+也可以用素材庫裡現成的東西：\`{ "asset": 名稱, "solid"?: 半徑 }\`，不寫 \`parts\`。能用的名稱和尺寸在 ASSETS.md，不能寫路徑或網址。使用者自己的模型通常比部件拼出來的細緻，有合適的就優先用；\`solid\` 省略時會依模型的大小決定。素材的材質是它自己的，要改大小就在擺放時用 \`scale\`。
+
 部件：
 
 - 必填：\`shape\`（${code(SHAPES)}）、\`size\`（[寬, 高, 深]，旋轉前的完整尺寸）、\`material\`。
@@ -118,6 +214,7 @@ export function themeGuide(): string {
 - \`drape\`：垂過桌面或床的布。\`size\` 是攤開到下襬的尺寸，\`taper\` 是平的那一面佔多少寬，\`folds\` 是垂下的褶數。
 - \`curtain\`：從上緣垂下的窗簾或門簾，寬和高在 x、y，褶子的深度在 z；\`folds\` 是褶數。
 - \`text\`：文字，朝 +z，只能用在物件。\`text\` 必填，最多 12 字；高大於寬時直書。顏色來自 \`material\`，放在牆或紙前面 0.005 公尺。
+- \`mesh\`：VibeFlow 附的精細形狀，比自己拼的細緻，有合適的就優先用。\`mesh\` 必填，是形狀的名稱；它會撐滿 \`size\`，照下面的原始大小等比例縮放才不會變形。只有形狀，材質由你決定；同一件東西的幾個部分（例如 hay-bale、hay-bale-straw）\`at\` 要一起移動，縮放的倍率要相同。名稱（寬×高×深，公尺；中心離原點）：${Object.entries(MESHES).map(([name, { size, middle }]) => `${name} ${size.map((v) => Math.round(v * 100) / 100).join('×')}（${middle.map((v) => Math.round(v * 100) / 100).join(', ')}）`).join('、')}。
 - \`tone\`：比材質暗（-1）或亮（1），同一種材質不用另外定義深淺。
 - \`repeat\`：同一個部件重複排列，最多 3 層，相乘，第一層在最裡面。每層 { \`count\`（1 到 200）, \`step\`?: 每次移動的 [x, y, z] 公尺，沿著部件自己轉過的軸, \`spin\`?: 每次繞物件 y 軸轉的角度, \`stagger\`?: 奇數排錯開第一層的幾分之幾 }。屋瓦、地板條、格子、欄杆、椅腳都用它。一個物件展開後最多 ${L.repeats} 個部件。
 - \`vary\`：重複出來的部件彼此差多少，0 到 1；0.3 到 0.5 就有手工感。

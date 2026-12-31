@@ -1,6 +1,8 @@
 import type * as THREE from 'three'
 
 import type { CameraMode, HabitatTheme, Look, Vec3 } from '../../../packages/core/src/habitat-theme'
+import type { Models } from './assets/models'
+import type { Bake } from './bake/format'
 
 // What the parts of the habitat's drawing know of each other. The page sees
 // only HabitatEngine; world, light and residents see only what is named here.
@@ -44,7 +46,10 @@ export interface Inset {
 }
 
 export interface HabitatEngine {
-  setTheme(theme: HabitatTheme): void
+  /** `bake`: the theme's light worked out beforehand (bake/load.ts); without it everything is lit live. `models`: the library's that it names (assets/models.ts). */
+  setTheme(theme: HabitatTheme, bake?: Bake | null, models?: Models): void
+  /** Other light for the theme there is, without building it again; null = lit live. The drawing goes on meanwhile. */
+  setLight(bake: Bake | null): void
   setLook(look: Look): void
   setResidents(residents: Resident[]): void
   setCamera(mode: CameraMode): void
@@ -60,7 +65,19 @@ export interface HabitatEngine {
   setActive(active: boolean): void
   /** Fewer moving things and no motion blur (prefers-reduced-motion). */
   setReducedMotion(reduced: boolean): void
+  /** Tells `onPace` how drawing goes. */
+  setMeasuring(on: boolean): void
   dispose(): void
+}
+
+/** How hard the scene is to draw, over about the last second. */
+export interface Pace {
+  /** Milliseconds from one frame to the next; never less than the display's own beat. */
+  frame: number
+  /** Milliseconds the graphics card worked on each, when the browser tells. */
+  gpu: number | null
+  /** Width drawn, as a share of the full resolution: it goes down by itself when frames are slow. */
+  scale: number
 }
 
 export interface EngineEvents {
@@ -73,6 +90,8 @@ export interface EngineEvents {
   /** The person moved the view off the one it followed. */
   onLetGo(): void
   onError(message: string): void
+  /** About once a second, while measuring. */
+  onPace(pace: Pace): void
 }
 
 /** Written by the light, read by every material. One object for the engine's whole life. */
@@ -94,6 +113,8 @@ export interface World {
   obstacles: readonly { x: number; z: number; radius: number }[]
   /** Noise, normal, roughness and subsurface act here. */
   setLook(look: Look): void
+  /** `keep` leaves the light before it at hand, to go back to. */
+  setLight(bake: Bake | null, keep?: boolean): void
   /** One character's meshes, joints as named groups under `root` (feet at the origin, facing +z). */
   buildCharacter(key: string, accent: string): CharacterRig
   /** Walls that stand between the camera and the scene step aside. */
@@ -112,7 +133,11 @@ export interface CharacterRig {
 
 /** Sky, sun, lamps, mirrors, particles and the post passes (lib/habitat/light). */
 export interface Stage {
-  setTheme(theme: HabitatTheme, heightAt: (x: number, z: number) => number): void
+  setTheme(theme: HabitatTheme, heightAt: (x: number, z: number) => number, baked?: boolean): void
+  /** The theme's lamps and sky come from a bake from now on, or no longer. */
+  setBaked(baked: boolean): void
+  /** Has the shaders made that a bake calls for, once the world is set to it; nothing on screen changes. */
+  prepareBaked(camera: THREE.Camera): void
   setLook(look: Look): void
   setReducedMotion(reduced: boolean): void
   resize(width: number, height: number, pixelRatio: number): void
@@ -121,7 +146,7 @@ export interface Stage {
   dispose(): void
 }
 
-export type BuildWorld = (theme: HabitatTheme, shared: SharedUniforms) => World
+export type BuildWorld = (theme: HabitatTheme, shared: SharedUniforms, bake?: Bake | null, models?: Models) => World
 export type CreateStage = (renderer: THREE.WebGLRenderer, scene: THREE.Scene, shared: SharedUniforms) => Stage
 export type CreateEngine = (canvas: HTMLCanvasElement, events: EngineEvents) => HabitatEngine
 

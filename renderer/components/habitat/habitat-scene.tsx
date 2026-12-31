@@ -6,7 +6,8 @@ import type { HabitatStatus } from '../../../packages/core/src/habitat'
 import type { HabitatTheme, Look } from '../../../packages/core/src/habitat-theme'
 import { Status, SURFACE } from '@/components/habitat/parts'
 import { IconButton } from '@/components/ui/icon-button'
-import type { HabitatEngine, Inset, LabelSpot, Resident } from '@/lib/habitat/contract'
+import { loadBake, type Lit } from '@/lib/habitat/bake/load'
+import type { HabitatEngine, Inset, LabelSpot, Pace, Resident } from '@/lib/habitat/contract'
 import { insetOf, labelReach, placeLabels, STATUS_WORD, type LabelBox } from '@/lib/habitat-view'
 import { errorText } from '@/lib/use-canvas'
 import { cn } from '@/lib/utils'
@@ -34,7 +35,7 @@ interface LabelNode {
  * everything else reaches it as calls. Names are moved straight in the DOM,
  * every frame, without React.
  */
-export function HabitatScene({ themeId, changing, loadingName, loadingColors, theme, look, residents, selected, active, following, onFollowing, onLetGo, onPick, onTrouble, onFail }: {
+export function HabitatScene({ themeId, changing, loadingName, loadingColors, theme, models, look, residents, selected, active, following, light, measuring, onPace, onFollowing, onLetGo, onPick, onTrouble, onFail }: {
   themeId: string
   /** Another theme was picked and is on its way. */
   changing: boolean
@@ -42,6 +43,8 @@ export function HabitatScene({ themeId, changing, loadingName, loadingColors, th
   loadingName: string | null
   loadingColors: readonly string[]
   theme: HabitatTheme
+  /** The version of each of the library's models it uses. */
+  models: Readonly<Record<string, string>>
   look: Look
   residents: Resident[]
   /** The one the view goes to and stays with. */
@@ -49,6 +52,10 @@ export function HabitatScene({ themeId, changing, loadingName, loadingColors, th
   active: boolean
   /** The view goes to `selected`; off = it stays where the person has it. */
   following: boolean
+  /** The theme's light worked out beforehand; null = lit live. */
+  light: Lit | null
+  measuring: boolean
+  onPace: (pace: Pace) => void
   onFollowing: (on: boolean) => void
   /** The person moved the view off the one it followed. */
   onLetGo: () => void
@@ -65,11 +72,14 @@ export function HabitatScene({ themeId, changing, loadingName, loadingColors, th
   /** The theme the engine has, and the one a frame was drawn of since: between the two it builds and compiles shaders. */
   const [built, setBuilt] = useState<string | null>(null)
   const [shown, setShown] = useState<string | null>(null)
+  /** The theme the engine has, and where the light on it came from. */
+  const lit = useRef<{ theme: HabitatTheme | null; url: string | null }>({ theme: null, url: null })
+  const [builds, setBuilds] = useState(0)
   const awaited = useRef<string | null>(null)
   const reducedMotion = useReducedMotion() ?? false
 
-  const now = useRef({ theme, residents, selected, active, onLetGo, onPick, onTrouble, onFail })
-  now.current = { theme, residents, selected, active, onLetGo, onPick, onTrouble, onFail }
+  const now = useRef({ light, theme, residents, selected, active, onPace, onLetGo, onPick, onTrouble, onFail })
+  now.current = { light, theme, residents, selected, active, onPace, onLetGo, onPick, onTrouble, onFail }
 
   useEffect(() => {
     let live = true
@@ -142,6 +152,7 @@ export function HabitatScene({ themeId, changing, loadingName, loadingColors, th
         onCamera: () => undefined,
         onLetGo: () => now.current.onLetGo(),
         onError,
+        onPace: (pace) => now.current.onPace(pace),
       })
       setEngine(made)
     })().catch((err: unknown) => { if (live) now.current.onFail(errorText(err)) })
@@ -166,22 +177,46 @@ export function HabitatScene({ themeId, changing, loadingName, loadingColors, th
   useEffect(() => tell((e) => e.setReducedMotion(reducedMotion)), [engine, reducedMotion])
   useEffect(() => {
     if (!engine) return
-    const build = () => {
+    let current = true
+    let frame = 0
+    const from = now.current.light
+    const bake = from ? loadBake(from) : Promise.resolve(null)
+    // With the engine's own code: three.js has no place in the first bundle.
+    const things = Object.keys(models).length ? import('@/lib/habitat/assets/models').then((m) => m.loadModels(models)) : Promise.resolve(undefined)
+    const shapes = import('@/lib/habitat/world/meshes').then((m) => m.loadMeshes(theme))
+    const build = () => void Promise.all([bake, things, shapes]).then(([light, found]) => {
+      if (!current) return
       awaited.current = themeId
-      tell((e) => e.setTheme(theme))
+      tell((e) => e.setTheme(theme, light, found))
       setBuilt(themeId)
-    }
+      lit.current = { theme, url: light && from ? from.url : null }
+      setBuilds((n) => n + 1)
+    }, (err: unknown) => { if (current) now.current.onTrouble(errorText(err)) })
+    const stop = () => { current = false; cancelAnimationFrame(frame) }
     // A designer's change to the theme on screen shows at once.
-    if (built === themeId) return build()
+    if (built === themeId) { build(); return stop }
     // Building holds up the page: the waiting screen has to be painted before it.
-    let frame = requestAnimationFrame(() => { frame = requestAnimationFrame(build) })
-    return () => cancelAnimationFrame(frame)
-  }, [engine, theme, themeId])
+    frame = requestAnimationFrame(() => { frame = requestAnimationFrame(build) })
+    return stop
+  }, [engine, theme, models, themeId])
+  // Light that came later, or was switched, goes onto what is there: nothing is built again.
+  useEffect(() => {
+    const url = light?.url ?? null
+    if (!engine || lit.current.theme !== theme || lit.current.url === url) return
+    let current = true
+    void (light ? loadBake(light) : Promise.resolve(null)).then((bake) => {
+      if (!current || (light && !bake)) return
+      lit.current.url = url
+      tell((e) => e.setLight(bake))
+    })
+    return () => { current = false }
+  }, [engine, theme, builds, light?.url])
   useEffect(() => tell((e) => e.setLook(look)), [engine, look])
   useEffect(() => tell((e) => e.setResidents(residents)), [engine, residents])
   // Another theme starts from its whole view, so the one looked at is gone to again.
   useEffect(() => tell((e) => e.focus(following ? selected : null)), [engine, selected, following, built, theme.name])
   useEffect(() => tell((e) => e.setActive(active)), [engine, active])
+  useEffect(() => tell((e) => e.setMeasuring(measuring)), [engine, measuring])
 
   // After every render, as the page moves its panels by rendering; between renders, when one or the window changes size.
   const measure = useRef<() => void>(() => undefined)

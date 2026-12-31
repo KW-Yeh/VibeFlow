@@ -1,7 +1,10 @@
 import * as THREE from 'three'
 
 import type { ThemePart, Vec2 } from '../../../../packages/core/src/habitat-theme'
+import { MESHES } from '../../../../packages/core/src/habitat-meshes'
 import type { MeshBuffer, Stuff } from './buffer'
+import { LEVELS } from './mesh-format'
+import { meshOf } from './meshes'
 import { clamp, fbm3, hashText, mix, noise3, seeded, smooth } from './noise'
 import { cushion, curtain, drape, petal, tube } from './shapes'
 import { LEAF_CELLS, SURFACE_DEFAULTS } from './surfaces'
@@ -42,7 +45,15 @@ export class Shaper {
   private readonly axes: [number, number, number]
   private readonly shift: [number, number, number]
   private readonly fit: boolean
-  constructor(private readonly buffer: MeshBuffer, private readonly part: ThemePart, private readonly stuff: Stuff, private readonly options: PartOptions) {
+  private readonly buffer: MeshBuffer
+  private readonly part: ThemePart
+  private readonly stuff: Stuff
+  private readonly options: PartOptions
+  constructor(buffer: MeshBuffer, part: ThemePart, stuff: Stuff, options: PartOptions) {
+    this.buffer = buffer
+    this.part = part
+    this.stuff = stuff
+    this.options = options
     this.m = Float64Array.from(partMatrix(part).elements)
     this.axes = grainAxes(part.size, SURFACE_DEFAULTS[stuff.surface].directed)
     this.fit = stuff.surface === 'screen'
@@ -313,10 +324,48 @@ export function addText(buffer: MeshBuffer, part: ThemePart, stuff: Stuff, writi
   buffer.index.push(start, start + 1, start + 2, start + 1, start + 3, start + 2)
 }
 
+/** A shape worked out beforehand: only put in place. */
+function ready(buffer: MeshBuffer, part: ThemePart, stuff: Stuff, options: PartOptions): boolean {
+  const mesh = meshOf(part.mesh ?? '')
+  if (!mesh) return false
+  const { position, normal, open, pieces } = mesh, m = partMatrix(part).elements, [w, h, d] = part.size
+  const level = mesh.levels[Math.max(0, LEVELS.findIndex((l) => options.detail >= l.from))]
+  const directed = SURFACE_DEFAULTS[stuff.surface].directed, random = seeded(hashText(JSON.stringify([part.at, part.size])))
+  // Only the vertices this level draws, in the order it draws them.
+  const at = new Int32Array(open.length).fill(-1), used: number[] = []
+  const start = buffer.count
+  for (const v of level) { if (at[v] < 0) { at[v] = start + used.length; used.push(v) } buffer.index.push(at[v]) }
+  const own = pieces.map((p) => ({ stuff: toned(stuff, p.tone), axes: directed ? ([[1, 0, 2], [0, 1, 2], [0, 2, 1]] as const)[p.along] : ([0, 1, 2] as const), shift: [random(), random(), random()] }))
+  const pieceOf = (v: number) => { let lo = 0, hi = pieces.length - 1; while (lo < hi) { const mid = (lo + hi) >> 1; if (v < pieces[mid].end) hi = mid; else lo = mid + 1 } return own[lo] }
+  const spot = [0, 0, 0], facing = [0, 0, 0]
+  // Stretched one way, a slope faces less that way.
+  const [kx, ky, kz] = MESHES[part.mesh!].size.map((v, i) => v / part.size[i])
+  for (const v of used) {
+    const x = spot[0] = (position[v * 3] / 65532) * w, y = spot[1] = (position[v * 3 + 1] / 65532) * h, z = spot[2] = (position[v * 3 + 2] / 65532) * d
+    let nx = normal[v * 3] * kx, ny = normal[v * 3 + 1] * ky, nz = normal[v * 3 + 2] * kz
+    const l = Math.hypot(nx, ny, nz) || 1
+    nx = facing[0] = nx / l; ny = facing[1] = ny / l; nz = facing[2] = nz / l
+    const { stuff: made, axes, shift } = pieceOf(v), py = m[1] * x + m[5] * y + m[9] * z + m[13]
+    buffer.vertex(
+      [m[0] * x + m[4] * y + m[8] * z + m[12], py, m[2] * x + m[6] * y + m[10] * z + m[14]],
+      [m[0] * nx + m[4] * ny + m[8] * nz, m[1] * nx + m[5] * ny + m[9] * nz, m[2] * nx + m[6] * ny + m[10] * nz],
+      [spot[axes[0]] / made.grain + shift[0], spot[axes[1]] / made.grain + shift[1], spot[axes[2]] / made.grain + shift[2]],
+      [facing[axes[0]], facing[axes[1]], facing[axes[2]]], made, open[v] / 255, options.sway?.(py) ?? 0
+    )
+    options.each?.()
+  }
+  return true
+}
+
 export function addPart(buffer: MeshBuffer, part: ThemePart, material: Stuff, options: PartOptions): void {
   const stuff = toned(material, part.tone)
   const [w, h, d] = part.size
   if (part.shape === 'foliage') return foliage(buffer, part, stuff, options)
+  if (part.shape === 'mesh') {
+    // The file could not be had: something of its size, for as long as that lasts.
+    if (!ready(buffer, part, stuff, options)) addPart(buffer, { ...part, shape: 'box', round: 0.5 }, material, options)
+    return
+  }
   const s = new Shaper(buffer, part, stuff, options)
   const wide = Math.max(w, d)
   const detail = options.dots && wide > options.dots * 2 ? Math.min(1, options.detail * 1.9) : options.detail

@@ -1,10 +1,12 @@
 /*
  * What a habitat theme is (docs/features/agent-habitat). A theme is data an agent
  * writes, never code: the page that draws it holds the socket that starts agents,
- * so nothing in a theme may run or be fetched. Renderer-safe: imports nothing.
+ * so nothing in a theme may run or be fetched. Renderer-safe.
  *
  * Units are metres and degrees; +y is up and things face +z.
  */
+
+import { MESHES } from './habitat-meshes'
 
 export type Vec3 = [number, number, number]
 export type Vec2 = [number, number]
@@ -60,7 +62,7 @@ export interface ThemeMaterial {
 
 export const SHAPES = [
   'box', 'sphere', 'capsule', 'cylinder', 'cone', 'torus', 'lathe', 'foliage',
-  'tube', 'petal', 'cushion', 'drape', 'curtain', 'text',
+  'tube', 'petal', 'cushion', 'drape', 'curtain', 'text', 'mesh',
 ] as const
 export type Shape = (typeof SHAPES)[number]
 
@@ -80,7 +82,7 @@ export interface ThemePart {
    * `foliage` fills the ellipsoid with leaf cards; `lathe` turns `profile` about y; `tube` follows `path`;
    * `petal` is one curved leaf from its foot (bottom) to its tip, leaning over by its depth; `cushion` is a
    * puffed square; `drape` is a cloth hanging over its own flat top; `curtain` hangs in folds; `text` is
-   * writing cut out of the material, facing +z.
+   * writing cut out of the material, facing +z; `mesh` is a finer shape that ships with VibeFlow.
    */
   shape: Shape
   /** Full width, height and depth in metres, before `turn`. A capsule and a cylinder stand along y; a torus lies flat. */
@@ -108,6 +110,8 @@ export interface ThemePart {
   folds?: number
   /** text: what it says, up to 12 characters. Written downwards when the part is taller than wide. */
   text?: string
+  /** mesh: which one, by its name in habitat-meshes.ts; it is stretched to fill `size`. */
+  mesh?: string
   /** Darker (-1) to lighter (1) than its material. */
   tone?: number
   repeat?: ThemeRepeat[]
@@ -118,7 +122,10 @@ export interface ThemePart {
 }
 
 export interface ThemeObject {
-  parts: ThemePart[]
+  /** Its shape, part by part; or `asset` instead. */
+  parts?: ThemePart[]
+  /** A thing of the library by name (habitat-assets.ts): `sofa-01`, or `farm.barrel` from a built-in theme. Never a path. */
+  asset?: string
   /** Characters walk around a circle of this radius. */
   solid?: number
   /** Bends in the wind, 0 to 1. */
@@ -394,10 +401,16 @@ const rect = tuple(place, place, num(0.1, L.ground), num(0.1, L.ground))
 
 const half = num(-0.5, 0.5)
 
+/** The name of a thing in the library: its folder there, so nothing that could lead out of it. */
+export const ASSET_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/
+const asset: Check = (value, path, out) => {
+  if (typeof value !== 'string' || !(ASSET_NAME.test(value) || /^[a-z]{1,20}\.[A-Za-z]{1,40}$/.test(value))) say(out, path, 'must be the name of a model listed in ASSETS.md')
+}
+
 const part = shape(
   { shape: oneOf(SHAPES), size: tuple(num(0.002, L.ground), num(0.002, L.ground), num(0.002, L.ground)), material: key },
   { at: at3, turn: turn3, round: unit, taper: num(0, 3), tube: num(0.02, 1), profile: list(tuple(unit, unit), 32, 2), blend: num(0, 1), joint: key,
-    path: list(tuple(half, half, half), 16, 2), thick: num(0.002, 10), folds: whole(1, 40), text: text(12, 1), tone: num(-1, 1), vary: unit,
+    path: list(tuple(half, half, half), 16, 2), thick: num(0.002, 10), folds: whole(1, 40), text: text(12, 1), mesh: key, tone: num(-1, 1), vary: unit,
     repeat: list(shape({ count: whole(1, 200) }, { step: at3, spin: turn, stagger: num(-1, 1) }), 3, 1) }
 )
 const placement = shape({ object: key }, {
@@ -423,7 +436,7 @@ const themeCheck = shape({
   materials: named(shape({ color: hex, surface: oneOf(SURFACES) }, {
     color2: hex, roughness: unit, metalness: unit, subsurface: unit, glow: num(0, 20), grain: num(0.01, 20),
   }), L.materials, 1),
-  objects: named(shape({ parts: list(part, L.partsPerObject, 1) }, { solid: num(0, 50), sway: unit }), L.objects),
+  objects: named(shape({}, { parts: list(part, L.partsPerObject, 1), asset, solid: num(0, 50), sway: unit }), L.objects),
   characters: named(shape({
     label: text(20, 1), gait: oneOf(GAITS), height: num(0.1, 10), parts: list(part, L.partsPerObject, 1),
     joints: named(shape({ pivot: at3 }, { parent: key }), 32),
@@ -459,11 +472,15 @@ function checkNames(theme: HabitatTheme, out: ThemeProblem[]): void {
     if (item.shape === 'lathe' && !item.profile) say(out, `${at}.profile`, 'is missing (a lathe needs one)')
     if (item.shape === 'tube' && !item.path) say(out, `${at}.path`, 'is missing (a tube needs one)')
     if (item.shape === 'text' && !item.text) say(out, `${at}.text`, 'is missing')
+    if (item.shape === 'mesh' && !(item.mesh && Object.hasOwn(MESHES, item.mesh))) say(out, `${at}.mesh`, 'must be the name of a shape VibeFlow has')
   }
   material(theme.ground.material, 'ground.material')
   if (theme.ground.cover) material(theme.ground.cover.material, 'ground.cover.material')
   theme.ground.paths?.forEach((item, i) => material(item.material, `ground.paths[${i}].material`))
-  for (const [name, item] of Object.entries(theme.objects)) parts(item.parts, `objects.${name}.parts`)
+  for (const [name, item] of Object.entries(theme.objects)) {
+    if (item.parts ? item.asset : !item.asset) say(out, `objects.${name}`, 'must have either parts or asset')
+    else if (item.parts) parts(item.parts, `objects.${name}.parts`)
+  }
   for (const [name, item] of Object.entries(theme.characters)) {
     const at = `characters.${name}`
     parts(item.parts, `${at}.parts`)

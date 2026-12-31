@@ -17,7 +17,7 @@ import { runDispatchCommand, runReleaseCommand, runReportCommand } from './relea
 import { runTasteCommand } from './taste-command'
 import { parseCanvasKey, type CanvasState } from '../../core/src/canvas'
 import { readCanvas } from '../../core/src/canvas-store'
-import { isHabitatKey } from '../../core/src/habitat'
+import { HABITAT_MAKER_KEY, isHabitatKey } from '../../core/src/habitat'
 import { isAgentTerminalKey } from '../../agent-server/src/types'
 import { factoryLists, findItem } from '../../core/src/factory-view'
 import { runCanvasCommand } from './canvas-command'
@@ -330,7 +330,7 @@ async function cmdStatus(values: Values, userDataDir: string): Promise<number> {
   const title = (key: string) => {
     const parsed = parseCanvasKey(key)
     if (parsed) return `工廠：${factory && findItem(factory, parsed.kind === 'research' ? parsed.id : parsed.taskId)?.title || '（已刪除）'}`
-    if (isHabitatKey(key)) return 'Agent 棲地：主題設計'
+    if (isHabitatKey(key)) return key === HABITAT_MAKER_KEY ? 'Agent 棲地：製作素材' : 'Agent 棲地：主題設計'
     if (isAgentTerminalKey(key)) return 'Agent 的對話'
     return [...board.backlog, ...board.in_progress, ...board.done].find((t) => t.id === key.split(':')[0])?.title ?? '（不在看板上）'
   }

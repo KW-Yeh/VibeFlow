@@ -39,11 +39,14 @@ export function mutateHabitat(fn: (state: HabitatState) => Partial<HabitatState>
 
 export const isHabitatId = (id: string): boolean => /^[A-Za-z0-9-]+$/.test(id)
 
-function inHabitat(kind: 'themes' | 'kept', name: string): string {
+function inHabitat(kind: 'themes' | 'kept' | 'light', name: string): string {
   // Every id is looked up before it gets here; this holds even if one was not.
   if (!isHabitatId(name)) throw new Error('invalid habitat id')
   return path.join(getPlatform().userDataDir(), 'habitat', kind, name)
 }
+
+/** Where the library (habitat-assets.ts) and the agent that makes models for it (its `workshop`) keep theirs. */
+export const habitatFolder = (kind: 'assets' | 'workshop'): string => path.join(getPlatform().userDataDir(), 'habitat', kind)
 
 /** A theme's working folder: theme.json, and what its designer reads. */
 export const themeDir = (id: string): string => inHabitat('themes', id)
@@ -51,12 +54,15 @@ export const themeDir = (id: string): string => inHabitat('themes', id)
 /** The last version of a theme that passed the check, out of its designer's folder. */
 export const keptThemePath = (id: string): string => `${inHabitat('kept', id)}.json`
 
+/** Light worked out for a theme of the person's, packed; the one there is belongs to the theme as it last was. */
+export const themeLightPath = (id: string): string => `${inHabitat('light', id)}.bin`
+
 export function removeFolder(dir: string): void {
   fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 })
 }
 
 /** Whole or not at all, and never through a link an agent left in its place. */
-export function writeWhole(file: string, text: string): void {
+export function writeWhole(file: string, text: string | Uint8Array): void {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const tmp = `${file}.${randomUUID().slice(0, 8)}.tmp`
   fs.writeFileSync(tmp, text)

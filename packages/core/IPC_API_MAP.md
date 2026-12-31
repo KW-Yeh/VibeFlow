@@ -269,16 +269,21 @@ The canvas keeps its own `<userData>/canvas-state.json` (`CanvasState`, its own 
 
 ## Habitat (agent-habitat)
 
-Themes, their designers and which character an agent has in each: `<userData>/habitat-state.json` (`HabitatState`) and `<userData>/habitat/` (`themes/<id>/` is a designer's working folder, `kept/<id>.json` the last version of a theme that passed the check). The agents themselves are the Agent Server's, below.
+Themes, their designers and which character an agent has in each: `<userData>/habitat-state.json` (`HabitatState`) and `<userData>/habitat/` (`themes/<id>/` is a designer's working folder, `kept/<id>.json` the last version of a theme that passed the check, `assets/<name>/` the library of models, `workshop/` the folder of the agent that makes them). The agents themselves are the Agent Server's, below.
 
 | Channel | Where | Replacement | Notes |
 |---|---|---|---|
 | `habitat:state` / event `habitat:changed` | core | `habitat.state()` / `habitat.onChanged(cb)` | The whole `HabitatSnapshot`, sessions' status included |
 | `habitat:characters:set` | core | `habitat.setCharacters(agentId, characters)` | Theme id → character; `null` when the agent is deleted. Themes that are gone are left out |
-| `habitat:theme:read` | core | `habitat.readTheme(id)` | The last version that passed the check, with its revision |
+| `habitat:theme:read` | core | `habitat.readTheme(id)` | The last version that passed the check, with its revision; built-in things it names are already its parts, and `models` has the version of each of its own library's. The files are at `GET /habitat-assets/<name>/<model.glb\|picture.png>?v=<version>` (same cookie as the page) |
 | `habitat:theme:select` | core | `habitat.selectTheme(id)` | |
 | `habitat:theme:create` | core | `habitat.createTheme({ name, brief, base, agentCli, model?, effort? })` | Copies `base` and starts its designer; does not select it. Nothing stays when the designer cannot start |
 | `habitat:theme:tell` / `habitat:theme:stop` / `habitat:theme:delete` | core | `habitat.tellDesigner(id, text)` / `habitat.stopDesigner(id)` / `habitat.deleteTheme(id)` | Own themes only |
+| `habitat:asset:builtins` | core | `habitat.builtinAssets()` | Name, label and theme of each built-in thing |
+| `habitat:asset:add` | core | `habitat.addAsset({ name, label, source, author, license, dataBase64, replace? })` | One GLB, checked again here (`habitat-model.ts`); `NAME_TAKEN` without `replace`, `BAD_MODEL` with the reason |
+| `habitat:asset:picture` / `habitat:asset:delete` | core | `habitat.setAssetPicture(name, version, dataBase64)` / `habitat.deleteAsset(name)` | The picture is drawn by the page; it is left out when the model has changed since |
+| `habitat:maker:tell` / `habitat:maker:stop` | core | `habitat.tellMaker({ text, agentCli?, model?, effort? })` / `habitat.stopMaker()` | Session `habitat_m_maker`; what it writes to `workshop/out/` comes into the library by itself |
+| `habitat:light:save` | core | `habitat.saveLight(themeId, dataBase64)` | Light the page worked out for one of the person's themes, kept in `habitat/light/<id>.bin`; checked first, and a rough version never replaces a finished one. Read back over HTTP: `/habitat-assets/<id>/light.bin` |
 | `habitat:look:set` | core | `habitat.setLook(themeId, look)` | Replaces the person's strengths for that theme; `null` clears them |
 | `habitat:attach` | core | `habitat.attach({ sessionKey, cols?, rows? })` | As `canvas:attach` |
 

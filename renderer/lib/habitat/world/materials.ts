@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 
+import { VOLUME_HEAD, VOLUME_LIGHT, volumeUniforms, type Volume } from '../bake/volume'
 import type { SharedUniforms } from '../contract'
 import { MACRO_LAYER, STRANDS_LAYER } from './surfaces'
 
@@ -40,8 +41,9 @@ interface Recipe {
   fragment?: Chunk[]
 }
 
-function patch<M extends THREE.Material>(material: M, recipe: Recipe): M {
-  material.customProgramCacheKey = () => `habitat-${recipe.key}`
+/** `baked`: whether, whenever it is compiled, it takes its light from a bake. */
+function patch<M extends THREE.Material>(material: M, recipe: Recipe, baked: () => boolean = () => false): M {
+  material.customProgramCacheKey = () => `habitat-${recipe.key}${baked() ? '-baked' : ''}`
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, recipe.uniforms)
     for (const [chunk, code] of recipe.vertex ?? []) shader.vertexShader = shader.vertexShader.replace(`#include <${chunk}>`, code)
@@ -49,7 +51,7 @@ function patch<M extends THREE.Material>(material: M, recipe: Recipe): M {
     shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight = min(outgoingLight, vec3(400.0));\ntotalSpecular = min(totalSpecular, vec3(400.0));\n#include <opaque_fragment>')
     for (const [chunk, code] of recipe.fragment ?? []) shader.fragmentShader = shader.fragmentShader.replace(`#include <${chunk}>`, code)
     shader.vertexShader = (recipe.vertexHead ?? '') + shader.vertexShader
-    shader.fragmentShader = (recipe.fragmentHead ?? '') + shader.fragmentShader
+    shader.fragmentShader = (baked() ? VOLUME_HEAD : '') + (recipe.fragmentHead ?? '') + shader.fragmentShader
   }
   return material
 }
@@ -138,6 +140,7 @@ vec3 habTint = vec3(1.0);
 
 /** Light that enters and leaves elsewhere: a softer terminator from every light, and the sun seen through thin parts. */
 const LIGHT: Chunk[] = [
+  ['lights_fragment_maps', VOLUME_LIGHT],
   ['lights_physical_pars_fragment', /* glsl */ `
 #include <lights_physical_pars_fragment>
 // The net of light under moving water: where two drifting waves both focus.
@@ -294,11 +297,15 @@ export interface MaterialKit {
   /** Words cut out by `writing` (world/writing.ts). */
   text(accent: THREE.Color, writing: THREE.Texture | null, kind?: Kind): THREE.MeshStandardMaterial
   fur(accent: THREE.Color): THREE.MeshStandardMaterial
+  /** A model of the library: its own pictures, under the scene's light. */
+  model(own: THREE.MeshStandardMaterialParameters, kind?: Kind): THREE.MeshStandardMaterial
   ground(own: Uniforms): THREE.MeshStandardMaterial
   grass(own: Uniforms): THREE.MeshStandardMaterial
   /** Shadows of what bends in the wind or has holes. */
   swayDepth(): THREE.MeshDepthMaterial
   leafDepth(skinned?: boolean): THREE.MeshDepthMaterial
+  /** Everything made, and everything made from now on, takes its light from here; null = lit live. Another volume needs no new shaders, going to or from null does. */
+  setVolume(volume: Volume | null): void
   dispose(): void
 }
 
@@ -306,12 +313,16 @@ export const FUR_SHELLS = 16
 /** Metres within which every blade of grass is drawn. */
 export const GRASS_NEAR = 6
 
-export function createMaterials(shared: SharedUniforms, look: LookUniforms, maps: THREE.Texture, leaves: THREE.Texture, screenLayer: number): MaterialKit {
+export function createMaterials(shared: SharedUniforms, look: LookUniforms, maps: THREE.Texture, leaves: THREE.Texture, screenLayer: number, first: Volume | null = null): MaterialKit {
   const made = new Set<THREE.Material>()
+  let baked = first !== null
+  const light = volumeUniforms(first)
   const common: Uniforms = {
     uTime: shared.uTime, uSunDir: shared.uSunDir, uSunColor: shared.uSunColor, uWind: shared.uWind,
     ...look, uMaps: { value: maps }, uScreen: { value: screenLayer },
+    ...light,
   }
+  const lit = <M extends THREE.Material>(material: M, recipe: Recipe): M => patch(material, recipe, () => baked)
   const keep = <M extends THREE.Material>(material: M): M => {
     made.add(material)
     material.addEventListener('dispose', () => made.delete(material))
@@ -336,7 +347,7 @@ export function createMaterials(shared: SharedUniforms, look: LookUniforms, maps
   })
 
   return {
-    solid: (accent, kind) => keep(patch(new THREE.MeshStandardMaterial(), {
+    solid: (accent, kind) => keep(lit(new THREE.MeshStandardMaterial(), {
       key: `solid-${name(kind)}`,
       uniforms: surface(accent, kind),
       vertexHead: SURFACE_VERTEX_HEAD,
@@ -345,7 +356,7 @@ export function createMaterials(shared: SharedUniforms, look: LookUniforms, maps
       fragment: cut(kind, SURFACE_FRAGMENT),
     })),
 
-    glass: (accent, kind) => keep(patch(new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false, premultipliedAlpha: true }), {
+    glass: (accent, kind) => keep(lit(new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false, premultipliedAlpha: true }), {
       key: `glass-${name(kind)}`,
       uniforms: surface(accent, kind),
       vertexHead: SURFACE_VERTEX_HEAD,
@@ -362,7 +373,7 @@ gl_FragColor = vec4((totalDiffuse + totalEmissiveRadiance) * pane + totalSpecula
       ]),
     })),
 
-    foliage: (accent, kind) => keep(patch(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), {
+    foliage: (accent, kind) => keep(lit(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), {
       key: `foliage-${name(kind)}`,
       uniforms: { ...surface(accent, kind), uLeaves: { value: leaves } },
       vertexHead: `#define HAB_LEAF\n${SURFACE_VERTEX_HEAD}`,
@@ -406,7 +417,7 @@ nonPerturbedNormal = normal;
       ]),
     })),
 
-    text: (accent, writing, kind) => keep(patch(new THREE.MeshStandardMaterial({ alphaTest: 0.5, alphaToCoverage: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }), {
+    text: (accent, writing, kind) => keep(lit(new THREE.MeshStandardMaterial({ alphaTest: 0.5, alphaToCoverage: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }), {
       key: `text-${name(kind)}`,
       uniforms: { ...surface(accent, kind), uWriting: { value: writing } },
       vertexHead: SURFACE_VERTEX_HEAD,
@@ -421,9 +432,16 @@ nonPerturbedNormal = normal;
       ]),
     })),
 
+    model: (own, kind) => keep(lit(new THREE.MeshStandardMaterial(own), {
+      key: `model-${name(kind)}`,
+      uniforms: { ...common, uCut: kind?.cut ?? { value: 0 } },
+      fragmentHead: `#define HAB_OPEN 1.0\n${LOOK_HEAD}\n${LIGHT_HEAD}\nuniform float uCut;\n`,
+      fragment: cut(kind, LIGHT),
+    })),
+
     // Hairs cut out of FUR_SHELLS copies of the skin, each further out. The order of
     // the copies spreads evenly for any count, so distance can drop the last ones.
-    fur: (accent) => keep(patch(new THREE.MeshStandardMaterial(), {
+    fur: (accent) => keep(lit(new THREE.MeshStandardMaterial(), {
       key: 'fur',
       uniforms: surface(accent),
       vertexHead: `${SURFACE_VERTEX_HEAD}
@@ -472,7 +490,7 @@ ${SUB('(vFx.x + 0.15) * (0.4 + vShell)')}
       ],
     })),
 
-    ground: (own) => keep(patch(new THREE.MeshStandardMaterial(), {
+    ground: (own) => keep(lit(new THREE.MeshStandardMaterial(), {
       key: 'ground',
       uniforms: { ...common, ...own },
       vertexHead: 'attribute float hWet;\nvarying vec3 vW;\nvarying float vWet;\n',
@@ -557,7 +575,7 @@ normal = habBump(-vViewPosition, normal, vec2(dot(gSlope, dFdx(vW.xz)), dot(gSlo
       ],
     })),
 
-    grass: (own) => keep(patch(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), {
+    grass: (own) => keep(lit(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), {
       key: 'grass',
       uniforms: { ...common, ...own },
       vertexHead: /* glsl */ `
@@ -622,6 +640,13 @@ ${SUB('uGrassSub * (0.25 + 0.75 * vG.x)')}
 
     swayDepth: () => keep(depth(false)),
     leafDepth: () => keep(depth(true)),
+    setVolume(volume) {
+      if (volume) for (const key of Object.keys(light)) light[key].value = volume.values[key]
+      if (baked === (volume !== null)) return
+      baked = volume !== null
+      for (const material of made) material.needsUpdate = true
+    },
+
     dispose() { for (const material of [...made]) material.dispose() },
   }
 }

@@ -483,7 +483,7 @@ export class Post {
   setMiddle(at: readonly [number, number, number]): void { this.middle.set(...at) }
 
   /** The first `shaded` lamps cast shadows. */
-  setLamps(lamps: readonly (THREE.PointLight | THREE.SpotLight)[], shaded: number, floor: number): void {
+  setLamps(lamps: readonly (THREE.PointLight | THREE.SpotLight)[], shaded: number): void {
     const u = this.near.uniforms
     u.uLampAt.value = lamps.map((lamp) => new THREE.Vector4(lamp.position.x, lamp.position.y, lamp.position.z, lamp.distance))
     u.uLampColor.value = lamps.map((lamp) => lamp.color.clone().multiplyScalar(lamp.intensity))
@@ -492,11 +492,12 @@ export class Post {
       const aim = lamp.target.position.clone().sub(lamp.position).normalize()
       return new THREE.Vector4(aim.x, aim.y, aim.z, Math.cos(lamp.angle))
     })
-    this.air.uAirFloor.value = floor
     this.near.defines.LAMPS = lamps.length
     this.near.defines.SHADED = shaded
     this.near.needsUpdate = true
   }
+
+  setFloor(floor: number): void { this.air.uAirFloor.value = floor }
 
   setCamera(camera: THREE.PerspectiveCamera): void {
     const p = camera.projectionMatrix.elements

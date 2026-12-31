@@ -6,13 +6,15 @@ import { DANGER, Field, FIELD, Problem, RunFields, Status, TellBox, type RunChoi
 import { Button } from '@/components/ui/button'
 import { HoldButton } from '@/components/ui/hold-button'
 import { Select } from '@/components/ui/select'
+import type { LightWork } from '@/lib/habitat-bake'
+import type { Pace } from '@/lib/habitat/contract'
 import { habitat, useAction } from '@/lib/use-habitat'
 import { cn } from '@/lib/utils'
 
 /** The agent behind a theme the person had made: what it is doing, and a place to ask for changes. */
 function Designer({ theme, onTerminal }: { theme: HabitatThemeEntry; onTerminal: () => void }) {
   const { busy, error, run } = useAction()
-  const { designer, problems } = theme
+  const { designer, problems, missing } = theme
   const awake = designer !== undefined && designer.status !== 'asleep'
   return (
     <div className="space-y-3 border-t border-border/70 px-3 py-3">
@@ -30,6 +32,7 @@ function Designer({ theme, onTerminal }: { theme: HabitatThemeEntry; onTerminal:
         </>
       )}
       <Problem>{error}</Problem>
+      {missing.length > 0 && <p className="text-xs leading-5 text-warning">素材庫裡沒有 {missing.join('、')}，場景裡先用方塊代替。請設計者換成別的，或把素材加回來。</p>}
       {problems.length > 0 && (
         <details className="text-sm">
           <summary className="cursor-pointer rounded-sm text-warning outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
@@ -47,8 +50,47 @@ function Designer({ theme, onTerminal }: { theme: HabitatThemeEntry; onTerminal:
   )
 }
 
-/** Every theme; the chosen one opens to its designer. */
-export function ThemeList({ state, onNew, onTerminal }: { state: HabitatSnapshot; onNew: () => void; onTerminal: (themeId: string) => void }) {
+interface Light {
+  baked: boolean
+  onBaked: (on: boolean) => void
+  pace: Pace | null
+  /** What is being worked out for a theme of the person's. */
+  work: LightWork
+  /** The version in use is the quick first one. */
+  rough: boolean
+}
+
+function workText(work: LightWork, rough: boolean): string | null {
+  if (work.state === 'none') return null
+  if (work.state === 'failed') return `沒辦法在背景計算光影：${work.reason}。${rough ? '先用粗略的版本。' : '場景照常即時計算。'}`
+  if (work.state === 'waiting') return '主題停止修改後，會在背景計算它的光影。'
+  if (work.done >= 1) return '光影算好了，正在換上。'
+  const left = work.left === null ? '' : `，大約還要 ${Math.max(1, Math.round(work.left / 60_000))} 分鐘`
+  return `${rough ? '已經換上粗略的版本，正在背景計算細緻的' : '正在背景計算這個主題的光影'}：${Math.floor(work.done * 100)}%${left}。算好會自動換上，離開這一頁也會繼續。`
+}
+
+/** Still a trial (docs/features/habitat-baking): the same scene with its light worked out beforehand or live, and what each costs here. */
+function BakedLight({ baked, onBaked, pace, work, rough }: Light) {
+  const doing = workText(work, rough)
+  return (
+    <div className="space-y-2 border-t border-border/70 px-3 py-3">
+      <label className="flex cursor-pointer items-center gap-2 text-sm">
+        <input type="checkbox" checked={baked} onChange={(event) => onBaked(event.target.checked)} className="size-4 accent-primary outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50" />
+        使用預先算好的光影（試驗）
+      </label>
+      <p className="text-xs leading-5 text-muted-foreground">關掉再打開可以比較畫面與速度。</p>
+      {doing && <p data-habitat-light-work={work.state} className="text-xs leading-5 text-muted-foreground">{doing}</p>}
+      <dl data-habitat-pace className="grid grid-cols-[auto_1fr] gap-x-3 gap-y-1 text-xs tabular-nums">
+        <dt className="text-muted-foreground">顯示卡每幀</dt><dd>{!pace ? '測量中…' : pace.gpu === null ? '這個瀏覽器不提供' : `${pace.gpu.toFixed(1)} 毫秒`}</dd>
+        <dt className="text-muted-foreground">畫面更新</dt><dd>{pace ? `每秒 ${Math.round(1000 / pace.frame)} 幀` : '測量中…'}</dd>
+        <dt className="text-muted-foreground">解析度</dt><dd>{pace ? `${Math.round(pace.scale * 100)}%` : '測量中…'}</dd>
+      </dl>
+    </div>
+  )
+}
+
+/** Every theme; the chosen one opens to its designer. `light` when the one on screen has light worked out beforehand. */
+export function ThemeList({ state, light, onNew, onTerminal }: { state: HabitatSnapshot; light: Light | null; onNew: () => void; onTerminal: (themeId: string) => void }) {
   const { busy, error, run } = useAction()
   const full = state.themes.length >= HABITAT_LIMITS.themes
   return (
@@ -75,6 +117,7 @@ export function ThemeList({ state, onNew, onTerminal }: { state: HabitatSnapshot
                 </span>
                 {chosen && <Check aria-hidden="true" className="mt-0.5 size-4 shrink-0 text-primary" />}
               </button>
+              {chosen && light && <BakedLight {...light} />}
               {chosen && !theme.builtin && <Designer key={theme.id} theme={theme} onTerminal={() => onTerminal(theme.id)} />}
             </li>
           )

@@ -140,9 +140,7 @@ import { isHabitatKey } from './habitat'
 import { createHabitat } from './habitat-service'
 import { OPTIONAL_ROLES, parseRoles, ROLE_IDS, type RoleId } from './canvas-roles'
 import { roleDocs, roleText } from './roles'
-import { FARM_THEME } from './habitat-farm'
-import { OFFICE_THEME } from './habitat-office'
-import { WASHITSU_THEME } from './habitat-washitsu'
+import { BUILTIN } from './habitat-builtin-assets'
 import { runPreflight } from './canvas-preflight'
 import { cancelAllInstalls, cancelInstall, installDependencies, type InstallResult } from './worktree-deps'
 import { shiftOpen } from './canvas-night'
@@ -1291,7 +1289,7 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   const habitat = createHabitat({
     now: () => Date.now(),
     enabled: () => getSettings().experimental?.agentHabitat !== false,
-    builtins: { farm: FARM_THEME, office: OFFICE_THEME, washitsu: WASHITSU_THEME },
+    builtins: BUILTIN,
     changed: (snapshot) => bus.emit('habitat:changed', snapshot),
     command: sessionCommand,
     startSession: (key, cwd, command) => startOwnSession(key, cwd, command, () => habitat.clientGone(key)),

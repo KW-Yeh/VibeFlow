@@ -22,6 +22,8 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
 import { makeRepo, git } from '../test/support/repo.mjs'
+import { miniTheme } from '../test/support/habitat.mjs'
+import { MODEL_FILES, PNG, TABLE } from '../test/support/model-files.mjs'
 import { makeTmpDirSync } from '../test/support/tmp.mjs'
 import { createCore } from '../packages/core/src/service.ts'
 import { EventBus } from '../packages/core/src/events.ts'
@@ -65,7 +67,7 @@ async function readOptions(trigger) {
 const FAKE_AGENT = `#!/bin/sh
 if [ "$1" = "-p" ]; then NODE_OPTIONS= exec "${process.execPath}" "${path.join(root, 'e2e', 'fake-claude-print.mjs')}" "$@"; fi
 if [ -n "$VIBEFLOW_CANVAS_KEY" ]; then NODE_OPTIONS= exec "${process.execPath}" "${path.join(root, 'e2e', 'fake-canvas-agent.mjs')}" "$@"; fi
-case "$PWD" in */agent-server/agents/*|*/habitat/themes/*) NODE_OPTIONS= exec "${process.execPath}" "${path.join(root, 'e2e', 'fake-habitat-agent.mjs')}" "$@";; esac
+case "$PWD" in */agent-server/agents/*|*/habitat/themes/*|*/habitat/workshop) NODE_OPTIONS= exec "${process.execPath}" "${path.join(root, 'e2e', 'fake-habitat-agent.mjs')}" "$@";; esac
 if [ -n "$FAKE_AGENT_ARGV_LOG" ]; then { echo '=== launch'; printf '%s\\n' "$@"; echo '=== end'; } >> "$FAKE_AGENT_ARGV_LOG"; fi
 echo "fake-claude ready"
 echo 'cjk-row:你「你」你「你」你「你」你「你」你「你」你「你」'
@@ -140,14 +142,14 @@ async function moreEntries(page) {
   return entries
 }
 
-async function launchBrowser() {
+async function launchBrowser(args = []) {
   const channel =
     process.env.VIBEFLOW_E2E_BROWSER ?? (process.platform === 'win32' ? 'msedge' : 'chrome')
   const executablePath = process.env.VIBEFLOW_E2E_EXECUTABLE
   const tmp = makeTmpDirSync('vf-browser-')
   const env = { ...process.env, TMPDIR: tmp, TMP: tmp, TEMP: tmp }
   try {
-    return await chromium.launch(executablePath ? { executablePath, env } : { channel, env })
+    return await chromium.launch(executablePath ? { executablePath, env, args } : { channel, env, args })
   } catch (err) {
     return { error: err }
   }
@@ -3239,10 +3241,110 @@ test('Web UI: habitat — on by default, switched off and on again, an agent goe
   await panel.getByText('is not a known field').waitFor()
   assert.match(await tool('themes').innerText(), /海邊辦公室/)
 
+  // The library: each kind of file comes in at its true size, whatever its unit and axes, with nothing to draw it.
+  await panel.getByRole('tab', { name: '素材庫' }).click()
+  await panel.getByRole('button', { name: '暖桌' }).waitFor()
+  const bring = async (files) => {
+    await panel.getByRole('button', { name: '匯入檔案' }).click()
+    await panel.getByLabel('選擇模型檔案').setInputFiles(files)
+  }
+  const kept = (name) => JSON.parse(fs.readFileSync(path.join(storeDir, 'habitat', 'assets', name, 'asset.json'), 'utf8'))
+  for (const [kind, files] of Object.entries(MODEL_FILES)) {
+    await bring(files)
+    await panel.getByLabel('名稱', { exact: true }).fill(`桌子 ${kind}`)
+    await panel.getByLabel('主題裡的名稱').fill(`table-${kind}`)
+    assert.equal(await panel.locator('form .text-warning').count(), 0, `${kind}: nothing to warn of`)
+    await panel.getByRole('button', { name: '加入素材庫' }).click()
+    await panel.getByText('沒有主題使用').waitFor()
+    const { size, triangles } = kept(`table-${kind}`)
+    assert.deepEqual([size.map((v) => Math.round(v * 1000) / 1000), triangles], [TABLE, 60], kind)
+    await panel.getByRole('button', { name: '回素材庫' }).click()
+  }
+  // Files that belong together but came alone say which is missing; a picture becomes a board, sized by the person.
+  await bring([MODEL_FILES.gltf[0]])
+  await panel.getByRole('alert').filter({ hasText: 'table.bin' }).waitFor()
+  await panel.getByLabel('選擇模型檔案').setInputFiles([MODEL_FILES.obj[0], MODEL_FILES.obj[1]])
+  await panel.getByText('找不到貼圖：wood.png').waitFor()
+  await panel.getByLabel('選擇模型檔案').setInputFiles({ name: 'Old Poster (2).png', mimeType: 'image/png', buffer: PNG })
+  await panel.getByText('找不到貼圖').waitFor({ state: 'detached' })
+  assert.equal(await panel.getByLabel('主題裡的名稱').inputValue(), 'old-poster-2')
+  await panel.getByLabel('最長的一邊（公尺）').fill('0.5')
+  await panel.getByRole('button', { name: '加入素材庫' }).click()
+  await panel.getByText('沒有主題使用').waitFor()
+  assert.deepEqual(kept('old-poster-2').size.map((v) => Math.round(v * 1000) / 1000), [0.5, 0.5, 0.01])
+  // Its theme's designer is told where to put it; once it did, the library says who uses it, and deleting it is said there.
+  await panel.getByRole('textbox', { name: /設計者要放在哪裡/ }).fill('牆上')
+  await panel.getByRole('button', { name: '送出' }).click()
+  await panel.getByText('已經告訴設計者').waitFor()
+  fs.writeFileSync(file, JSON.stringify({ ...theme, name: '海報辦公室', objects: { ...theme.objects, poster2: { asset: 'old-poster-2' } }, placements: [...theme.placements, { object: 'poster2' }] }))
+  await panel.getByText('會變成方塊').waitFor()
+  // The agent that makes models: what it leaves in its folder is in the library at once.
+  await panel.getByRole('button', { name: '回素材庫' }).click()
+  await panel.getByRole('button', { name: /請 Agent 製作/ }).click()
+  await panel.getByLabel('想要什麼素材').fill('一張小桌子')
+  await panel.getByRole('button', { name: '送出' }).click()
+  const out = path.join(storeDir, 'habitat', 'workshop', 'out')
+  for (let i = 0; i < 100 && !fs.existsSync(out); i += 1) await page.waitForTimeout(50)
+  fs.copyFileSync(path.join(storeDir, 'habitat', 'assets', 'table-glb', 'model.glb'), path.join(out, 'small-table.glb'))
+  await panel.getByText('已經做好：small-table').waitFor()
+  await panel.getByRole('button', { name: '終端機' }).click()
+  await waitForTerminal(page, 'fake-habitat-agent new')
+
   // Off again: the page is left, its agents stay.
   await toggle()
   await page.locator('[data-canvas-page]').waitFor()
   assert.equal(await page.locator('[data-habitat-page]').count(), 0)
   assert.equal(JSON.parse(fs.readFileSync(path.join(storeDir, 'agent-server', 'state.json'), 'utf8')).agents.length, 2)
+  assert.deepEqual(errors, [])
+})
+
+// Drawn in software: a room this small takes seconds, where the built-in ones would take many minutes.
+test('Web UI: habitat — the light of a theme of one\'s own is worked out in the background, rough then finished, put on without building again, and there after a reload (habitat-baking)', { skip: !hasWeb && 'run npm run build:web first', timeout: 240_000 }, async (t) => {
+  const browser = await launchBrowser(['--use-angle=swiftshader', '--enable-unsafe-swiftshader'])
+  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
+  t.after(() => browser.close())
+  const page = await openPage(browser, { viewport: { width: 1000, height: 700 } })
+  if (!await page.evaluate(() => Boolean(new OffscreenCanvas(1, 1).getContext('webgl2')))) { t.skip('no WebGL2 here'); return }
+
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-light-e2e-'))
+  const storeDir = path.join(tmp, 'store'), home = path.join(tmp, 'home'), folder = path.join(storeDir, 'habitat', 'themes', 'mine1')
+  for (const d of [folder, home]) fs.mkdirSync(d, { recursive: true })
+  fs.writeFileSync(path.join(folder, 'theme.json'), JSON.stringify({ ...miniTheme(), ground: { size: [6, 6], material: 'wood' }, roam: [[0, 0, 3, 3]], lamps: [{ at: [1, 1.5, 1], color: '#ffaa66', power: 4, range: 4 }] }))
+  fs.writeFileSync(path.join(storeDir, 'habitat-state.json'), JSON.stringify({ version: 1, themes: [{ id: 'mine1', createdAt: 1, agentCli: 'claude' }], activeTheme: 'mine1', looks: {} }))
+  const host = spawn(
+    process.execPath,
+    [
+      '--experimental-strip-types', '--no-warnings',
+      '--import', pathToFileURL(path.join(root, 'test', 'support', 'register.mjs')).href,
+      path.join(root, 'packages', 'cli', 'src', 'bin.ts'),
+      '--store-path', storeDir, '--backend', 'pty', '--no-open',
+    ],
+    { env: { ...process.env, HOME: home, USERPROFILE: home, VIBEFLOW_WEB_DIR: webDir }, stdio: 'ignore' }
+  )
+  t.after(async () => {
+    host.kill()
+    await removeDir(tmp)
+  })
+  const lock = await waitForLock(storeDir)
+  const errors = [], lights = []
+  page.on('pageerror', (err) => errors.push(err.message))
+  page.on('response', (r) => { if (r.url().includes('/light.bin')) lights.push(`${r.status()} ${r.url()}`) })
+  await page.goto(`http://127.0.0.1:${lock.port}/home/?token=${encodeURIComponent(lock.token)}`)
+  await page.locator('[data-canvas-page]').waitFor()
+  await page.goto(`http://127.0.0.1:${lock.port}/home/?view=habitat`)
+  // The card for a place nobody lives in lies over the button in a window this small.
+  await page.locator('[data-habitat-tool="themes"]').evaluate((button) => button.click())
+  const work = page.locator('[data-habitat-light-work]')
+  await page.locator('[data-habitat-light-work="waiting"]').waitFor({ timeout: 60_000 })
+  await page.locator('[data-habitat-light-work="working"]').waitFor({ timeout: 60_000 })
+  await work.waitFor({ state: 'detached', timeout: 120_000 })
+  assert.equal(await page.getByRole('checkbox', { name: /光影/ }).count(), 1, 'the switch stays')
+  await eventually(() => lights.length === 2, 'the rough light, then the finished one')
+  assert.ok(lights.every((line) => line.startsWith('200 ')), lights.join())
+  assert.deepEqual(fs.readdirSync(path.join(storeDir, 'habitat', 'light')), ['mine1.bin'])
+
+  await page.reload()
+  await eventually(() => lights.length === 3, 'used from the start')
+  assert.equal(lights[2], lights[1])
   assert.deepEqual(errors, [])
 })

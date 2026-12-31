@@ -42,6 +42,8 @@ export interface WebServerOptions {
   fallbackToFreePort?: boolean
   /** The uploaded background image served at `/appearance/background`, or null when there is none. */
   backgroundFile?: () => { file: string; contentType: string } | null
+  /** A file of the habitat's library, by the thing's name and the file's; null when there is none. */
+  assetFile?: (name: string, file: string) => { file: string; contentType: string } | null
   /** What a program on this computer sent to `/hooks/<id>`, with the secret it gave. */
   onHook?: (id: string, secret: string, body: string) => { status: number; text: string }
 }
@@ -56,6 +58,7 @@ export interface WebServer {
 export const TOKEN_COOKIE = 'vf_token'
 const WS_PATH = '/ws'
 const BACKGROUND_PATH = '/appearance/background'
+const ASSETS_PATH = '/habitat-assets/'
 const PUBLIC_FILES = new Set(['/manifest.webmanifest', '/icon-192.png', '/icon-512.png', '/logo.svg'])
 /** A little over what a webhook takes, so that the answer can say so. */
 const MAX_HOOK = 128 * 1024
@@ -208,10 +211,11 @@ export async function startWebServer(options: WebServerOptions): Promise<WebServ
       send(res, 405, 'Method not allowed', { Allow: 'GET, HEAD' })
       return
     }
-    if (url.pathname === BACKGROUND_PATH) {
-      const bg = options.backgroundFile?.() ?? null
+    const asset = url.pathname.startsWith(ASSETS_PATH) ? url.pathname.slice(ASSETS_PATH.length).split('/') : null
+    if (asset || url.pathname === BACKGROUND_PATH) {
+      const bg = (asset ? asset.length === 2 && options.assetFile?.(asset[0], asset[1]) : options.backgroundFile?.()) || null
       if (!bg) {
-        send(res, 404, 'No background')
+        send(res, 404, asset ? 'No such model' : 'No background')
         return
       }
       res.writeHead(200, {

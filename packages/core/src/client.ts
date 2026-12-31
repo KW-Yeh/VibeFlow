@@ -560,6 +560,13 @@ export function createBridge(t: BridgeTransport) {
     deleteTheme: (id) => t.invoke('habitat:theme:delete', id),
     setCharacters: (agentId, characters) => t.invoke('habitat:characters:set', { agentId, characters }),
     setLook: (themeId, look) => t.invoke('habitat:look:set', { themeId, look }),
+    saveLight: (themeId, dataBase64) => t.invoke('habitat:light:save', { themeId, dataBase64 }),
+    builtinAssets: () => t.invoke('habitat:asset:builtins'),
+    addAsset: (input) => t.invoke('habitat:asset:add', input),
+    setAssetPicture: (name, version, dataBase64) => t.invoke('habitat:asset:picture', { name, version, dataBase64 }),
+    deleteAsset: (name) => t.invoke('habitat:asset:delete', name),
+    tellMaker: (input) => t.invoke('habitat:maker:tell', input),
+    stopMaker: () => t.invoke('habitat:maker:stop'),
     attach: (input) => t.invoke('habitat:attach', input),
   } satisfies HabitatClient as HabitatClient,
   usage: {
