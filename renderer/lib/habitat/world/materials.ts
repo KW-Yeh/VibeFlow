@@ -1,5 +1,6 @@
 import * as THREE from 'three'
 
+import { VOLUME_HEAD, VOLUME_LIGHT, type Volume } from '../bake/volume'
 import type { SharedUniforms } from '../contract'
 import { MACRO_LAYER, STRANDS_LAYER } from './surfaces'
 
@@ -138,6 +139,7 @@ vec3 habTint = vec3(1.0);
 
 /** Light that enters and leaves elsewhere: a softer terminator from every light, and the sun seen through thin parts. */
 const LIGHT: Chunk[] = [
+  ['lights_fragment_maps', VOLUME_LIGHT],
   ['lights_physical_pars_fragment', /* glsl */ `
 #include <lights_physical_pars_fragment>
 // The net of light under moving water: where two drifting waves both focus.
@@ -306,12 +308,14 @@ export const FUR_SHELLS = 16
 /** Metres within which every blade of grass is drawn. */
 export const GRASS_NEAR = 6
 
-export function createMaterials(shared: SharedUniforms, look: LookUniforms, maps: THREE.Texture, leaves: THREE.Texture, screenLayer: number): MaterialKit {
+export function createMaterials(shared: SharedUniforms, look: LookUniforms, maps: THREE.Texture, leaves: THREE.Texture, screenLayer: number, volume: Volume | null = null): MaterialKit {
   const made = new Set<THREE.Material>()
   const common: Uniforms = {
     uTime: shared.uTime, uSunDir: shared.uSunDir, uSunColor: shared.uSunColor, uWind: shared.uWind,
     ...look, uMaps: { value: maps }, uScreen: { value: screenLayer },
+    ...volume?.uniforms,
   }
+  const lit = <M extends THREE.Material>(material: M, recipe: Recipe): M => patch(material, volume ? { ...recipe, key: `${recipe.key}-baked`, fragmentHead: VOLUME_HEAD + (recipe.fragmentHead ?? '') } : recipe)
   const keep = <M extends THREE.Material>(material: M): M => {
     made.add(material)
     material.addEventListener('dispose', () => made.delete(material))
@@ -336,7 +340,7 @@ export function createMaterials(shared: SharedUniforms, look: LookUniforms, maps
   })
 
   return {
-    solid: (accent, kind) => keep(patch(new THREE.MeshStandardMaterial(), {
+    solid: (accent, kind) => keep(lit(new THREE.MeshStandardMaterial(), {
       key: `solid-${name(kind)}`,
       uniforms: surface(accent, kind),
       vertexHead: SURFACE_VERTEX_HEAD,
@@ -345,7 +349,7 @@ export function createMaterials(shared: SharedUniforms, look: LookUniforms, maps
       fragment: cut(kind, SURFACE_FRAGMENT),
     })),
 
-    glass: (accent, kind) => keep(patch(new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false, premultipliedAlpha: true }), {
+    glass: (accent, kind) => keep(lit(new THREE.MeshStandardMaterial({ transparent: true, depthWrite: false, premultipliedAlpha: true }), {
       key: `glass-${name(kind)}`,
       uniforms: surface(accent, kind),
       vertexHead: SURFACE_VERTEX_HEAD,
@@ -362,7 +366,7 @@ gl_FragColor = vec4((totalDiffuse + totalEmissiveRadiance) * pane + totalSpecula
       ]),
     })),
 
-    foliage: (accent, kind) => keep(patch(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), {
+    foliage: (accent, kind) => keep(lit(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), {
       key: `foliage-${name(kind)}`,
       uniforms: { ...surface(accent, kind), uLeaves: { value: leaves } },
       vertexHead: `#define HAB_LEAF\n${SURFACE_VERTEX_HEAD}`,
@@ -406,7 +410,7 @@ nonPerturbedNormal = normal;
       ]),
     })),
 
-    text: (accent, writing, kind) => keep(patch(new THREE.MeshStandardMaterial({ alphaTest: 0.5, alphaToCoverage: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }), {
+    text: (accent, writing, kind) => keep(lit(new THREE.MeshStandardMaterial({ alphaTest: 0.5, alphaToCoverage: true, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -2 }), {
       key: `text-${name(kind)}`,
       uniforms: { ...surface(accent, kind), uWriting: { value: writing } },
       vertexHead: SURFACE_VERTEX_HEAD,
@@ -423,7 +427,7 @@ nonPerturbedNormal = normal;
 
     // Hairs cut out of FUR_SHELLS copies of the skin, each further out. The order of
     // the copies spreads evenly for any count, so distance can drop the last ones.
-    fur: (accent) => keep(patch(new THREE.MeshStandardMaterial(), {
+    fur: (accent) => keep(lit(new THREE.MeshStandardMaterial(), {
       key: 'fur',
       uniforms: surface(accent),
       vertexHead: `${SURFACE_VERTEX_HEAD}
@@ -472,7 +476,7 @@ ${SUB('(vFx.x + 0.15) * (0.4 + vShell)')}
       ],
     })),
 
-    ground: (own) => keep(patch(new THREE.MeshStandardMaterial(), {
+    ground: (own) => keep(lit(new THREE.MeshStandardMaterial(), {
       key: 'ground',
       uniforms: { ...common, ...own },
       vertexHead: 'attribute float hWet;\nvarying vec3 vW;\nvarying float vWet;\n',
@@ -557,7 +561,7 @@ normal = habBump(-vViewPosition, normal, vec2(dot(gSlope, dFdx(vW.xz)), dot(gSlo
       ],
     })),
 
-    grass: (own) => keep(patch(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), {
+    grass: (own) => keep(lit(new THREE.MeshStandardMaterial({ side: THREE.DoubleSide }), {
       key: 'grass',
       uniforms: { ...common, ...own },
       vertexHead: /* glsl */ `

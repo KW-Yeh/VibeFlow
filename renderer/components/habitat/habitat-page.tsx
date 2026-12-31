@@ -23,6 +23,9 @@ import { IconButton } from '@/components/ui/icon-button'
 import { ViewTabs, type BoardView } from '@/components/ui/view-tabs'
 import { agentWaits } from '@/lib/agent-view'
 import { blankDraft, draftOf, freeColor, inkOn, readableAccent, residentsOf, type AgentDraft } from '@/lib/habitat-view'
+import { useBakedLight } from '@/lib/habitat-bake'
+import { bakedFile } from '@/lib/habitat/bake/load'
+import type { Pace } from '@/lib/habitat/contract'
 import { agentServer, useAgentServer, useSpeaker } from '@/lib/use-agents'
 import { useConnected } from '@/lib/use-canvas'
 import { useDrawnTheme, useHabitat, useUnread } from '@/lib/use-habitat'
@@ -171,6 +174,11 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
   const [follows, setFollows] = useState(true)
   const [paused, setPaused] = useState(false)
   const selected = agent?.id ?? doer?.id ?? null
+  const [baked, setBaked] = useBakedLight()
+  const hasBake = useMemo(() => Boolean(drawn && bakedFile(drawn.theme)), [drawn])
+  const [pace, setPace] = useState<Pace | null>(null)
+  const measuring = panel.kind === 'themes' && panel.at === 'list' && hasBake
+  useEffect(() => { setPace(null) }, [measuring, baked])
   const discussing = Boolean(room?.talk)
   useEffect(() => { setPaused(false) }, [room?.id, selected])
   useEffect(() => { if (discussing) setPaused(false) }, [discussing])
@@ -304,7 +312,7 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
                   {panel.kind === 'place' && panel.at === 'triggers' && <TriggerList state={server} onNew={(what) => go({ kind: 'trigger', what })} onEdit={(id) => go({ kind: 'trigger', what: 'schedule', id })} />}
                   {panel.kind === 'place' && panel.at === 'server' && <ServerSettingsPanel state={server} />}
                   {panel.kind === 'trigger' && <TriggerForm key={`${panel.what}-${panel.id}`} kind={panel.what} state={server} start={server.schedules.find((s) => s.id === panel.id)} onDirty={markDirty} onDone={() => go({ kind: 'place', at: 'triggers' })} />}
-                  {panel.kind === 'themes' && panel.at === 'list' && <ThemeList state={habitatState} onNew={() => go({ kind: 'themes', at: 'new' })} onTerminal={(themeId) => go({ kind: 'designer', themeId })} />}
+                  {panel.kind === 'themes' && panel.at === 'list' && <ThemeList state={habitatState} light={measuring && !failure ? { baked, onBaked: setBaked, pace } : null} onNew={() => go({ kind: 'themes', at: 'new' })} onTerminal={(themeId) => go({ kind: 'designer', themeId })} />}
                   {panel.kind === 'themes' && panel.at === 'new' && <ThemeForm state={habitatState} onDirty={markDirty} onCreated={() => setPanel({ kind: 'themes', at: 'list' })} onCancel={() => go({ kind: 'themes', at: 'list' })} />}
                 </fieldset>
               )}
@@ -324,6 +332,9 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
                   selected={selected ?? speaker}
                   active={active}
                   following={follows && !paused}
+                  baked={baked}
+                  measuring={measuring}
+                  onPace={setPace}
                   onFollowing={(on) => { setFollows(on); setPaused(false) }}
                   onLetGo={() => setPaused(true)}
                   onPick={pick}

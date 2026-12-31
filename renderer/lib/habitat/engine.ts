@@ -1,8 +1,10 @@
 import * as THREE from 'three'
 
 import type { HabitatTheme, Look } from '../../../packages/core/src/habitat-theme'
+import type { Bake } from './bake/format'
 import { createCameraRig } from './camera'
 import type { CreateEngine, HabitatEngine, LabelSpot, Resident, SharedUniforms, Stage, World } from './contract'
+import { createGpuTimer, type GpuTimer } from './gpu'
 import { createStage } from './light'
 import { createPacer } from './pacer'
 import { createResidents } from './residents'
@@ -14,7 +16,7 @@ const MAX_STEP = 0.1
 const reason = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
 const INERT: HabitatEngine = {
-  setTheme() {}, setLook() {}, setResidents() {}, setCamera() {}, focus() {}, zoom() {}, home() {}, setInset() {}, setActive() {}, setReducedMotion() {}, dispose() {},
+  setTheme() {}, setLook() {}, setResidents() {}, setCamera() {}, focus() {}, zoom() {}, home() {}, setInset() {}, setActive() {}, setReducedMotion() {}, setMeasuring() {}, dispose() {},
 }
 
 export const createEngine: CreateEngine = (canvas, events) => {
@@ -40,6 +42,7 @@ export const createEngine: CreateEngine = (canvas, events) => {
   let world: World | null = null
   let theme: HabitatTheme | null = null
   let look: Look | null = null
+  let bake: Bake | null = null
   let people: Resident[] = []
   let reduced = false
   let active = false
@@ -52,6 +55,8 @@ export const createEngine: CreateEngine = (canvas, events) => {
   let frame = 0
   let last = 0
   const spots: LabelSpot[] = []
+  let timer: GpuTimer | null = null
+  let measured = { frames: 0, ms: 0 }
 
   const deviceRatio = () => Math.min(window.devicePixelRatio || 1, 2)
   const pacer = createPacer(deviceRatio())
@@ -80,7 +85,7 @@ export const createEngine: CreateEngine = (canvas, events) => {
   }
 
   /** Puts a theme on screen, or leaves everything as it was and says why. */
-  const show = (next: HabitatTheme) => {
+  const show = (next: HabitatTheme, light: Bake | null) => {
     const before = world
     const beforeTheme = theme
     let built: World | null = null
@@ -90,11 +95,11 @@ export const createEngine: CreateEngine = (canvas, events) => {
         stage.setReducedMotion(reduced)
         if (width && height) stage.resize(width, height, pacer.ratio)
       }
-      const fresh = built = buildWorld(next, shared)
+      const fresh = built = buildWorld(next, shared, light)
       fresh.setLook(look ?? next.look)
       if (before) scene.remove(before.group)
       scene.add(fresh.group)
-      stage.setTheme(next, fresh.heightAt)
+      stage.setTheme(next, fresh.heightAt, light !== null)
       stage.setLook(look ?? next.look)
       residents.setTheme(next, fresh)
       rig.setTheme(next, fresh)
@@ -106,7 +111,7 @@ export const createEngine: CreateEngine = (canvas, events) => {
       if (before && beforeTheme) {
         scene.add(before.group)
         try {
-          stage?.setTheme(beforeTheme, before.heightAt)
+          stage?.setTheme(beforeTheme, before.heightAt, bake !== null)
           stage?.setLook(look ?? beforeTheme.look)
         } catch { broken = true }
       }
@@ -115,6 +120,7 @@ export const createEngine: CreateEngine = (canvas, events) => {
     }
     world = built
     theme = next
+    bake = light
     broken = false
     before?.dispose()
   }
@@ -133,7 +139,8 @@ export const createEngine: CreateEngine = (canvas, events) => {
       residents.update(dt, camera)
       rig.update(dt)
       world!.update(dt, camera)
-      stage!.render(camera, dt)
+      timer?.begin()
+      try { stage!.render(camera, dt) } finally { timer?.end() }
       residents.labels(camera, width, height, spots)
     } catch (err) {
       broken = true
@@ -141,6 +148,12 @@ export const createEngine: CreateEngine = (canvas, events) => {
       return
     }
     events.onLabels(spots)
+    if (!timer) return
+    // The first frame after a pause or a new theme measures the wait.
+    if (passed < 1000) { measured.frames++; measured.ms += passed }
+    if (measured.ms < 1000) return
+    events.onPace({ frame: measured.ms / measured.frames, gpu: timer.take(), scale: pacer.ratio / deviceRatio() })
+    measured = { frames: 0, ms: 0 }
   }
 
   const wake = () => {
@@ -154,9 +167,10 @@ export const createEngine: CreateEngine = (canvas, events) => {
   const onLost = () => { lost = true }
   const onRestored = () => {
     lost = false
+    if (timer) timer = createGpuTimer(renderer.getContext() as WebGL2RenderingContext)
     stage?.dispose()
     stage = null
-    if (theme) show(theme)
+    if (theme) show(theme, bake)
     wake()
   }
 
@@ -168,9 +182,9 @@ export const createEngine: CreateEngine = (canvas, events) => {
   measure()
 
   return {
-    setTheme(next) {
+    setTheme(next, light = null) {
       if (disposed) return
-      show(next)
+      show(next, light)
       wake()
     },
     setLook(next) {
@@ -203,6 +217,11 @@ export const createEngine: CreateEngine = (canvas, events) => {
       stage?.setReducedMotion(next)
       residents.setReducedMotion(next)
       rig.setReducedMotion(next)
+    },
+    setMeasuring(on) {
+      if (on === (timer !== null)) return
+      timer = on ? createGpuTimer(renderer.getContext() as WebGL2RenderingContext) : null
+      measured = { frames: 0, ms: 0 }
     },
     dispose() {
       if (disposed) return

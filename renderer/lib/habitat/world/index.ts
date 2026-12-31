@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 
 import type { HabitatTheme, Look, Surface, ThemePlacement, ThemeStation } from '../../../../packages/core/src/habitat-theme'
+import { createVolume } from '../bake/volume'
 import type { BuildWorld, World } from '../contract'
 import { MeshBuffer, resolveStuff, type Stuff } from './buffer'
 import { characterMaker } from './character'
@@ -93,13 +94,14 @@ function placeAll(theme: HabitatTheme, terrain: Terrain): { spots: Map<string, S
   return { spots, obstacles }
 }
 
-export const buildWorld: BuildWorld = (theme, shared): World => {
+export const buildWorld: BuildWorld = (theme, shared, bake = null): World => {
   const group = new THREE.Group()
   group.name = 'world'
   const maps = buildSurfaceMaps(usedSurfaces(theme))
   const leaves = buildLeafTexture()
   const look: LookUniforms = { uNoise: { value: 0 }, uNormal: { value: 0 }, uRough: { value: 0 }, uSub: { value: 0 }, uCaustic: { value: theme.style.effects?.caustics ?? 0 }, uRim: { value: new THREE.Color(theme.style.effects?.rim?.color ?? '#000000').multiplyScalar((theme.style.effects?.rim?.strength ?? 0) * 0.9) } }
-  const kit = createMaterials(shared, look, maps.texture, leaves, theme.materials && Object.values(theme.materials).some((m) => m.surface === 'screen') ? maps.layer('screen') : -1)
+  const volume = bake && createVolume(bake)
+  const kit = createMaterials(shared, look, maps.texture, leaves, theme.materials && Object.values(theme.materials).some((m) => m.surface === 'screen') ? maps.layer('screen') : -1, volume)
   const known = new Map<string, Stuff>()
   const stuffOf = (name: string): Stuff => {
     let stuff = known.get(name)
@@ -211,6 +213,8 @@ export const buildWorld: BuildWorld = (theme, shared): World => {
       for (const copies of groups) {
         const mesh = new THREE.InstancedMesh(geometry, (copies[0].side === undefined ? materials : sideOf(copies[0].side).materials)[kind], copies.length)
         mesh.name = name
+        mesh.userData.kind = kind
+        mesh.userData.still = !theme.objects[name].sway
         mesh.receiveShadow = true
         mesh.castShadow = kind !== 'glass' && kind !== 'text'
         if (kind === 'foliage') mesh.customDepthMaterial = depths.leaf
@@ -274,6 +278,7 @@ export const buildWorld: BuildWorld = (theme, shared): World => {
       for (const mesh of meshes) mesh.dispose()
       for (const geometry of geometries) geometry.dispose()
       kit.dispose()
+      volume?.dispose()
       maps.texture.dispose()
       leaves.dispose()
       writing.dispose()

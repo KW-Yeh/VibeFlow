@@ -20,6 +20,7 @@ export function drawLevels(mesh: THREE.Mesh, levels: readonly Level[], pick: (ca
   whole()
   if (levels.length < 2) return
   const choose = (camera: THREE.Camera) => { const { start, count } = levels[pick(camera)]; geometry.setDrawRange(start, count) }
+  mesh.userData.level = pick
   mesh.onBeforeRender = (_renderer, _scene, camera) => choose(camera)
   mesh.onBeforeShadow = (_renderer, _object, camera) => choose(camera)
   // The geometry is shared, also with those who know nothing of levels.

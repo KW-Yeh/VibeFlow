@@ -9,6 +9,7 @@ import { Post } from './post'
 import { Screen } from './screen'
 import { installChunks, SPOT_NEAR, Sun } from './shadow'
 import { Sky } from './sky'
+import { StillShadow } from './still'
 
 /** More pixels than this are drawn smaller and enlarged: about 1080p. */
 const MOST_PIXELS = 1920 * 1080
@@ -29,6 +30,9 @@ class HabitatStage implements Stage {
   private readonly screen: Screen
   private readonly sky: Sky
   private readonly sun = new Sun()
+  private readonly still: StillShadow
+  /** The theme's lamps and sky come from its bake; only the sun is drawn live. */
+  private baked = false
   private readonly mirrors: Mirrors
   private readonly particles: Particles
   private readonly motion: Motion
@@ -66,6 +70,7 @@ class HabitatStage implements Stage {
     renderer.shadowMap.type = THREE.BasicShadowMap
     renderer.shadowMap.autoUpdate = false
     this.screen = new Screen(renderer)
+    this.still = new StillShadow(renderer, this.sun.light)
     this.sky = new Sky(renderer, this.screen, scene, this.hdr, shared.uTime)
     this.post = new Post(renderer, this.screen, this.hdr)
     this.mirrors = new Mirrors(shared, this.drift, this.hdr ? THREE.HalfFloatType : THREE.UnsignedByteType)
@@ -76,8 +81,9 @@ class HabitatStage implements Stage {
     scene.add(this.group)
   }
 
-  setTheme(theme: HabitatTheme, heightAt: (x: number, z: number) => number): void {
+  setTheme(theme: HabitatTheme, heightAt: (x: number, z: number) => number, baked = false): void {
     this.theme = theme
+    this.baked = baked
     this.sky.setTheme(theme)
     const { light } = this.sun
     light.color.copy(this.sky.sunTint)
@@ -86,6 +92,7 @@ class HabitatStage implements Stage {
     this.shared.uSunDir.value.copy(this.sky.towards)
     this.shared.uSunColor.value.copy(this.sky.sunTint).multiplyScalar(this.sky.sunPower)
     this.sun.forget()
+    this.still.forget()
     this.motion.clear()
     this.setLamps(theme.lamps)
     this.mirrors.setTheme(theme.mirrors, heightAt)
@@ -108,7 +115,7 @@ class HabitatStage implements Stage {
       if (light instanceof THREE.SpotLight) {
         light.target.position.set(...lamp.to!)
         this.group.add(light.target)
-        if (shaded.includes(lamp)) {
+        if (shaded.includes(lamp) && !this.baked) {
           light.castShadow = true
           light.shadow.mapSize.set(1024, 1024)
           light.shadow.camera.near = lamp.range * SPOT_NEAR
@@ -118,6 +125,7 @@ class HabitatStage implements Stage {
           this.shadedLamps.push(light)
         }
       }
+      light.visible = !this.baked
       this.group.add(light)
       this.lamps.push(light)
     }
@@ -135,6 +143,7 @@ class HabitatStage implements Stage {
 
   setLook(look: Look): void {
     this.look = look
+    this.still.forget()
     if (!this.theme) return
     this.sky.apply(look.sky)
     const { above, below } = this.sky.light
@@ -191,7 +200,8 @@ class HabitatStage implements Stage {
     if (sun.light.castShadow) sun.fit(scene, camera, this.sky.towards, theme.ground.size, look.shadow * SUN_WIDTH)
     // The lamps take turns; the sun is drawn anew every frame.
     this.shadedLamps.forEach((lamp, i) => { lamp.shadow.needsUpdate = this.fresh || this.frame % this.shadedLamps.length === i })
-    renderer.shadowMap.needsUpdate = true
+    if (this.baked && sun.light.castShadow) this.still.draw(scene, camera)
+    else renderer.shadowMap.needsUpdate = true
 
     this.mirrors.update(renderer, scene, camera)
     renderer.setRenderTarget(post.scene)
@@ -257,6 +267,7 @@ class HabitatStage implements Stage {
     this.motion.dispose()
     this.post.dispose()
     this.sky.dispose()
+    this.still.dispose()
     this.sun.light.dispose()
     this.screen.dispose()
     this.scene.remove(this.group)

@@ -234,29 +234,33 @@ export class Sky {
     this.baked = false
   }
 
-  /** A tiny copy of the panorama is read back, so that the plain sky gives the same light as the full one. */
-  private measure(): void {
-    const w = 32, h = 16
+  /** The panorama read back, longitude across and latitude from straight down up; four numbers a pixel, without the disc of the sun, which is the directional light's part. */
+  read(w: number, h: number): Float32Array {
     const target = makeTarget(this.hdr ? THREE.HalfFloatType : THREE.UnsignedByteType)
     target.setSize(w, h)
     this.screen.draw(this.pano, target)
     const data = this.hdr ? new Uint16Array(w * h * 4) : new Uint8Array(w * h * 4)
     this.renderer.readRenderTargetPixels(target, 0, 0, w, h, data)
     target.dispose()
+    return Float32Array.from(data, (v) => Math.min(this.hdr ? THREE.DataUtils.fromHalfFloat(v) : v / 255, 4))
+  }
+
+  /** From a tiny copy of the panorama, so that the plain sky gives the same light as the full one. */
+  private measure(): void {
+    const w = 32, h = 16
+    const data = this.read(w, h)
     const { above, below } = this.light
     const side = [above.setRGB(0, 0, 0), below.setRGB(0, 0, 0)]
     const total = [0, 0]
-    const read = (i: number) => (this.hdr ? THREE.DataUtils.fromHalfFloat(data[i]) : data[i] / 255)
     for (let y = 0; y < h; y++) {
       const lat = ((y + 0.5) / h - 0.5) * Math.PI
       const which = lat > 0 ? 0 : 1
       const weight = Math.abs(Math.sin(lat)) * Math.cos(lat)
       for (let x = 0; x < w; x++) {
         const i = (y * w + x) * 4
-        // The disc itself is the directional light's part.
-        side[which].r += Math.min(read(i), 4) * weight
-        side[which].g += Math.min(read(i + 1), 4) * weight
-        side[which].b += Math.min(read(i + 2), 4) * weight
+        side[which].r += data[i] * weight
+        side[which].g += data[i + 1] * weight
+        side[which].b += data[i + 2] * weight
         total[which] += weight
       }
     }
