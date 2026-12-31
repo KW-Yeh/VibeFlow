@@ -19,7 +19,7 @@ const keyOf = (part: ThemePart) => `${downwards(part) ? 'v' : 'h'}${part.text}`
 
 export function buildWriting(theme: HabitatTheme): Writing {
   const wanted = new Map<string, { letters: string[]; down: boolean }>()
-  for (const object of Object.values(theme.objects)) for (const part of object.parts) {
+  for (const object of Object.values(theme.objects)) for (const part of object.parts ?? []) {
     if (part.shape === 'text' && part.text) wanted.set(keyOf(part), { letters: [...part.text], down: downwards(part) })
   }
   const spots = new Map<string, { x: number; y: number; w: number; h: number; shape: number }>()

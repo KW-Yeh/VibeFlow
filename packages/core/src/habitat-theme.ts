@@ -118,7 +118,10 @@ export interface ThemePart {
 }
 
 export interface ThemeObject {
-  parts: ThemePart[]
+  /** Its shape, part by part; or `asset` instead. */
+  parts?: ThemePart[]
+  /** A thing of the library by name (habitat-assets.ts): `sofa-01`, or `farm.barrel` from a built-in theme. Never a path. */
+  asset?: string
   /** Characters walk around a circle of this radius. */
   solid?: number
   /** Bends in the wind, 0 to 1. */
@@ -394,6 +397,12 @@ const rect = tuple(place, place, num(0.1, L.ground), num(0.1, L.ground))
 
 const half = num(-0.5, 0.5)
 
+/** The name of a thing in the library: its folder there, so nothing that could lead out of it. */
+export const ASSET_NAME = /^[a-z0-9][a-z0-9-]{0,39}$/
+const asset: Check = (value, path, out) => {
+  if (typeof value !== 'string' || !(ASSET_NAME.test(value) || /^[a-z]{1,20}\.[A-Za-z]{1,40}$/.test(value))) say(out, path, 'must be the name of a model listed in ASSETS.md')
+}
+
 const part = shape(
   { shape: oneOf(SHAPES), size: tuple(num(0.002, L.ground), num(0.002, L.ground), num(0.002, L.ground)), material: key },
   { at: at3, turn: turn3, round: unit, taper: num(0, 3), tube: num(0.02, 1), profile: list(tuple(unit, unit), 32, 2), blend: num(0, 1), joint: key,
@@ -423,7 +432,7 @@ const themeCheck = shape({
   materials: named(shape({ color: hex, surface: oneOf(SURFACES) }, {
     color2: hex, roughness: unit, metalness: unit, subsurface: unit, glow: num(0, 20), grain: num(0.01, 20),
   }), L.materials, 1),
-  objects: named(shape({ parts: list(part, L.partsPerObject, 1) }, { solid: num(0, 50), sway: unit }), L.objects),
+  objects: named(shape({}, { parts: list(part, L.partsPerObject, 1), asset, solid: num(0, 50), sway: unit }), L.objects),
   characters: named(shape({
     label: text(20, 1), gait: oneOf(GAITS), height: num(0.1, 10), parts: list(part, L.partsPerObject, 1),
     joints: named(shape({ pivot: at3 }, { parent: key }), 32),
@@ -463,7 +472,10 @@ function checkNames(theme: HabitatTheme, out: ThemeProblem[]): void {
   material(theme.ground.material, 'ground.material')
   if (theme.ground.cover) material(theme.ground.cover.material, 'ground.cover.material')
   theme.ground.paths?.forEach((item, i) => material(item.material, `ground.paths[${i}].material`))
-  for (const [name, item] of Object.entries(theme.objects)) parts(item.parts, `objects.${name}.parts`)
+  for (const [name, item] of Object.entries(theme.objects)) {
+    if (item.parts ? item.asset : !item.asset) say(out, `objects.${name}`, 'must have either parts or asset')
+    else if (item.parts) parts(item.parts, `objects.${name}.parts`)
+  }
   for (const [name, item] of Object.entries(theme.characters)) {
     const at = `characters.${name}`
     parts(item.parts, `${at}.parts`)

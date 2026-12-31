@@ -1,6 +1,7 @@
 import type * as THREE from 'three'
 
 import type { CameraMode, HabitatTheme, Look, Vec3 } from '../../../packages/core/src/habitat-theme'
+import type { Models } from './assets/models'
 import type { Bake } from './bake/format'
 
 // What the parts of the habitat's drawing know of each other. The page sees
@@ -45,8 +46,8 @@ export interface Inset {
 }
 
 export interface HabitatEngine {
-  /** `bake`: the theme's light worked out beforehand (bake/load.ts); without it everything is lit live. */
-  setTheme(theme: HabitatTheme, bake?: Bake | null): void
+  /** `bake`: the theme's light worked out beforehand (bake/load.ts); without it everything is lit live. `models`: the library's that it names (assets/models.ts). */
+  setTheme(theme: HabitatTheme, bake?: Bake | null, models?: Models): void
   setLook(look: Look): void
   setResidents(residents: Resident[]): void
   setCamera(mode: CameraMode): void
@@ -137,7 +138,7 @@ export interface Stage {
   dispose(): void
 }
 
-export type BuildWorld = (theme: HabitatTheme, shared: SharedUniforms, bake?: Bake | null) => World
+export type BuildWorld = (theme: HabitatTheme, shared: SharedUniforms, bake?: Bake | null, models?: Models) => World
 export type CreateStage = (renderer: THREE.WebGLRenderer, scene: THREE.Scene, shared: SharedUniforms) => Stage
 export type CreateEngine = (canvas: HTMLCanvasElement, events: EngineEvents) => HabitatEngine
 

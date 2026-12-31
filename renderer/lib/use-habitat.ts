@@ -63,6 +63,7 @@ export interface DrawnTheme {
   id: string
   revision: number
   theme: HabitatTheme
+  models: Readonly<Record<string, string>>
 }
 
 /** The theme on screen. The one before stays until the next has arrived. */

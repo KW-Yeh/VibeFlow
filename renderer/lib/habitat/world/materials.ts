@@ -296,6 +296,8 @@ export interface MaterialKit {
   /** Words cut out by `writing` (world/writing.ts). */
   text(accent: THREE.Color, writing: THREE.Texture | null, kind?: Kind): THREE.MeshStandardMaterial
   fur(accent: THREE.Color): THREE.MeshStandardMaterial
+  /** A model of the library: its own pictures, under the scene's light. */
+  model(own: THREE.MeshStandardMaterialParameters, kind?: Kind): THREE.MeshStandardMaterial
   ground(own: Uniforms): THREE.MeshStandardMaterial
   grass(own: Uniforms): THREE.MeshStandardMaterial
   /** Shadows of what bends in the wind or has holes. */
@@ -423,6 +425,13 @@ nonPerturbedNormal = normal;
         ['emissivemap_fragment', 'totalEmissiveRadiance = diffuseColor.rgb * vFx.y;'],
         ...LIGHT,
       ]),
+    })),
+
+    model: (own, kind) => keep(lit(new THREE.MeshStandardMaterial(own), {
+      key: `model-${name(kind)}`,
+      uniforms: { ...common, uCut: kind?.cut ?? { value: 0 } },
+      fragmentHead: `#define HAB_OPEN 1.0\n${LOOK_HEAD}\n${LIGHT_HEAD}\nuniform float uCut;\n`,
+      fragment: cut(kind, LIGHT),
     })),
 
     // Hairs cut out of FUR_SHELLS copies of the skin, each further out. The order of

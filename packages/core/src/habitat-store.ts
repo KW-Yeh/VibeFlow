@@ -45,6 +45,9 @@ function inHabitat(kind: 'themes' | 'kept', name: string): string {
   return path.join(getPlatform().userDataDir(), 'habitat', kind, name)
 }
 
+/** Where the library (habitat-assets.ts) and the agent that makes models for it (its `workshop`) keep theirs. */
+export const habitatFolder = (kind: 'assets' | 'workshop'): string => path.join(getPlatform().userDataDir(), 'habitat', kind)
+
 /** A theme's working folder: theme.json, and what its designer reads. */
 export const themeDir = (id: string): string => inHabitat('themes', id)
 
@@ -56,7 +59,7 @@ export function removeFolder(dir: string): void {
 }
 
 /** Whole or not at all, and never through a link an agent left in its place. */
-export function writeWhole(file: string, text: string): void {
+export function writeWhole(file: string, text: string | Uint8Array): void {
   fs.mkdirSync(path.dirname(file), { recursive: true })
   const tmp = `${file}.${randomUUID().slice(0, 8)}.tmp`
   fs.writeFileSync(tmp, text)

@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 
 import type { HabitatTheme, Look, Surface, ThemePlacement, ThemeStation } from '../../../../packages/core/src/habitat-theme'
+import { geometryOf, texturesOf, type Models } from '../assets/models'
 import { createVolume } from '../bake/volume'
 import type { BuildWorld, World } from '../contract'
 import { MeshBuffer, resolveStuff, type Stuff } from './buffer'
@@ -23,6 +24,9 @@ const PLAIN_BELOW = 0.3
 const PLAIN_DETAIL = 0.42
 /** Copies are drawn in groups, so that those out of sight or far away cost less; a group is worth a draw at this many triangles. */
 const GROUP_TRIANGLES = 12_000
+
+/** Models of one kind that come to more than this together are drawn in their plain form throughout. */
+const MODEL_TRIANGLES = 150_000
 
 interface Spot { x: number; z: number; /** Above the ground. */ y: number; turn: number; scale: number; /** Where the ground is measured, when not under it. */ from?: [number, number]; /** Metres its foot reaches; sunk that much into a slope. */ foot?: number; /** Radians; see ThemePlacement.cutaway. */ side?: number }
 
@@ -94,7 +98,21 @@ function placeAll(theme: HabitatTheme, terrain: Terrain): { spots: Map<string, S
   return { spots, obstacles }
 }
 
-export const buildWorld: BuildWorld = (theme, shared, bake = null): World => {
+/** Who names a model knows neither its size nor whether it is there: characters go round it, and a box stands in for one that is not. */
+function withModels(theme: HabitatTheme, models: Models): HabitatTheme {
+  const objects = Object.entries(theme.objects)
+  if (!objects.some(([, o]) => o.asset)) return theme
+  return { ...theme, objects: Object.fromEntries(objects.map(([name, object]) => {
+    if (!object.asset) return [name, object]
+    const model = models.get(object.asset)
+    if (!model) return [name, { parts: [{ shape: 'box', size: [0.6, 0.6, 0.6], at: [0, 0.3, 0], material: theme.ground.material, round: 0.1 }], solid: object.solid ?? 0.4 }]
+    const [w, h, d] = model.size
+    return [name, { ...object, solid: object.solid ?? (h > 0.3 ? Math.min(w, d) / 2 : 0) }]
+  })) }
+}
+
+export const buildWorld: BuildWorld = (given, shared, bake = null, models = new Map()): World => {
+  const theme = withModels(given, models)
   const group = new THREE.Group()
   group.name = 'world'
   const maps = buildSurfaceMaps(usedSurfaces(theme))
@@ -125,7 +143,7 @@ export const buildWorld: BuildWorld = (theme, shared, bake = null): World => {
     if (!found) { const cut = { value: 0 }; found = { cut, materials: materialsFor({ cut }) }; sides.set(side, found) }
     return found
   }
-  const partsOf = new Map(Object.entries(theme.objects).map(([name, object]) => [name, expandParts(object.parts)]))
+  const partsOf = new Map(Object.entries(theme.objects).flatMap(([name, object]) => (object.parts ? [[name, expandParts(object.parts)] as const] : [])))
   const depths = { sway: kit.swayDepth(), leaf: kit.leafDepth() }
   const geometries: THREE.BufferGeometry[] = []
   const meshes: THREE.InstancedMesh[] = []
@@ -168,7 +186,7 @@ export const buildWorld: BuildWorld = (theme, shared, bake = null): World => {
   const weigh = (buffers: ReturnType<typeof build>) => (buffers.solid.index.length + buffers.foliage.index.length + buffers.glass.index.length + buffers.text.index.length) / 3
 
   // Copies share what triangles there are: many of a thing are each drawn more plainly.
-  const plans = [...spots].map(([name, list]) => {
+  const plans = [...spots].filter(([name]) => partsOf.has(name)).map(([name, list]) => {
     const buffers = build(name, 1)
     return { name, list, buffers, detail: 1, cost: weigh(buffers) * list.length }
   })
@@ -192,6 +210,30 @@ export const buildWorld: BuildWorld = (theme, shared, bake = null): World => {
     const sorted = [...list].sort((p, q) => p[k] - q[k]), half = sorted.length >> 1
     return [...groupsOf(sorted.slice(0, half), each), ...groupsOf(sorted.slice(half), each)]
   }
+  /** One surface of a thing, at every place it stands. */
+  const stand = (name: string, kind: string, geometry: THREE.BufferGeometry, levels: Level[], groups: Spot[][], surface: (side?: number) => THREE.Material, fit: (mesh: THREE.InstancedMesh) => void) => {
+    geometry.computeBoundingSphere()
+    const tall = geometry.boundingSphere!.radius * 2
+    for (const copies of groups) {
+      const mesh = new THREE.InstancedMesh(geometry, surface(copies[0].side), copies.length)
+      mesh.name = name
+      mesh.userData.kind = kind
+      mesh.receiveShadow = true
+      fit(mesh)
+      const largest = tall * Math.max(...copies.map((spot) => spot.scale))
+      // Nothing turns or moves the world, so the group's sphere is where it stands.
+      drawLevels(mesh, levels, (camera) => (apparent(camera, mesh.boundingSphere!.center, mesh.boundingSphere!.radius, largest) < PLAIN_BELOW ? 1 : 0))
+      copies.forEach((spot, i) => {
+        const [base, relief] = spot.from ? terrain.terms(spot.from[0], spot.from[1]) : terrain.terms(spot.x, spot.z)
+        const steep = spot.foot ? Math.hypot(terrain.terms(spot.x + 0.3, spot.z)[1] - relief, terrain.terms(spot.x, spot.z + 0.3)[1] - relief) / 0.3 : 0
+        whole.compose(at.set(spot.x, 0, spot.z), turn.setFromAxisAngle(up, (spot.turn * Math.PI) / 180), size.setScalar(spot.scale))
+        mesh.setMatrixAt(i, whole)
+        standing.push({ mesh, index: i, y: spot.y, base, relief: relief - steep * (spot.foot ?? 0) })
+      })
+      meshes.push(mesh)
+      group.add(mesh)
+    }
+  }
   for (const { name, list, buffers, detail } of plans) {
     const kinds = ['solid', 'foliage', 'glass', 'text'] as const
     const near = kinds.map((kind) => buffers[kind].index.length)
@@ -208,31 +250,39 @@ export const buildWorld: BuildWorld = (theme, shared, bake = null): World => {
       geometries.push(geometry)
       const levels: Level[] = [{ start: 0, count: near[n] }]
       if (kind !== 'foliage' && kind !== 'text' && buffer.index.length > near[n]) levels.push({ start: near[n], count: buffer.index.length - near[n] })
-      geometry.computeBoundingSphere()
-      const tall = geometry.boundingSphere!.radius * 2
-      for (const copies of groups) {
-        const mesh = new THREE.InstancedMesh(geometry, (copies[0].side === undefined ? materials : sideOf(copies[0].side).materials)[kind], copies.length)
-        mesh.name = name
-        mesh.userData.kind = kind
+      stand(name, kind, geometry, levels, groups, (side) => (side === undefined ? materials : sideOf(side).materials)[kind], (mesh) => {
         mesh.userData.still = !theme.objects[name].sway
-        mesh.receiveShadow = true
         mesh.castShadow = kind !== 'glass' && kind !== 'text'
         if (kind === 'foliage') mesh.customDepthMaterial = depths.leaf
         else if (theme.objects[name].sway) mesh.customDepthMaterial = depths.sway
         if (kind === 'glass') mesh.renderOrder = 2
-        const largest = tall * Math.max(...copies.map((spot) => spot.scale))
-        // Nothing turns or moves the world, so the group's sphere is where it stands.
-        drawLevels(mesh, levels, (camera) => (apparent(camera, mesh.boundingSphere!.center, mesh.boundingSphere!.radius, largest) < PLAIN_BELOW ? 1 : 0))
-        copies.forEach((spot, i) => {
-          const [base, relief] = spot.from ? terrain.terms(spot.from[0], spot.from[1]) : terrain.terms(spot.x, spot.z)
-          const steep = spot.foot ? Math.hypot(terrain.terms(spot.x + 0.3, spot.z)[1] - relief, terrain.terms(spot.x, spot.z + 0.3)[1] - relief) / 0.3 : 0
-          whole.compose(at.set(spot.x, 0, spot.z), turn.setFromAxisAngle(up, (spot.turn * Math.PI) / 180), size.setScalar(spot.scale))
-          mesh.setMatrixAt(i, whole)
-          standing.push({ mesh, index: i, y: spot.y, base, relief: relief - steep * (spot.foot ?? 0) })
-        })
-        meshes.push(mesh)
-        group.add(mesh)
+      })
+    })
+  }
+
+  // ---- models of the library ----
+  const pictures: { dispose(): void }[] = []
+  for (const [name, list] of spots) {
+    const model = models.get(theme.objects[name].asset ?? '')
+    if (!model) continue
+    const each = model.parts.reduce((sum, part) => sum + part.index.length / 3, 0), coarse = each * list.length > MODEL_TRIANGLES
+    const textures = texturesOf(model), groups = groupsOf(list, each)
+    pictures.push(textures)
+    model.parts.forEach((part, n) => {
+      const plain = model.plain[n], geometry = geometryOf(part, plain), all = part.index.length, own = model.materials[part.material], clear = own.alpha === 'blend'
+      geometries.push(geometry)
+      const near = { start: 0, count: all }, far = plain && { start: all, count: plain.length }
+      const surfaces = new Map<number | undefined, THREE.Material>()
+      const surface = (side?: number) => {
+        let found = surfaces.get(side)
+        if (!found) { found = kit.model({ ...textures.of(own), vertexColors: part.colour !== null }, side === undefined ? undefined : { cut: sideOf(side).cut }); surfaces.set(side, found) }
+        return found
       }
+      stand(name, 'model', geometry, far ? (coarse ? [far] : [near, far]) : [near], groups, surface, (mesh) => {
+        mesh.userData.still = true
+        mesh.castShadow = !clear
+        if (clear) mesh.renderOrder = 2
+      })
     })
   }
 
@@ -277,6 +327,7 @@ export const buildWorld: BuildWorld = (theme, shared, bake = null): World => {
       terrain.dispose()
       for (const mesh of meshes) mesh.dispose()
       for (const geometry of geometries) geometry.dispose()
+      for (const each of pictures) each.dispose()
       kit.dispose()
       volume?.dispose()
       maps.texture.dispose()

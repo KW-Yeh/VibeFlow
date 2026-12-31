@@ -3,9 +3,10 @@ import { AnimatePresence } from 'motion/react'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties } from 'react'
 
 import { directThreadId, LOBBY } from '../../../packages/agent-server/src/types'
-import { habitatDesignerKey } from '../../../packages/core/src/habitat'
+import { HABITAT_MAKER_KEY, habitatDesignerKey } from '../../../packages/core/src/habitat'
 import { AppHeaderActions } from '@/components/app-header-actions'
 import { CanvasTerminals, type PoolEntry } from '@/components/canvas/canvas-terminals'
+import { AssetForm, AssetList, AssetView, MakerPanel } from '@/components/habitat/asset-panel'
 import { AgentForm } from '@/components/habitat/agent-form'
 import { MemoryEditor, Proposals } from '@/components/habitat/agent-panel'
 import { ServerSettingsPanel, TriggerForm, TriggerList } from '@/components/habitat/automation-panel'
@@ -49,6 +50,8 @@ type Panel =
   | { kind: 'newRoom' }
   | { kind: 'themes'; at: 'list' | 'new' }
   | { kind: 'designer'; themeId: string }
+  | { kind: 'assets'; at: 'list' | 'add' | 'maker' | 'terminal' }
+  | { kind: 'asset'; name: string }
   | { kind: 'goal'; id: string; at?: number }
   | { kind: 'newGoal'; agentId: string; text?: string }
   | { kind: 'place'; at: Place }
@@ -165,6 +168,10 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
     }
   }, [away, active, back])
 
+  const libraryTabs = (panel.kind === 'themes' || panel.kind === 'assets') && panel.at === 'list'
+  const maker = habitatState?.maker ?? null
+  const making = panel.kind === 'assets' && panel.at === 'terminal'
+
   // ── The scene ──
   const residents = useMemo(() => (drawn ? residentsOf(agents, habitatState?.characters ?? {}, drawn.id, drawn.theme, draft) : []), [server?.agents, habitatState?.characters, drawn, draft])
   useEffect(() => { if (server && welcome === null) setWelcome(server.agents.length === 0) }, [server, welcome])
@@ -186,14 +193,15 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
   // ── Terminals ──
   // A conversation taken over is a terminal until it is given back.
   const taken = room?.takeover && panel.kind === 'room' && panel.tab === 'chat' ? room.takeover.key : null
-  const terminalKey = taken ?? (designing?.designer && designing.designer.status !== 'asleep' ? habitatDesignerKey(designing.id) : null)
-  const ownerId = agent?.id ?? designing?.id ?? ''
+  const terminalKey = taken ?? (making && maker && maker.status !== 'asleep' ? HABITAT_MAKER_KEY : null) ?? (designing?.designer && designing.designer.status !== 'asleep' ? habitatDesignerKey(designing.id) : null)
+  const ownerId = agent?.id ?? designing?.id ?? (making ? 'maker' : '')
   const terminal = useMemo<PoolEntry | null>(() => (terminalKey ? { key: terminalKey, ownerId } : null), [terminalKey, ownerId])
   const live = useMemo(() => new Set([
     ...rooms.flatMap((r) => (r.takeover ? [r.takeover.key] : [])),
     ...(habitatState?.themes ?? []).filter((t) => t.designer && t.designer.status !== 'asleep').map((t) => habitatDesignerKey(t.id)),
+    ...(maker && maker.status !== 'asleep' ? [HABITAT_MAKER_KEY] : []),
   ]), [rooms, habitatState])
-  const showsTerminal = !missing && (panel.kind === 'designer' || taken !== null)
+  const showsTerminal = !missing && (panel.kind === 'designer' || making || taken !== null)
   const giveBack = () => void agentServer().closeTerminal(agent!.id).catch((err: Error) => setError(err.message))
 
   const accent = theme ? readableAccent(theme.ui.accent) : null
@@ -221,6 +229,8 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
     : panel.kind === 'place' ? PLACE[panel.at]
     : panel.kind === 'trigger' ? (panel.what === 'hook' ? '新增 webhook' : panel.id ? '修改排程' : '新增排程')
     : panel.kind === 'designer' ? `${designing?.name ?? ''}的設計者`
+    : panel.kind === 'asset' ? '素材'
+    : panel.kind === 'assets' ? { list: '素材庫', add: '匯入素材', maker: '請 Agent 製作素材', terminal: '製作素材的 Agent' }[panel.at]
     : panel.at === 'new' ? '設計新主題' : '主題'
 
   return (
@@ -262,15 +272,17 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
                   <span className="flex-1" />
                   {members.length > 0 && <MemberRow members={members} onAgent={openAgent} />}
                   {panel.kind === 'designer' && <Button size="sm" variant="ghost" className="text-sm" onClick={() => go({ kind: 'themes', at: 'list' })}>回主題</Button>}
+                  {(panel.kind === 'asset' || (panel.kind === 'assets' && panel.at !== 'list')) && <Button size="sm" variant="ghost" className="text-sm" onClick={() => go({ kind: 'assets', at: making ? 'maker' : 'list' })}>{making ? '回上一頁' : '回素材庫'}</Button>}
                   {doer && <Button size="sm" variant="ghost" className="shrink-0 text-sm" onClick={() => openAgent(doer.id, 'goals')}>所有目標</Button>}
                   {away && <IconButton aria-label="回到對話" title="回到對話" className="-mr-1" onClick={back}><X className="size-4" /></IconButton>}
                 </div>
+                {libraryTabs && <Tabs label="布置場景" tabs={[{ id: 'themes', label: '主題' }, { id: 'assets', label: '素材庫' }]} value={panel.kind as 'themes' | 'assets'} onChange={(kind) => go({ kind, at: 'list' }, false)} />}
                 {room && panel.kind === 'room' && <Tabs label={room.name} tabs={TABS[room.kind].map((tab) => (tab.id === 'goals' ? { ...tab, label: goalsLabel } : tab))} value={panel.tab} onChange={(tab) => go({ ...panel, tab }, false)} />}
               </div>
               {!connected && <p role="status" className="shrink-0 border-b border-border px-4 py-2 text-sm text-warning">已斷線，恢復連線前不能操作。</p>}
               {/* It stays mounted while hidden: a terminal opened once is not opened again. */}
               <div className={cn('flex min-h-0 flex-1 flex-col', !showsTerminal && 'hidden')}>
-                <CanvasTerminals current={terminal} live={live} visible={active && showsTerminal} readOnly={!connected} empty="設計者沒有在執行。到「主題」跟它說要改什麼，就會繼續。" toolbar={taken
+                <CanvasTerminals current={terminal} live={live} visible={active && showsTerminal} readOnly={!connected} empty={making ? '它沒有在執行。跟它說要做什麼，就會繼續。' : '設計者沒有在執行。到「主題」跟它說要改什麼，就會繼續。'} toolbar={taken
                   ? <><span className="min-w-0 flex-1 truncate text-xs text-muted-foreground">在這裡說的話不會出現在「對話」裡。</span><Button size="sm" variant="outline" className="h-7 shrink-0 text-xs" onClick={giveBack}>關閉並交還</Button></>
                   : <span className="min-w-0 flex-1 text-xs text-muted-foreground">可以直接在這裡輸入。</span>} />
               </div>
@@ -313,6 +325,10 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
                   {panel.kind === 'place' && panel.at === 'server' && <ServerSettingsPanel state={server} />}
                   {panel.kind === 'trigger' && <TriggerForm key={`${panel.what}-${panel.id}`} kind={panel.what} state={server} start={server.schedules.find((s) => s.id === panel.id)} onDirty={markDirty} onDone={() => go({ kind: 'place', at: 'triggers' })} />}
                   {panel.kind === 'themes' && panel.at === 'list' && <ThemeList state={habitatState} light={measuring && !failure ? { baked, onBaked: setBaked, pace } : null} onNew={() => go({ kind: 'themes', at: 'new' })} onTerminal={(themeId) => go({ kind: 'designer', themeId })} />}
+                  {panel.kind === 'assets' && panel.at === 'list' && <AssetList state={habitatState} onOpen={(name) => go({ kind: 'asset', name })} onAdd={() => go({ kind: 'assets', at: 'add' })} onMaker={() => go({ kind: 'assets', at: 'maker' })} />}
+                  {panel.kind === 'assets' && panel.at === 'add' && <AssetForm state={habitatState} onDirty={markDirty} onAdded={(name) => setPanel({ kind: 'asset', name })} onCancel={() => go({ kind: 'assets', at: 'list' })} />}
+                  {panel.kind === 'assets' && panel.at === 'maker' && <MakerPanel state={habitatState} onTerminal={() => go({ kind: 'assets', at: 'terminal' })} />}
+                  {panel.kind === 'asset' && <AssetView key={panel.name} name={panel.name} state={habitatState} onNewTheme={() => go({ kind: 'themes', at: 'new' })} onDeleted={() => setPanel({ kind: 'assets', at: 'list' })} />}
                   {panel.kind === 'themes' && panel.at === 'new' && <ThemeForm state={habitatState} onDirty={markDirty} onCreated={() => setPanel({ kind: 'themes', at: 'list' })} onCancel={() => go({ kind: 'themes', at: 'list' })} />}
                 </fieldset>
               )}
@@ -327,6 +343,7 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
                   loadingName={loadingName}
                   loadingColors={loadingColors}
                   theme={drawn.theme}
+                  models={drawn.models}
                   look={drawn.theme.look}
                   residents={residents}
                   selected={selected ?? speaker}
@@ -343,7 +360,7 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
                 />
               )}
               <div className="pointer-events-none absolute inset-0 flex flex-col items-start gap-2 p-3">
-                <button type="button" data-habitat-tool="themes" aria-pressed={panel.kind === 'themes'} title="換主題" onClick={() => (panel.kind === 'themes' ? back() : go({ kind: 'themes', at: 'list' }))} className={cn(SURFACE, 'pointer-events-auto flex h-10 min-w-0 max-w-full shrink-0 items-center gap-1.5 px-3.5 text-sm outline-none transition-colors hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 motion-reduce:transition-none')}>
+                <button type="button" data-habitat-tool="themes" aria-pressed={panel.kind === 'themes' || panel.kind === 'assets' || panel.kind === 'asset'} title="換主題" onClick={() => (panel.kind === 'themes' || panel.kind === 'assets' || panel.kind === 'asset' ? back() : go({ kind: 'themes', at: 'list' }))} className={cn(SURFACE, 'pointer-events-auto flex h-10 min-w-0 max-w-full shrink-0 items-center gap-1.5 px-3.5 text-sm outline-none transition-colors hover:bg-accent focus-visible:ring-[3px] focus-visible:ring-ring/50 motion-reduce:transition-none')}>
                   <Palette aria-hidden="true" className="size-4 shrink-0" />
                   <span className="sr-only">主題：</span><span className="max-w-32 truncate">{theme?.name ?? '主題'}</span>
                   {designerBusy && designerBusy !== 'asleep' && <Status status={designerBusy} />}

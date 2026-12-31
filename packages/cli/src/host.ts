@@ -11,6 +11,7 @@ import { createSessionBackend } from '../../core/src/sessions'
 import { createRemote } from '../../core/src/remote/remote'
 import { startWebServer, type WebServer } from '../../core/src/web-server'
 import { backgroundFile } from '../../core/src/appearance'
+import { assetFile } from '../../core/src/habitat-assets'
 import { getSettings, getStorePath } from '../../core/src/store'
 import { packageName } from './update-command'
 import { createUpdateMonitor, UPDATE_CHECK_INTERVAL_MS } from './update-check'
@@ -167,6 +168,7 @@ export async function startHost(options: HostOptions): Promise<HostStart> {
       fallbackToFreePort: options.port === undefined,
       onHook: agents.hook,
       backgroundFile: () => backgroundFile(path.dirname(getStorePath()), getSettings()),
+      assetFile,
     })
     lock.port = server.port
     updateLock(options.userDataDir, lock)

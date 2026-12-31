@@ -35,7 +35,7 @@ interface LabelNode {
  * everything else reaches it as calls. Names are moved straight in the DOM,
  * every frame, without React.
  */
-export function HabitatScene({ themeId, changing, loadingName, loadingColors, theme, look, residents, selected, active, following, baked, measuring, onPace, onFollowing, onLetGo, onPick, onTrouble, onFail }: {
+export function HabitatScene({ themeId, changing, loadingName, loadingColors, theme, models, look, residents, selected, active, following, baked, measuring, onPace, onFollowing, onLetGo, onPick, onTrouble, onFail }: {
   themeId: string
   /** Another theme was picked and is on its way. */
   changing: boolean
@@ -43,6 +43,8 @@ export function HabitatScene({ themeId, changing, loadingName, loadingColors, th
   loadingName: string | null
   loadingColors: readonly string[]
   theme: HabitatTheme
+  /** The version of each of the library's models it uses. */
+  models: Readonly<Record<string, string>>
   look: Look
   residents: Resident[]
   /** The one the view goes to and stays with. */
@@ -175,19 +177,21 @@ export function HabitatScene({ themeId, changing, loadingName, loadingColors, th
     let current = true
     let frame = 0
     const light = baked ? loadBake(theme) : Promise.resolve(null)
-    const build = () => void light.then((bake) => {
+    // With the engine's own code: three.js has no place in the first bundle.
+    const things = Object.keys(models).length ? import('@/lib/habitat/assets/models').then((m) => m.loadModels(models)) : Promise.resolve(undefined)
+    const build = () => void Promise.all([light, things]).then(([bake, found]) => {
       if (!current) return
       awaited.current = themeId
-      tell((e) => e.setTheme(theme, bake))
+      tell((e) => e.setTheme(theme, bake, found))
       setBuilt(themeId)
-    })
+    }, (err: unknown) => { if (current) now.current.onTrouble(errorText(err)) })
     const stop = () => { current = false; cancelAnimationFrame(frame) }
     // A designer's change to the theme on screen shows at once.
     if (built === themeId) { build(); return stop }
     // Building holds up the page: the waiting screen has to be painted before it.
     frame = requestAnimationFrame(() => { frame = requestAnimationFrame(build) })
     return stop
-  }, [engine, theme, themeId, baked])
+  }, [engine, theme, models, themeId, baked])
   useEffect(() => tell((e) => e.setLook(look)), [engine, look])
   useEffect(() => tell((e) => e.setResidents(residents)), [engine, residents])
   // Another theme starts from its whole view, so the one looked at is gone to again.

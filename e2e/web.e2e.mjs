@@ -22,6 +22,7 @@ import path from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 import { chromium } from 'playwright-core'
 import { makeRepo, git } from '../test/support/repo.mjs'
+import { MODEL_FILES, PNG, TABLE } from '../test/support/model-files.mjs'
 import { makeTmpDirSync } from '../test/support/tmp.mjs'
 import { createCore } from '../packages/core/src/service.ts'
 import { EventBus } from '../packages/core/src/events.ts'
@@ -65,7 +66,7 @@ async function readOptions(trigger) {
 const FAKE_AGENT = `#!/bin/sh
 if [ "$1" = "-p" ]; then NODE_OPTIONS= exec "${process.execPath}" "${path.join(root, 'e2e', 'fake-claude-print.mjs')}" "$@"; fi
 if [ -n "$VIBEFLOW_CANVAS_KEY" ]; then NODE_OPTIONS= exec "${process.execPath}" "${path.join(root, 'e2e', 'fake-canvas-agent.mjs')}" "$@"; fi
-case "$PWD" in */agent-server/agents/*|*/habitat/themes/*) NODE_OPTIONS= exec "${process.execPath}" "${path.join(root, 'e2e', 'fake-habitat-agent.mjs')}" "$@";; esac
+case "$PWD" in */agent-server/agents/*|*/habitat/themes/*|*/habitat/workshop) NODE_OPTIONS= exec "${process.execPath}" "${path.join(root, 'e2e', 'fake-habitat-agent.mjs')}" "$@";; esac
 if [ -n "$FAKE_AGENT_ARGV_LOG" ]; then { echo '=== launch'; printf '%s\\n' "$@"; echo '=== end'; } >> "$FAKE_AGENT_ARGV_LOG"; fi
 echo "fake-claude ready"
 echo 'cjk-row:你「你」你「你」你「你」你「你」你「你」你「你」'
@@ -3238,6 +3239,55 @@ test('Web UI: habitat — on by default, switched off and on again, an agent goe
   await panel.getByText('theme.json 有 1 個問題').click()
   await panel.getByText('is not a known field').waitFor()
   assert.match(await tool('themes').innerText(), /海邊辦公室/)
+
+  // The library: each kind of file comes in at its true size, whatever its unit and axes, with nothing to draw it.
+  await panel.getByRole('tab', { name: '素材庫' }).click()
+  await panel.getByRole('button', { name: '暖桌' }).waitFor()
+  const bring = async (files) => {
+    await panel.getByRole('button', { name: '匯入檔案' }).click()
+    await panel.getByLabel('選擇模型檔案').setInputFiles(files)
+  }
+  const kept = (name) => JSON.parse(fs.readFileSync(path.join(storeDir, 'habitat', 'assets', name, 'asset.json'), 'utf8'))
+  for (const [kind, files] of Object.entries(MODEL_FILES)) {
+    await bring(files)
+    await panel.getByLabel('名稱', { exact: true }).fill(`桌子 ${kind}`)
+    await panel.getByLabel('主題裡的名稱').fill(`table-${kind}`)
+    assert.equal(await panel.locator('form .text-warning').count(), 0, `${kind}: nothing to warn of`)
+    await panel.getByRole('button', { name: '加入素材庫' }).click()
+    await panel.getByText('沒有主題使用').waitFor()
+    const { size, triangles } = kept(`table-${kind}`)
+    assert.deepEqual([size.map((v) => Math.round(v * 1000) / 1000), triangles], [TABLE, 60], kind)
+    await panel.getByRole('button', { name: '回素材庫' }).click()
+  }
+  // Files that belong together but came alone say which is missing; a picture becomes a board, sized by the person.
+  await bring([MODEL_FILES.gltf[0]])
+  await panel.getByRole('alert').filter({ hasText: 'table.bin' }).waitFor()
+  await panel.getByLabel('選擇模型檔案').setInputFiles([MODEL_FILES.obj[0], MODEL_FILES.obj[1]])
+  await panel.getByText('找不到貼圖：wood.png').waitFor()
+  await panel.getByLabel('選擇模型檔案').setInputFiles({ name: 'Old Poster (2).png', mimeType: 'image/png', buffer: PNG })
+  await panel.getByText('找不到貼圖').waitFor({ state: 'detached' })
+  assert.equal(await panel.getByLabel('主題裡的名稱').inputValue(), 'old-poster-2')
+  await panel.getByLabel('最長的一邊（公尺）').fill('0.5')
+  await panel.getByRole('button', { name: '加入素材庫' }).click()
+  await panel.getByText('沒有主題使用').waitFor()
+  assert.deepEqual(kept('old-poster-2').size.map((v) => Math.round(v * 1000) / 1000), [0.5, 0.5, 0.01])
+  // Its theme's designer is told where to put it; once it did, the library says who uses it, and deleting it is said there.
+  await panel.getByRole('textbox', { name: /設計者要放在哪裡/ }).fill('牆上')
+  await panel.getByRole('button', { name: '送出' }).click()
+  await panel.getByText('已經告訴設計者').waitFor()
+  fs.writeFileSync(file, JSON.stringify({ ...theme, name: '海報辦公室', objects: { ...theme.objects, poster2: { asset: 'old-poster-2' } }, placements: [...theme.placements, { object: 'poster2' }] }))
+  await panel.getByText('會變成方塊').waitFor()
+  // The agent that makes models: what it leaves in its folder is in the library at once.
+  await panel.getByRole('button', { name: '回素材庫' }).click()
+  await panel.getByRole('button', { name: /請 Agent 製作/ }).click()
+  await panel.getByLabel('想要什麼素材').fill('一張小桌子')
+  await panel.getByRole('button', { name: '送出' }).click()
+  const out = path.join(storeDir, 'habitat', 'workshop', 'out')
+  for (let i = 0; i < 100 && !fs.existsSync(out); i += 1) await page.waitForTimeout(50)
+  fs.copyFileSync(path.join(storeDir, 'habitat', 'assets', 'table-glb', 'model.glb'), path.join(out, 'small-table.glb'))
+  await panel.getByText('已經做好：small-table').waitFor()
+  await panel.getByRole('button', { name: '終端機' }).click()
+  await waitForTerminal(page, 'fake-habitat-agent new')
 
   // Off again: the page is left, its agents stay.
   await toggle()

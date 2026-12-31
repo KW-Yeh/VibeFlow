@@ -6,10 +6,14 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { randomUUID } from 'node:crypto'
-import { BUILTIN_THEMES, HABITAT_LIMITS, habitatDesignerKey, type HabitatCli, type HabitatSnapshot, type HabitatState, type HabitatStatus, type HabitatThemeEntry } from './habitat'
-import { checkTheme, LOOK_KEYS, THEME_LIMITS, type HabitatTheme, type Look, type ThemeProblem } from './habitat-theme'
-import { designerFirstPrompt, designerSystemPrompt, problemsText, themeGuide } from './habitat-prompts'
-import { habitatExists, isHabitatId, keptThemePath, mutateHabitat, readHabitat, removeFolder, themeDir, writeWhole } from './habitat-store'
+import { ASSET_LIMITS, BUILTIN_THEMES, HABITAT_LIMITS, HABITAT_MAKER_KEY, habitatDesignerKey, type HabitatCli, type HabitatMaker, type HabitatSession, type HabitatSnapshot, type HabitatState, type HabitatStatus, type HabitatThemeEntry } from './habitat'
+import { createAssets, type AssetWords } from './habitat-assets'
+import { assetsOf, BUILTIN_ASSETS, isBuiltinAsset, withBuiltinAssets } from './habitat-builtin-assets'
+import { MAKER_KIT } from './habitat-maker-kit'
+import { MODEL_LIMITS } from './habitat-model'
+import { ASSET_NAME, checkTheme, LOOK_KEYS, THEME_LIMITS, type HabitatTheme, type Look, type ThemeProblem } from './habitat-theme'
+import { assetsText, designerFirstPrompt, designerSystemPrompt, makerFirstPrompt, makerGuide, makerSystemPrompt, problemsText, themeGuide, workshopProblemsText } from './habitat-prompts'
+import { habitatExists, habitatFolder, isHabitatId, keptThemePath, mutateHabitat, readHabitat, removeFolder, themeDir, writeWhole } from './habitat-store'
 import { endsOnQuestion } from './canvas'
 import { isAgentEffort, type AgentEffort } from './effort'
 import type { LaunchSpec } from './launch'
@@ -47,6 +51,18 @@ export interface HabitatDeps {
 }
 
 type OwnTheme = HabitatState['themes'][number]
+
+/** An agent of the habitat's: a theme's designer, or the maker of models. */
+interface Seat {
+  key: string
+  dir: string
+  session: HabitatSession
+  system: () => string
+  first: (said: string) => string
+  /** What it may do without asking, whatever the permission mode. */
+  tools: string[]
+  save: (patch: Partial<HabitatSession>) => void
+}
 
 interface LoadedTheme {
   good: HabitatTheme | null
@@ -136,6 +152,7 @@ export function createHabitat(deps: HabitatDeps) {
   let closed = false
   let sent = ''
   let sending = false
+  const assets = createAssets(deps.now)
 
   /** One thing at a time for each designer: a stop waits for the start before it. */
   function guarded<T>(key: string, job: () => Promise<T>): Promise<T> {
@@ -166,7 +183,23 @@ export function createHabitat(deps: HabitatDeps) {
     return findOwnTheme(id) ?? fail('UNKNOWN_THEME', '找不到這個主題')
   }
 
-  const ownerOf = (key: string) => readHabitat().themes.find((t) => habitatDesignerKey(t.id) === key)
+  const designerSeat = (own: OwnTheme): Seat => ({
+    key: habitatDesignerKey(own.id), dir: themeDir(own.id), session: own,
+    system: () => designerSystemPrompt(loaded(own.id).good?.name ?? own.id), first: designerFirstPrompt,
+    tools: [`Edit(./${THEME_FILE})`, `Write(./${THEME_FILE})`],
+    save: (patch) => mutateHabitat((s) => ({ themes: s.themes.map((t) => (t.id === own.id ? { ...t, ...patch } : t)) })),
+  })
+  const makerSeat = (session: HabitatSession): Seat => ({
+    key: HABITAT_MAKER_KEY, dir: habitatFolder('workshop'), session, system: makerSystemPrompt, first: makerFirstPrompt,
+    // Writing is its work; running what it wrote goes by the person's permission mode, as anywhere.
+    tools: ['Edit(./**)', 'Write(./**)'],
+    save: (patch) => mutateHabitat((s) => ({ maker: { ...(s.maker ?? session), ...patch } })),
+  })
+  const seats = (): Seat[] => {
+    const { themes: own, maker } = readHabitat()
+    return [...own.map(designerSeat), ...(maker ? [makerSeat(maker)] : [])]
+  }
+  const seatOf = (key: string) => seats().find((seat) => seat.key === key)
 
   // ---------------------------------------------------------------- sessions
 
@@ -181,8 +214,7 @@ export function createHabitat(deps: HabitatDeps) {
     return start?.busy ? { state: 'working' } : { state: 'waiting', waitingFor: 'input' }
   }
 
-  function statusOf({ id, startedAt }: OwnTheme): HabitatStatus {
-    const key = habitatDesignerKey(id)
+  function statusOf(key: string, { startedAt }: HabitatSession): HabitatStatus {
     if (!running.has(key)) return 'asleep'
     const p = readings.get(key)
     const activity = current(key, startedAt, p)
@@ -193,11 +225,10 @@ export function createHabitat(deps: HabitatDeps) {
     return activity.background ? 'working' : 'idle'
   }
 
-  function follow(own: OwnTheme): void {
-    const key = habitatDesignerKey(own.id)
+  function follow({ key, dir, session: own }: Seat): void {
     deps.untrack(key)
     readings.delete(key)
-    deps.track({ taskId: key, agent: own.agentCli, worktreePath: themeDir(own.id), sessionId: own.agentCli === 'claude' ? own.sessionId : undefined, since: own.startedAt })
+    deps.track({ taskId: key, agent: own.agentCli, worktreePath: dir, sessionId: own.agentCli === 'claude' ? own.sessionId : undefined, since: own.startedAt })
   }
 
   function forget(key: string): void {
@@ -207,9 +238,8 @@ export function createHabitat(deps: HabitatDeps) {
     deps.untrack(key)
   }
 
-  async function launch(own: OwnTheme, said: string): Promise<void> {
-    const key = habitatDesignerKey(own.id)
-    const cwd = themeDir(own.id)
+  async function launch(seat: Seat, said: string): Promise<void> {
+    const { key, dir: cwd, session: own } = seat
     fs.mkdirSync(cwd, { recursive: true })
     // Codex has no conversation to return to: it starts from what its folder says.
     const sessionId = own.agentCli === 'claude' ? own.sessionId ?? randomUUID() : undefined
@@ -217,15 +247,14 @@ export function createHabitat(deps: HabitatDeps) {
       agent: own.agentCli,
       model: own.model,
       effort: own.effort as AgentEffort | undefined,
-      systemPrompt: designerSystemPrompt(loaded(own.id).good?.name ?? own.id),
-      prompt: designerFirstPrompt(said),
+      systemPrompt: seat.system(),
+      prompt: seat.first(said),
       cwd,
       sessionId,
       resume: Boolean(sessionId && own.sessionId && deps.conversationExists(cwd, sessionId)),
       resumePrompt: said,
       readDirs: [],
-      // The one file it may write without asking, whatever the permission mode.
-      allowedTools: [`Edit(./${THEME_FILE})`, `Write(./${THEME_FILE})`],
+      allowedTools: seat.tools,
       codexSandbox: 'workspace-write',
     })
     const at = deps.now()
@@ -238,8 +267,8 @@ export function createHabitat(deps: HabitatDeps) {
       throw err
     }
     const patch = { ...(sessionId ? { sessionId } : {}), startedAt: at }
-    mutateHabitat((s) => ({ themes: s.themes.map((t) => (t.id === own.id ? { ...t, ...patch } : t)) }))
-    follow({ ...own, ...patch })
+    seat.save(patch)
+    follow({ ...seat, session: { ...own, ...patch } })
     later(SILENT_MS + 100, changed)
     changed()
   }
@@ -249,12 +278,12 @@ export function createHabitat(deps: HabitatDeps) {
   }
 
   /** `find` is asked in turn: it may have been deleted or changed while this waited. */
-  async function tell(key: string, find: () => OwnTheme, said: string, heard: () => void): Promise<void> {
+  async function tell(key: string, find: () => Seat, said: string, heard: () => void): Promise<void> {
     const started = await guarded(key, async () => {
-      const own = find()
+      const seat = find()
       if (!(await deps.isAlive(key))) {
         heard()
-        await launch(own, said)
+        await launch(seat, said)
         return true
       }
       const since = launched.get(key)?.at ?? 0
@@ -329,7 +358,11 @@ export function createHabitat(deps: HabitatDeps) {
       writeWhole(keptThemePath(id), source!)
     }
     // Not for a folder that is gone: writing would bring it back.
-    if (fs.existsSync(themeDir(id))) writeWhole(path.join(themeDir(id), 'PROBLEMS.md'), problemsText(problems, new Date(deps.now())))
+    noteProblems(id, entry)
+  }
+
+  const noteProblems = (id: string, entry: LoadedTheme) => {
+    if (fs.existsSync(themeDir(id))) writeWhole(path.join(themeDir(id), 'PROBLEMS.md'), problemsText(entry.problems, new Date(deps.now()), missingOf(entry.good)))
   }
 
   function reread(id: string): void {
@@ -369,22 +402,152 @@ export function createHabitat(deps: HabitatDeps) {
 
   const drawable = (id: string): HabitatTheme | null => (isBuiltin(id) ? deps.builtins[id] : loaded(id).good)
 
+  // ---------------------------------------------------------------- the library
+
+  const missingOf = (theme: HabitatTheme | null) => (theme ? assetsOf(theme).filter((name) => !isBuiltinAsset(name) && !assets.get(name)) : [])
+  const usersOf = (name: string) => readHabitat().themes.filter((t) => { const { good } = loaded(t.id); return good !== null && assetsOf(good).includes(name) })
+  const writeAssets = (id: string) => writeWhole(path.join(themeDir(id), 'ASSETS.md'), assetsText(assets.list().map((a) => ({ ...a, usedBy: [] })), BUILTIN_ASSETS))
+
+  /** Themes that name it are drawn again, and designers read what there is now. */
+  function assetsChanged(name: string): void {
+    for (const { id } of usersOf(name)) {
+      const entry = loaded(id)
+      entry.revision += 1
+      noteProblems(id, entry)
+    }
+    for (const { id } of readHabitat().themes) if (fs.existsSync(themeDir(id))) writeAssets(id)
+    changed()
+  }
+
+  function assetWords(p: Record<string, unknown>, name: string): AssetWords {
+    const word = (key: keyof AssetWords) => (p[key] === undefined ? '' : line(p[key], key, ASSET_LIMITS.words))
+    return { label: word('label') || name, source: word('source'), author: word('author'), license: word('license') }
+  }
+
+  function base64(value: unknown, max: number): Buffer {
+    if (typeof value !== 'string') return invalid('dataBase64 must be a string')
+    if (value.length > max * 1.4) fail('TOO_LARGE', `檔案超過 ${max / 1e6} MB`)
+    return Buffer.from(value, 'base64')
+  }
+
+  function addAsset(payload: unknown): void {
+    const p = record(payload, 'payload'), { name } = p
+    if (typeof name !== 'string' || !ASSET_NAME.test(name)) return invalid('名稱只能用小寫英文、數字和 -，最多 40 字')
+    if (assets.get(name) && p.replace !== true) fail('NAME_TAKEN', `素材庫已經有「${name}」`)
+    assets.add(name, base64(p.dataBase64, MODEL_LIMITS.bytes), assetWords(p, name), 'import')
+    assetsChanged(name)
+  }
+
+  function requireAsset(value: unknown): string {
+    return typeof value === 'string' && assets.get(value) ? value : fail('UNKNOWN_ASSET', '素材庫裡沒有這個素材')
+  }
+
+  // What the maker has written to its out/: `seen` holds each file as it was last looked at.
+  const seen = new Map<string, { stamp: string; problem: string | null }>()
+  let workshopWatcher: fs.FSWatcher | null = null
+  let workshopTimer: ReturnType<typeof setTimeout> | undefined
+  const outDir = () => path.join(habitatFolder('workshop'), 'out')
+
+  function readWorkshop(): void {
+    let files: string[]
+    try { files = fs.readdirSync(outDir()).filter((f) => f.endsWith('.glb')).sort() } catch { return }
+    let looked = false
+    for (const file of [...seen.keys()]) if (!files.includes(file)) { seen.delete(file); looked = true }
+    for (const file of files) {
+      const full = path.join(outDir(), file), name = file.slice(0, -4)
+      try {
+        const stat = fs.statSync(full), stamp = `${stat.size} ${stat.mtimeMs}`
+        if (seen.get(file)?.stamp === stamp) continue
+        looked = true
+        seen.set(file, { stamp, problem: null })
+        const before = assets.get(name)
+        if (!ASSET_NAME.test(name)) fail('NAME', '檔名只能用小寫英文、數字和 -，最多 40 字')
+        if (before?.by === 'import') fail('NAME_TAKEN', '使用者匯入的素材已經用了這個名稱，請換一個')
+        // The same file as before this host started.
+        if (before && before.bytes === stat.size && before.addedAt >= stat.mtimeMs) continue
+        if (stat.size > MODEL_LIMITS.bytes) fail('TOO_LARGE', `檔案超過 ${MODEL_LIMITS.bytes / 1e6} MB`)
+        let words: Record<string, unknown> = {}
+        try { words = record(JSON.parse(fs.readFileSync(path.join(outDir(), `${name}.json`), 'utf8')), 'about') } catch { /* It says nothing about itself. */ }
+        const own = (key: string) => (typeof words[key] === 'string' ? (words[key] as string).slice(0, ASSET_LIMITS.words) : undefined)
+        assets.add(name, fs.readFileSync(full), assetWords({ label: own('label'), source: own('source'), author: own('author'), license: own('license') }, name), 'agent')
+        assetsChanged(name)
+      } catch (err) {
+        if (seen.has(file)) seen.get(file)!.problem = (err as Error).message
+      }
+    }
+    if (!looked) return
+    writeWhole(path.join(habitatFolder('workshop'), 'PROBLEMS.md'), workshopProblemsText(workshopProblems(), new Date(deps.now())))
+    changed()
+  }
+  const workshopProblems = () => [...seen].flatMap(([file, { problem }]) => (problem ? [{ file, message: problem }] : []))
+
+  function watchWorkshop(): void {
+    if (workshopWatcher || closed) return
+    try {
+      workshopWatcher = fs.watch(outDir(), () => {
+        if (workshopTimer) clearTimeout(workshopTimer)
+        workshopTimer = later(SETTLE_MS * 2, readWorkshop)
+      })
+      workshopWatcher.on('error', () => { workshopWatcher?.close(); workshopWatcher = null })
+      workshopWatcher.unref?.()
+    } catch {
+      // As with a theme's folder: check() reads it on the clock.
+    }
+  }
+
+  /** Its folder as this version of VibeFlow has it, and the choice of agent, which one that is awake keeps. */
+  function makerFor(choice: HabitatSession): Seat {
+    const dir = habitatFolder('workshop'), before = readHabitat().maker
+    fs.mkdirSync(outDir(), { recursive: true })
+    writeWhole(path.join(dir, 'GUIDE.md'), makerGuide())
+    writeWhole(path.join(dir, 'glb.mjs'), MAKER_KIT)
+    watchWorkshop()
+    if (before && running.has(HABITAT_MAKER_KEY)) return makerSeat(before)
+    // Another CLI cannot go on with the conversation.
+    const session: HabitatSession = { ...choice, ...(before?.sessionId && before.agentCli === choice.agentCli ? { sessionId: before.sessionId } : {}) }
+    mutateHabitat(() => ({ maker: session }))
+    return makerSeat(session)
+  }
+
+  async function tellMaker(payload: unknown): Promise<void> {
+    requireEnabled()
+    const p = record(payload, 'payload'), said = text(p.text, 'text', TEXT_MAX, 1), choice = agentChoice(p)
+    const brief = path.join(habitatFolder('workshop'), 'BRIEF.md')
+    await tell(HABITAT_MAKER_KEY, () => makerFor(choice), frameMessage('person', said), () => {
+      if (!fs.existsSync(brief)) writeWhole(brief, '# 使用者的要求\n')
+      fs.appendFileSync(brief, `\n## ${new Date(deps.now()).toISOString()}\n\n${said}\n`)
+    })
+  }
+
+  function deleteAsset(value: unknown): void {
+    const name = requireAsset(value)
+    // Or what its maker wrote would bring it back.
+    if (assets.get(name)!.by === 'agent') for (const ext of ['glb', 'json']) fs.rmSync(path.join(outDir(), `${name}.${ext}`), { force: true })
+    seen.delete(`${name}.glb`)
+    assets.remove(name)
+    assetsChanged(name)
+  }
+
   // ---------------------------------------------------------------- what a frontend sees
+
+  const makerEntry = (own: HabitatSession): HabitatMaker => ({
+    agentCli: own.agentCli, ...(own.model ? { model: own.model } : {}), ...(own.effort ? { effort: own.effort } : {}), status: statusOf(HABITAT_MAKER_KEY, own), problems: workshopProblems(),
+  })
 
   function snapshot(): HabitatSnapshot {
     const s = readHabitat()
     return {
       themes: [
         ...BUILTIN_THEMES.map((id): HabitatThemeEntry => ({
-          id, name: deps.builtins[id].name, description: deps.builtins[id].description, builtin: true, revision: 1, problems: [],
+          id, name: deps.builtins[id].name, description: deps.builtins[id].description, builtin: true, revision: 1, problems: [], missing: [],
         })),
         ...s.themes.map((t): HabitatThemeEntry => {
           const { good, revision, problems } = loaded(t.id)
           return {
-            id: t.id, name: good?.name ?? '無法顯示的主題', description: good?.description ?? '', builtin: false, revision, problems,
+            id: t.id, name: good?.name ?? '無法顯示的主題', description: good?.description ?? '', builtin: false, revision, problems, missing: missingOf(good),
             designer: {
               agentCli: t.agentCli, ...(t.model ? { model: t.model } : {}), ...(t.effort ? { effort: t.effort } : {}),
-              status: statusOf(t),
+              status: statusOf(habitatDesignerKey(t.id), t),
             },
           }
         }),
@@ -392,6 +555,8 @@ export function createHabitat(deps: HabitatDeps) {
       activeTheme: isTheme(s.activeTheme) ? s.activeTheme : 'farm',
       looks: s.looks,
       characters: charactersOf(s),
+      assets: assets.list().map((a) => ({ ...a, usedBy: usersOf(a.name).map((t) => loaded(t.id).good!.name) })),
+      maker: s.maker ? makerEntry(s.maker) : null,
     }
   }
 
@@ -481,10 +646,11 @@ export function createHabitat(deps: HabitatDeps) {
   }
 
   /** The guide follows this version of VibeFlow, not the one that made the theme. */
-  function designerFor(id: string): OwnTheme {
+  function designerFor(id: string): Seat {
     const own = requireOwnTheme(id)
     writeWhole(path.join(themeDir(id), 'GUIDE.md'), themeGuide())
-    return own
+    writeAssets(id)
+    return designerSeat(own)
   }
 
   async function deleteTheme(value: unknown): Promise<void> {
@@ -517,7 +683,9 @@ export function createHabitat(deps: HabitatDeps) {
     'habitat:theme:read': (id: unknown) => {
       if (!isTheme(id)) return null
       const theme = drawable(id)
-      return theme && { theme, revision: isBuiltin(id) ? 1 : loaded(id).revision }
+      if (!theme) return null
+      const models = Object.fromEntries(assetsOf(theme).flatMap((name) => { const own = assets.get(name); return own ? [[name, own.version]] : [] }))
+      return { theme: withBuiltinAssets(theme), revision: isBuiltin(id) ? 1 : loaded(id).revision, models }
     },
     'habitat:theme:select': (value: unknown) => {
       const id = requireTheme(value)
@@ -533,6 +701,16 @@ export function createHabitat(deps: HabitatDeps) {
     },
     'habitat:theme:stop': (id: unknown) => stop(habitatDesignerKey(requireOwnTheme(id).id)),
     'habitat:theme:delete': (id: unknown) => deleteTheme(id),
+    'habitat:asset:builtins': () => BUILTIN_ASSETS,
+    'habitat:asset:add': (payload: unknown) => addAsset(payload),
+    'habitat:asset:picture': (payload: unknown) => {
+      const p = record(payload, 'payload')
+      assets.setPicture(requireAsset(p.name), String(p.version), base64(p.dataBase64, ASSET_LIMITS.picture))
+      changed()
+    },
+    'habitat:asset:delete': (name: unknown) => deleteAsset(name),
+    'habitat:maker:tell': (payload: unknown) => tellMaker(payload),
+    'habitat:maker:stop': () => stop(HABITAT_MAKER_KEY),
     'habitat:characters:set': (payload: unknown) => setCharacters(payload),
     'habitat:look:set': (payload: unknown) => {
       const p = record(payload, 'payload')
@@ -551,11 +729,14 @@ export function createHabitat(deps: HabitatDeps) {
     if (!habitatExists()) return
     const alive = new Set(await deps.runningKeys())
     if (closed) return
-    for (const own of readHabitat().themes) {
-      const key = habitatDesignerKey(own.id)
-      if (!alive.has(key) || running.has(key)) continue
-      running.add(key)
-      follow(own)
+    for (const seat of seats()) {
+      if (!alive.has(seat.key) || running.has(seat.key)) continue
+      running.add(seat.key)
+      follow(seat)
+    }
+    if (readHabitat().maker) {
+      readWorkshop()
+      watchWorkshop()
     }
     changed()
   }
@@ -564,11 +745,8 @@ export function createHabitat(deps: HabitatDeps) {
 
   return {
     handlers,
-    knowsKey: (key: string) => Boolean(ownerOf(key)),
-    sessionCwd(key: string): string | null {
-      const own = ownerOf(key)
-      return own ? themeDir(own.id) : null
-    },
+    knowsKey: (key: string) => Boolean(seatOf(key)),
+    sessionCwd: (key: string): string | null => seatOf(key)?.dir ?? null,
     stop,
     clientGone,
     onProgress(key: string, p: TaskProgress): void {
@@ -577,7 +755,7 @@ export function createHabitat(deps: HabitatDeps) {
       changed()
     },
     /** What the mailbox goes by: never how an earlier session ended. */
-    activity: (key: string): Activity | null => current(key, ownerOf(key)?.startedAt, deps.progress(key)),
+    activity: (key: string): Activity | null => current(key, seatOf(key)?.session.startedAt, deps.progress(key)),
     /** On the host's clock: sessions that ended unseen, and theme files no event told about. */
     async check(): Promise<void> {
       if (running.size) {
@@ -585,11 +763,13 @@ export function createHabitat(deps: HabitatDeps) {
         for (const key of [...running]) if (!alive.has(key)) clientGone(key)
       }
       for (const id of themes.keys()) reread(id)
+      if (running.has(HABITAT_MAKER_KEY)) readWorkshop()
     },
     stopAll(): void {
       closed = true
       for (const timer of timers) clearTimeout(timer)
       for (const entry of themes.values()) entry.watcher?.close()
+      workshopWatcher?.close()
     },
   }
 }

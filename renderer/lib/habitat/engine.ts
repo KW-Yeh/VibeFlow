@@ -1,6 +1,7 @@
 import * as THREE from 'three'
 
 import type { HabitatTheme, Look } from '../../../packages/core/src/habitat-theme'
+import type { Models } from './assets/models'
 import type { Bake } from './bake/format'
 import { createCameraRig } from './camera'
 import type { CreateEngine, HabitatEngine, LabelSpot, Resident, SharedUniforms, Stage, World } from './contract'
@@ -43,6 +44,7 @@ export const createEngine: CreateEngine = (canvas, events) => {
   let theme: HabitatTheme | null = null
   let look: Look | null = null
   let bake: Bake | null = null
+  let models: Models = new Map()
   let people: Resident[] = []
   let reduced = false
   let active = false
@@ -85,7 +87,7 @@ export const createEngine: CreateEngine = (canvas, events) => {
   }
 
   /** Puts a theme on screen, or leaves everything as it was and says why. */
-  const show = (next: HabitatTheme, light: Bake | null) => {
+  const show = (next: HabitatTheme, light: Bake | null, things: Models) => {
     const before = world
     const beforeTheme = theme
     let built: World | null = null
@@ -95,7 +97,7 @@ export const createEngine: CreateEngine = (canvas, events) => {
         stage.setReducedMotion(reduced)
         if (width && height) stage.resize(width, height, pacer.ratio)
       }
-      const fresh = built = buildWorld(next, shared, light)
+      const fresh = built = buildWorld(next, shared, light, things)
       fresh.setLook(look ?? next.look)
       if (before) scene.remove(before.group)
       scene.add(fresh.group)
@@ -121,6 +123,7 @@ export const createEngine: CreateEngine = (canvas, events) => {
     world = built
     theme = next
     bake = light
+    models = things
     broken = false
     before?.dispose()
   }
@@ -170,7 +173,7 @@ export const createEngine: CreateEngine = (canvas, events) => {
     if (timer) timer = createGpuTimer(renderer.getContext() as WebGL2RenderingContext)
     stage?.dispose()
     stage = null
-    if (theme) show(theme, bake)
+    if (theme) show(theme, bake, models)
     wake()
   }
 
@@ -182,9 +185,9 @@ export const createEngine: CreateEngine = (canvas, events) => {
   measure()
 
   return {
-    setTheme(next, light = null) {
+    setTheme(next, light = null, things = new Map()) {
       if (disposed) return
-      show(next, light)
+      show(next, light, things)
       wake()
     },
     setLook(next) {

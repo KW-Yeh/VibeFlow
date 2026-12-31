@@ -10,6 +10,8 @@ import { WASHITSU_THEME } from '../packages/core/src/habitat-washitsu.ts'
 import { BAKED } from '../renderer/lib/habitat/bake/baked.ts'
 import { fingerprintOf, packBake, toRgb9e5, unpackBake } from '../renderer/lib/habitat/bake/format.ts'
 import { buildTree, fillBuried, gather, SOLID } from '../renderer/lib/habitat/bake/trace.ts'
+import { BUILTIN_ASSETS } from '../packages/core/src/habitat-builtin-assets.ts'
+import { THINGS } from '../renderer/lib/habitat/things.ts'
 import { miniTheme } from './support/habitat.mjs'
 
 const files = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'renderer', 'public', 'habitat')
@@ -22,7 +24,11 @@ test('light that ships belongs to a built-in theme as it is now', () => {
     const bake = unpackBake(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length))
     assert.equal(bake?.fingerprint, fingerprint)
   }
-  assert.deepEqual(fs.readdirSync(files).sort(), Object.values(BAKED).sort(), 'no file is left that nothing reads')
+  assert.deepEqual(fs.readdirSync(files).sort(), [...Object.values(BAKED), 'things.webp'].sort(), 'no file is left that nothing reads')
+})
+
+test('the picture of the built-in things shows the ones there are', () => {
+  assert.deepEqual(THINGS, BUILTIN_ASSETS.map((a) => a.name), 'run node scripts/draw-habitat-things.mjs')
 })
 
 test('a bake holds for a theme until something that carries or stops light changes', () => {

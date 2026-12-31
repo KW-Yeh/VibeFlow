@@ -13,7 +13,7 @@ import { cn } from '@/lib/utils'
 /** The agent behind a theme the person had made: what it is doing, and a place to ask for changes. */
 function Designer({ theme, onTerminal }: { theme: HabitatThemeEntry; onTerminal: () => void }) {
   const { busy, error, run } = useAction()
-  const { designer, problems } = theme
+  const { designer, problems, missing } = theme
   const awake = designer !== undefined && designer.status !== 'asleep'
   return (
     <div className="space-y-3 border-t border-border/70 px-3 py-3">
@@ -31,6 +31,7 @@ function Designer({ theme, onTerminal }: { theme: HabitatThemeEntry; onTerminal:
         </>
       )}
       <Problem>{error}</Problem>
+      {missing.length > 0 && <p className="text-xs leading-5 text-warning">素材庫裡沒有 {missing.join('、')}，場景裡先用方塊代替。請設計者換成別的，或把素材加回來。</p>}
       {problems.length > 0 && (
         <details className="text-sm">
           <summary className="cursor-pointer rounded-sm text-warning outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50">
