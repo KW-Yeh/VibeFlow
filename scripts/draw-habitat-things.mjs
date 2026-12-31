@@ -4,6 +4,7 @@
 // Usage: node scripts/draw-habitat-things.mjs   (after a built-in theme's furniture changed, or habitat-builtin-assets.ts)
 import fs from 'node:fs'
 import path from 'node:path'
+import zlib from 'node:zlib'
 import { fileURLToPath } from 'node:url'
 import * as esbuild from 'esbuild'
 import { chromium } from 'playwright-core'
@@ -18,7 +19,9 @@ const { outputFiles } = await esbuild.build({
     import { RoomEnvironment } from 'three/addons/environments/RoomEnvironment.js'
     import { BUILTIN, BUILTIN_ASSETS } from '../../../packages/core/src/habitat-builtin-assets'
     import { buildWorld } from './world'
-    ;(window as any).draw = () => {
+    import { takeMeshes } from './world/meshes'
+    ;(window as any).draw = (shapes: string) => {
+      if (!takeMeshes(Uint8Array.from(atob(shapes), (c) => c.charCodeAt(0)))) throw new Error('meshes.bin is of another version: run node scripts/make-habitat-meshes.mjs')
       const side = ${SIDE}, scale = 3, renderer = new THREE.WebGLRenderer({ alpha: true, antialias: true, preserveDrawingBuffer: true })
       renderer.setSize(side * scale, side * scale)
       renderer.toneMapping = THREE.AgXToneMapping
@@ -68,7 +71,7 @@ try {
   page.on('pageerror', (err) => console.error(err))
   await page.setContent('<!doctype html><title>things</title>')
   await page.addScriptTag({ content: outputFiles[0].text })
-  const { names, data } = await page.evaluate(() => window.draw())
+  const { names, data } = await page.evaluate((shapes) => window.draw(shapes), zlib.gunzipSync(fs.readFileSync(path.join(root, 'renderer', 'public', 'habitat', 'meshes.bin'))).toString('base64'))
   const picture = Buffer.from(data.split(',')[1], 'base64')
   fs.writeFileSync(path.join(root, 'renderer', 'public', 'habitat', 'things.webp'), picture)
   fs.writeFileSync(path.join(lib, 'things.ts'), `// Written by scripts/draw-habitat-things.mjs: where each built-in thing is in public/habitat/things.webp.\nexport const THINGS_ACROSS = ${ACROSS}\nexport const THINGS: readonly string[] = [\n${names.map((n) => `  '${n}',\n`).join('')}]\n`)

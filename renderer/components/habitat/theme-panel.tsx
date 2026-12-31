@@ -51,7 +51,7 @@ function Designer({ theme, onTerminal }: { theme: HabitatThemeEntry; onTerminal:
 
 interface Light { baked: boolean; onBaked: (on: boolean) => void; pace: Pace | null }
 
-/** A trial (docs/features/habitat-baking): the same scene with its light worked out beforehand or live, and what each costs here. */
+/** Still a trial (docs/features/habitat-baking): the same scene with its light worked out beforehand or live, and what each costs here. */
 function BakedLight({ baked, onBaked, pace }: Light) {
   return (
     <div className="space-y-2 border-t border-border/70 px-3 py-3">

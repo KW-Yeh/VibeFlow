@@ -168,6 +168,10 @@ conventions"). Each note pins the decisions behind one feature; its spec under
     (`renderer/lib/habitat/assets/convert.ts`) and checked again by core. Built-in things are not files:
     `withBuiltinAssets` puts their parts into a theme before the page gets it. After changing a built-in theme's things
     run `node scripts/draw-habitat-things.mjs`.
+  - The finer things of the built-in themes are parts of shape `mesh`: made by `scripts/habitat-meshes/`, written by
+    `scripts/make-habitat-meshes.mjs` to `public/habitat/meshes.bin` and the table `habitat-meshes.ts`. A name that has
+    shipped stays, because copied themes hold it. All three built-in themes ship their light: after changing one, run
+    `node scripts/bake-habitat.mjs <name>` (a test says so).
   - The built-in themes (`habitat-farm.ts`, `habitat-office.ts`, `habitat-washitsu.ts`) are plain data written with the
     helpers of `habitat-build.ts`. A new shape, surface or effect goes into `habitat-theme.ts` with its check, into the
     engine and into the designer's guide (`themeGuide`), which a test compares; every new field is optional, because

@@ -16,6 +16,8 @@ const lib = path.join(root, 'renderer', 'lib', 'habitat')
 
 /** The themes that have a bake, and the box each one covers: where people look, not the far hills. */
 const THEMES = {
+  farm: { file: 'habitat-farm', name: 'FARM_THEME', from: [-16, -0.35, -17], to: [16.5, 6.2, 15.5], cell: 0.27 },
+  office: { file: 'habitat-office', name: 'OFFICE_THEME', from: [-10.7, -0.15, -8], to: [12.9, 4.6, 8], cell: 0.19 },
   washitsu: { file: 'habitat-washitsu', name: 'WASHITSU_THEME', from: [-5.7, -0.15, -6.7], to: [14.3, 3.35, 6.7], cell: 0.165 },
 }
 
@@ -113,6 +115,7 @@ async function readScene(file, exported) {
     import { Screen } from './light/screen'
     import { Sky } from './light/sky'
     import { buildWorld } from './world'
+    import { takeMeshes } from './world/meshes'
     const encode = (array: Float32Array) => {
       const bytes = new Uint8Array(array.buffer)
       let text = ''
@@ -120,7 +123,8 @@ async function readScene(file, exported) {
       return btoa(text)
     }
     const color = (c: THREE.Color, k: number) => [c.r * k, c.g * k, c.b * k]
-    ;(window as any).read = () => {
+    ;(window as any).read = (shapes: string) => {
+      if (!takeMeshes(Uint8Array.from(atob(shapes), (c) => c.charCodeAt(0)))) throw new Error('meshes.bin is of another version: run node scripts/make-habitat-meshes.mjs')
       const renderer = new THREE.WebGLRenderer()
       if (!renderer.extensions.has('EXT_color_buffer_float')) throw new Error('This browser cannot draw the sky in high range')
       const shared = { uTime: { value: 0 }, uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunColor: { value: new THREE.Color() }, uWind: { value: new THREE.Vector2() } }
@@ -147,7 +151,7 @@ async function readScene(file, exported) {
     page.on('pageerror', (err) => console.error(err))
     await page.setContent('<!doctype html><title>bake</title>')
     await page.addScriptTag({ content: script })
-    const got = await page.evaluate(() => window.read())
+    const got = await page.evaluate((shapes) => window.read(shapes), zlib.gunzipSync(fs.readFileSync(path.join(root, 'renderer', 'public', 'habitat', 'meshes.bin'))).toString('base64'))
     const floats = (text) => {
       const bytes = Buffer.from(text, 'base64')
       const shared = new Float32Array(new SharedArrayBuffer(bytes.length))

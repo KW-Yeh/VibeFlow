@@ -3,6 +3,7 @@
  * and the guide a theme's folder carries.
  */
 import type { HabitatAsset } from './habitat'
+import { MESHES } from './habitat-meshes'
 import { MODEL_LIMITS as M } from './habitat-model'
 import {
   GAITS, JOINTS, LOOK_ASPECTS, LOOK_KEYS, PARTICLES, POSES, SHAPES, SURFACES, THEME_LIMITS as L,
@@ -213,6 +214,7 @@ export function themeGuide(): string {
 - \`drape\`：垂過桌面或床的布。\`size\` 是攤開到下襬的尺寸，\`taper\` 是平的那一面佔多少寬，\`folds\` 是垂下的褶數。
 - \`curtain\`：從上緣垂下的窗簾或門簾，寬和高在 x、y，褶子的深度在 z；\`folds\` 是褶數。
 - \`text\`：文字，朝 +z，只能用在物件。\`text\` 必填，最多 12 字；高大於寬時直書。顏色來自 \`material\`，放在牆或紙前面 0.005 公尺。
+- \`mesh\`：VibeFlow 附的精細形狀，比自己拼的細緻，有合適的就優先用。\`mesh\` 必填，是形狀的名稱；它會撐滿 \`size\`，照下面的原始大小等比例縮放才不會變形。只有形狀，材質由你決定；同一件東西的幾個部分（例如 hay-bale、hay-bale-straw）\`at\` 要一起移動，縮放的倍率要相同。名稱（寬×高×深，公尺；中心離原點）：${Object.entries(MESHES).map(([name, { size, middle }]) => `${name} ${size.map((v) => Math.round(v * 100) / 100).join('×')}（${middle.map((v) => Math.round(v * 100) / 100).join(', ')}）`).join('、')}。
 - \`tone\`：比材質暗（-1）或亮（1），同一種材質不用另外定義深淺。
 - \`repeat\`：同一個部件重複排列，最多 3 層，相乘，第一層在最裡面。每層 { \`count\`（1 到 200）, \`step\`?: 每次移動的 [x, y, z] 公尺，沿著部件自己轉過的軸, \`spin\`?: 每次繞物件 y 軸轉的角度, \`stagger\`?: 奇數排錯開第一層的幾分之幾 }。屋瓦、地板條、格子、欄杆、椅腳都用它。一個物件展開後最多 ${L.repeats} 個部件。
 - \`vary\`：重複出來的部件彼此差多少，0 到 1；0.3 到 0.5 就有手工感。

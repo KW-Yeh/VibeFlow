@@ -4,7 +4,8 @@
  * helpers may repeat a shape but the result stays plain values.
  */
 import {
-  ball, bloom, box, cone, curtain, cushion, drape, eyes, face, leaves, pair, pairJoints, part, petal, pill, r3, RAD, ring, rod, say, shingles, tip, wire,
+  ball, bloom, box, cone, curtain, cushion, drape, eyes, face, leaves, mesh, pair, pairJoints, part, petal,
+  pill, r3, RAD, ring, rod, say, shingles, tip, turned, wire,
 } from './habitat-build'
 import type { HabitatTheme, ThemeCharacter, ThemePart, ThemePlacement, Vec2, Vec3 } from './habitat-theme'
 
@@ -365,12 +366,15 @@ function barnParts(): ThemePart[] {
   ]
 }
 
+/** `y` is the ground under it; no two lie alike. */
 function pumpkin(x: number, y: number, z: number, size: number): ThemePart[] {
-  return [
-    ball([size, size * 0.74, size], [x, y + size * 0.36, z], 'pumpkin'),
-    rod([size * 0.14, size * 0.26, size * 0.14], [x, y + size * 0.8, z], 'reed', { turn: [0, 0, 14], taper: 0.6 }),
-  ]
+  const at: Vec3 = [x, y + size * 0.31, z], place = { scale: size, turn: [0, r3((x * 517 + z * 211) % 360), 0] as Vec3 }
+  return [mesh('pumpkin', 'pumpkin', at, place), mesh('pumpkin-stem', 'reed', at, place)]
 }
+
+/** A pressed bale 1.05 long, its middle at `at`. */
+const bale = (at: Vec3, place: { scale?: number | Vec3; turn?: Vec3; tone?: number } = {}): ThemePart[] =>
+  [mesh('hay-bale', 'hay', at, place), mesh('hay-bale-straw', 'straw', at, place), mesh('hay-bale-twine', 'rope', at, { ...place, tone: 0 })]
 
 /** A framed bed 2.2 by 1, with whatever grows in it. */
 const gardenBed = (crop: ThemePart[]): ThemePart[] => [
@@ -421,11 +425,7 @@ const appleTree = (apples: Vec3[]): ThemePart[] => [
   ...apples.map((at) => ball([0.13, 0.125, 0.13], at, 'apple')),
 ]
 
-const cartWheel = (x: number, z: number): ThemePart[] => [
-  ring(0.9, 0.09, [x, 0.45, z], 'greyWood', { turn: [0, 0, 90] }),
-  rod([0.16, 0.16, 0.16], [x, 0.45, z], 'darkMetal', { turn: [0, 0, 90] }),
-  ...[0, 60, 120].map((angle) => box([0.045, 0.8, 0.05], [x, 0.45, z], 'greyWood', { turn: [angle, 0, 0] })),
-]
+const cartWheel = (x: number, z: number): ThemePart[] => [mesh('cart-wheel', 'greyWood', [x, 0.45, z]), mesh('cart-wheel-iron', 'darkMetal', [x, 0.45, z])]
 
 const objects: HabitatTheme['objects'] = {
   barn: { parts: barnParts(), solid: 4.2 },
@@ -439,29 +439,11 @@ const objects: HabitatTheme['objects'] = {
     ],
     solid: 1.6,
   },
-  hayBale: {
-    parts: [
-      box([1.05, 0.5, 0.56], [0, 0.25, 0], 'hay', { round: 0.22 }),
-      ...pair(box([0.03, 0.515, 0.575], [0.28, 0.25, 0], 'rope', { round: 0.22 })),
-    ],
-    solid: 0.6,
-  },
-  roundBale: {
-    parts: [
-      rod([1.3, 1.15, 1.3], [0, 0.63, 0], 'hay', { turn: [0, 0, 90] }),
-      ...[-0.3, 0, 0.3].map((x) => ring(1.33, 0.03, [x, 0.63, 0], 'rope', { turn: [0, 0, 90] })),
-    ],
-    solid: 0.85,
-  },
+  hayBale: { parts: bale([0, 0.25, 0]), solid: 0.6 },
+  roundBale: { parts: [mesh('round-bale', 'hay', [0, 0.64, 0]), mesh('round-bale-straw', 'straw', [0, 0.64, 0])], solid: 0.85 },
   hayPile: {
     parts: [
-      ball([1.5, 0.7, 1.1], [0, 0.08, 0], 'hay', { blend: 0.16 }),
-      ball([0.9, 0.7, 0.8], [0.15, 0.24, -0.05], 'hay', { blend: 0.16 }),
-      ball([0.7, 0.4, 0.7], [-0.5, 0.1, 0.15], 'hay', { blend: 0.16 }),
-      ...Array.from({ length: 46 }, (_, i) => {
-        const a = i * 2.39996, q = Math.sqrt((i + 0.5) / 46)
-        return petal([0.03, 0.34 + (i % 4) * 0.06, 0.02], [r3(Math.sin(a) * q * 0.68), r3(0.5 - q * 0.36), r3(Math.cos(a) * q * 0.5)], 'straw', { turn: tip(r3((a / RAD) % 360), 30 + q * 60), round: 0 })
-      }),
+      mesh('hay-pile', 'hay'), mesh('hay-pile-straw', 'straw'),
       // A pitchfork left standing in it.
       rod([0.04, 1.45, 0.04], [0.32, 0.95, -0.1], 'paleWood', { turn: [-10, 0, -12] }),
     ],
@@ -469,10 +451,9 @@ const objects: HabitatTheme['objects'] = {
   // A nest: rolled straw round a blanket.
   strawBed: {
     parts: [
-      ball([1.5, 0.16, 1.32], [0, 0, 0], 'hay'),
-      ring(1.55, 0.27, [0, 0.07, 0], 'hay'), ring(1.42, 0.2, [0.02, 0.17, 0.01], 'hay', { tone: 0.25 }),
-      cushion([1.02, 0.13, 0.94], [0, 0.09, 0], 'blanket', { round: 0.75, folds: 4 }),
-      ...Array.from({ length: 16 }, (_, i) => petal([0.028, 0.3 + (i % 3) * 0.07, 0.02], [r3(Math.sin(i * 2.4) * 0.76), 0.17, r3(Math.cos(i * 2.4) * 0.74)], 'straw', { turn: tip(i * 137.5 + 60, 58 + (i % 4) * 9), round: 0 })),
+      ball([1.4, 0.16, 1.26], [0, 0, 0], 'hay'),
+      mesh('nest', 'hay'), mesh('nest-straw', 'straw'),
+      cushion([0.76, 0.12, 0.7], [0, 0.12, 0], 'blanket', { round: 0.75, folds: 4 }),
     ],
   },
   fence: {
@@ -590,7 +571,9 @@ const objects: HabitatTheme['objects'] = {
   },
   well: {
     parts: [
-      part('lathe', [1.5, 0.8, 1.5], [0, 0.4, 0], 'stone', { profile: [[0.98, 0], [1, 0.1], [0.95, 0.85], [1, 0.9], [1, 1], [0.76, 1], [0.74, 0.3], [0, 0.3]] }),
+      mesh('well-stones', 'stone'),
+      // The wall behind their joints, and the dark below.
+      turned([[0.64, 0], [0.64, 0.7], [0.52, 0.7], [0.52, 0.2], [0, 0.2]], [0, 0, 0], 'stone', { tone: -0.75 }),
       ...pair(box([0.13, 1.75, 0.13], [0.68, 1.45, 0], 'greyWood', { round: 0.2 })),
       rod([0.14, 1.24, 0.14], [0, 1.75, 0], 'paleWood', { turn: [0, 0, 90] }),
       rod([0.05, 1.7, 0.05], [0, 1.75, 0], 'darkMetal', { turn: [0, 0, 90] }),
@@ -611,10 +594,8 @@ const objects: HabitatTheme['objects'] = {
     solid: 0.95,
   },
   bedCabbage: {
-    parts: gardenBed([-0.78, -0.26, 0.26, 0.78].flatMap((x) => [-0.2, 0.2].flatMap((z) => [
-      ball([0.26, 0.24, 0.26], [x, 0.3, z], 'cabbageLeaf'),
-      leaves([0.42, 0.24, 0.42], [x, 0.25, z], 'cabbageLeaf'),
-    ]))),
+    parts: gardenBed([-0.78, -0.26, 0.26, 0.78].flatMap((x, i) => [-0.2, 0.2].map((z, j) =>
+      mesh('cabbage', 'cabbageLeaf', [x, 0.18, z], { scale: 0.68 + ((i * 3 + j * 5) % 4) * 0.05, turn: [0, (i * 77 + j * 140) % 360, 0], tone: ((i + j) % 3) * 0.12 - 0.12 })))),
     solid: 1.05,
   },
   bedPumpkin: {
@@ -635,15 +616,11 @@ const objects: HabitatTheme['objects'] = {
   scarecrow: {
     parts: [
       rod([0.07, 1.8, 0.07], [0, 0.9, 0], 'paleWood'),
-      rod([0.06, 1.5, 0.06], [0, 1.3, 0], 'paleWood', { turn: [0, 0, 90] }),
-      ball([0.44, 0.62, 0.32], [0, 1.12, 0], 'plaidShirt', { blend: 0.08 }),
-      ...pair(pill([0.17, 0.62, 0.17], [0.36, 1.3, 0], 'plaidShirt', { turn: [0, 0, 90], blend: 0.08 })),
-      ...pair(ball([0.2, 0.13, 0.13], [0.72, 1.28, 0], 'hay')),
-      ball([0.3, 0.33, 0.29], [0, 1.68, 0], 'page'),
-      ...pair(ball([0.04, 0.04, 0.03], [0.06, 1.71, 0.137], 'darkSkin')),
-      rod([0.62, 0.03, 0.62], [0, 1.8, 0], 'hay', { turn: [-6, 0, 5] }),
-      rod([0.3, 0.2, 0.3], [0, 1.9, 0], 'hay', { turn: [-6, 0, 5], taper: 0.75 }),
-      ring(0.32, 0.035, [0, 1.84, 0], 'redPetal', { turn: [-6, 0, 5] }),
+      rod([0.05, 1.42, 0.05], [0, 1.27, 0], 'paleWood', { turn: [0, 0, 90] }),
+      mesh('scarecrow-shirt', 'plaidShirt', [0, 0.78, 0]), mesh('scarecrow-belt', 'rope', [0, 0.78, 0]), mesh('scarecrow-straw', 'straw', [0, 0.78, 0]),
+      mesh('scarecrow-head', 'page', [0, 0.78, 0]), mesh('scarecrow-hat', 'hay', [0, 0.78, 0]),
+      ...pair(ball([0.035, 0.035, 0.02], [0.055, 1.61, 0.148], 'darkSkin')), wire([[-0.05, 1.535, 0.15], [0, 1.52, 0.157], [0.05, 1.535, 0.15]], 0.008, 'darkSkin'),
+      ring(0.33, 0.03, [0, 1.74, 0], 'redPetal', { turn: [-6, 0, 5] }),
     ],
     solid: 0.4, sway: 0.08,
   },
@@ -658,10 +635,8 @@ const objects: HabitatTheme['objects'] = {
       ...[0.72, -0.72].map((z) => box([1.1, 0.24, 0.14], [0, 0.57, z], 'greyWood')),
       ...[0.78, -0.78].flatMap((x) => [0.72, -0.72].flatMap((z) => cartWheel(x, z))),
       // Bales, two layers of them, under a tied cloth at one end.
-      ...[[-0.29, 1.0, -0.72], [0.29, 1.0, -0.7], [-0.29, 1.0, 0.33], [0.3, 1.0, 0.35], [0, 1.44, -0.3]].flatMap(([x, y, z], i) => [
-        box([0.55, 0.46, 1.0], [x, y, z], 'hay', { round: 0.3, turn: [0, i * 3 - 5, 0], tone: (i % 3) * 0.15 - 0.15 }),
-        ...[-0.26, 0.26].map((at) => box([0.565, 0.475, 0.026], [x, y, z + at], 'rope', { round: 0.3, turn: [0, i * 3 - 5, 0] })),
-      ]),
+      ...[[-0.29, 1.0, -0.72], [0.29, 1.0, -0.7], [-0.29, 1.0, 0.33], [0.3, 1.0, 0.35], [0, 1.44, -0.3]].flatMap(([x, y, z], i) =>
+        bale([x, y, z], { scale: [0.95, 0.9, 0.98], turn: [0, 90 + i * 3 - 5, 0], tone: (i % 3) * 0.1 - 0.1 })),
       // The shaft rests on the grass.
       box([0.09, 0.09, 1.55], [0, 0.35, 1.78], 'greyWood', { turn: [23, 0, 0] }),
     ],
@@ -707,13 +682,13 @@ const objects: HabitatTheme['objects'] = {
     parts: [
       part('lathe', [0.52, 0.3, 0.52], [0, 0.15, 0], 'wicker', { profile: [[0, 0], [0.76, 0], [1, 1], [0.92, 1], [0.7, 0.2], [0, 0.2]] }),
       ring(0.55, 0.045, [0, 0.3, 0], 'wicker'), wire([[-0.25, 0.3, 0], [-0.21, 0.5, 0], [0, 0.6, 0], [0.21, 0.5, 0], [0.25, 0.3, 0]], 0.03, 'wicker'),
-      ...([[0.1, 0.05], [-0.1, 0.08], [0, -0.11], [0.12, -0.08], [-0.13, -0.05]] as Vec2[]).map(([x, z]) => ball([0.15, 0.145, 0.15], [x, 0.26, z], 'apple')),
-      ball([0.15, 0.145, 0.15], [0.01, 0.35, 0.01], 'apple'),
+      ...([[0.1, 0.05], [-0.1, 0.08], [0, -0.11], [0.12, -0.08], [-0.13, -0.05]] as Vec2[]).map(([x, z]) => mesh('apple', 'apple', [x, 0.19, z], { turn: [x * 200, x * 900, z * 200] })),
+      mesh('apple', 'apple', [0.01, 0.29, 0.01], { turn: [8, 40, -12] }),
     ],
   },
   eggNest: {
     parts: [
-      ring(0.56, 0.15, [0, 0.07, 0], 'hay'),
+      mesh('nest', 'hay', [0, 0, 0], { scale: 0.37 }), mesh('nest-straw', 'straw', [0, 0, 0], { scale: 0.37 }),
       rod([0.42, 0.06, 0.42], [0, 0.035, 0], 'hay'),
       ...([[0.07, 0.04], [-0.07, 0.05], [0, -0.08]] as Vec2[]).map(([x, z]) => ball([0.1, 0.13, 0.1], [x, 0.11, z], 'eggShell', { turn: [20, 0, x * 300] })),
     ],
@@ -725,16 +700,10 @@ const objects: HabitatTheme['objects'] = {
         ...pair(box([0.03, 0.11, 0.38], [0.285, y, 0], 'paleWood')),
       ]),
       box([0.56, 0.03, 0.38], [0, 0.016, 0], 'paleWood'),
-      ...[-0.17, 0, 0.17].flatMap((x) => [-0.09, 0.09].map((z) => ball([0.16, 0.155, 0.16], [x, 0.18, z], 'apple'))),
+      ...[-0.17, 0, 0.17].flatMap((x) => [-0.09, 0.09].map((z) => mesh('apple', 'apple', [x, 0.11, z], { turn: [z * 100, x * 800 + z * 300, x * 60] }))),
     ],
   },
-  milkCan: {
-    parts: [
-      part('lathe', [0.36, 0.7, 0.36], [0, 0.35, 0], 'siloMetal', { profile: [[0, 0], [0.96, 0], [1, 0.04], [1, 0.6], [0.6, 0.78], [0.56, 0.9], [0.72, 0.93], [0.72, 1], [0, 1]] }),
-      ...pair(ring(0.12, 0.025, [0.17, 0.52, 0], 'darkMetal', { turn: [90, 0, 0] })),
-    ],
-    solid: 0.25,
-  },
+  milkCan: { parts: [mesh('milk-can', 'siloMetal'), mesh('milk-can-handles', 'darkMetal')], solid: 0.25 },
   lantern: {
     parts: [
       box([0.12, 2, 0.12], [0, 1, 0], 'greyWood', { round: 0.2 }),

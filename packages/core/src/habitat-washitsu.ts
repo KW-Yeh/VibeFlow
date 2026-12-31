@@ -7,7 +7,8 @@
  * with a scarf in its agent's colour.
  */
 import {
-  ball, bloom, box, cone, cushion, drape, eyes, leaves, pair, pairJoints, petal, pill, r3, RAD, ring, rod, say, times, tip, turned, wire,
+  ball, bloom, box, cone, cushion, drape, eyes, leaves, mesh, pair, pairJoints, petal, pill, r3, RAD, ring,
+  rod, say, times, tip, turned, wire,
 } from './habitat-build'
 import type { HabitatTheme, ThemeCharacter, ThemePart, ThemePlacement, ThemeStation, Vec3 } from './habitat-theme'
 
@@ -194,16 +195,11 @@ const pot = (across: number, tall: number, glaze: string): ThemePart[] => [
   rod([across * 0.8, 0.02, across * 0.8], [0, tall * 0.82, 0], 'moss'),
 ]
 
-const zabuton = (cover: string): ThemePart[] => [
-  cushion([0.66, 0.12, 0.66], [0, 0.075, 0], cover, { round: 0.6 }),
-  ball([0.035, 0.03, 0.035], [0, 0.118, 0], 'linen'),
-  // A tassel on each corner.
-  ...[45, 135, 225, 315].map((a) => pill([0.022, 0.07, 0.022], [Math.sin(a * RAD) * 0.45, 0.05, Math.cos(a * RAD) * 0.45], 'linen', { turn: tip(a, 80) })),
-]
+const zabuton = (cover: string): ThemePart[] => [mesh('zabuton', cover, [0, 0.055, 0]), mesh('zabuton-thread', 'linen', [0, 0.055, 0])]
 
 const futon = (quilt: string): ThemePart[] => [
   cushion([0.98, 0.16, 1.9], [0, 0.1, 0], 'linen', { round: 0.3, folds: 5 }),
-  cushion([0.5, 0.15, 0.3], [0, 0.22, -0.72], 'buckwheat', { round: 0.4 }),
+  mesh('bed-pillow', 'buckwheat', [0, 0.23, -0.72], { scale: [0.8, 0.95, 0.8] }),
   drape([1.16, 0.2, 1.05], [0, 0.17, 0.5], quilt, { taper: 0.84, folds: 9, round: 0.16 }),
   box([1, 0.03, 0.2], [0, 0.272, 0.06], 'linen', { round: 1 }),
 ]
@@ -285,7 +281,7 @@ const objects: HabitatTheme['objects'] = {
   ikebana: {
     parts: [
       box([0.42, 0.03, 0.3], [0, 0.015, 0], 'darkCedar', { round: 0.6 }),
-      turned([[0.07, 0], [0.12, 0.05], [0.13, 0.13], [0.09, 0.22], [0.05, 0.26], [0.058, 0.3], [0.046, 0.3], [0.04, 0.24], [0, 0.22]], [0, 0.03, 0], 'celadon'),
+      mesh('vase', 'celadon', [0, 0.03, 0]),
       wire([[0, 0.28, 0], [0.05, 0.5, 0.03], [0.22, 0.72, 0.05], [0.28, 0.98, 0.04]], 0.018, 'barkPost', { taper: 0.4 }),
       wire([[0.05, 0.5, 0.03], [-0.1, 0.66, 0.05], [-0.24, 0.74, 0.1]], 0.012, 'barkPost', { taper: 0.4 }),
       wire([[0.21, 0.72, 0.05], [0.38, 0.78, 0.1], [0.5, 0.76, 0.14]], 0.01, 'barkPost', { taper: 0.4 }),
@@ -378,11 +374,9 @@ const objects: HabitatTheme['objects'] = {
       // Oranges in a bowl, tea, crackers.
       turned([[0.06, 0], [0.07, 0.015], [0.15, 0.05], [0.17, 0.09], [0.16, 0.09], [0.13, 0.055], [0, 0.03]], [0, 0.41, 0], 'raku'),
       ...([[-0.055, 0.075, 0.03], [0.06, 0.075, 0.035], [0, 0.075, -0.06], [0.005, 0.135, 0]] as Vec3[]).flatMap(([x, y, z]) => [
-        ball([0.1, 0.086, 0.1], [x, 0.41 + y, z], 'mikan'), petal([0.02, 0.035, 0.01], [x + 0.01, 0.41 + y + 0.05, z], 'youngLeaf', { turn: [60, 40, 0] }),
+        mesh('mikan', 'mikan', [x, 0.367 + y, z], { turn: [x * 180, x * 2000, z * 180] }), petal([0.02, 0.035, 0.01], [x + 0.01, 0.41 + y + 0.05, z], 'youngLeaf', { turn: [60, 40, 0] }),
       ]),
-      turned([[0.05, 0], [0.085, 0.03], [0.09, 0.075], [0.055, 0.12], [0.03, 0.125], [0, 0.128]], [0.36, 0.41, -0.34], 'indigoGlaze'),
-      ball([0.026, 0.026, 0.026], [0.36, 0.55, -0.34], 'indigoGlaze'),
-      wire([[0.44, 0.455, -0.34], [0.48, 0.475, -0.34], [0.505, 0.51, -0.34]], 0.024, 'indigoGlaze', { taper: 0.6 }),
+      mesh('teapot', 'indigoGlaze', [0.36, 0.41, -0.34]),
       wire([[0.3, 0.53, -0.34], [0.3, 0.6, -0.34], [0.36, 0.635, -0.34], [0.42, 0.6, -0.34], [0.42, 0.53, -0.34]], 0.012, 'cedar'),
       ...teacup([0.4, 0.41, 0.3], 'porcelain'), ...teacup([-0.42, 0.41, -0.3], 'raku'), ...teacup([-0.3, 0.41, 0.44], 'porcelain'),
     ],
@@ -393,10 +387,7 @@ const objects: HabitatTheme['objects'] = {
   zabutonGreen: { parts: zabuton('mossCloth') },
   futonBlue: { parts: futon('indigoCloth') },
   futonRose: { parts: futon('quilt') },
-  futonStack: {
-    parts: [0, 1, 2].map((i) => cushion([1, 0.19, 0.72], [0, 0.11 + i * 0.165, 0], ['linen', 'azuki', 'indigoCloth'][i], { round: 0.35, ...(i === 0 ? { folds: 4 } : {}) })),
-    solid: 0.5,
-  },
+  futonStack: { parts: [mesh('futon-fold', 'linen'), mesh('futon-fold', 'indigoCloth', [0, 0.235, 0], { turn: [0, 180, 0], scale: [0.97, 0.94, 0.97] }), mesh('bed-pillow', 'azuki', [0.05, 0.5, 0], { scale: [0.9, 1, 0.9], turn: [0, 7, 0] })], solid: 0.5 },
 
   lowDesk: {
     parts: [
@@ -436,17 +427,14 @@ const objects: HabitatTheme['objects'] = {
       box([0.62, 0.05, 0.62], [0, 0.015, 0], 'sumiFrame', { round: 0.3 }), box([0.5, 0.012, 0.5], [0, 0.036, 0], 'ash'),
       ...[0, 1, 2, 3, 4].map((i) => ball([0.07, 0.05, 0.06], [Math.sin(i * 1.26) * 0.08, 0.055, Math.cos(i * 1.26) * 0.08], i % 2 ? 'ember' : 'inkstone')),
       ...[0, 120, 240].map((a) => rod([0.014, 0.11, 0.014], [Math.sin(a * RAD) * 0.12, 0.09, Math.cos(a * RAD) * 0.12], 'iron')),
-      turned([[0.07, 0], [0.13, 0.04], [0.15, 0.11], [0.12, 0.17], [0.075, 0.19], [0.075, 0.2], [0.03, 0.215], [0, 0.22]], [0, 0.13, 0], 'iron'),
-      ball([0.03, 0.03, 0.03], [0, 0.365, 0], 'brass'),
-      wire([[0.14, 0.24, 0], [0.19, 0.27, 0], [0.22, 0.32, 0]], 0.03, 'iron', { taper: 0.7 }),
-      wire([[0, 0.31, -0.1], [0, 0.45, -0.07], [0, 0.48, 0], [0, 0.45, 0.07], [0, 0.31, 0.1]], 0.013, 'iron'),
+      mesh('kettle', 'iron', [0, 0.13, 0]), ball([0.026, 0.024, 0.026], [0, 0.375, 0], 'brass'),
     ],
     solid: 0.4,
   },
   teaTray: {
     parts: [
       box([0.42, 0.02, 0.3], [0, 0.01, 0], 'darkCedar', { round: 0.6 }), ...pair(box([0.02, 0.035, 0.3], [0.2, 0.025, 0], 'darkCedar', { round: 0.5 })),
-      turned([[0.035, 0], [0.055, 0.02], [0.065, 0.07], [0.058, 0.07], [0, 0.02]], [-0.09, 0.02, 0.03], 'raku'), rod([0.108, 0.004, 0.108], [-0.09, 0.075, 0.03], 'matcha'),
+      mesh('tea-bowl', 'raku', [-0.09, 0.02, 0.03]), rod([0.108, 0.004, 0.108], [-0.09, 0.075, 0.03], 'matcha'),
       // The whisk.
       rod([0.024, 0.05, 0.024], [0.03, 0.045, -0.05], 'bamboo'), rod([0.05, 0.05, 0.05], [0.03, 0.09, -0.05], 'bamboo', { taper: 1.5 }),
       ...[0, 1, 2].map((i) => ball([0.045, 0.036, 0.045], [0.11 + (i % 2) * 0.03, 0.036 + (i === 2 ? 0.028 : 0), 0.02 + i * 0.026], ['plumPetal', 'ricePaper', 'youngLeaf'][i])),
@@ -517,24 +505,19 @@ const objects: HabitatTheme['objects'] = {
       ball([1.35, 0.26, 1.05], [0, 0.02, 0], 'moss', { blend: 0.12 }), ball([0.8, 0.24, 0.8], [0.32, 0.04, 0.24], 'moss', { blend: 0.12 }),
     ],
   },
-  rockTall: { parts: [ball([0.56, 0.95, 0.46], [0, 0.36, 0], 'rock', { turn: [0, 20, 8] }), ball([0.5, 0.45, 0.42], [0.36, 0.14, 0.14], 'rock', { turn: [0, 70, 0] })], solid: 0.45 },
-  rockLow: { parts: [ball([0.72, 0.42, 0.52], [0, 0.12, 0], 'rock')], solid: 0.4 },
-  stepStone: { parts: [ball([0.62, 0.11, 0.5], [0, 0.02, 0], 'stepRock')] },
+  rockTall: { parts: [mesh('boulder-tall', 'rock', [0, 0.36, 0], { turn: [0, 20, 8] }), mesh('boulder', 'rock', [0.36, 0.14, 0.14], { scale: [0.72, 1.05, 0.82], turn: [0, 70, 0] })], solid: 0.45 },
+  rockLow: { parts: [mesh('boulder', 'rock', [0, 0.12, 0])], solid: 0.4 },
+  stepStone: { parts: [mesh('boulder-flat', 'stepRock', [0, 0.02, 0])] },
   stoneLantern: {
     parts: [
-      rod([0.5, 0.12, 0.5], [0, 0.06, 0], 'lanternStone', { taper: 0.85 }), rod([0.19, 0.6, 0.19], [0, 0.42, 0], 'lanternStone', { taper: 0.9 }), ring(0.27, 0.07, [0, 0.42, 0], 'lanternStone'),
-      rod([0.44, 0.1, 0.44], [0, 0.76, 0], 'lanternStone', { taper: 1.25 }),
-      box([0.24, 0.24, 0.24], [0, 0.93, 0], 'lampPaper'), ...[45, 135, 225, 315].map((a) => box([0.065, 0.26, 0.065], [Math.sin(a * RAD) * 0.19, 0.93, Math.cos(a * RAD) * 0.19], 'lanternStone')),
-      turned([[0.36, 0], [0.4, 0.03], [0.36, 0.08], [0.2, 0.17], [0.09, 0.22], [0, 0.23]], [0, 1.05, 0], 'lanternStone'),
-      ball([0.12, 0.15, 0.12], [0, 1.32, 0], 'lanternStone'),
-      ball([0.36, 0.05, 0.3], [0.1, 1.17, 0.12], 'moss'),
+      mesh('stone-lantern', 'lanternStone'), box([0.25, 0.23, 0.25], [0, 0.93, 0], 'lampPaper'),
     ],
     solid: 0.35,
   },
   // Water runs through bamboo into a stone basin.
   basin: {
     parts: [
-      ball([0.8, 0.62, 0.7], [0, 0.18, 0], 'lanternStone'), rod([0.44, 0.06, 0.44], [0, 0.46, 0], 'basinWater'), ring(0.5, 0.08, [0, 0.48, 0], 'lanternStone'),
+      mesh('basin', 'lanternStone'), rod([0.49, 0.03, 0.45], [0, 0.428, 0], 'basinWater'),
       rod([0.07, 0.85, 0.07], [-0.5, 0.42, 0], 'bamboo'), rod([0.055, 0.62, 0.055], [-0.24, 0.8, 0], 'bamboo', { turn: [0, 0, 76] }), ring(0.075, 0.016, [-0.5, 0.55, 0], 'bamboo', { tone: -0.4 }),
       wire([[0.03, 0.73, 0], [0.06, 0.62, 0], [0.07, 0.48, 0]], 0.016, 'basinWater'),
       wire([[0.3, 0.5, 0.05], [0.05, 0.52, 0.14], [-0.3, 0.53, 0.24]], 0.016, 'bamboo'), rod([0.08, 0.07, 0.08], [0.3, 0.52, 0.05], 'bamboo', { tone: 0.2 }),
@@ -601,13 +584,13 @@ const objects: HabitatTheme['objects'] = {
       ...([[3.45, 0.62, 0.4], [3.0, 0.72, 0.3], [2.9, 0.15, 0.34], [1.3, -0.95, 0.32], [0.95, -0.5, 0.26]] as Vec3[]).map(([x, z, wide]) => rod([wide, 0.014, wide], [x, WATER + 0.008, z], 'hedgeLeaf')),
     ],
   },
-  pondStone: { parts: [ball([0.5, 0.34, 0.42], [0, 0.03, 0], 'rock')], solid: 0.2 },
+  pondStone: { parts: [mesh('boulder', 'rock', [0, 0.03, 0], { scale: [0.7, 0.85, 0.8], turn: [0, 140, 0] })], solid: 0.2 },
   rake: {
     parts: [
       rod([0.032, 1.25, 0.032], [0, 0.62, 0.16], 'bamboo', { turn: [14, 0, 0] }), box([0.42, 0.04, 0.05], [0, 0.07, 0.02], 'cedar'), box([0.02, 0.09, 0.02], [-0.18, 0.045, 0.02], 'cedar', { repeat: [times(7, [0.06, 0, 0])] }),
     ],
   },
-  feedBowl: { parts: [turned([[0.05, 0], [0.09, 0.03], [0.1, 0.08], [0.09, 0.08], [0, 0.03]], [0, 0, 0], 'raku'), rod([0.16, 0.01, 0.16], [0, 0.06, 0], 'cedar')] },
+  feedBowl: { parts: [mesh('tea-bowl', 'raku', [0, 0, 0], { scale: [1.6, 1, 1.6] }), rod([0.172, 0.01, 0.172], [0, 0.056, 0], 'cedar')] },
 }
 
 /** A round pane facing +z. */

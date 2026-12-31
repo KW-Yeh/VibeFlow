@@ -179,7 +179,8 @@ export function HabitatScene({ themeId, changing, loadingName, loadingColors, th
     const light = baked ? loadBake(theme) : Promise.resolve(null)
     // With the engine's own code: three.js has no place in the first bundle.
     const things = Object.keys(models).length ? import('@/lib/habitat/assets/models').then((m) => m.loadModels(models)) : Promise.resolve(undefined)
-    const build = () => void Promise.all([light, things]).then(([bake, found]) => {
+    const shapes = import('@/lib/habitat/world/meshes').then((m) => m.loadMeshes(theme))
+    const build = () => void Promise.all([light, things, shapes]).then(([bake, found]) => {
       if (!current) return
       awaited.current = themeId
       tell((e) => e.setTheme(theme, bake, found))

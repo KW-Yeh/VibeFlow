@@ -1,3 +1,4 @@
+import { MESHES } from '../../../../packages/core/src/habitat-meshes'
 import type { HabitatTheme } from '../../../../packages/core/src/habitat-theme'
 
 /*
@@ -35,9 +36,11 @@ const HEAD = 52
 /** What a bake depends on. Characters, the camera, the look and the grade can change without making it wrong. */
 export function fingerprintOf(theme: HabitatTheme): string {
   const { sky, ground, materials, objects, placements, stations, lamps, mirrors, ui } = theme
+  const shapes = [...new Set(Object.values(objects).flatMap((o) => (o.parts ?? []).flatMap((p) => (p.shape === 'mesh' && p.mesh ? [p.mesh] : []))))].map((name) => `${name} ${MESHES[name]?.hash}`)
   const text = JSON.stringify([
     BAKE_VERSION, sky, ground, materials, objects, placements, stations.map(({ at, turn, props }) => [at, turn, props]),
     (theme.rests ?? []).map((r) => r.at), lamps, mirrors, ui.accent, theme.look.noise,
+    ...shapes,
   ])
   // cyrb53
   let a = 0xdeadbeef, b = 0x41c6ce57

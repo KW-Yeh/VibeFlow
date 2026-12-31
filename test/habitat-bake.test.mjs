@@ -17,14 +17,16 @@ import { miniTheme } from './support/habitat.mjs'
 const files = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'renderer', 'public', 'habitat')
 
 test('light that ships belongs to a built-in theme as it is now', () => {
+  assert.equal(Object.keys(BAKED).length, 3, 'every built-in theme has its light')
   const themes = [FARM_THEME, OFFICE_THEME, WASHITSU_THEME].map(fingerprintOf)
   for (const [fingerprint, file] of Object.entries(BAKED)) {
     assert.ok(themes.includes(fingerprint), `${file} was baked from another version of its theme: run node scripts/bake-habitat.mjs ${path.basename(file, '.bin')}`)
+    assert.ok(fs.statSync(path.join(files, file)).size < 5e6, `${file} is over 5 MB`)
     const bytes = zlib.gunzipSync(fs.readFileSync(path.join(files, file)))
     const bake = unpackBake(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length))
     assert.equal(bake?.fingerprint, fingerprint)
   }
-  assert.deepEqual(fs.readdirSync(files).sort(), [...Object.values(BAKED), 'things.webp'].sort(), 'no file is left that nothing reads')
+  assert.deepEqual(fs.readdirSync(files).sort(), [...Object.values(BAKED), 'meshes.bin', 'things.webp'].sort(), 'no file is left that nothing reads')
 })
 
 test('the picture of the built-in things shows the ones there are', () => {

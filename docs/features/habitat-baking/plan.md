@@ -45,6 +45,34 @@ scripts/draw-habitat-things.mjs                 內建素材的縮圖（things.w
 node scripts/draw-habitat-things.mjs
 ```
 
+## 第 3 階段的檔案
+
+```
+scripts/habitat-meshes/shapes.mjs       草稈、滾邊的坐墊、枕頭、石塊等共用的做法
+scripts/habitat-meshes/models.mjs       每個模型
+scripts/make-habitat-meshes.mjs         平滑法線、開闊程度、三種精細度，寫出 meshes.bin 與 habitat-meshes.ts
+packages/core/src/habitat-meshes.ts     名稱 → 大小、中心、形狀的雜湊（腳本產生）
+packages/core/src/habitat-build.ts      `mesh()`：以腳底的位置擺放
+renderer/lib/habitat/world/mesh-format.ts   檔案格式（不依賴其他模組）
+renderer/lib/habitat/world/meshes.ts        下載一次，之後 `addPart` 直接取用
+```
+
+改了形狀之後依序執行（前一步的結果是後一步的輸入）：
+
+```bash
+node scripts/make-habitat-meshes.mjs
+```
+
+```bash
+node scripts/draw-habitat-things.mjs
+```
+
+```bash
+node scripts/bake-habitat.mjs
+```
+
+主題的指紋包含它用到的每個形狀的雜湊，所以只有用到的主題需要重烘；只改遠看的簡化版本時不必重烘。
+
 ## 重新烘焙
 
 內建主題的物件、材質、光線或位置改了之後：
@@ -53,7 +81,7 @@ node scripts/draw-habitat-things.mjs
 node scripts/bake-habitat.mjs washitsu --rays 400
 ```
 
-需要 Chrome（或用 `VIBEFLOW_E2E_EXECUTABLE` 指定）。改了造型引擎（`world/`）的外觀時，指紋不會變，要把 `format.ts` 的 `BAKE_VERSION` 加一再重烘。
+需要 Chrome（或用 `VIBEFLOW_E2E_EXECUTABLE` 指定）。不寫名稱就三個都烘。改了造型引擎（`world/`）的外觀時，指紋不會變，要把 `format.ts` 的 `BAKE_VERSION` 加一再重烘。
 
 替另一個內建主題加上烘焙：在腳本的 `THEMES` 加一筆，寫明要涵蓋的範圍。
 
@@ -72,6 +100,13 @@ node scripts/bake-habitat.mjs washitsu --rays 400
 - 五種格式的同一張桌子都量到 1.20 × 0.70 × 0.80 公尺、60 個三角形（e2e，沒有 WebGL）。
 - 在真的 host 上匯入、預覽、請（假的）agent 執行工作資料夾裡的程式做出扶手椅、放進和室的副本，看過光影、影子、縮圖與缺少素材的方塊。
 - 內建素材的縮圖 125 個，317 KB。
+
+### 第 3 階段（2026-12-31）
+
+- 59 個形狀、一個檔案 1.24 MB；產生一次約 15 秒。
+- 烘焙：農場 121 × 25 × 121 格、56 萬個三角形、2.3 MB、約 7 分鐘；辦公室 125 × 25 × 85 格、1.8 MB、約 5 分鐘；和室 1.5 MB、約 5 分鐘。
+- 每幀的三角形（預設全景、5 個角色，換模型前 → 換模型後用烘焙）：農場 132 萬 → 133 萬、陰影 41.6 萬 → 26.1 萬；辦公室 109 萬 → 78 萬、陰影 46.9 萬 → 10.7 萬；和室（換之前已經烘焙）94 萬 → 89 萬、陰影 7.8 萬 → 7.2 萬。繪製呼叫 262 → 225、314 → 215、257 → 254。
+- 辦公室第一次烘焙時地板有斑點：燈罩內側離燈不到幾公分，少數光線打到就特別亮。離燈 42 公分以內的面現在算燈罩，不再重複受光；格子裡最靠近燈的值也依這個距離封頂。
 
 ### 還沒驗證
 

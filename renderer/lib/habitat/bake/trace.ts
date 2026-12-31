@@ -162,7 +162,8 @@ export function gather(scene: TraceScene, tree: Tree, grid: BakeGrid, rays: numb
     for (const lamp of lamps) {
       const lx = lamp.at[0] + (random() - 0.5) * 2 * LAMP_SOFT - x, ly = lamp.at[1] + (random() - 0.5) * 2 * LAMP_SOFT - y, lz = lamp.at[2] + (random() - 0.5) * 2 * LAMP_SOFT - z
       const d = Math.hypot(lx, ly, lz)
-      if (d < lamp.range) add(lamp.color, fade(d, lamp.range), lx / d, ly / d, lz / d, d, d - LAMP_OWN)
+      // What stands that close is its shade, already in the lamp's power; lit from so near it would show as specks on the floor.
+      if (d >= LAMP_OWN && d < lamp.range) add(lamp.color, fade(d, lamp.range), lx / d, ly / d, lz / d, d, d - LAMP_OWN)
     }
   }
 
@@ -243,7 +244,7 @@ export function gather(scene: TraceScene, tree: Tree, grid: BakeGrid, rays: numb
         seen += cast(l, true, l - LAMP_OWN)
       }
       // As much as a face turned to it would get, shared out over the whole sphere.
-      const e = ((seen / tries) * fade(d, lamp.range)) / (4 * Math.PI)
+      const e = ((seen / tries) * fade(Math.max(d, LAMP_OWN), lamp.range)) / (4 * Math.PI)
       const cr = lamp.color[0] * e, cg = lamp.color[1] * e, cb = lamp.color[2] * e, v = luma(cr, cg, cb)
       r += cr; g += cg; b += cb
       lx += (vx / d) * v; ly += (vy / d) * v; lz += (vz / d) * v

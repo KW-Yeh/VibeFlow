@@ -7,7 +7,9 @@
  * stand at +x, where the morning sun is.
  */
 import {
-  ball, box, curtain, cushion, drape, leaves, pair, part, petal, pill, r3, ring, rod, say, times, tip, turned, wire, type Extra,
+  ball, box, curtain, cushion, drape, leaves, mesh, pair, part, petal, pill, r3, ring, rod, say, times, tip,
+  turned, wire,
+  type Extra,
 } from './habitat-build'
 import type { HabitatTheme, ThemeCharacter, ThemePart, ThemePlacement, ThemeStation, Vec2, Vec3 } from './habitat-theme'
 
@@ -235,19 +237,10 @@ const books = (from: number, to: number, y: number, seed: number): ThemePart[] =
 }
 
 const potPlant = (foliage: ThemePart[]): ThemePart[] => [
-  part('lathe', [0.42, 0.4, 0.42], [0, 0.2, 0], 'ceramic', { profile: [[0, 0], [0.72, 0], [0.9, 0.25], [1, 0.9], [1, 1], [0.9, 1], [0.88, 0.86], [0, 0.86]] }),
+  mesh('plant-pot', 'ceramic'),
   rod([0.36, 0.02, 0.36], [0, 0.345, 0], 'pottingSoil'),
   ...foliage,
 ]
-
-/** Castors under a five-pointed foot. */
-const chairFoot = [0, 72, 144, 216, 288].flatMap((angle) => {
-  const [x, z] = [Math.sin((angle * Math.PI) / 180), Math.cos((angle * Math.PI) / 180)]
-  return [
-    box([0.045, 0.035, 0.27], [x * 0.145, 0.085, z * 0.145], 'steel', { turn: [0, angle, 0], round: 0.4 }),
-    ball([0.05, 0.06, 0.06], [x * 0.27, 0.03, z * 0.27], 'blackPlastic'),
-  ]
-})
 
 const objects: HabitatTheme['objects'] = {
   // The ground is the oak floor; paving and lawn lie on it outside the walls.
@@ -317,7 +310,7 @@ const objects: HabitatTheme['objects'] = {
   pendant: {
     parts: [
       wire([[0, 4, 0], [0.012, 3.4, 0.006], [0, 2.6, 0]], 0.014, 'blackPlastic'),
-      turned([[0.3, 0], [0.285, 0.05], [0.2, 0.15], [0.07, 0.21], [0.035, 0.26], [0, 0.26]], [0, 2.32, 0], 'enamel'), ring(0.6, 0.016, [0, 2.325, 0], 'brass'),
+      mesh('pendant-shade', 'enamel', [0, 2.32, 0]), ring(0.605, 0.012, [0, 2.324, 0], 'brass'),
       ball([0.14, 0.14, 0.14], [0, 2.37, 0], 'bulb'),
     ],
   },
@@ -355,43 +348,15 @@ const objects: HabitatTheme['objects'] = {
     solid: 0.75,
   },
   divider: { parts: [box([3.05, 0.42, 0.04], [0, 0.89, 0], 'feltGreen', { round: 0.3 })] },
-  officeChair: {
-    parts: [
-      ...chairFoot,
-      rod([0.05, 0.3, 0.05], [0, 0.24, 0], 'steel'),
-      cushion([0.49, 0.12, 0.48], [0, 0.395, 0], 'chairFabric', { round: 0.55 }),
-      box([0.44, 0.56, 0.06], [0, 0.79, -0.245], 'chairFabric', { round: 0.8, turn: [-7, 0, 0] }),
-      box([0.05, 0.3, 0.03], [0, 0.5, -0.255], 'steel', { turn: [-4, 0, 0] }),
-      box([0.05, 0.03, 0.2], [0, 0.365, -0.17], 'steel'),
-      ...pair(box([0.05, 0.03, 0.26], [0.27, 0.63, -0.04], 'blackPlastic', { round: 0.7 })),
-      ...pair(box([0.03, 0.24, 0.04], [0.27, 0.51, -0.06], 'blackPlastic')),
-      ...pair(box([0.07, 0.03, 0.04], [0.245, 0.395, -0.06], 'blackPlastic')),
-    ],
-  },
-  woodChair: {
-    parts: [
-      box([0.44, 0.045, 0.43], [0, 0.415, 0], 'oak', { round: 0.7 }),
-      ...pair(rod([0.035, 0.41, 0.035], [0.17, 0.2, 0.16], 'oak', { turn: [-5, 0, 5] })),
-      ...pair(rod([0.035, 0.41, 0.035], [0.17, 0.2, -0.16], 'oak', { turn: [5, 0, 5] })),
-      ...pair(rod([0.03, 0.42, 0.03], [0.18, 0.62, -0.21], 'oak', { turn: [-8, 0, 0] })),
-      box([0.43, 0.15, 0.03], [0, 0.775, -0.235], 'oak', { round: 0.7, turn: [-8, 0, 0] }),
-    ],
-  },
+  officeChair: { parts: [mesh('chair-cloth', 'chairFabric'), mesh('chair-steel', 'steel'), mesh('chair-plastic', 'blackPlastic')] },
+  woodChair: { parts: [mesh('wood-chair', 'oak')] },
   // Screens look towards -z, at whoever faces +z in front of them.
-  monitor: {
-    parts: [
-      box([0.24, 0.015, 0.18], [0, 0.008, 0.03], 'steel', { round: 0.4 }),
-      box([0.05, 0.22, 0.02], [0, 0.12, 0.05], 'steel', { turn: [-6, 0, 0] }),
-      box([0.62, 0.37, 0.025], [0, 0.3, 0.02], 'blackPlastic', { round: 0.3 }),
-      box([0.595, 0.34, 0.006], [0, 0.302, 0.005], 'screenCode'),
-    ],
-  },
+  // The screen faces -z, to whoever sits behind the desk.
+  monitor: { parts: [mesh('monitor-shell', 'blackPlastic', [0, 0.3, 0.02]), mesh('monitor-stand', 'steel', [0, 0.3, 0]), box([0.602, 0.346, 0.006], [0, 0.302, 0.0105], 'screenCode')] },
   wideMonitor: {
     parts: [
-      box([0.3, 0.015, 0.2], [0, 0.008, 0.03], 'steel', { round: 0.4 }),
-      box([0.05, 0.24, 0.02], [0, 0.13, 0.05], 'steel', { turn: [-6, 0, 0] }),
-      box([0.94, 0.41, 0.025], [0, 0.33, 0.02], 'blackPlastic', { round: 0.3 }),
-      box([0.915, 0.38, 0.006], [0, 0.332, 0.005], 'screenDesign'),
+      mesh('monitor-shell', 'blackPlastic', [0, 0.33, 0.02], { scale: [1.516, 1.108, 1] }), mesh('monitor-stand', 'steel', [0, 0.33, 0], { scale: [1.2, 1.1, 1.1] }),
+      box([0.92, 0.385, 0.006], [0, 0.332, 0.0105], 'screenDesign'),
     ],
   },
   keyboard: {
@@ -410,22 +375,8 @@ const objects: HabitatTheme['objects'] = {
       box([0.305, 0.19, 0.004], [0, 0.119, 0.138], 'screenCode', { turn: [16, 0, 0] }),
     ],
   },
-  mug: {
-    parts: [
-      part('lathe', [0.085, 0.095, 0.085], [0, 0.048, 0], 'mustard', { profile: [[0, 0], [0.9, 0], [1, 0.1], [1, 1], [0.88, 1], [0.86, 0.75], [0, 0.75]] }),
-      ring(0.06, 0.012, [0.05, 0.05, 0], 'mustard', { turn: [90, 0, 0] }),
-      rod([0.072, 0.004, 0.072], [0, 0.074, 0], 'blackPlastic'),
-    ],
-  },
-  deskLamp: {
-    parts: [
-      rod([0.17, 0.02, 0.17], [0, 0.01, 0], 'brass'),
-      rod([0.015, 0.36, 0.015], [0, 0.19, 0.03], 'brass', { turn: [10, 0, 0] }),
-      rod([0.015, 0.24, 0.015], [0, 0.41, -0.035], 'brass', { turn: [-55, 0, 0] }),
-      part('lathe', [0.17, 0.12, 0.17], [0, 0.44, -0.14], 'feltGreen', { profile: [[1, 0], [0.92, 0.4], [0.5, 0.9], [0, 1]] }),
-      ball([0.06, 0.06, 0.06], [0, 0.415, -0.14], 'bulb'),
-    ],
-  },
+  mug: { parts: [mesh('mug', 'mustardGlaze'), rod([0.072, 0.004, 0.072], [0, 0.074, 0], 'coffee')] },
+  deskLamp: { parts: [mesh('lamp-arm', 'brass'), mesh('lamp-shade', 'greenEnamel', [0, 0.41, -0.135], { turn: [8, 0, 0] }), ball([0.06, 0.06, 0.06], [0, 0.44, -0.133], 'bulb')] },
   bookStack: {
     parts: [
       box([0.22, 0.035, 0.16], [0, 0.018, 0], 'navyWool', { round: 0.15 }),
@@ -504,11 +455,9 @@ const objects: HabitatTheme['objects'] = {
   },
   clock: {
     parts: [
-      ring(0.56, 0.05, [0, 2.9, 0.03], 'blackSteel', { turn: [90, 0, 0] }),
-      rod([0.52, 0.03, 0.52], [0, 2.9, 0.015], 'whitePlastic', { turn: [90, 0, 0] }),
-      box([0.02, 0.15, 0.01], [0.045, 2.95, 0.037], 'blackPlastic', { turn: [0, 0, -42] }),
-      box([0.014, 0.21, 0.01], [-0.05, 2.99, 0.042], 'blackPlastic', { turn: [0, 0, 30] }),
-      rod([0.03, 0.02, 0.03], [0, 2.9, 0.042], 'brass', { turn: [90, 0, 0] }),
+      mesh('clock-rim', 'blackSteel', [0, 2.9, 0]), mesh('clock-marks', 'blackPlastic', [0, 2.9, 0]),
+      rod([0.52, 0.025, 0.52], [0, 2.9, 0.0125], 'whitePlastic', { turn: [90, 0, 0] }),
+      rod([0.03, 0.02, 0.03], [0, 2.9, 0.036], 'brass', { turn: [90, 0, 0] }),
     ],
   },
   sideboard: {
@@ -560,26 +509,14 @@ const objects: HabitatTheme['objects'] = {
 
   sofa: {
     parts: [
-      box([2.1, 0.2, 0.86], [0, 0.2, 0], 'sofaFabric', { round: 0.4 }),
-      ...pair(cushion([0.87, 0.22, 0.76], [0.42, 0.35, 0.07], 'sofaFabric', { round: 0.4 })),
-      ...pair(cushion([0.86, 0.26, 0.5], [0.42, 0.64, -0.26], 'sofaFabric', { round: 0.5, turn: [76, 0, 0] })),
-      ...pair(box([0.22, 0.52, 0.88], [0.96, 0.35, 0], 'sofaFabric', { round: 0.8 })),
-      box([1.9, 0.6, 0.16], [0, 0.44, -0.39], 'sofaFabric', { round: 0.8 }),
-      ...pair(rod([0.04, 0.11, 0.04], [0.92, 0.055, 0.34], 'darkOak')), ...pair(rod([0.04, 0.11, 0.04], [0.92, 0.055, -0.34], 'darkOak')),
-      cushion([0.46, 0.17, 0.46], [0.6, 0.66, -0.06], 'mustard', { turn: [66, -14, 8] }), cushion([0.36, 0.15, 0.36], [0.3, 0.6, 0.02], 'noteRose', { turn: [62, 12, -6] }),
+      mesh('sofa-frame', 'sofaFabric'), mesh('sofa-arms', 'sofaFabric'), mesh('sofa-cushions', 'sofaFabric'), mesh('sofa-feet', 'darkOak'),
+      mesh('throw-pillow', 'mustard', [0.6, 0.67, -0.03], { turn: [66, -14, 8] }), mesh('throw-pillow', 'noteRose', [0.27, 0.62, 0.06], { scale: 0.78, turn: [62, 12, -6] }),
       // A throw over the arm.
       drape([0.38, 0.4, 0.62], [0.96, 0.43, 0.04], 'throwWool', { taper: 0.72, folds: 7, round: 0.5 }),
     ],
     solid: 0.95,
   },
-  armchair: {
-    parts: [
-      cushion([0.66, 0.2, 0.68], [0, 0.345, 0.03], 'leatherCognac', { round: 0.45, folds: 3 }),
-      cushion([0.64, 0.2, 0.68], [0, 0.69, -0.28], 'leatherCognac', { round: 0.45, folds: 3, turn: [74, 0, 0] }),
-      ...pair(wire([[0.36, 0, 0.34], [0.36, 0.52, 0.3], [0.36, 0.57, 0], [0.36, 0.56, -0.3], [0.36, 0, -0.36]], 0.055, 'darkOak')),
-      box([0.72, 0.05, 0.05], [0, 0.25, 0.32], 'darkOak'), box([0.72, 0.05, 0.05], [0, 0.25, -0.33], 'darkOak'),
-    ],
-  },
+  armchair: { parts: [mesh('armchair-leather', 'leatherCognac'), mesh('armchair-frame', 'darkOak')] },
   coffeeTable: {
     parts: [
       part('lathe', [1.05, 0.04, 1.05], [0, 0.38, 0], 'oak', { profile: [[0, 0], [0.96, 0], [1, 0.4], [1, 0.8], [0.98, 1], [0, 1]] }),
@@ -617,8 +554,8 @@ const objects: HabitatTheme['objects'] = {
       ...Array.from({ length: 9 }, (_, i) => ring(0.62 + i * 0.27, 0.15, [0, 0.0, 0], ['throwWool', 'rugWool', 'rugStripe', 'rugWool', 'mustard', 'rugWool', 'throwWool', 'rugWool', 'rugStripe'][i])).map((p) => ({ ...p, size: [p.size[0], 0.06, p.size[2]] as Vec3 })),
     ],
   },
-  pouf: { parts: [cushion([0.66, 0.42, 0.66], [0, 0.22, 0], 'mustard', { round: 0.9, folds: 3 }), ball([0.06, 0.03, 0.06], [0, 0.415, 0], 'leatherCognac')], solid: 0.36 },
-  poufGreen: { parts: [cushion([0.7, 0.4, 0.7], [0, 0.21, 0], 'sofaFabric', { round: 0.9, folds: 3 }), ball([0.06, 0.03, 0.06], [0, 0.4, 0], 'leatherCognac')], solid: 0.36 },
+  pouf: { parts: [mesh('pouf', 'mustard'), mesh('pouf-button', 'leatherCognac')], solid: 0.36 },
+  poufGreen: { parts: [mesh('pouf', 'sofaFabric'), mesh('pouf-button', 'leatherCognac')], solid: 0.36 },
   // Low table with a board game left half played.
   gameTable: {
     parts: [
@@ -668,8 +605,8 @@ const objects: HabitatTheme['objects'] = {
     parts: [
       box([2.5, 0.36, 0.44], [0, 0.18, 0], 'oak', { round: 0.06 }),
       cushion([2.46, 0.13, 0.44], [0, 0.385, 0], 'chairFabric', { round: 0.3, folds: 8 }),
-      cushion([0.42, 0.15, 0.4], [-0.9, 0.475, 0], 'mustard'),
-      cushion([0.4, 0.16, 0.4], [1.02, 0.6, -0.1], 'noteRose', { turn: [72, -8, 0] }),
+      mesh('throw-pillow', 'mustard', [-0.9, 0.5, 0], { scale: 0.92, turn: [0, 8, 0] }),
+      mesh('throw-pillow', 'noteRose', [1.0, 0.62, -0.1], { scale: 0.88, turn: [72, -8, 0] }),
     ],
     solid: 0.6,
   },
@@ -679,7 +616,7 @@ const objects: HabitatTheme['objects'] = {
       ...pair(box([0.06, 0.2, 0.06], [0.4, 0.1, 0.92], 'darkOak')),
       ...pair(box([0.06, 0.2, 0.06], [0.4, 0.1, -0.92], 'darkOak')),
       cushion([0.9, 0.19, 2.0], [0, 0.335, 0], 'whiteCotton', { round: 0.25, folds: 5 }),
-      cushion([0.64, 0.17, 0.4], [0, 0.46, -0.74], 'whiteCotton'), cushion([0.36, 0.14, 0.3], [0.05, 0.52, -0.6], 'noteRose', { turn: [28, 12, 0] }),
+      mesh('bed-pillow', 'whiteCotton', [0, 0.47, -0.74]), mesh('throw-pillow', 'noteRose', [0.05, 0.54, -0.58], { scale: [0.78, 0.8, 0.66], turn: [28, 12, 0] }),
       // The blanket, folded back over the feet.
       drape([1.06, 0.26, 0.74], [0, 0.325, 0.6], 'throwWool', { taper: 0.84, folds: 9, round: 0.12 }),
     ],
@@ -783,6 +720,9 @@ export const OFFICE_THEME: HabitatTheme = {
     snakeLeaf: { color: '#5a8a50', color2: '#c0c46a', surface: 'leaf', roughness: 0.45, subsurface: 0.5, grain: 0.15 },
     pottingSoil: { color: '#46362a', surface: 'soil', roughness: 1, grain: 0.2 },
     ceramic: { color: '#e9e2d6', color2: '#d3c8b8', surface: 'tile', roughness: 0.35, grain: 4 },
+    greenEnamel: { color: '#4f7f6b', surface: 'plain', roughness: 0.28, grain: 0.8 },
+    mustardGlaze: { color: '#d9a441', color2: '#c48d30', surface: 'plain', roughness: 0.22, grain: 0.3 },
+    coffee: { color: '#3a2417', surface: 'plain', roughness: 0.15 },
     enamel: { color: '#f2efe8', surface: 'plain', roughness: 0.3, grain: 0.8 },
     blackSteel: { color: '#2c2e30', color2: '#393b3d', surface: 'metal', roughness: 0.5, metalness: 0.6, grain: 0.8 },
     steel: { color: '#aeb2b5', surface: 'metal', roughness: 0.3, metalness: 1, grain: 0.5 },

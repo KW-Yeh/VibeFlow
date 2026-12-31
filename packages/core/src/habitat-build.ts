@@ -3,6 +3,7 @@
  * for parts, and the pieces more than one theme uses. What comes out is plain
  * data, the same an agent writes by hand as theme.json.
  */
+import { MESHES } from './habitat-meshes'
 import type { ThemeCharacter, ThemePart, ThemeRepeat, Vec2, Vec3 } from './habitat-theme'
 
 export type Extra = Omit<ThemePart, 'shape' | 'size' | 'at' | 'material'>
@@ -42,6 +43,21 @@ export function wire(points: Vec3[], thick: number, material: string, extra?: Ex
   const size = low.map((v, i) => Math.max(0.01, high[i] - v)) as Vec3, mid = low.map((v, i) => (v + high[i]) / 2) as Vec3
   const share = (v: number) => Math.min(0.5, Math.max(-0.5, r3(v)))
   return part('tube', size, mid, material, { thick: r3(thick), path: points.map((p) => p.map((v, i) => share((v - mid[i]) / size[i])) as Vec3), ...extra })
+}
+
+/**
+ * A finer shape (scripts/habitat-meshes), its foot at `at`: `turn` is about that foot, and `scale` makes it larger.
+ * Its box is what the part says; where that box's middle ends up follows from both.
+ */
+export function mesh(name: string, material: string, at: Vec3 = [0, 0, 0], { scale = 1, ...extra }: Extra & { scale?: number | Vec3 } = {}): ThemePart {
+  const { size, middle } = MESHES[name], k = typeof scale === 'number' ? [scale, scale, scale] : scale
+  const [a, b, c] = (extra.turn ?? [0, 0, 0]).map((d) => d * RAD)
+  let [x, y, z] = middle.map((v, i) => v * k[i])
+  // As three.js turns by Euler angles: z first, then y, then x.
+  ;[x, y] = [x * Math.cos(c) - y * Math.sin(c), x * Math.sin(c) + y * Math.cos(c)]
+  ;[x, z] = [x * Math.cos(b) + z * Math.sin(b), -x * Math.sin(b) + z * Math.cos(b)]
+  ;[y, z] = [y * Math.cos(a) - z * Math.sin(a), y * Math.sin(a) + z * Math.cos(a)]
+  return part('mesh', size.map((v, i) => v * k[i]) as Vec3, [at[0] + x, at[1] + y, at[2] + z], material, { mesh: name, ...extra })
 }
 
 export const say = (text: string, size: [number, number], at: Vec3, material: string, extra?: Extra) => part('text', [...size, 0.004], at, material, { text, ...extra })
