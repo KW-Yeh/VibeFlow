@@ -168,3 +168,52 @@ conventions"). Each note pins the decisions behind one feature; its spec under
     engine and into the designer's guide (`themeGuide`), which a test compares; every new field is optional, because
     themes people already have must still pass.
   - A designer may write its own `theme.json` without asking even with Auto Mode off; everything else follows the setting.
+- **Provisioning at launch**: a card's branch + worktree are created by
+  `ensureProvisioned` in `service.ts` when `pty:start` carries a launch intent, or
+  when an In Progress card opens an extra terminal without a worktree — never
+  at creation (except non-backlog CLI cards), so the branch starts from the base
+  as it is when work starts. Both
+  paths stamp `provisionedAt`; use it, not `launchedAt` (= the agent ran, which
+  drives auto-resume), to ask whether a card ever had a branch. A failed
+  attempt puts the card back in Backlog with `launchedAt` cleared and the reason
+  in `launchError`. A shell `pty:start` on an unprovisioned card is refused rather
+  than falling back to the project checkout. Attachments of an unprovisioned card
+  live in `<workspace>/.attachments/<taskId>/` (`taskAttachmentStagingPath`).
+  npm dependencies are installed from the worktree's own lockfile (`worktree-deps.ts`), never copied
+  from the main checkout; `dependencies: { status: 'pending' }` on the card or factory task keeps every
+  session waiting and survives a host that ended mid-install. Remove a worktree only after `cancelInstall`.
+  An `inPlace` card runs in the user's own folder: `gitWorktree()` returns nothing
+  for it, and nothing that tears a card down may remove or rewrite that folder.
+- **The store is v7** (`STATE_VERSION`): `release`, `batches`, `reports` are added
+  by field in `migrateStore`, and a board that still has an `inventory` column (v5,
+  or rewritten by a v5 binary) has its cards moved to the head of Backlog —
+  準備開工 kept, the inventory statuses and limit waits dropped, the person's inventory
+  context appended to the description. v7 removed the Agent page (`retireAgentCrew`):
+  members, pipelines, retros, skin cards and `<store>/agents|skins|skin-cards|pipeline/`
+  go; a card a member or pipeline was running stays with a line saying so. Read a board
+  through `normalizeBoard` and iterate `COLUMN_IDS`, never a hard-coded column list.
+- **The factory is not the board** (specs: `docs/features/agent-canvas/`,
+  `docs/features/factory-autopilot/`, `docs/features/factory-first/`; the last one wins).
+  How its sessions end, come back and are told things: "Factory sessions" above. Its state is
+  `<userData>/canvas-state.json` + `<userData>/canvas/` (`canvas-store.ts`), driven by
+  `canvas-engine.ts`; the board's store never reads it, and canvas tasks never appear on the
+  board, in the workspace or in the board's attention list (the renderer builds the canvas's
+  decision bar itself in `lib/canvas-view.ts`). Sessions are keyed `canvas_r_<id>` (`_<n>` for
+  a large order's later roles: ask `researchSessionKey(research)`, never build it) /
+  `canvas_n_<taskId>_<seq>` and started by core; the renderer only attaches
+  (`TaskTerminal attach`), and must never `pty:kill` them. One `TaskDrawer` serves plans and tasks and stays mounted, so
+  closing it, switching tabs or widening it never remounts a terminal. `canvas.ts`,
+  `canvas-adjust.ts` and `canvas-night.ts` are renderer-safe. Changing `builtinNodes` needs a
+  higher `BUILTIN_REVISION`.
+- **Terminal**: `task-terminal.tsx` dynamically imports xterm inside `useEffect`
+  (xterm touches the DOM; never import at module top). PTY lifecycle is tied to mount —
+  pages switch with `hidden`, never by unmounting. A running card's workspace stays
+  mounted once opened; any other card's only while selected, so deselecting it kills
+  its shell.
+  The terminal scrollbar (`TerminalScrollbar`) reads tmux history (`pty:scroll-state`),
+  so Claude launches carry `CLAUDE_CODE_DISABLE_ALTERNATE_SCREEN=1` in their session
+  settings (`buildClaudeSettings`): fullscreen draws on the alternate screen and leaves
+  no history. The cost is that the input box follows the content height instead of
+  being pinned to the bottom of the pane. `settings.claudeFullscreen` (Settings ›
+  模型與 Agent, off by default) swaps that for `tui: "fullscreen"` and gives up the
+  scrollbar's history (spec: `docs/features/claude-fullscreen/`).

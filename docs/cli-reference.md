@@ -385,3 +385,17 @@ else
 fi
 ```
 
+## Less common commands
+
+The everyday ones are in [AGENTS.md](../AGENTS.md).
+
+| Task | Command | Notes |
+|---|---|---|
+| One-click start | `./start.command` / `start.cmd` | macOS/Linux / Windows; a double-click works for both. Same steps: `npm ci` only when `package-lock.json` is newer than the last install, then `npm run build:web` and `npm start` (extra args pass through). |
+| Build npm package | `npm run build:npm` | esbuild bundle of core+cli+tui + the Web UI into `dist-npm/`; then `npm pack ./dist-npm`. Never `npm publish` locally — CI publishes with provenance. |
+| Phone app (手機遠端) | `npm run build:mobile`; `npm run relay:setup` / `npm run relay:deploy` | The app the relay serves, into `dist-mobile/`; the other two deploy it and the relay to the user's own Cloudflare account, so only on the user's word (`docs/features/mobile-remote/setup.md`). `-- --dry-run` checks without deploying |
+| Doctor | `npm run doctor` | Environment checks; `-- --skip agents` where no agent CLI is installed |
+| Update npm install | `vibeflow update` | Only from the globally installed npm package; installs its `@latest` release and asks the user to restart a running host. Source, npx, and local installs are refused. |
+| Create task via CLI | `npm run vibeflow -- task create --project <path> --title <text> --prompt <text> --profile dev` | Creates a board card plus git branch/worktree; use `--profile dev` for the dev store and omit it for the default store. `--help` lists every option |
+| Renderer build only | `cd renderer && NODE_ENV=production npx next build` | Same output as `npm run build:web` (`../app`). Uses the default Turbopack compiler for local development. |
+| Renderer build only (restricted runner) | `npm run build:renderer:webpack` | Same renderer build but forces `next build --webpack`; use this in Codex sandbox, Docker, or CI when Turbopack IPC / port binding is blocked. |

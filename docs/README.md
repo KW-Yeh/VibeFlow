@@ -10,6 +10,7 @@ or with `AGENTS.md`, the code and `AGENTS.md` are right.
 
 | Document | What it is |
 |---|---|
+| [code-map.md](code-map.md) | What each file in `packages/`, `renderer/`, `test/` and `docs/` is for. |
 | [DESIGN.md](DESIGN.md) | Design-system reference (colors, type, radius, components). `renderer/styles/globals.css` derives its tokens from it; `test/ui-consistency.test.mjs` enforces the radius ladder. |
 
 ## Plans (decision records)
