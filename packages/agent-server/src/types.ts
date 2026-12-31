@@ -23,7 +23,7 @@ export interface AgentProfile {
   agentCli: AgentCliId
   model?: string
   effort?: AgentEffort
-  /** The one project it may read, and send work orders for. */
+  /** The folder it may read, and send work orders for: a project, or a folder with several in it. */
   projectPath?: string
 }
 

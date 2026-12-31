@@ -13,20 +13,27 @@ import { basenameFromPath } from '@/lib/workspace-path'
 const PICK = '\0pick'
 
 /** The project of new work in one control: a recent one, or any other folder. */
-export function ProjectSelect({ value, recent, disabled, onChange }: { value: string | null; recent: RecentProjectEntry[]; disabled: boolean; onChange: (path: string) => void }) {
+export function ProjectSelect({ value, recent, disabled, label = '專案資料夾', placeholder = '選擇專案', onChange }: {
+  value: string | null
+  recent: RecentProjectEntry[]
+  disabled: boolean
+  label?: string
+  placeholder?: string
+  onChange: (path: string) => void
+}) {
   const known = value && !recent.some((p) => p.path === value) ? [{ path: value, name: basenameFromPath(value) }, ...recent] : recent
   const twice = (name: string) => known.filter((p) => p.name === name).length > 1
   return (
     <Select
       name="project-folder"
-      aria-label="專案資料夾"
+      aria-label={label}
       title={value ?? undefined}
       value={value ?? ''}
       disabled={disabled}
-      placeholder="選擇專案"
+      placeholder={placeholder}
       onChange={(next) => {
         if (next !== PICK) onChange(next)
-        else void pickFolder('選擇專案資料夾').then((path) => path && onChange(path))
+        else void pickFolder(`選擇${label}`).then((path) => path && onChange(path))
       }}
       className="h-8 w-44 px-2 py-1 text-sm"
       options={[

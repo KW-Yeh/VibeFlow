@@ -12,6 +12,7 @@ VibeFlow agent — agents that stay, and the goals they work on until they are m
 Usage:
   vibeflow agent list                         Agents, what they are doing, and the ids of their chats
   vibeflow agent create --name <name> [--cli claude|codex] [--model <m>] [--project <path>] [--personality <text>]
+                                              --project: a project, or a folder with several in it
   vibeflow agent delete <agent>
   vibeflow agent say <agent|room> <text>      Talk to an agent or a room (all = the lobby); --rounds <n> for a room.
                                               --queue waits for the current turn, --instead stops it
@@ -36,7 +37,8 @@ Usage:
 What an agent runs itself, as \`vf-agent\` (only inside a run, and only for that run):
   vf-agent report continue|done --note <text>    vf-agent report ask --text <text>
   vf-agent report wait --minutes <n> --text <text>    vf-agent report criteria --file .criteria.json
-  vf-agent plan --file <file>    vf-agent handoff --file <file>    vf-agent later --minutes <n> --text <text>
+  vf-agent plan --file <file>    vf-agent handoff [--project <path>] --file <file>
+  vf-agent later --minutes <n> --text <text>
 
 Options:
   --store-path <dir>     Defaults to VIBEFLOW_STORE_DIR
@@ -298,7 +300,7 @@ async function goalCommand(api: AgentServerClient, s: ServerSnapshot, what: stri
 async function ownCommand(api: AgentServerClient, token: string, scope: string, rest: string[], v: Values): Promise<Record<string, unknown>> {
   const minutes = () => number(need(v.minutes, '--minutes'), '--minutes')
   if (scope === 'plan') return api.report({ token, kind: 'plan', text: body(v) })
-  if (scope === 'handoff') return api.report({ token, kind: 'handoff', text: body(v) })
+  if (scope === 'handoff') return api.report({ token, kind: 'handoff', text: body(v), ...(v.project === undefined ? {} : { project: v.project }) })
   if (scope === 'later') return api.report({ token, kind: 'later', minutes: minutes(), text: body(v) })
   const [kind] = rest
   switch (kind) {

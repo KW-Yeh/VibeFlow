@@ -148,12 +148,13 @@ export function AgentForm({ start, themeId, theme, onDraft, onSaved, onCancel, o
           <textarea rows={3} value={draft.instructions} maxLength={LIMITS.instructions} placeholder="例如：回答用條列；改檔案前先問我" onChange={(event) => patch({ instructions: event.target.value })} className={FIELD} />
         </Field>
         <div className="flex flex-col gap-1.5">
-          <span className="text-sm font-medium">可以存取的專案</span>
+          <span className="text-sm font-medium">可以使用的資料夾</span>
           <div className="flex items-center gap-2">
-            <ProjectSelect value={draft.projectPath ?? null} recent={recent} disabled={busy} onChange={(projectPath) => patch({ projectPath })} />
+            <ProjectSelect value={draft.projectPath ?? null} recent={recent} disabled={busy} label="可以使用的資料夾" placeholder="選擇資料夾" onChange={(projectPath) => patch({ projectPath })} />
             {draft.projectPath && <Button type="button" size="sm" variant="ghost" className="text-sm" onClick={() => patch({ projectPath: undefined })}>清除</Button>}
           </div>
-          <span className="text-xs text-muted-foreground">沒有選擇時，它只有自己的資料夾</span>
+          {draft.projectPath && <span className="break-all font-mono text-xs text-muted-foreground">{draft.projectPath}</span>}
+          <span className="text-xs text-muted-foreground">可以選一個專案，或放了好幾個專案的上層資料夾。它能讀裡面的檔案，並替其中任何一個專案開工廠訂單，但不會直接修改。沒有選擇時，它只有自己的資料夾</span>
         </div>
         <RunFields value={draft} onChange={patch} />
         {draft.id && onDeleted && (

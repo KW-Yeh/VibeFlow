@@ -302,6 +302,8 @@ lists every option. An agent or room is named by its id or its name, a goal by i
 - `POST http://127.0.0.1:<port>/hooks/<id>` with `Authorization: Bearer <secret>`: this computer only, 64 KB, 10 a minute
 
 Inside a run the agent has `vf-agent report | plan | handoff | later`, which works for that run only.
+`vf-agent handoff --project <path>` picks the project of the order: a Git project in the agent's folder
+(`agent create --project`), absolute or relative to that folder. It can be left out when there is only one.
 
 `vibeflow autostart on|off|status` starts the host at login without a browser: a LaunchAgent on macOS, a Run key on
 Windows. Only for the globally installed npm package, because a checkout or an npx cache may be gone at the next login.

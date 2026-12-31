@@ -48,7 +48,7 @@ test('a host that ends at any single write goes on by itself, and sends no order
     crashes.push({ dir: to, orders: [...f.orders] })
   }
   h.call('settings', { review: false })
-  const agentId = h.agent({ projectPath: h.dir })
+  const agentId = h.agent({ projectPath: makeTmpDirSync('vf-proj-') })
   const { id } = h.call('goal:create', { agentId, text: '做事', criteria: [{ kind: 'file', text: 'done.txt' }, { kind: 'judge', text: '好' }] })
   fs.renameSync = (...a) => { real.rename(...a); crash() }
   fs.appendFileSync = (...a) => { real.append(...a); crash() }

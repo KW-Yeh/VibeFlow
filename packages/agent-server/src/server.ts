@@ -16,6 +16,7 @@ import { createMemory, NEW_MEMORY, USER } from './memory'
 import { REVIEW_SCHEMA, REVIEW_SYSTEM, recordText, reviewPrompt } from './prompts'
 import { gist, proposalsFrom } from './review'
 import { addShared, deleteShared, listShared, readBase64, readShared } from './shared'
+import { isWithin, projectFor } from './scope'
 import { createStore, isId, writeDurable, type Draft } from './store'
 import { nextCron } from './triggers'
 import {
@@ -321,7 +322,7 @@ export function createAgentServer(deps: AgentServerDeps) {
     if (!engine.threadOf(e.threadId) || (goal && GOAL_OVER.includes(goal.status))) return engine.commit(also)
     // In a room it is for the one who sent it.
     const started = store.events(e.threadId).find((x) => x.type === 'run-started' && x.runId === e.runId)
-    engine.post(e.threadId, '你交給工廠的工作結束了。', {
+    engine.post(e.threadId, `你交給工廠的工作結束了（專案：${path.basename(e.projectPath)}）。`, {
       ...(started?.type === 'run-started' ? { to: started.agentId } : {}),
       source: 'factory', external: said, level: 2,
       also(d) {
@@ -451,14 +452,15 @@ export function createAgentServer(deps: AgentServerDeps) {
       case 'handoff': {
         only('step', 'reply')
         const agent = needAgent(job.agentId)
-        if (!agent.projectPath) fail('NO_PROJECT', '你沒有指定的專案，請使用者先在設定裡選一個')
+        if (!agent.projectPath) fail('NO_PROJECT', '你沒有可以使用的資料夾，請使用者先在設定裡選一個')
         const order = said(LIMITS.text)
+        const projectPath = projectFor(agent.projectPath!, p.project === undefined ? undefined : text(p.project, 'project', 4096, 1))
         // The same order for the same goal is the one already sent: a step that is done again asks again.
-        const before = store.state.effects.find((e) => e.threadId === job.threadId && e.text === order && (e.goalId || e.status !== 'settled'))
-        const effect: Effect = before ?? { id: randomUUID(), runId: run.id, threadId: job.threadId, ...(job.goalId ? { goalId: job.goalId } : {}), kind: 'factory', status: 'started', text: order, projectPath: agent.projectPath!, at: deps.now() }
+        const before = store.state.effects.find((e) => e.threadId === job.threadId && e.text === order && e.projectPath === projectPath && (e.goalId || e.status !== 'settled'))
+        const effect: Effect = before ?? { id: randomUUID(), runId: run.id, threadId: job.threadId, ...(job.goalId ? { goalId: job.goalId } : {}), kind: 'factory', status: 'started', text: order, projectPath, at: deps.now() }
         if (!before) engine.commit((d) => d.state.effects.push(effect))
         const id = before?.factoryId ?? await sendOrder(effect)
-        return { factoryId: id, note: before ? `這張工作單之前已經送出${before.status === 'settled' ? '，而且已經結束' : ''}，沒有重送。真的要再做一次，就寫明和上次有什麼不同。` : '已交給工廠。結束這一輪，做完會再叫你。' }
+        return { factoryId: id, note: before ? `這張工作單之前已經送出${before.status === 'settled' ? '，而且已經結束' : ''}，沒有重送。真的要再做一次，就寫明和上次有什麼不同。` : `已交給工廠（專案 ${projectPath}）。還有其他專案要改就接著送，否則結束這一輪，做完會再叫你。` }
       }
       default:
         return invalid('unknown report')
@@ -531,6 +533,8 @@ export function createAgentServer(deps: AgentServerDeps) {
     'agentServer:agent:save': (payload: unknown) => {
       const p = record(payload)
       const input = profile(p)
+      // Everything in that folder is read-only to it, and its own files must not be.
+      if (input.projectPath && isWithin(input.projectPath, paths.dir)) invalid('這個資料夾包含 VibeFlow 自己的資料，請選範圍小一點的資料夾')
       const now = deps.now()
       if (p.id !== undefined) {
         const old = needAgent(p.id)
