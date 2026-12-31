@@ -172,6 +172,10 @@ conventions"). Each note pins the decisions behind one feature; its spec under
     `scripts/make-habitat-meshes.mjs` to `public/habitat/meshes.bin` and the table `habitat-meshes.ts`. A name that has
     shipped stays, because copied themes hold it. All three built-in themes ship their light: after changing one, run
     `node scripts/bake-habitat.mjs <name>` (a test says so).
+  - A person's own theme gets its light in the background (`renderer/lib/habitat-bake.ts`, `lib/habitat/bake/worker.ts`):
+    a rough version, then the finished one, worked out in web workers, checked and kept by core
+    (`habitat/light/<id>.bin`, one a theme) and put on with `engine.setLight`, which never builds the world again.
+    What a bake holds for is told by `fingerprintOf`; what changes how light falls belongs in it.
   - The built-in themes (`habitat-farm.ts`, `habitat-office.ts`, `habitat-washitsu.ts`) are plain data written with the
     helpers of `habitat-build.ts`. A new shape, surface or effect goes into `habitat-theme.ts` with its check, into the
     engine and into the designer's guide (`themeGuide`), which a test compares; every new field is optional, because

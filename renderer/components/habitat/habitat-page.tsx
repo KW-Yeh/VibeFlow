@@ -24,8 +24,8 @@ import { IconButton } from '@/components/ui/icon-button'
 import { ViewTabs, type BoardView } from '@/components/ui/view-tabs'
 import { agentWaits } from '@/lib/agent-view'
 import { blankDraft, draftOf, freeColor, inkOn, readableAccent, residentsOf, type AgentDraft } from '@/lib/habitat-view'
-import { useBakedLight } from '@/lib/habitat-bake'
-import { bakedFile } from '@/lib/habitat/bake/load'
+import { useBackgroundBake, useBakedLight } from '@/lib/habitat-bake'
+import { lightFor } from '@/lib/habitat/bake/load'
 import type { Pace } from '@/lib/habitat/contract'
 import { agentServer, useAgentServer, useSpeaker } from '@/lib/use-agents'
 import { useConnected } from '@/lib/use-canvas'
@@ -182,9 +182,13 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
   const [paused, setPaused] = useState(false)
   const selected = agent?.id ?? doer?.id ?? null
   const [baked, setBaked] = useBakedLight()
-  const hasBake = useMemo(() => Boolean(drawn && bakedFile(drawn.theme)), [drawn])
+  const shownTheme = habitatState?.themes.find((t) => t.id === drawn?.id) ?? null
+  const ownLight = shownTheme?.light ?? null
+  // Every push from core brings new objects; only another file is other light.
+  const lit = useMemo(() => (drawn ? lightFor(drawn.theme, drawn.models, drawn.id, ownLight) : null), [drawn, ownLight?.version])
+  const lightWork = useBackgroundBake({ drawn, light: ownLight, wanted: baked && !failure && shownTheme?.builtin === false, changing: shownTheme?.designer?.status === 'working' })
   const [pace, setPace] = useState<Pace | null>(null)
-  const measuring = panel.kind === 'themes' && panel.at === 'list' && hasBake
+  const measuring = panel.kind === 'themes' && panel.at === 'list' && (lit !== null || shownTheme?.builtin === false)
   useEffect(() => { setPace(null) }, [measuring, baked])
   const discussing = Boolean(room?.talk)
   useEffect(() => { setPaused(false) }, [room?.id, selected])
@@ -324,7 +328,7 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
                   {panel.kind === 'place' && panel.at === 'triggers' && <TriggerList state={server} onNew={(what) => go({ kind: 'trigger', what })} onEdit={(id) => go({ kind: 'trigger', what: 'schedule', id })} />}
                   {panel.kind === 'place' && panel.at === 'server' && <ServerSettingsPanel state={server} />}
                   {panel.kind === 'trigger' && <TriggerForm key={`${panel.what}-${panel.id}`} kind={panel.what} state={server} start={server.schedules.find((s) => s.id === panel.id)} onDirty={markDirty} onDone={() => go({ kind: 'place', at: 'triggers' })} />}
-                  {panel.kind === 'themes' && panel.at === 'list' && <ThemeList state={habitatState} light={measuring && !failure ? { baked, onBaked: setBaked, pace } : null} onNew={() => go({ kind: 'themes', at: 'new' })} onTerminal={(themeId) => go({ kind: 'designer', themeId })} />}
+                  {panel.kind === 'themes' && panel.at === 'list' && <ThemeList state={habitatState} light={measuring && !failure ? { baked, onBaked: setBaked, pace, work: lightWork, rough: lit?.rough ?? false } : null} onNew={() => go({ kind: 'themes', at: 'new' })} onTerminal={(themeId) => go({ kind: 'designer', themeId })} />}
                   {panel.kind === 'assets' && panel.at === 'list' && <AssetList state={habitatState} onOpen={(name) => go({ kind: 'asset', name })} onAdd={() => go({ kind: 'assets', at: 'add' })} onMaker={() => go({ kind: 'assets', at: 'maker' })} />}
                   {panel.kind === 'assets' && panel.at === 'add' && <AssetForm state={habitatState} onDirty={markDirty} onAdded={(name) => setPanel({ kind: 'asset', name })} onCancel={() => go({ kind: 'assets', at: 'list' })} />}
                   {panel.kind === 'assets' && panel.at === 'maker' && <MakerPanel state={habitatState} onTerminal={() => go({ kind: 'assets', at: 'terminal' })} />}
@@ -349,7 +353,7 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
                   selected={selected ?? speaker}
                   active={active}
                   following={follows && !paused}
-                  baked={baked}
+                  light={baked ? lit : null}
                   measuring={measuring}
                   onPace={setPace}
                   onFollowing={(on) => { setFollows(on); setPaused(false) }}

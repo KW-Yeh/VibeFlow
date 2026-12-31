@@ -4,11 +4,14 @@ import fs from 'node:fs'
 import path from 'node:path'
 import zlib from 'node:zlib'
 import { fileURLToPath } from 'node:url'
+import { LIGHT_LIMITS } from '../packages/core/src/habitat-light.ts'
 import { FARM_THEME } from '../packages/core/src/habitat-farm.ts'
 import { OFFICE_THEME } from '../packages/core/src/habitat-office.ts'
 import { WASHITSU_THEME } from '../packages/core/src/habitat-washitsu.ts'
 import { BAKED } from '../renderer/lib/habitat/bake/baked.ts'
-import { fingerprintOf, packBake, toRgb9e5, unpackBake } from '../renderer/lib/habitat/bake/format.ts'
+import { gridOf } from '../renderer/lib/habitat/bake/area.ts'
+import { lightFor } from '../renderer/lib/habitat/bake/load.ts'
+import { encodeBake, fingerprintOf, packBake, toRgb9e5, unpackBake } from '../renderer/lib/habitat/bake/format.ts'
 import { buildTree, fillBuried, gather, SOLID } from '../renderer/lib/habitat/bake/trace.ts'
 import { BUILTIN_ASSETS } from '../packages/core/src/habitat-builtin-assets.ts'
 import { THINGS } from '../renderer/lib/habitat/things.ts'
@@ -18,7 +21,7 @@ const files = path.join(path.dirname(fileURLToPath(import.meta.url)), '..', 'ren
 
 test('light that ships belongs to a built-in theme as it is now', () => {
   assert.equal(Object.keys(BAKED).length, 3, 'every built-in theme has its light')
-  const themes = [FARM_THEME, OFFICE_THEME, WASHITSU_THEME].map(fingerprintOf)
+  const themes = [FARM_THEME, OFFICE_THEME, WASHITSU_THEME].map((theme) => fingerprintOf(theme))
   for (const [fingerprint, file] of Object.entries(BAKED)) {
     assert.ok(themes.includes(fingerprint), `${file} was baked from another version of its theme: run node scripts/bake-habitat.mjs ${path.basename(file, '.bin')}`)
     assert.ok(fs.statSync(path.join(files, file)).size < 5e6, `${file} is over 5 MB`)
@@ -40,17 +43,51 @@ test('a bake holds for a theme until something that carries or stops light chang
   assert.notEqual(change((t) => { Object.values(t.materials)[0].color = '#123456' }), as)
   assert.notEqual(change((t) => { t.sky.sunTurn += 5 }), as)
   assert.notEqual(change((t) => { t.placements = [] }), as)
+  const theme = miniTheme(), using = (models) => fingerprintOf(theme, models)
+  assert.equal(using({}), as)
+  assert.notEqual(using({ sofa: 'v1' }), as)
+  assert.notEqual(using({ sofa: 'v1' }), using({ sofa: 'v2' }), 'a model that was replaced')
+  assert.equal(using({ sofa: 'v1', lamp: 'v1' }), using({ lamp: 'v1', sofa: 'v1' }))
 })
 
 test('a bake is read back as it was written, and nothing else is taken for one', () => {
   const grid = { from: [-1, 0, 2], cell: 0.25, count: [2, 1, 3] }
-  const bake = { fingerprint: '0123456789abcd', grid, colour: Uint32Array.from({ length: 6 }, (_, i) => i * 1e8), lean: Uint8Array.from({ length: 24 }, (_, i) => i) }
+  const bake = { fingerprint: '0123456789abcd', rough: false, grid, colour: Uint32Array.from({ length: 6 }, (_, i) => i * 1e8), lean: Uint8Array.from({ length: 24 }, (_, i) => i) }
   const bytes = packBake(bake)
   assert.deepEqual(unpackBake(bytes.buffer), bake)
+  assert.equal(unpackBake(packBake({ ...bake, rough: true }).buffer).rough, true)
   assert.equal(unpackBake(bytes.slice(0, -1).buffer), null)
   assert.equal(unpackBake(new ArrayBuffer(8)), null)
   bytes[0] ^= 1
   assert.equal(unpackBake(bytes.buffer), null)
+})
+
+test('light that ships goes before what this computer worked out, and either only for the theme as it is', () => {
+  const theme = miniTheme(), fingerprint = fingerprintOf(theme), light = { fingerprint, rough: true, version: 'abc' }
+  assert.equal(lightFor(theme), null)
+  assert.deepEqual(lightFor(theme, {}, 'mine', light), { url: '/habitat-assets/mine/light.bin?v=abc', fingerprint, rough: true })
+  assert.equal(lightFor({ ...theme, lamps: [{ at: [0, 1, 0], color: '#ffffff', power: 1, range: 2 }] }, {}, 'mine', light), null)
+  const copy = { ...FARM_THEME, name: '我的農場' }
+  assert.equal(lightFor(copy, {}, 'mine', { ...light, fingerprint: fingerprintOf(copy) }).url, '/habitat/farm.bin')
+})
+
+test('the grid of a person\'s theme covers where its characters go and its lamps, within what a graphics card is given', () => {
+  const theme = miniTheme(), box = { count: 1, corners: new Float32Array([0, 2.5, 0, 1, 2.5, 0, 0, 2.5, 1]), stuff: new Float32Array([0, 0, 0, 0, 0, SOLID]) }
+  const endOf = ({ from, cell, count }) => from.map((v, k) => v + count[k] * cell)
+  const small = gridOf(theme, box), end = endOf(small)
+  assert.ok(small.from[0] <= -4.5 && end[0] >= 4.5 && small.from[2] <= -4.5 && end[2] >= 4.5 && end[1] >= 2.8 && end[1] < 3.1)
+  assert.ok(gridOf(theme, box, 1.5).cell > small.cell * 1.49)
+  const wide = { ...theme, ground: { ...theme.ground, size: [200, 200] }, roam: [[0, 0, 150, 150]], lamps: [{ at: [-80, 2, 0], color: '#ffffff', power: 1, range: 6 }] }
+  const far = gridOf(wide, box)
+  assert.ok(far.from[0] <= -82 && endOf(far)[0] >= 77)
+  for (const { count } of [small, far]) assert.ok(count.reduce((a, b) => a * b) < LIGHT_LIMITS.cells, `${count}`)
+})
+
+test('what was gathered is packed as light, lean and share of the open sky', () => {
+  const grid = { from: [0, 0, 0], cell: 1, count: [2, 1, 1] }
+  const bake = encodeBake(new Float32Array([1, 1, 1, 0, 1, 0, 1, 0.25, 0.25, 0.25, -2, 0, 0, 1]), grid, 1, '0123456789abcd', true)
+  assert.equal(bake.colour[0], toRgb9e5(1, 1, 1))
+  assert.deepEqual([...bake.lean], [128, 255, 128, 255, 1, 128, 128, 64])
 })
 
 test('light in 32 bits stays within half a percent of the brightest colour', () => {

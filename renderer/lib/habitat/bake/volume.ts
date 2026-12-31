@@ -6,7 +6,8 @@ import type { Bake } from './format'
 const FADE = 1.2
 
 export interface Volume {
-  uniforms: Record<string, { value: unknown }>
+  /** By the name of its uniform. */
+  values: Record<string, unknown>
   dispose(): void
 }
 
@@ -23,13 +24,14 @@ export function createVolume({ grid, colour, lean }: Bake): Volume {
   light.type = THREE.UnsignedInt5999Type
   const size = new THREE.Vector3(...grid.count).multiplyScalar(grid.cell)
   return {
-    uniforms: {
-      uBakeLight: { value: light }, uBakeLean: { value: way },
-      uBakeFrom: { value: new THREE.Vector3(...grid.from) }, uBakeSize: { value: size }, uBakeCell: { value: grid.cell },
-    },
+    values: { uBakeLight: light, uBakeLean: way, uBakeFrom: new THREE.Vector3(...grid.from), uBakeSize: size, uBakeCell: grid.cell },
     dispose() { light.dispose(); way.dispose() },
   }
 }
+
+/** One set for a whole world, whatever volume is in it. */
+export const volumeUniforms = (volume: Volume | null): Record<string, { value: unknown }> =>
+  Object.fromEntries(['uBakeLight', 'uBakeLean', 'uBakeFrom', 'uBakeSize', 'uBakeCell'].map((key) => [key, { value: volume?.values[key] ?? null }]))
 
 export const VOLUME_HEAD = /* glsl */ `
 #define HAB_BAKED

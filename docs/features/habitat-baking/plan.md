@@ -73,6 +73,22 @@ node scripts/bake-habitat.mjs
 
 主題的指紋包含它用到的每個形狀的雜湊，所以只有用到的主題需要重烘；只改遠看的簡化版本時不必重烘。
 
+## 第 4 階段的檔案
+
+```
+packages/core/src/habitat-light.ts      檔頭與上限（不依賴其他模組）；core 用它檢查，頁面用它讀寫
+renderer/lib/habitat-bake.ts            `useBackgroundBake`：什麼時候開始、作廢、送去保存
+renderer/lib/habitat/bake/
+  background.ts   開幾個 worker、一次只讓一個視窗算
+  worker.ts       一個帶頭（建場景、分配、打包），其他的追光；彼此直接用 port 傳資料
+  survey.ts       主題 → 三角形、天空、燈；`scripts/bake-habitat.mjs` 用同一份
+  area.ts         格子要涵蓋哪裡、多細
+```
+
+資料流：worker → `habitat:light:save` → core 檢查後寫檔、更新 snapshot 的 `light` → 每個視窗的 `lightFor` 比對指紋 → 從 `/habitat-assets/<主題>/light.bin` 下載 → `engine.setLight(bake)`。
+
+`setLight` 第一次從即時換成烘焙時，先把材質切到烘焙、呼叫 `renderer.compile`、立刻切回來；所有 shader 都好了才真的切換。材質的 `customProgramCacheKey` 每次重新判斷，所以兩種 shader 都留著。
+
 ## 重新烘焙
 
 內建主題的物件、材質、光線或位置改了之後：
@@ -83,7 +99,7 @@ node scripts/bake-habitat.mjs washitsu --rays 400
 
 需要 Chrome（或用 `VIBEFLOW_E2E_EXECUTABLE` 指定）。不寫名稱就三個都烘。改了造型引擎（`world/`）的外觀時，指紋不會變，要把 `format.ts` 的 `BAKE_VERSION` 加一再重烘。
 
-替另一個內建主題加上烘焙：在腳本的 `THEMES` 加一筆，寫明要涵蓋的範圍。
+替另一個內建主題加上烘焙：在腳本的 `THEMES` 加一筆，寫明要涵蓋的範圍。`BAKE_VERSION` 加一也會讓使用者自己的主題在背景重算。
 
 ## 驗收紀錄
 
@@ -117,3 +133,17 @@ node scripts/bake-habitat.mjs washitsu --rays 400
 - 會晃的植物的影子仍然每幀重畫，是剩下的陰影繪製量之一。
 - 水面、粒子與體積光沒有用烘焙的光。
 - 燈關掉之後，燈在光滑表面上的亮點也不見了。
+
+### 第 4 階段（軟體繪圖，4 核心的 Linux 容器）
+
+| 項目 | 結果 |
+|---|---|
+| 改過光影的和室（約 44 萬個三角形、15.5 萬格），從停止修改到換上粗略版 | 約 45 秒，含等待的 10 秒 |
+| 同上，到換上細緻版 | 約 6 分半；畫面也由同一顆處理器繪製，實際的電腦應該更快 |
+| 即時換成烘焙，`setLight` 佔主執行緒 | 25–29 毫秒，12 個 shader 在背景編譯；之後再切換 0–2 毫秒 |
+| 換上後與一開始就用同一份光影 | 畫面看不出差別（辦公室） |
+| 自動範圍與手選的比較 | 農場、辦公室接近；和室自動範圍較小，不含遠處的庭園 |
+| 改主題、關掉視窗、兩個視窗 | 改了就停並重算；兩個視窗只有一個在算；關掉後另一個從細緻版接手 |
+| webpack 與 Turbopack 建置 | 背景程式都能執行 |
+
+已知：被視角藏起來的牆與紙門仍會留下接觸陰影，內建主題也一樣。沒有驗證：實際顯示卡上的速度與時間。

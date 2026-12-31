@@ -9,7 +9,7 @@ import { createHash, randomUUID } from 'node:crypto'
 import { ASSET_LIMITS, type HabitatAsset } from './habitat'
 import { ASSET_NAME } from './habitat-theme'
 import { measureModel, pictureSize, readModel } from './habitat-model'
-import { habitatFolder, removeFolder, writeWhole } from './habitat-store'
+import { habitatFolder, isHabitatId, removeFolder, themeLightPath, writeWhole } from './habitat-store'
 import { renameWithRetry } from './json-store'
 
 type Kept = Omit<HabitatAsset, 'usedBy'>
@@ -102,8 +102,12 @@ export function createAssets(now: () => number) {
   }
 }
 
-/** What the web server sends for `/habitat-assets/<name>/<model.glb|picture.png>`. */
+/** What the web server sends for `/habitat-assets/<name>/<model.glb|picture.png>`, and for `/habitat-assets/<theme id>/light.bin`. */
 export function assetFile(name: string, file: string): { file: string; contentType: string } | null {
+  if (file === 'light.bin') {
+    const light = isHabitatId(name) ? themeLightPath(name) : null
+    return light && fs.existsSync(light) ? { file: light, contentType: 'application/octet-stream' } : null
+  }
   const contentType = file === 'model.glb' ? 'model/gltf-binary' : file === 'picture.png' ? 'image/png' : null
   if (!contentType || !ASSET_NAME.test(name)) return null
   const full = path.join(assetDir(name), file)

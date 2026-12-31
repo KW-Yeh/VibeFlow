@@ -5,15 +5,17 @@
  */
 import fs from 'node:fs'
 import path from 'node:path'
-import { randomUUID } from 'node:crypto'
-import { ASSET_LIMITS, BUILTIN_THEMES, HABITAT_LIMITS, HABITAT_MAKER_KEY, habitatDesignerKey, type HabitatCli, type HabitatMaker, type HabitatSession, type HabitatSnapshot, type HabitatState, type HabitatStatus, type HabitatThemeEntry } from './habitat'
+import zlib from 'node:zlib'
+import { createHash, randomUUID } from 'node:crypto'
+import { ASSET_LIMITS, BUILTIN_THEMES, HABITAT_LIMITS, HABITAT_MAKER_KEY, habitatDesignerKey, type HabitatCli, type HabitatMaker, type HabitatSession, type HabitatSnapshot, type HabitatState, type HabitatStatus, type HabitatThemeEntry, type HabitatThemeLight } from './habitat'
 import { createAssets, type AssetWords } from './habitat-assets'
 import { assetsOf, BUILTIN_ASSETS, isBuiltinAsset, withBuiltinAssets } from './habitat-builtin-assets'
 import { MAKER_KIT } from './habitat-maker-kit'
+import { LIGHT_HEAD, LIGHT_LIMITS, readLightHead } from './habitat-light'
 import { MODEL_LIMITS } from './habitat-model'
 import { ASSET_NAME, checkTheme, LOOK_KEYS, THEME_LIMITS, type HabitatTheme, type Look, type ThemeProblem } from './habitat-theme'
 import { assetsText, designerFirstPrompt, designerSystemPrompt, makerFirstPrompt, makerGuide, makerSystemPrompt, problemsText, themeGuide, workshopProblemsText } from './habitat-prompts'
-import { habitatExists, habitatFolder, isHabitatId, keptThemePath, mutateHabitat, readHabitat, removeFolder, themeDir, writeWhole } from './habitat-store'
+import { habitatExists, habitatFolder, isHabitatId, keptThemePath, mutateHabitat, readHabitat, removeFolder, themeDir, themeLightPath, writeWhole } from './habitat-store'
 import { endsOnQuestion } from './canvas'
 import { isAgentEffort, type AgentEffort } from './effort'
 import type { LaunchSpec } from './launch'
@@ -398,6 +400,43 @@ export function createHabitat(deps: HabitatDeps) {
     themes.delete(id)
     removeFolder(themeDir(id))
     removeFolder(keptThemePath(id))
+    lights.delete(id)
+    removeFolder(themeLightPath(id))
+  }
+
+  // ---------------------------------------------------------------- light worked out by the page
+
+  /** What is kept for each theme, looked at once: only this host writes there. */
+  const lights = new Map<string, HabitatThemeLight | null>()
+
+  function lightIn(packed: Uint8Array): HabitatThemeLight | null {
+    try {
+      const head = readLightHead(zlib.gunzipSync(packed, { maxOutputLength: LIGHT_HEAD + LIGHT_LIMITS.cells * 8 }))
+      return head && { fingerprint: head.fingerprint, rough: head.rough, version: createHash('sha256').update(packed).digest('hex').slice(0, 12) }
+    } catch {
+      return null
+    }
+  }
+
+  function lightOf(id: string): HabitatThemeLight | null {
+    let light = lights.get(id)
+    if (light === undefined) {
+      try { light = lightIn(fs.readFileSync(themeLightPath(id))) } catch { light = null }
+      lights.set(id, light)
+    }
+    return light
+  }
+
+  /** Which theme it fits is told by its fingerprint: one that comes late, for the theme as it was, does no harm. */
+  function saveLight(payload: unknown): void {
+    const p = record(payload, 'payload'), { id } = requireOwnTheme(p.themeId)
+    const packed = base64(p.dataBase64, LIGHT_LIMITS.bytes), light = lightIn(packed) ?? invalid('not light worked out for a theme')
+    const before = lightOf(id)
+    // Another window may have been quicker.
+    if (before?.fingerprint === light.fingerprint && !before.rough && light.rough) return
+    writeWhole(themeLightPath(id), packed)
+    lights.set(id, light)
+    changed()
   }
 
   const drawable = (id: string): HabitatTheme | null => (isBuiltin(id) ? deps.builtins[id] : loaded(id).good)
@@ -544,7 +583,7 @@ export function createHabitat(deps: HabitatDeps) {
         ...s.themes.map((t): HabitatThemeEntry => {
           const { good, revision, problems } = loaded(t.id)
           return {
-            id: t.id, name: good?.name ?? '無法顯示的主題', description: good?.description ?? '', builtin: false, revision, problems, missing: missingOf(good),
+            id: t.id, name: good?.name ?? '無法顯示的主題', description: good?.description ?? '', builtin: false, revision, problems, missing: missingOf(good), light: lightOf(t.id),
             designer: {
               agentCli: t.agentCli, ...(t.model ? { model: t.model } : {}), ...(t.effort ? { effort: t.effort } : {}),
               status: statusOf(habitatDesignerKey(t.id), t),
@@ -701,6 +740,7 @@ export function createHabitat(deps: HabitatDeps) {
     },
     'habitat:theme:stop': (id: unknown) => stop(habitatDesignerKey(requireOwnTheme(id).id)),
     'habitat:theme:delete': (id: unknown) => deleteTheme(id),
+    'habitat:light:save': (payload: unknown) => saveLight(payload),
     'habitat:asset:builtins': () => BUILTIN_ASSETS,
     'habitat:asset:add': (payload: unknown) => addAsset(payload),
     'habitat:asset:picture': (payload: unknown) => {

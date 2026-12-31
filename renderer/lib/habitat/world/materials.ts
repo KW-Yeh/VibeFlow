@@ -1,6 +1,6 @@
 import * as THREE from 'three'
 
-import { VOLUME_HEAD, VOLUME_LIGHT, type Volume } from '../bake/volume'
+import { VOLUME_HEAD, VOLUME_LIGHT, volumeUniforms, type Volume } from '../bake/volume'
 import type { SharedUniforms } from '../contract'
 import { MACRO_LAYER, STRANDS_LAYER } from './surfaces'
 
@@ -41,8 +41,9 @@ interface Recipe {
   fragment?: Chunk[]
 }
 
-function patch<M extends THREE.Material>(material: M, recipe: Recipe): M {
-  material.customProgramCacheKey = () => `habitat-${recipe.key}`
+/** `baked`: whether, whenever it is compiled, it takes its light from a bake. */
+function patch<M extends THREE.Material>(material: M, recipe: Recipe, baked: () => boolean = () => false): M {
+  material.customProgramCacheKey = () => `habitat-${recipe.key}${baked() ? '-baked' : ''}`
   material.onBeforeCompile = (shader) => {
     Object.assign(shader.uniforms, recipe.uniforms)
     for (const [chunk, code] of recipe.vertex ?? []) shader.vertexShader = shader.vertexShader.replace(`#include <${chunk}>`, code)
@@ -50,7 +51,7 @@ function patch<M extends THREE.Material>(material: M, recipe: Recipe): M {
     shader.fragmentShader = shader.fragmentShader.replace('#include <opaque_fragment>', 'outgoingLight = min(outgoingLight, vec3(400.0));\ntotalSpecular = min(totalSpecular, vec3(400.0));\n#include <opaque_fragment>')
     for (const [chunk, code] of recipe.fragment ?? []) shader.fragmentShader = shader.fragmentShader.replace(`#include <${chunk}>`, code)
     shader.vertexShader = (recipe.vertexHead ?? '') + shader.vertexShader
-    shader.fragmentShader = (recipe.fragmentHead ?? '') + shader.fragmentShader
+    shader.fragmentShader = (baked() ? VOLUME_HEAD : '') + (recipe.fragmentHead ?? '') + shader.fragmentShader
   }
   return material
 }
@@ -303,6 +304,8 @@ export interface MaterialKit {
   /** Shadows of what bends in the wind or has holes. */
   swayDepth(): THREE.MeshDepthMaterial
   leafDepth(skinned?: boolean): THREE.MeshDepthMaterial
+  /** Everything made, and everything made from now on, takes its light from here; null = lit live. Another volume needs no new shaders, going to or from null does. */
+  setVolume(volume: Volume | null): void
   dispose(): void
 }
 
@@ -310,14 +313,16 @@ export const FUR_SHELLS = 16
 /** Metres within which every blade of grass is drawn. */
 export const GRASS_NEAR = 6
 
-export function createMaterials(shared: SharedUniforms, look: LookUniforms, maps: THREE.Texture, leaves: THREE.Texture, screenLayer: number, volume: Volume | null = null): MaterialKit {
+export function createMaterials(shared: SharedUniforms, look: LookUniforms, maps: THREE.Texture, leaves: THREE.Texture, screenLayer: number, first: Volume | null = null): MaterialKit {
   const made = new Set<THREE.Material>()
+  let baked = first !== null
+  const light = volumeUniforms(first)
   const common: Uniforms = {
     uTime: shared.uTime, uSunDir: shared.uSunDir, uSunColor: shared.uSunColor, uWind: shared.uWind,
     ...look, uMaps: { value: maps }, uScreen: { value: screenLayer },
-    ...volume?.uniforms,
+    ...light,
   }
-  const lit = <M extends THREE.Material>(material: M, recipe: Recipe): M => patch(material, volume ? { ...recipe, key: `${recipe.key}-baked`, fragmentHead: VOLUME_HEAD + (recipe.fragmentHead ?? '') } : recipe)
+  const lit = <M extends THREE.Material>(material: M, recipe: Recipe): M => patch(material, recipe, () => baked)
   const keep = <M extends THREE.Material>(material: M): M => {
     made.add(material)
     material.addEventListener('dispose', () => made.delete(material))
@@ -635,6 +640,13 @@ ${SUB('uGrassSub * (0.25 + 0.75 * vG.x)')}
 
     swayDepth: () => keep(depth(false)),
     leafDepth: () => keep(depth(true)),
+    setVolume(volume) {
+      if (volume) for (const key of Object.keys(light)) light[key].value = volume.values[key]
+      if (baked === (volume !== null)) return
+      baked = volume !== null
+      for (const material of made) material.needsUpdate = true
+    },
+
     dispose() { for (const material of [...made]) material.dispose() },
   }
 }

@@ -1,8 +1,9 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
 import path from 'node:path'
+import zlib from 'node:zlib'
 import fs from 'node:fs/promises'
-import { existsSync, readdirSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { execFileSync } from 'node:child_process'
 import { pathToFileURL } from 'node:url'
 import { createCore } from '../packages/core/src/service.ts'
@@ -17,6 +18,7 @@ import { MAKER_KIT } from '../packages/core/src/habitat-maker-kit.ts'
 import { makerGuide } from '../packages/core/src/habitat-prompts.ts'
 import { measureModel, pictureSize, readModel, writeModel } from '../packages/core/src/habitat-model.ts'
 import { makeTmpDir } from './support/tmp.mjs'
+import { packBake } from '../renderer/lib/habitat/bake/format.ts'
 import { miniTheme } from './support/habitat.mjs'
 
 const PNG = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64')
@@ -278,4 +280,41 @@ test('the maker is one agent: what it leaves in out/ comes into the library or i
   await next.call('maker:stop')
   assert.equal((await next.call('state')).maker.status, 'asleep')
   assert.deepEqual((await next.call('state')).assets.map((a) => a.name), ['mine'])
+})
+
+test('light the page worked out is kept with its theme, over a restart, until the theme goes', async (t) => {
+  const { call, storeDir, boot, core } = await setup(t)
+  const packed = (fingerprint, rough, more = {}) => zlib.gzipSync(packBake({ fingerprint, rough, grid: { from: [0, 0, 0], cell: 0.5, count: [2, 1, 1] }, colour: new Uint32Array(2), lean: new Uint8Array(8), ...more })).toString('base64')
+  const { id } = await call('theme:create', { name: '海邊', brief: '沙灘', base: 'farm', agentCli: 'claude' })
+  const lightOf = async (c = call) => (await c('state')).themes.find((x) => x.id === id)?.light
+  const save = (dataBase64, themeId = id) => call('light:save', { themeId, dataBase64 })
+  assert.equal(await lightOf(), null)
+  assert.equal(assetFile(id, 'light.bin'), null)
+
+  await save(packed('0123456789abcd', true))
+  const rough = await lightOf()
+  assert.deepEqual([rough.fingerprint, rough.rough], ['0123456789abcd', true])
+  await save(packed('0123456789abcd', false))
+  const fine = await lightOf()
+  assert.equal(fine.rough, false)
+  assert.notEqual(fine.version, rough.version)
+  await save(packed('0123456789abcd', true))
+  assert.deepEqual(await lightOf(), fine, 'a slower window does not undo it')
+  const { file } = assetFile(id, 'light.bin')
+  assert.equal(readFileSync(file).toString('base64'), packed('0123456789abcd', false))
+
+  const bad = Buffer.from('not light').toString('base64'), short = zlib.gzipSync(zlib.gunzipSync(Buffer.from(packed('0123456789abcd', false), 'base64')).subarray(0, -1)).toString('base64')
+  const bomb = zlib.gzipSync(Buffer.alloc(20_000_000)).toString('base64')
+  for (const data of [bad, short, bomb, packed('../../../../xx', false), 7]) await assert.rejects(save(data), { code: 'INVALID_REQUEST' })
+  await assert.rejects(save('A'.repeat(12_000_000)), { code: 'TOO_LARGE' })
+  await assert.rejects(save(packed('0123456789abcd', false), 'farm'), { code: 'BUILTIN_THEME' })
+  await assert.rejects(save(packed('0123456789abcd', false), '../farm'), { code: 'UNKNOWN_THEME' })
+  assert.deepEqual(await lightOf(), fine)
+  for (const name of ['..', '../themes', 'x']) assert.equal(assetFile(name, 'light.bin'), null)
+
+  core.shutdown()
+  const next = boot()
+  assert.deepEqual(await lightOf(next.call), fine)
+  await next.call('theme:delete', id)
+  assert.deepEqual(readdirSync(path.join(storeDir, 'habitat', 'light')), [])
 })

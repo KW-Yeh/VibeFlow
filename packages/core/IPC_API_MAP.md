@@ -283,6 +283,7 @@ Themes, their designers and which character an agent has in each: `<userData>/ha
 | `habitat:asset:add` | core | `habitat.addAsset({ name, label, source, author, license, dataBase64, replace? })` | One GLB, checked again here (`habitat-model.ts`); `NAME_TAKEN` without `replace`, `BAD_MODEL` with the reason |
 | `habitat:asset:picture` / `habitat:asset:delete` | core | `habitat.setAssetPicture(name, version, dataBase64)` / `habitat.deleteAsset(name)` | The picture is drawn by the page; it is left out when the model has changed since |
 | `habitat:maker:tell` / `habitat:maker:stop` | core | `habitat.tellMaker({ text, agentCli?, model?, effort? })` / `habitat.stopMaker()` | Session `habitat_m_maker`; what it writes to `workshop/out/` comes into the library by itself |
+| `habitat:light:save` | core | `habitat.saveLight(themeId, dataBase64)` | Light the page worked out for one of the person's themes, kept in `habitat/light/<id>.bin`; checked first, and a rough version never replaces a finished one. Read back over HTTP: `/habitat-assets/<id>/light.bin` |
 | `habitat:look:set` | core | `habitat.setLook(themeId, look)` | Replaces the person's strengths for that theme; `null` clears them |
 | `habitat:attach` | core | `habitat.attach({ sessionKey, cols?, rows? })` | As `canvas:attach` |
 

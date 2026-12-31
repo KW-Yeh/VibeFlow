@@ -22,8 +22,19 @@ export interface HabitatThemeEntry {
   problems: ThemeProblem[]
   /** Things of the library it names that are not there: a plain box stands in for each. */
   missing: string[]
+  /** Light the page has worked out for it, maybe for how it was before (own themes only). */
+  light?: HabitatThemeLight | null
   /** The agent that designs it (own themes only). */
   designer?: { agentCli: HabitatCli; model?: string; effort?: string; status: HabitatStatus }
+}
+
+export interface HabitatThemeLight {
+  /** Of the theme and models it was worked out for (renderer/lib/habitat/bake/format.ts). */
+  fingerprint: string
+  /** A quick first version; a finer one is to follow. */
+  rough: boolean
+  /** Changes with the file. */
+  version: string
 }
 
 /** A model of the person's own library (docs/features/habitat-baking). */
@@ -105,6 +116,8 @@ export interface HabitatApi {
   setCharacters(agentId: string, characters: Record<string, string> | null): Promise<void>
   /** null = back to the theme's own look. */
   setLook(themeId: string, look: Partial<Look> | null): Promise<void>
+  /** Keeps the light worked out for a theme of the person's: a packed file, base64. It takes the place of the one before. */
+  saveLight(themeId: string, dataBase64: string): Promise<void>
   builtinAssets(): Promise<readonly { name: string; label: string; theme: string }[]>
   /** A GLB that core checks before keeping. A name that is taken is refused unless `replace`. */
   addAsset(input: { name: string; label: string; source: string; author: string; license: string; dataBase64: string; replace?: boolean }): Promise<void>

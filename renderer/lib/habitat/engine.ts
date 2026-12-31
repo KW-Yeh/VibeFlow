@@ -17,7 +17,7 @@ const MAX_STEP = 0.1
 const reason = (err: unknown) => (err instanceof Error ? err.message : String(err))
 
 const INERT: HabitatEngine = {
-  setTheme() {}, setLook() {}, setResidents() {}, setCamera() {}, focus() {}, zoom() {}, home() {}, setInset() {}, setActive() {}, setReducedMotion() {}, setMeasuring() {}, dispose() {},
+  setTheme() {}, setLight() {}, setLook() {}, setResidents() {}, setCamera() {}, focus() {}, zoom() {}, home() {}, setInset() {}, setActive() {}, setReducedMotion() {}, setMeasuring() {}, dispose() {},
 }
 
 export const createEngine: CreateEngine = (canvas, events) => {
@@ -46,6 +46,8 @@ export const createEngine: CreateEngine = (canvas, events) => {
   let bake: Bake | null = null
   let models: Models = new Map()
   let people: Resident[] = []
+  /** Counts what `setLight` was asked for; an older one gives up. */
+  let asked = 0
   let reduced = false
   let active = false
   let lost = false
@@ -128,6 +130,36 @@ export const createEngine: CreateEngine = (canvas, events) => {
     before?.dispose()
   }
 
+  /** Shaders for baked light are made beside the frames: only once they all are is it put on. */
+  const relight = (next: Bake | null) => {
+    const mine = ++asked, on = world!, before = bake
+    if (next === before) return
+    const put = () => {
+      if (mine !== asked || disposed || world !== on) return
+      try {
+        on.setLight(next)
+        stage!.setBaked(next !== null)
+        bake = next
+      } catch (err) {
+        events.onError(`無法換上光影：${reason(err)}`)
+      }
+    }
+    if (before || !next || lost || broken) return put()
+    try {
+      on.setLight(next, true)
+      stage!.prepareBaked(camera)
+    } finally {
+      on.setLight(before, true)
+    }
+    const fresh = [...(renderer.info.programs ?? [])] as unknown as { isReady(): boolean }[]
+    const wait = () => {
+      if (mine !== asked || disposed || world !== on) return
+      if (lost || fresh.every((program) => program.isReady())) put()
+      else setTimeout(wait, 50)
+    }
+    setTimeout(wait, 50)
+  }
+
   const canDraw = () => active && !lost && !broken && !disposed && !document.hidden && width > 0 && height > 0 && world !== null
 
   const draw = (now: number) => {
@@ -187,8 +219,12 @@ export const createEngine: CreateEngine = (canvas, events) => {
   return {
     setTheme(next, light = null, things = new Map()) {
       if (disposed) return
+      asked++
       show(next, light, things)
       wake()
+    },
+    setLight(next) {
+      if (!disposed && world && stage) relight(next)
     },
     setLook(next) {
       look = next

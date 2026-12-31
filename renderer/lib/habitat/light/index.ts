@@ -98,9 +98,33 @@ class HabitatStage implements Stage {
     this.mirrors.setTheme(theme.mirrors, heightAt)
     this.particles.setTheme(theme.particles)
     this.post.setMiddle(theme.camera.orbit.to)
-    this.post.setLamps(this.lamps, this.shadedLamps.length, heightAt(0, 0))
+    this.post.setLamps(this.lamps, this.shadedLamps.length)
+    this.post.setFloor(heightAt(0, 0))
     this.setLook(this.look)
     this.fresh = true
+  }
+
+  setBaked(baked: boolean): void {
+    if (!this.theme || baked === this.baked) return
+    this.baked = baked
+    this.still.forget()
+    this.setLamps(this.theme.lamps)
+    this.post.setLamps(this.lamps, this.shadedLamps.length)
+    this.setLook(this.look)
+    this.fresh = true
+  }
+
+  prepareBaked(camera: THREE.Camera): void {
+    const { renderer } = this, target = renderer.getRenderTarget(), lit = this.lamps.filter((lamp) => lamp.visible)
+    // The number of lamps is written into every shader, and so is what is drawn into.
+    for (const lamp of lit) lamp.visible = false
+    renderer.setRenderTarget(this.post.scene)
+    try {
+      renderer.compile(this.scene, camera)
+    } finally {
+      for (const lamp of lit) lamp.visible = true
+      renderer.setRenderTarget(target)
+    }
   }
 
   private setLamps(lamps: readonly ThemeLamp[]): void {

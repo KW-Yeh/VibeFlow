@@ -23,7 +23,8 @@ export function buildWriting(theme: HabitatTheme): Writing {
     if (part.shape === 'text' && part.text) wanted.set(keyOf(part), { letters: [...part.text], down: downwards(part) })
   }
   const spots = new Map<string, { x: number; y: number; w: number; h: number; shape: number }>()
-  if (!wanted.size) return { texture: null, find: () => null, dispose() {} }
+  // Where light is worked out (bake/worker.ts) nothing is written, as nobody reads it.
+  if (!wanted.size || typeof document === 'undefined') return { texture: null, find: () => null, dispose() {} }
 
   const canvas = document.createElement('canvas')
   canvas.width = canvas.height = SIZE

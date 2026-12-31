@@ -48,6 +48,8 @@ export interface Inset {
 export interface HabitatEngine {
   /** `bake`: the theme's light worked out beforehand (bake/load.ts); without it everything is lit live. `models`: the library's that it names (assets/models.ts). */
   setTheme(theme: HabitatTheme, bake?: Bake | null, models?: Models): void
+  /** Other light for the theme there is, without building it again; null = lit live. The drawing goes on meanwhile. */
+  setLight(bake: Bake | null): void
   setLook(look: Look): void
   setResidents(residents: Resident[]): void
   setCamera(mode: CameraMode): void
@@ -111,6 +113,8 @@ export interface World {
   obstacles: readonly { x: number; z: number; radius: number }[]
   /** Noise, normal, roughness and subsurface act here. */
   setLook(look: Look): void
+  /** `keep` leaves the light before it at hand, to go back to. */
+  setLight(bake: Bake | null, keep?: boolean): void
   /** One character's meshes, joints as named groups under `root` (feet at the origin, facing +z). */
   buildCharacter(key: string, accent: string): CharacterRig
   /** Walls that stand between the camera and the scene step aside. */
@@ -130,6 +134,10 @@ export interface CharacterRig {
 /** Sky, sun, lamps, mirrors, particles and the post passes (lib/habitat/light). */
 export interface Stage {
   setTheme(theme: HabitatTheme, heightAt: (x: number, z: number) => number, baked?: boolean): void
+  /** The theme's lamps and sky come from a bake from now on, or no longer. */
+  setBaked(baked: boolean): void
+  /** Has the shaders made that a bake calls for, once the world is set to it; nothing on screen changes. */
+  prepareBaked(camera: THREE.Camera): void
   setLook(look: Look): void
   setReducedMotion(reduced: boolean): void
   resize(width: number, height: number, pixelRatio: number): void

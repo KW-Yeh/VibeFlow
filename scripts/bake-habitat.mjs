@@ -78,30 +78,12 @@ async function bake(name, { file, name: exported, from, to, cell }, format, rays
   })))
   const buried = cells.reduce((n, v, i) => n + (i % 7 === 0 && v < 0 ? 1 : 0), 0)
   format.fillBuried(cells, grid.count)
-
-  // What a surface facing any way would mirror under the open sky, to say how much of it is left at a cell.
-  let open = 0, weight = 0
-  const { sky } = scene
-  for (let y = 0; y < sky.height; y++) for (let x = 0; x < sky.width; x++) {
-    const w = Math.cos(((y + 0.5) / sky.height - 0.5) * Math.PI), i = (y * sky.width + x) * 3
-    open += w * (sky.data[i] * 0.2126 + sky.data[i + 1] * 0.7152 + sky.data[i + 2] * 0.0722)
-    weight += w
-  }
-  open /= weight
-  const count = nx * ny * nz
-  const colour = new Uint32Array(count), lean = new Uint8Array(count * 4)
-  for (let i = 0; i < count; i++) {
-    const c = cells.subarray(i * 7, i * 7 + 7)
-    colour[i] = format.toRgb9e5(c[0], c[1], c[2])
-    for (let k = 0; k < 3; k++) lean[i * 4 + k] = Math.round(128 + 127 * Math.max(-1, Math.min(1, c[3 + k])))
-    lean[i * 4 + 3] = Math.round(255 * Math.min(1, (c[0] * 0.2126 + c[1] * 0.7152 + c[2] * 0.0722) / open))
-  }
   const fingerprint = format.fingerprintOf(theme)
-  const packed = zlib.gzipSync(format.packBake({ fingerprint, grid, colour, lean }), { level: 9 })
+  const packed = zlib.gzipSync(format.packBake(format.encodeBake(cells, grid, scene.open, fingerprint, false)), { level: 9 })
   const out = path.join(root, 'renderer', 'public', 'habitat', `${name}.bin`)
   fs.mkdirSync(path.dirname(out), { recursive: true })
   fs.writeFileSync(out, packed)
-  console.log(`  ${path.relative(root, out)}: ${(packed.length / 1e6).toFixed(2)} MB (${((count * 8) / 1e6).toFixed(2)} MB in memory), ${buried} cells inside things, ${Math.round((Date.now() - started) / 1000)} s`)
+  console.log(`  ${path.relative(root, out)}: ${(packed.length / 1e6).toFixed(2)} MB (${((nx * ny * nz * 8) / 1e6).toFixed(2)} MB in memory), ${buried} cells inside things, ${Math.round((Date.now() - started) / 1000)} s`)
   return [fingerprint, `${name}.bin`]
 }
 
@@ -109,12 +91,8 @@ async function bake(name, { file, name: exported, from, to, cell }, format, rays
 async function readScene(file, exported) {
   const { chromium } = await import('playwright-core')
   const script = await load(`
-    import * as THREE from 'three'
     import { ${exported} as theme } from '../../../packages/core/src/${file}'
-    import { collectTriangles } from './bake/collect'
-    import { Screen } from './light/screen'
-    import { Sky } from './light/sky'
-    import { buildWorld } from './world'
+    import { openSky, surveyTheme } from './bake/survey'
     import { takeMeshes } from './world/meshes'
     const encode = (array: Float32Array) => {
       const bytes = new Uint8Array(array.buffer)
@@ -122,23 +100,10 @@ async function readScene(file, exported) {
       for (let i = 0; i < bytes.length; i += 32768) text += String.fromCharCode(...bytes.subarray(i, i + 32768))
       return btoa(text)
     }
-    const color = (c: THREE.Color, k: number) => [c.r * k, c.g * k, c.b * k]
     ;(window as any).read = (shapes: string) => {
       if (!takeMeshes(Uint8Array.from(atob(shapes), (c) => c.charCodeAt(0)))) throw new Error('meshes.bin is of another version: run node scripts/make-habitat-meshes.mjs')
-      const renderer = new THREE.WebGLRenderer()
-      if (!renderer.extensions.has('EXT_color_buffer_float')) throw new Error('This browser cannot draw the sky in high range')
-      const shared = { uTime: { value: 0 }, uSunDir: { value: new THREE.Vector3(0, 1, 0) }, uSunColor: { value: new THREE.Color() }, uWind: { value: new THREE.Vector2() } }
-      const world = buildWorld(theme, shared)
-      const sky = new Sky(renderer, new Screen(renderer), new THREE.Scene(), true, { value: 0 })
-      sky.setTheme(theme)
-      const pixels = sky.read(256, 128), data = new Float32Array(256 * 128 * 3)
-      for (let i = 0; i < 256 * 128; i++) for (let k = 0; k < 3; k++) data[i * 3 + k] = pixels[i * 4 + k] * theme.sky.ambient
-      const { corners, stuff } = collectTriangles(theme, world)
-      return {
-        theme, corners: encode(corners), stuff: encode(stuff), sky: encode(data),
-        sun: { towards: sky.towards.toArray(), color: color(sky.sunTint, sky.sunPower) },
-        lamps: theme.lamps.map((lamp) => ({ at: lamp.at, color: color(new THREE.Color(lamp.color), lamp.power), range: lamp.range })),
-      }
+      const scene = surveyTheme(theme, new Map())!
+      return { ...scene, theme, corners: encode(scene.triangles.corners), stuff: encode(scene.triangles.stuff), sky: encode(scene.sky.data), open: openSky(scene.sky), triangles: null }
     }`, { platform: 'browser', format: 'iife' })
   // The browser is found as the end-to-end tests find theirs.
   const executablePath = process.env.VIBEFLOW_E2E_EXECUTABLE
@@ -161,7 +126,7 @@ async function readScene(file, exported) {
     const corners = floats(got.corners)
     return {
       theme: got.theme,
-      scene: { triangles: { count: corners.length / 9, corners, stuff: floats(got.stuff) }, sun: got.sun, lamps: got.lamps, sky: { width: 256, height: 128, data: floats(got.sky) } },
+      scene: { triangles: { count: corners.length / 9, corners, stuff: floats(got.stuff) }, open: got.open, sun: got.sun, lamps: got.lamps, sky: { width: 256, height: 128, data: floats(got.sky) } },
     }
   } finally {
     await browser.close()

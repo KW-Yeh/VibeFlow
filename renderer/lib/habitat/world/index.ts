@@ -2,7 +2,8 @@ import * as THREE from 'three'
 
 import type { HabitatTheme, Look, Surface, ThemePlacement, ThemeStation } from '../../../../packages/core/src/habitat-theme'
 import { geometryOf, texturesOf, type Models } from '../assets/models'
-import { createVolume } from '../bake/volume'
+import type { Bake } from '../bake/format'
+import { createVolume, type Volume } from '../bake/volume'
 import type { BuildWorld, World } from '../contract'
 import { MeshBuffer, resolveStuff, type Stuff } from './buffer'
 import { characterMaker } from './character'
@@ -118,8 +119,15 @@ export const buildWorld: BuildWorld = (given, shared, bake = null, models = new 
   const maps = buildSurfaceMaps(usedSurfaces(theme))
   const leaves = buildLeafTexture()
   const look: LookUniforms = { uNoise: { value: 0 }, uNormal: { value: 0 }, uRough: { value: 0 }, uSub: { value: 0 }, uCaustic: { value: theme.style.effects?.caustics ?? 0 }, uRim: { value: new THREE.Color(theme.style.effects?.rim?.color ?? '#000000').multiplyScalar((theme.style.effects?.rim?.strength ?? 0) * 0.9) } }
-  const volume = bake && createVolume(bake)
-  const kit = createMaterials(shared, look, maps.texture, leaves, theme.materials && Object.values(theme.materials).some((m) => m.surface === 'screen') ? maps.layer('screen') : -1, volume)
+  let light = bake
+  const volumes = new Map<Bake, Volume>()
+  const volumeOf = (from: Bake | null): Volume | null => {
+    if (!from) return null
+    let volume = volumes.get(from)
+    if (!volume) { volume = createVolume(from); volumes.set(from, volume) }
+    return volume
+  }
+  const kit = createMaterials(shared, look, maps.texture, leaves, theme.materials && Object.values(theme.materials).some((m) => m.surface === 'screen') ? maps.layer('screen') : -1, volumeOf(bake))
   const known = new Map<string, Stuff>()
   const stuffOf = (name: string): Stuff => {
     let stuff = known.get(name)
@@ -308,6 +316,11 @@ export const buildWorld: BuildWorld = (given, shared, bake = null, models = new 
     heightAt: terrain.heightAt,
     obstacles,
     setLook,
+    setLight(next, keep = false) {
+      kit.setVolume(volumeOf(next))
+      light = next
+      if (!keep) for (const [each, volume] of volumes) if (each !== light) { volume.dispose(); volumes.delete(each) }
+    },
     buildCharacter: characters.build,
     // Wind and light arrive through the shared uniforms; only walls that step aside keep time here.
     update(dt, camera) {
@@ -329,7 +342,7 @@ export const buildWorld: BuildWorld = (given, shared, bake = null, models = new 
       for (const geometry of geometries) geometry.dispose()
       for (const each of pictures) each.dispose()
       kit.dispose()
-      volume?.dispose()
+      for (const volume of volumes.values()) volume.dispose()
       maps.texture.dispose()
       leaves.dispose()
       writing.dispose()
