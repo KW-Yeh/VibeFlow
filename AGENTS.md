@@ -294,4 +294,5 @@ feature branch — exactly the failure mode this rule is designed to prevent.
 - **Merging a higher `package.json` version into `main` publishes to npm**, then tags it and
   writes the GitHub release (`.github/workflows/release.yml`). Raise the version only when the
   user asks for a release, in a commit of its own (`npm version <x.y.z> --no-git-tag-version`),
-  and never push the tag yourself.
+  and never push the tag yourself. Title its pull request `chore: release v<x.y.z>`: with nothing but
+  the version in it, it goes by the tests its content passed before (`scripts/tested-commits.mjs`).
