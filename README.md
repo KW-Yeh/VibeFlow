@@ -8,7 +8,9 @@
 
 打開 VibeFlow 就是**工廠**：交辦一句話，agent 先讀專案、寫規格，你確認後依序實作、驗收、審查並開 Draft PR，需要你決定的時候才停下來。想自己指揮每一個 agent 時，也可以用**看板**：每張卡片是一個任務，卡片一開始，VibeFlow 就幫它開一條獨立的 Git 分支與 worktree，在裡面啟動 Claude Code 或 Codex，並把即時終端機放在卡片旁邊。好幾張卡可以同時跑，彼此不會改到同一份檔案，你的專案資料夾本身也不會被切換分支。
 
-[![觀看 93 秒的 VibeFlow 介紹影片：在 Agent 棲地討論，交給工廠完成（無聲音，有字幕）](docs/media/vibeflow-factory-thumb.jpg)](docs/media/vibeflow-factory-web.mp4)
+
+https://github.com/user-attachments/assets/321fdb0a-095b-491e-992c-8cb3567d91ca
+
 
 ```bash
 npm i -g @kw-yeh/vibeflow@latest
