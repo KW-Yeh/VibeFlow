@@ -341,7 +341,7 @@ export function PermissionAsk({ name, request, goal = false }: { name: string; r
       <Problem>{error}</Problem>
       <div className="flex flex-wrap gap-2">
         <Button size="sm" className="text-sm" disabled={busy} onClick={() => answer('once')}>允許一次</Button>
-        {goal && <Button size="sm" variant="outline" className="h-auto min-h-8 whitespace-normal py-1 text-left text-sm" disabled={busy} title={request.scope} onClick={() => answer('goal')}>這個目標都允許：{request.scope}</Button>}
+        {goal && <Button size="sm" variant="outline" className="h-auto min-h-8 whitespace-normal py-1 text-left text-sm" disabled={busy} title={request.scope} onClick={() => answer('goal')}>這個工作都允許：{request.scope}</Button>}
         <Button size="sm" variant="ghost" className="text-sm" disabled={busy} onClick={() => answer('deny')}>拒絕</Button>
       </div>
     </section>

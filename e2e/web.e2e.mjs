@@ -3073,8 +3073,8 @@ test('Web UI: habitat — on by default, switched off and on again, an agent goe
   assert.equal(await panel.getByRole('textbox', { name: '傳訊息給首席分析師' }).evaluate((el) => getComputedStyle(el).scrollbarWidth), 'none', 'a scrollbar would sit under the send button')
 
   // A goal without criteria: drafted, confirmed, a question, a permission, checked, reported.
-  await panel.getByRole('tab', { name: '目標' }).click()
-  await panel.getByRole('button', { name: '新增目標' }).click()
+  await panel.getByRole('tab', { name: '工作' }).click()
+  await panel.getByRole('button', { name: '新增工作' }).click()
   await panel.getByLabel('想要的結果').fill('寫一份離線同步的建議')
   await panel.getByRole('button', { name: '草擬完成條件' }).click()
   const waits = page.getByRole('navigation', { name: '等你處理' })
@@ -3103,8 +3103,8 @@ test('Web UI: habitat — on by default, switched off and on again, an agent goe
   await waits.waitFor({ state: 'detached' })
   await panel.getByRole('button', { name: '報告.md', exact: true }).click()
   await panel.getByText('發佈：allow').waitFor()
-  await panel.getByRole('button', { name: '回目標' }).click()
-  await panel.getByRole('button', { name: '所有目標' }).click()
+  await panel.getByRole('button', { name: '回工作' }).click()
+  await panel.getByRole('button', { name: '所有工作' }).click()
   await panel.getByRole('button', { name: /寫一份離線同步的建議/ }).getByText('完成').waitFor()
 
   const tool = (name) => page.locator(`[data-habitat-tool="${name}"]`)
@@ -3295,6 +3295,113 @@ test('Web UI: habitat — on by default, switched off and on again, an agent goe
   await page.locator('[data-canvas-page]').waitFor()
   assert.equal(await page.locator('[data-habitat-page]').count(), 0)
   assert.equal(JSON.parse(fs.readFileSync(path.join(storeDir, 'agent-server', 'state.json'), 'utf8')).agents.length, 2)
+  assert.deepEqual(errors, [])
+})
+
+/** A host over a store seeded by `seed`, its page at the habitat without a scene. */
+async function openHabitat(t, browser, seed) {
+  const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-habitat-work-e2e-'))
+  const [storeDir, fakeBin, home] = ['store', 'bin', 'home'].map((d) => path.join(tmp, d))
+  for (const d of [storeDir, fakeBin, home]) fs.mkdirSync(d, { recursive: true })
+  installFakeAgents(fakeBin)
+  const write = (name, value) => {
+    const file = path.join(storeDir, name)
+    fs.mkdirSync(path.dirname(file), { recursive: true })
+    fs.writeFileSync(file, typeof value === 'string' ? value : JSON.stringify(value))
+  }
+  write('vibeflow-state.json', { version: 7, board: { backlog: [], in_progress: [], done: [] }, settings: { autoMode: true, workstationPath: path.join(tmp, 'ws') } })
+  await seed({ tmp, storeDir, fakeBin, write })
+  const pathKey = Object.keys(process.env).find((k) => k.toLowerCase() === 'path') ?? 'PATH'
+  const host = spawn(
+    process.execPath,
+    [
+      '--experimental-strip-types', '--no-warnings',
+      '--import', pathToFileURL(path.join(root, 'test', 'support', 'register.mjs')).href,
+      path.join(root, 'packages', 'cli', 'src', 'bin.ts'),
+      '--store-path', storeDir, '--backend', 'pty', '--no-open',
+    ],
+    { env: { ...process.env, [pathKey]: `${fakeBin}${path.delimiter}${process.env[pathKey]}`, HOME: home, USERPROFILE: home, VIBEFLOW_WEB_DIR: webDir }, stdio: 'ignore' }
+  )
+  t.after(async () => {
+    host.kill()
+    await removeDir(tmp)
+  })
+  const lock = await waitForLock(storeDir)
+  const page = await openPage(browser, { viewport: { width: 1280, height: 900 } })
+  page.setDefaultTimeout(15_000)
+  const errors = []
+  page.on('pageerror', (err) => errors.push(err.message))
+  await page.addInitScript(() => {
+    const getContext = HTMLCanvasElement.prototype.getContext
+    HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return kind === 'webgl2' ? null : getContext.call(this, kind, ...rest) }
+  })
+  await page.goto(`http://127.0.0.1:${lock.port}/home/?view=habitat&token=${encodeURIComponent(lock.token)}`)
+  await page.getByText('這個瀏覽器沒有 WebGL2').waitFor()
+  return { page, errors, tmp, storeDir, lock }
+}
+
+const seededAgent = (id, name, more = {}) => ({ id, name, color: '#5b8bd9', personality: '', temperament: { energy: 50, warmth: 50, rigor: 50 }, strengths: [], instructions: '', agentCli: 'claude', createdAt: 1, updatedAt: 1, ...more })
+
+test('Web UI: habitat — an agent\'s work shows every order of it in the factory, and the way there (room-assignments 13, 14, 16)', { skip: !hasWeb && 'run npm run build:web first', timeout: 120_000 }, async (t) => {
+  const browser = await launchBrowser()
+  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
+  t.after(() => browser.close())
+  const { page, errors } = await openHabitat(t, browser, ({ tmp, write }) => {
+    const project = path.join(tmp, 'shop')
+    fs.mkdirSync(path.join(project, '.git'), { recursive: true })
+    const limits = { steps: 30, verifies: 3, activeMs: 7_200_000 }
+    const goal = (id, title, more) => ({ id, agentId: 'a1', title, text: title, criteria: [{ id: 'C1', kind: 'judge', text: '好' }], limits, used: { steps: 2, verifies: 0, activeMs: 60_000, inputTokens: 1, outputTokens: 1 }, grants: [], wakes: 0, createdAt: 5, ...more })
+    const effect = (id, text, more) => ({ id, runId: 'r', agentId: 'a1', threadId: 'goal-g1', goalId: 'g1', kind: 'factory', status: 'submitted', text, projectPath: project, factoryId: id, at: Number(id.slice(1)), ...more })
+    write('agent-server/state.json', {
+      version: 1, agents: [seededAgent('a1', '阿開', { projectPath: project })], rooms: [], threads: {}, jobs: [], runs: [], schedules: [], hooks: [], proposals: [], rejected: [], quota: {}, outbox: [], habitatMoved: 1,
+      goals: [
+        goal('g1', '讓商店可以離線使用', { status: 'waiting', waiting: { kind: 'factory', reason: '工作單交給工廠了，做完會繼續', at: 5 } }),
+        goal('g2', '比較三個離線同步的做法', { status: 'done', endedAt: 9 }),
+      ],
+      effects: [
+        effect('o1', '離線快取'), effect('o2', '同步佇列'), effect('o3', '修正離線時圖示不見，而且這張訂單的標題長到一行放不下，要能好好地截斷'),
+        ...[4, 5, 6].map((n) => effect(`o${n}`, `小調整 ${n}`, { status: 'settled', last: { id: `o${n}`, title: `小調整 ${n}`, outcome: 'done', items: [] } })),
+        effect('o7', '改 README', { threadId: 'all', goalId: undefined }),
+      ],
+    })
+    const task = (id, title, more) => ({ id: `t-${id}`, origin: id, title, projectPath: project, projectName: 'shop', after: [], status: 'done', createdAt: 1, runs: [], ...more })
+    const placement = { templateId: 'x', templateName: '一般', version: 1, placedAt: 1, rounds: {}, locks: [], index: 0, nodes: [{ id: 'n', kind: 'confirm', name: '人工確認', agent: 'claude', prompt: '', write: 'none', reads: [], checks: [] }] }
+    write('canvas-state.json', {
+      version: 1, templates: [], settings: { maxRunning: 2 },
+      researches: [{ id: 'p-o1', origin: 'o1', title: '離線快取', background: '離線快取', projectPath: project, projectName: 'shop', agent: 'claude', status: 'confirmed', createdAt: 1, sessionId: 's', baseline: [], sessionClosed: true, taskIds: ['t-a', 't-b'] }],
+      tasks: [
+        { ...task('a', '快取商品'), origin: undefined, researchId: 'p-o1', pr: { number: 11, url: 'https://github.com/acme/shop/pull/11', over: 'merged' } },
+        { ...task('b', '快取購物車'), origin: undefined, researchId: 'p-o1', status: 'waiting', placement, waiting: { kind: 'confirm', reason: '看過結果後，要通過嗎？', at: 1 } },
+        task('o2', '同步佇列', { pr: { number: 12, url: 'https://github.com/acme/shop/pull/12', over: 'closed' } }),
+        task('o3', '修正離線時圖示不見，而且這張訂單的標題長到一行放不下，要能好好地截斷', { status: 'confirmed', placement: undefined, suggestedLoop: 'x' }),
+        task('o7', '改 README', { pr: { number: 13, url: 'https://github.com/acme/shop/pull/13', over: 'merged' } }),
+      ],
+    })
+  })
+  const panel = page.locator('[data-habitat-panel]')
+  await page.getByRole('navigation', { name: '名冊' }).getByRole('button', { name: /阿開/ }).click()
+  // An order of its goal waits in the factory, so the goal waits for the person too.
+  await panel.getByRole('tab', { name: '工作（1 等你）' }).click()
+  const orders = panel.getByRole('list', { name: '讓商店可以離線使用的訂單' })
+  const rows = orders.locator('[data-factory-order]')
+  await rows.first().getByText('shop · 2 項，1 項結束，1 項等你').waitFor()
+  assert.equal(await rows.count(), 5, 'the rest on request')
+  assert.match(await rows.first().innerText(), /快取購物車\n*人工確認 · 等你確認/)
+  await panel.getByRole('button', { name: '顯示其他 1 張訂單' }).click()
+  assert.equal(await rows.count(), 6)
+  await orders.getByText('shop · PR 沒有合併就關閉').waitFor()
+  assert.equal(await orders.getByText('已從工廠刪除').count(), 3, 'deleted there, still named here')
+  await panel.getByRole('region', { name: '聊天中送出的訂單' }).getByText('shop · 完成，PR 已合併').waitFor()
+  await panel.getByRole('region', { name: '結束的' }).getByRole('button', { name: /比較三個離線同步的做法/ }).waitFor()
+  const fits = () => panel.evaluate((el) => [...el.querySelectorAll('*')].every((x) => x.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1))
+  assert.ok(await fits(), 'nothing reaches out of the panel')
+  await page.setViewportSize({ width: 390, height: 800 })
+  assert.ok(await fits(), 'nor on a narrow page')
+  await page.setViewportSize({ width: 1280, height: 900 })
+  // The same list stands in the goal itself; a task opens where it is.
+  await panel.getByRole('button', { name: /讓商店可以離線使用/ }).first().click()
+  await panel.getByRole('region', { name: '工廠訂單' }).getByRole('button', { name: '快取購物車' }).click()
+  await page.getByRole('heading', { name: '快取購物車' }).first().waitFor()
   assert.deepEqual(errors, [])
 })
 

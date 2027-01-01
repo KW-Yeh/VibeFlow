@@ -10,7 +10,7 @@ import { AssetForm, AssetList, AssetView, MakerPanel } from '@/components/habita
 import { AgentForm } from '@/components/habitat/agent-form'
 import { MemoryEditor, Proposals } from '@/components/habitat/agent-panel'
 import { ServerSettingsPanel, TriggerForm, TriggerList } from '@/components/habitat/automation-panel'
-import { GoalForm, GoalList, GoalPanel } from '@/components/habitat/goal-panel'
+import { GoalForm, GoalPanel } from '@/components/habitat/goal-panel'
 import { HabitatScene, SceneLoading } from '@/components/habitat/habitat-scene'
 import { Avatar, Problem, Status, SURFACE, Tabs } from '@/components/habitat/parts'
 import { RoomFiles } from '@/components/habitat/room-files'
@@ -18,11 +18,12 @@ import { MemberRow, RoomChat, RoomForm } from '@/components/habitat/room-panel'
 import { Sidebar, type Place } from '@/components/habitat/sidebar'
 import { ThemeForm, ThemeList } from '@/components/habitat/theme-panel'
 import { Welcome } from '@/components/habitat/welcome'
+import { OrderList, WorkList } from '@/components/habitat/work-list'
 import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog-shell'
 import { IconButton } from '@/components/ui/icon-button'
 import { ViewTabs, type BoardView } from '@/components/ui/view-tabs'
-import { agentWaits } from '@/lib/agent-view'
+import { agentWaits, ordersOf, workOf } from '@/lib/agent-view'
 import { blankDraft, draftOf, freeColor, inkOn, readableAccent, residentsOf, type AgentDraft } from '@/lib/habitat-view'
 import { useBackgroundBake, useBakedLight } from '@/lib/habitat-bake'
 import { lightFor } from '@/lib/habitat/bake/load'
@@ -38,7 +39,7 @@ const SETTINGS = { id: 'settings', label: '設定' } as const
 const TABS = {
   lobby: [CHAT, FILES],
   group: [CHAT, FILES, SETTINGS],
-  direct: [CHAT, { id: 'goals', label: '目標' }, FILES, { id: 'memory', label: '記憶' }, SETTINGS],
+  direct: [CHAT, { id: 'goals', label: '工作' }, FILES, { id: 'memory', label: '記憶' }, SETTINGS],
   goal: [],
 } as const
 type RoomTab = (typeof TABS)['direct'][number]['id']
@@ -61,10 +62,12 @@ const PLACE: Record<Place, string> = { waits: '等你處理', proposals: '記憶
 
 const chatOf = (id: string): Panel => ({ kind: 'room', id, tab: 'chat' })
 
-export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
+export function HabitatPage({ view, onViewChange, onNewTask, onFactory, active, open }: {
   view: BoardView
   onViewChange: (next: BoardView) => void
   onNewTask: () => void
+  /** Shows a plan or a task in the factory. */
+  onFactory: (itemId: string) => void
   /** The habitat is the page on screen. */
   active: boolean
   /** A goal asked for from elsewhere: a notification. */
@@ -91,6 +94,7 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
   const room = panel.kind === 'room' ? rooms.find((r) => r.id === panel.id) ?? null : null
   const agent = room?.kind === 'direct' ? agents.find((a) => a.id === room.members[0]) ?? null : null
   const goal = panel.kind === 'goal' ? goals.find((g) => g.id === panel.id) ?? null : null
+  const goalOrders = goal && server ? ordersOf(server.orders, goal.id) : []
   const doer = goal ? agents.find((a) => a.id === goal.agentId) ?? null : null
   const designing = panel.kind === 'designer' ? habitatState?.themes.find((t) => t.id === panel.themeId) ?? null : null
   const unread = useUnread(rooms, active && panel.kind === 'room' && panel.tab === 'chat' ? panel.id : null)
@@ -223,13 +227,13 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
   const startNew = useMemo(() => blankDraft(freeColor(agents)), [isNew])
   const members = room && room.kind !== 'direct' ? agents.filter((a) => room.members.includes(a.id)) : []
 
-  const goalsWaiting = waits.filter((w) => w.goalId && w.agentId === agent?.id).length
-  const goalsLabel = goalsWaiting ? `目標（${goalsWaiting} 等你）` : '目標'
+  const goalsWaiting = server && agent ? workOf(goals, server.orders, agent.id).waiting.length : 0
+  const goalsLabel = goalsWaiting ? `工作（${goalsWaiting} 等你）` : '工作'
   const title = panel.kind === 'room' ? room?.name ?? ''
     : panel.kind === 'newAgent' ? '新增 agent'
     : panel.kind === 'newRoom' ? '新增聊天室'
     : panel.kind === 'goal' ? goal?.title ?? ''
-    : panel.kind === 'newGoal' ? '新增目標'
+    : panel.kind === 'newGoal' ? '新增工作'
     : panel.kind === 'place' ? PLACE[panel.at]
     : panel.kind === 'trigger' ? (panel.what === 'hook' ? '新增 webhook' : panel.id ? '修改排程' : '新增排程')
     : panel.kind === 'designer' ? `${designing?.name ?? ''}的設計者`
@@ -277,7 +281,7 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
                   {members.length > 0 && <MemberRow members={members} onAgent={openAgent} />}
                   {panel.kind === 'designer' && <Button size="sm" variant="ghost" className="text-sm" onClick={() => go({ kind: 'themes', at: 'list' })}>回主題</Button>}
                   {(panel.kind === 'asset' || (panel.kind === 'assets' && panel.at !== 'list')) && <Button size="sm" variant="ghost" className="text-sm" onClick={() => go({ kind: 'assets', at: making ? 'maker' : 'list' })}>{making ? '回上一頁' : '回素材庫'}</Button>}
-                  {doer && <Button size="sm" variant="ghost" className="shrink-0 text-sm" onClick={() => openAgent(doer.id, 'goals')}>所有目標</Button>}
+                  {doer && <Button size="sm" variant="ghost" className="shrink-0 text-sm" onClick={() => openAgent(doer.id, 'goals')}>所有工作</Button>}
                   {away && <IconButton aria-label="回到對話" title="回到對話" className="-mr-1" onClick={back}><X className="size-4" /></IconButton>}
                 </div>
                 {libraryTabs && <Tabs label="布置場景" tabs={[{ id: 'themes', label: '主題' }, { id: 'assets', label: '素材庫' }]} value={panel.kind as 'themes' | 'assets'} onChange={(kind) => go({ kind, at: 'list' }, false)} />}
@@ -294,7 +298,7 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
                 // As a box of its own a fieldset does not pass its height on, and what is in it could not scroll.
                 <fieldset disabled={!connected} className="contents">
                   {room && panel.kind === 'room' && panel.tab === 'chat' && <RoomChat key={room.id} room={room} agents={agents} onTakeOver={() => setError(null)} onGoal={(agentId, text) => go({ kind: 'newGoal', agentId, text })} />}
-                  {agent && panel.kind === 'room' && panel.tab === 'goals' && <GoalList agent={agent} goals={goals} onOpen={(id) => go({ kind: 'goal', id })} onNew={() => go({ kind: 'newGoal', agentId: agent.id })} />}
+                  {agent && panel.kind === 'room' && panel.tab === 'goals' && <WorkList agent={agent} goals={goals} orders={server.orders} onFactory={onFactory} onOpen={(id) => go({ kind: 'goal', id })} onNew={() => go({ kind: 'newGoal', agentId: agent.id })} />}
                   {room && panel.kind === 'room' && panel.tab === 'files' && <RoomFiles key={room.id} room={room} active={active} />}
                   {agent && panel.kind === 'room' && panel.tab === 'memory' && <MemoryEditor key={agent.id} id={agent.id} name={`${agent.name}的記憶`} note={`${agent.name}自己寫下的事，只有它會讀。你可以修改，它下次讀取時就會照新的內容。`} onDirty={markDirty} />}
                   {agent && drawn && panel.kind === 'room' && panel.tab === 'settings' && (
@@ -308,7 +312,7 @@ export function HabitatPage({ view, onViewChange, onNewTask, active, open }: {
                       <AgentForm key="new" start={startNew} themeId={drawn?.id ?? habitatState.activeTheme} theme={drawn?.theme ?? null} onDraft={onDraft} onCancel={back} onSaved={(id) => { setWelcome(false); setPanel(chatOf(directThreadId(id))) }} />
                     </>
                   )}
-                  {goal && doer && <GoalPanel key={goal.id} goal={goal} agent={doer} at={panel.kind === 'goal' ? panel.at : undefined} connected={connected} onDirty={markDirty} onDeleted={() => { dirty.current = false; setPanel({ kind: 'room', id: directThreadId(doer.id), tab: 'goals' }) }} />}
+                  {goal && doer && <GoalPanel key={goal.id} goal={goal} agent={doer} orders={goalOrders.length > 0 && <OrderList orders={goalOrders} label="這個工作的訂單" onFactory={onFactory} />} at={panel.kind === 'goal' ? panel.at : undefined} connected={connected} onDirty={markDirty} onDeleted={() => { dirty.current = false; setPanel({ kind: 'room', id: directThreadId(doer.id), tab: 'goals' }) }} />}
                   {panel.kind === 'newGoal' && <GoalForm agents={agents} start={panel} limits={server.settings.limits} onDirty={markDirty} onSaved={(id) => setPanel({ kind: 'goal', id })} onCancel={back} />}
                   {panel.kind === 'place' && panel.at === 'waits' && (
                     <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 py-3">

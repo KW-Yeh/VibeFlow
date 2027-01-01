@@ -1,6 +1,6 @@
 # Plan：聊天室交辦
 
-規格：[spec.md](spec.md)。尚未實作；規格的三題確認後開始。
+規格：[spec.md](spec.md)。依[分段](#分段)的順序實作。
 
 ## 現況（2027-01-01 讀過的程式）
 
@@ -75,19 +75,21 @@ interface Part {
 `FactoryPort.find` 改回傳：
 
 ```ts
-{ id: string; title: string; outcome?: 'done' | 'stopped'; settled?: string
-  items: { id: string; title: string; stage: string; waiting?: string; pr?: { url: string; number: number } }[] }
+{ id: string; title: string; outcome?: 'done' | 'stopped'
+  items: { id: string; title: string; stage: string; waits?: true; over?: true; pr?: { url: string; number: number } }[] }
 ```
 
-工廠把「PR 合併」與「PR 關閉但沒合併」都記成 `done`（`canvas-engine.ts` 的 `onPrEvent`），`factoryOrder` 也分不出來。要在任務記下是哪一種，`outcome` 才能把關閉的算成 `stopped`。沒有開 PR 的調查，有結論就是 `done`。
+結束後的文字另由 `result(origin)` 讀：清單每次更新都會呼叫 `find`，不該每次都去讀報告檔。
 
-`items` 是這張訂單的任務；還在規劃時只有一項，寫規劃的進度。文字沿用工廠側邊欄既有的狀態用字，不另外寫一套。Snapshot 多 `orders`：`Effect` 加上這些欄位。`find` 查不到已結束的訂單時，用 `Effect` 存下的標題與結果。
+工廠把「PR 合併」與「PR 關閉但沒合併」都記成 `done`（`canvas-engine.ts` 的 `onPrEvent`），所以任務的 `pr.over` 記下是 `merged`、`closed`，還是收工時還開著（`left`）；後兩者讓 `outcome` 變成 `stopped`。更新前就收工的任務沒有這個記錄，算 `done`。沒有開 PR 的調查，有結論就是 `done`。
+
+`items` 是這張訂單的任務；還在規劃時只有一項，寫規劃的進度。文字沿用工廠既有的狀態用字，不另外寫一套，但拿掉執行了幾分鐘，因為沒有人會為了時間更新它。Snapshot 多 `orders`：`Effect` 加上這些欄位。`find` 查不到已結束的訂單時，用 `Effect` 存下的標題與結果。
 
 ## 分段
 
 | 段 | 內容 | 完成的判斷 |
 |---|---|---|
-| **1. 看得到多張訂單** | 擴充 `FactoryPort`、snapshot 的 `orders`、「工作」分頁。「新增目標」這一段先留著 | AC 13、14、16 |
+| **1. 看得到多張訂單**（完成） | 擴充 `FactoryPort`、snapshot 的 `orders`、「工作」分頁。「新增工作」這一段先留著 | AC 13、14、16 |
 | **2. 分工與確認** | `assignments`、`vf-agent assign`、角色與負責人、檢查、分工卡、「交辦」按鈕；確認後建立 goal；拿掉「新增目標」與「把結論變成目標」 | AC 1 至 5、8 |
 | **3. 執行與收尾** | 先後關係、`orders` 條件、退回、改派、進度卡、總結 | AC 6、7、9 至 12 |
 | **4. 其他介面** | CLI、手機、「等你」與通知 | AC 15 |

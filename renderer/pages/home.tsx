@@ -969,7 +969,7 @@ export default function HomePage() {
                 </div>
                 {habitatOpened && (
                   <div className={view === 'habitat' ? 'h-full' : 'hidden'}>
-                    <HabitatPage view={view} onViewChange={selectView} onNewTask={handleOpenNewTask} active={view === 'habitat'} open={openGoal} />
+                    <HabitatPage view={view} onViewChange={selectView} onNewTask={handleOpenNewTask} onFactory={openCanvasTask} active={view === 'habitat'} open={openGoal} />
                   </div>
                 )}
                 </TerminalHostProvider>

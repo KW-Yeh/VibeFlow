@@ -10,12 +10,12 @@ import { Button } from '@/components/ui/button'
 import { HoldButton } from '@/components/ui/hold-button'
 import { IconButton } from '@/components/ui/icon-button'
 import { Select } from '@/components/ui/select'
-import { CRITERION_WORD, goalsOf, goalTone, goalWord, isOver, limitReached, needsPerson, stamp, timeline, usedText, type GoalTone, type TimelineEntry } from '@/lib/agent-view'
+import { CRITERION_WORD, goalTone, goalWord, isOver, limitReached, needsPerson, stamp, timeline, usedText, type GoalTone, type TimelineEntry } from '@/lib/agent-view'
 import { agentServer, useThread } from '@/lib/use-agents'
 import { useAction } from '@/lib/use-habitat'
 import { cn } from '@/lib/utils'
 
-const TONE: Record<GoalTone, string> = { warning: 'bg-warning', work: 'bg-tag-blue', good: 'bg-success', bad: 'bg-destructive', quiet: 'bg-muted-foreground' }
+export const TONE: Record<GoalTone, string> = { warning: 'bg-warning', work: 'bg-tag-blue', good: 'bg-success', bad: 'bg-destructive', quiet: 'bg-muted-foreground' }
 
 export function GoalMark({ goal }: { goal: Goal }) {
   const tone = goalTone(goal)
@@ -23,34 +23,6 @@ export function GoalMark({ goal }: { goal: Goal }) {
     <span className={cn('inline-flex shrink-0 items-center gap-1.5 text-xs', tone === 'warning' ? 'text-warning' : tone === 'bad' ? 'text-destructive' : 'text-muted-foreground')}>
       <span aria-hidden="true" className={cn('size-2 rounded-full', TONE[tone])} />{goalWord(goal)}
     </span>
-  )
-}
-
-/** An agent's goals: what goes on first, then what ended. */
-export function GoalList({ agent, goals, onOpen, onNew }: { agent: AgentView; goals: readonly Goal[]; onOpen: (id: string) => void; onNew: () => void }) {
-  const mine = goalsOf(goals, agent.id)
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
-        {mine.length === 0 && <p className="px-2 text-sm leading-6 text-muted-foreground">給{agent.name}一個目標，它會自己執行、驗證、修正，做完後交出報告。中途關掉 VibeFlow，下次開啟會接著做。</p>}
-        <ul className="space-y-0.5">
-          {mine.map((goal) => (
-            <li key={goal.id}>
-              <button type="button" data-agent-goal={goal.id} onClick={() => onOpen(goal.id)} className="flex w-full flex-col gap-0.5 rounded-md px-2 py-2 text-left outline-none hover:bg-foreground/5 focus-visible:ring-[3px] focus-visible:ring-ring/50">
-                <span className="flex items-center gap-2">
-                  <span className={cn('min-w-0 flex-1 truncate text-sm', !isOver(goal) && 'font-medium')}>{goal.title}</span>
-                  <GoalMark goal={goal} />
-                </span>
-                <span className="line-clamp-2 text-xs leading-5 text-muted-foreground">{goal.waiting?.reason ?? (isOver(goal) ? `${stamp(goal.endedAt ?? goal.createdAt)} 結束` : goal.note ?? `${goal.used.steps} 步`)}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
-      <div className="shrink-0 border-t border-border px-4 py-3">
-        <Button size="sm" className="text-sm" onClick={onNew}><Plus className="size-4" />新增目標</Button>
-      </div>
-    </div>
   )
 }
 
@@ -150,7 +122,7 @@ export function GoalForm({ agents, start, limits = DEFAULT_LIMITS, onDirty, onSa
           <CriteriaField value={criteria} onChange={setCriteria} />
         </div>
         <label className="flex cursor-pointer items-center gap-2 text-sm">
-          <input type="checkbox" checked={priority} onChange={(event) => setPriority(event.target.checked)} className="size-4 accent-primary outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50" />優先，排在其他目標前面
+          <input type="checkbox" checked={priority} onChange={(event) => setPriority(event.target.checked)} className="size-4 accent-primary outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50" />優先，排在其他工作前面
         </label>
         <details>
           <summary className="cursor-pointer rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50">上限</summary>
@@ -259,9 +231,11 @@ function Record({ events, typing, threadId, at }: { events: readonly ThreadEvent
 }
 
 /** Everything about one goal: what it waits for, how far it is, what came of it, and its record. */
-export function GoalPanel({ goal, agent, at, connected, onDirty, onDeleted }: {
+export function GoalPanel({ goal, agent, orders, at, connected, onDirty, onDeleted }: {
   goal: Goal
   agent: AgentView
+  /** What it sent to the factory. */
+  orders: React.ReactNode
   /** An event to go to, in its record. */
   at?: number
   connected: boolean
@@ -290,10 +264,10 @@ export function GoalPanel({ goal, agent, at, connected, onDirty, onDeleted }: {
   const more = goal.status === 'incomplete' ? limitReached(goal) : null
   const act = (work: () => Promise<unknown>) => void run(work)
   const say = (mode: 'steer' | 'instead') => (text: string) => run(() => agentServer().post(threadId, text, { mode }))
-  if (file) return <FileView file={file} back="回目標" onBack={() => setFile(null)} />
+  if (file) return <FileView file={file} back="回工作" onBack={() => setFile(null)} />
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div tabIndex={0} role="region" aria-label={`目標：${goal.title}`} className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4 outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50">
+      <div tabIndex={0} role="region" aria-label={`工作：${goal.title}`} className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4 outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50">
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1"><GoalMark goal={goal} />{goal.priority && <span className="text-xs text-muted-foreground">優先</span>}<span className="text-xs text-muted-foreground">{usedText(goal).join('・')}</span></div>
           <p className="whitespace-pre-wrap break-words text-sm leading-6">{goal.text}</p>
@@ -340,6 +314,8 @@ export function GoalPanel({ goal, agent, at, connected, onDirty, onDeleted }: {
 
         {goal.plan && !over && <Section title="計畫"><MarkdownContent source={goal.plan} className="rounded-none bg-transparent p-0 text-foreground" /></Section>}
 
+        {orders && <Section title="工廠訂單">{orders}</Section>}
+
         {files.length > 0 && (
           <Section title="產出的檔案">
             <ul className="space-y-0.5">
@@ -372,13 +348,13 @@ export function GoalPanel({ goal, agent, at, connected, onDirty, onDeleted }: {
           )}
           <div className="flex flex-wrap items-center gap-2">
             {goal.status === 'queued' && <Button size="sm" variant="ghost" className="-ml-2.5 text-sm" disabled={busy} onClick={() => act(() => agentServer().setPriority(goal.id, !goal.priority))}>{goal.priority ? '取消優先' : '優先處理'}</Button>}
-            <HoldButton disabled={busy} title="按住以刪除" className={DANGER} onConfirm={() => void run(() => agentServer().deleteGoal(goal.id)).then((ok) => { if (ok) onDeleted() })}>按住刪除目標與檔案</HoldButton>
+            <HoldButton disabled={busy} title="按住以刪除" className={DANGER} onConfirm={() => void run(() => agentServer().deleteGoal(goal.id)).then((ok) => { if (ok) onDeleted() })}>按住刪除工作與檔案</HoldButton>
           </div>
         </fieldset>
       </div>
       <div className="shrink-0 space-y-2 border-t border-border px-4 py-3">
         <Problem>{error}</Problem>
-        {goal.status !== 'draft' && <TellBox key={goal.id} of={threadId} label={goal.waiting?.kind === 'question' ? `回答${agent.name}` : `告訴${agent.name}`} placeholder={goal.waiting?.kind === 'question' ? '你的回答' : over ? '問它關於這個目標的事' : '補充或改方向，它在下一個動作前就會讀到'} busy={busy} onSend={say('steer')} {...(goal.status === 'running' ? { instead: say('instead') } : {})} />}
+        {goal.status !== 'draft' && <TellBox key={goal.id} of={threadId} label={goal.waiting?.kind === 'question' ? `回答${agent.name}` : `告訴${agent.name}`} placeholder={goal.waiting?.kind === 'question' ? '你的回答' : over ? '問它關於這個工作的事' : '補充或改方向，它在下一個動作前就會讀到'} busy={busy} onSend={say('steer')} {...(goal.status === 'running' ? { instead: say('instead') } : {})} />}
         {goal.status === 'draft' && <TellBox key={`${goal.id}-draft`} of={`${threadId}-draft`} label="告訴它條件要怎麼改" placeholder="條件不對？說要怎麼改，它會重新草擬" busy={busy} onSend={say('steer')} />}
         <div className="flex flex-wrap items-center gap-2">
           {!over && <Button size="sm" variant="outline" className="text-sm" disabled={busy} onClick={() => act(() => agentServer().stopGoal(goal.id))}>停止</Button>}

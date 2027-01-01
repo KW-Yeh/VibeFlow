@@ -1,6 +1,6 @@
 /* What the page says about the Agent Server's agents and goals (docs/features/agent-server). No React. */
 import type {
-  AgentStatus, AgentView, Goal, GoalLimits, PermissionRequest, Schedule, ServerSnapshot, ThreadEvent,
+  AgentStatus, AgentView, Goal, GoalLimits, OrderView, PermissionRequest, Schedule, ServerSnapshot, ThreadEvent,
 } from '../../packages/agent-server/src/types'
 import { GOAL_WORD, goalWord, isOver, needsPerson } from '../../packages/agent-server/src/words'
 import type { HabitatStatus } from '../../packages/core/src/habitat'
@@ -41,6 +41,33 @@ export function agentWaits(state: Pick<ServerSnapshot, 'agents' | 'goals' | 'thr
 /** The goals still going first, then the latest ones that ended. */
 export const goalsOf = (goals: readonly Goal[], agentId: string): Goal[] =>
   goals.filter((g) => g.agentId === agentId).sort((a, b) => Number(isOver(a)) - Number(isOver(b)) || Number(needsPerson(b)) - Number(needsPerson(a)) || (b.endedAt ?? b.createdAt) - (a.endedAt ?? a.createdAt))
+
+/** The ones still going first, each group the latest first. */
+const openFirst = (orders: readonly OrderView[]): OrderView[] => {
+  const rank = (o: OrderView) => (o.status === 'waiting' ? 0 : o.status === 'going' || o.status === 'sending' ? 1 : 2)
+  return [...orders].sort((a, b) => rank(a) - rank(b) || b.at - a.at)
+}
+export const ordersOf = (orders: readonly OrderView[], goalId: string): OrderView[] => openFirst(orders.filter((o) => o.goalId === goalId))
+
+/** One agent's work by what it means to its person. A goal whose order waits for them waits too. */
+export function workOf(goals: readonly Goal[], orders: readonly OrderView[], agentId: string): { waiting: Goal[]; going: Goal[]; over: Goal[]; chat: OrderView[] } {
+  const mine = goalsOf(goals, agentId)
+  const waits = (g: Goal) => needsPerson(g) || orders.some((o) => o.goalId === g.id && o.status === 'waiting')
+  const open = mine.filter((g) => !isOver(g))
+  return { waiting: open.filter(waits), going: open.filter((g) => !waits(g)), over: mine.filter(isOver), chat: openFirst(orders.filter((o) => o.agentId === agentId && !o.goalId)) }
+}
+
+export const ORDER_TONE: Record<OrderView['status'], GoalTone> = { sending: 'quiet', going: 'work', waiting: 'warning', done: 'good', stopped: 'bad', gone: 'quiet' }
+
+/** Where an order is, in one line: its only task's own words, or how many of several are done. */
+export function orderText({ status, items }: Pick<OrderView, 'status' | 'items'>): string {
+  if (status === 'sending') return '正在送到工廠'
+  if (status === 'gone') return '已從工廠刪除'
+  if (items.length === 1) return `${items[0].waits ? '等你：' : ''}${items[0].stage}`
+  const count = (test: (i: OrderView['items'][number]) => boolean) => items.filter(test).length
+  const [waiting, ended] = [count((i) => Boolean(i.waits)), count((i) => Boolean(i.over))]
+  return [`${items.length} 項`, ended && `${ended} 項結束`, waiting && `${waiting} 項等你`].filter(Boolean).join('，')
+}
 
 export function duration(ms: number): string {
   const minutes = Math.round(ms / 60_000)
@@ -103,7 +130,7 @@ export function timeline(events: readonly ThreadEvent[]): TimelineEntry[] {
       case 'plan': return line('plan', '計畫', e.text)
       case 'checkpoint': return line('mark', `第 ${e.steps} 步完成`, e.note)
       case 'verdict': return line('verdict', `第 ${e.round} 次驗證：${e.results.filter((r) => r.pass).length}／${e.results.length} 通過`, e.results.map((r) => `${r.pass ? '✓' : '✗'} ${r.id} ${r.evidence}`).join('\n'), { failed: e.results.some((r) => !r.pass) })
-      case 'goal': return line('mark', `目標：${e.status === 'waiting' ? '等待' : GOAL_WORD[e.status]}`, e.reason)
+      case 'goal': return line('mark', `工作：${e.status === 'waiting' ? '等待' : GOAL_WORD[e.status]}`, e.reason)
       case 'effect': return line('mark', `交給工廠：${{ started: '已送出', done: '結束', failed: '失敗' }[e.status]}`, e.detail)
     }
   })

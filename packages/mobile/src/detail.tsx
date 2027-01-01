@@ -73,7 +73,7 @@ function Stop({ item, onRun }: { item: RemoteItem; onRun: () => void }) {
   return (
     <>
       <div role="status">{op?.stage === 'failed' && <p className="pb-2 text-sm text-danger">{op.message}</p>}</div>
-      <HoldButton label={item.kind === 'goal' ? '停止這個目標' : '停止回應'} className="w-full" disabled={!online || pending(op)} busy={stageText(op)} onHeld={onRun} />
+      <HoldButton label={item.kind === 'goal' ? '停止這個工作' : '停止回應'} className="w-full" disabled={!online || pending(op)} busy={stageText(op)} onHeld={onRun} />
     </>
   )
 }

@@ -114,7 +114,7 @@ export function createEngine(deps: EngineDeps) {
     return room ? { id, kind: 'group', name: room.name, members: room.members.filter((m) => agents.some((a) => a.id === m)) } : null
   }
   const needThread = (id: string) => threadOf(id) ?? fail('UNKNOWN_THREAD', '找不到這個對話')
-  const needGoal = (id: string) => goalOf(id) ?? fail('UNKNOWN_GOAL', '找不到這個目標')
+  const needGoal = (id: string) => goalOf(id) ?? fail('UNKNOWN_GOAL', '找不到這個工作')
 
   type Message = Extract<ThreadEvent, { type: 'message' }>
   const messages = (threadId: string) => store.events(threadId).filter((e): e is Message => e.type === 'message')
@@ -949,7 +949,7 @@ export function createEngine(deps: EngineDeps) {
       if (!l || !ask || l.answers.has(askId)) fail('ALREADY_SETTLED', '這個請求已經處理過了')
       const goalId = store.state.runs.find((r) => r.id === runId)?.job.goalId
       if (decision === 'goal') {
-        if (!goalId) fail('INVALID_REQUEST', '只有目標可以允許之後的同類動作')
+        if (!goalId) fail('INVALID_REQUEST', '只有工作可以允許之後的同類動作')
         commit((d) => {
           const { key } = grantFor(ask)
           const goal = goalIn(d, goalId!)
@@ -961,7 +961,7 @@ export function createEngine(deps: EngineDeps) {
     },
 
     createGoal(o: { agentId: string; text: string; title: string; criteria: { kind: CriterionKind; text: string }[]; limits: GoalLimits; priority?: boolean; trigger?: string; source?: Source; external?: string; level?: Job['level']; also?(d: Draft): void }): string {
-      if (!deps.canReport) fail('NO_CLI', '找不到 vibeflow 指令，agent 沒有辦法回報進度，所以不能開始目標')
+      if (!deps.canReport) fail('NO_CLI', '找不到 vibeflow 指令，agent 沒有辦法回報進度，所以不能開始工作')
       const id = randomUUID().slice(0, 8)
       commit((d) => {
         const goal: Goal = {
@@ -1010,7 +1010,7 @@ export function createEngine(deps: EngineDeps) {
       if (limits) commit((d) => { Object.assign(goalIn(d, id)!.limits, limits) })
       if (goal.status === 'done' || !(goal.status === 'waiting' || GOAL_OVER.includes(goal.status))) {
         if (limits) return
-        fail('NOT_WAITING', '這個目標沒有停下來')
+        fail('NOT_WAITING', '這個工作沒有停下來')
       }
       if (goal.waiting?.kind === 'permission') fail('NOT_WAITING', '它在等你確認權限，先回答那個請求')
       if (!goal.criteria.length && goal.waiting?.redo !== 'draft') fail('NOT_WAITING', '還沒有完成條件')

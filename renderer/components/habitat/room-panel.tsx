@@ -166,7 +166,7 @@ export function RoomChat({ room, agents, onTakeOver, onGoal }: {
           : (
             <div className="flex flex-wrap items-center gap-2">
               <Select aria-label="討論幾輪" value={rounds} onChange={(next) => { chosenRounds = next; setRounds(next) }} className={cn(FIELD, 'w-auto')} options={ROUNDS} />
-              {agreed && !room.talk && members.length > 0 && <Button size="sm" variant="ghost" className="text-sm" onClick={() => onGoal(agreed.agentId && room.members.includes(agreed.agentId) ? agreed.agentId : members[0].id, `把「${room.name}」的討論結論做出來：\n\n${agreed.text}`)}>把結論變成目標</Button>}
+              {agreed && !room.talk && members.length > 0 && <Button size="sm" variant="ghost" className="text-sm" onClick={() => onGoal(agreed.agentId && room.members.includes(agreed.agentId) ? agreed.agentId : members[0].id, `把「${room.name}」的討論結論做出來：\n\n${agreed.text}`)}>把結論變成工作</Button>}
             </div>
           )}
       </div>

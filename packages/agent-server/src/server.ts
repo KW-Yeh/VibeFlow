@@ -21,7 +21,7 @@ import { createStore, isId, writeDurable, type Draft } from './store'
 import { nextCron } from './triggers'
 import {
   directThreadId, GOAL_OVER, goalThreadId, LIMITS, LOBBY, takeoverKey,
-  type AgentView, type Effect, type Goal, type MemoryStat, type NoticePayload, type Schedule, type ServerAgent, type ServerSnapshot, type ThreadEvent, type ThreadView, type TriggerAction,
+  type AgentView, type Effect, type FactoryOrder, type Goal, type MemoryStat, type NoticePayload, type OrderView, type Schedule, type ServerAgent, type ServerSnapshot, type ThreadEvent, type ThreadView, type TriggerAction,
 } from './types'
 
 /** Later than this and the time was missed: the computer slept or VibeFlow was not running. */
@@ -34,8 +34,10 @@ const CHANGED_MS = 60
 export interface FactoryPort {
   /** `origin` is the order's own number: the same one never makes a second order. */
   submit(order: { origin: string; text: string; projectPath: string }): Promise<{ id: string }>
-  /** What became of an order; `settled` once all of it is over. */
-  find(origin: string): { id: string; settled?: string } | null
+  /** Where an order stands; null = not there, or not any more. */
+  find(origin: string): FactoryOrder | null
+  /** What came of one that is over, in words. */
+  result(origin: string): string
 }
 
 export interface TerminalPort {
@@ -227,13 +229,36 @@ export function createAgentServer(deps: AgentServerDeps) {
     }
   }
 
+  /** Who sent it. Before that was kept, only the record of its run tells. */
+  function senderOf(e: Effect): string | undefined {
+    if (e.agentId) return e.agentId
+    const started = store.events(e.threadId).find((x) => x.type === 'run-started' && x.runId === e.runId)
+    return started?.type === 'run-started' ? started.agentId : store.state.goals.find((g) => g.id === e.goalId)?.agentId
+  }
+
+  function orderViews(): OrderView[] {
+    return store.state.effects.slice(-LIMITS.ordersShown).reverse().flatMap((e): OrderView[] => {
+      const agentId = senderOf(e)
+      if (!agentId || !store.state.agents.some((a) => a.id === agentId)) return []
+      const now = e.status === 'started' ? null : deps.factory?.find(e.id) ?? null
+      const order = now ?? e.last
+      // What it ended as is kept: a task deleted later changes nothing about it.
+      const outcome = e.last?.outcome ?? now?.outcome
+      return [{
+        id: e.id, agentId, threadId: e.threadId, ...(e.goalId ? { goalId: e.goalId } : {}), title: order?.title ?? titleOf(e.text), projectPath: e.projectPath, at: e.at,
+        status: e.status === 'started' ? 'sending' : !now ? 'gone' : outcome ?? (now.items.some((i) => i.waits) ? 'waiting' : 'going'),
+        items: order?.items ?? [],
+      }]
+    })
+  }
+
   function snapshot(): ServerSnapshot {
     const { state } = store
     const judged = state.goals.filter((g) => g.firstPass !== undefined)
     return {
       agents: state.agents.map(agentView),
       threads: [LOBBY, ...state.rooms.map((r) => r.id), ...state.agents.map((a) => directThreadId(a.id)), ...state.goals.map((g) => goalThreadId(g.id))].map(threadView),
-      goals: state.goals, schedules: state.schedules, hooks: state.hooks.map(({ secretHash: _secret, ...h }) => h), proposals: state.proposals,
+      goals: state.goals, orders: orderViews(), schedules: state.schedules, hooks: state.hooks.map(({ secretHash: _secret, ...h }) => h), proposals: state.proposals,
       settings: state.settings, quota: state.quota, running: state.runs.length, queued: state.jobs.length,
       firstPass: { passed: judged.filter((g) => g.firstPass).length, judged: judged.length },
     }
@@ -247,8 +272,8 @@ export function createAgentServer(deps: AgentServerDeps) {
     const given = external === undefined ? {} : { external }
     if (what.kind === 'goal') {
       if (!store.state.agents.some((a) => a.id === what.agentId)) return '負責的 agent 已經刪除'
-      if (store.state.goals.some((g) => g.trigger === trigger && !GOAL_OVER.includes(g.status))) return '上一次的目標還沒做完，這次略過'
-      if (store.state.goals.length >= LIMITS.goals) return `目標已經有 ${LIMITS.goals} 個，請先刪除不需要的`
+      if (store.state.goals.some((g) => g.trigger === trigger && !GOAL_OVER.includes(g.status))) return '上一次的工作還沒做完，這次略過'
+      if (store.state.goals.length >= LIMITS.goals) return `工作已經有 ${LIMITS.goals} 個，請先刪除不需要的`
       engine.createGoal({ agentId: what.agentId, text: said, title: titleOf(what.text), criteria: what.criteria, limits: fullLimits({}), trigger, source, ...given, level: 4, also })
       return null
     }
@@ -312,18 +337,18 @@ export function createAgentServer(deps: AgentServerDeps) {
   // ---------------------------------------------------------------- the factory
 
   /** Told to the thread that sent it, and the agent goes on. */
-  function settleOrder(e: Effect, factoryId: string, said: string): void {
+  function settleOrder(e: Effect, factoryId: string, said: string, last?: FactoryOrder): void {
     const also = (d: Draft) => {
       const mine = d.state.effects.find((x) => x.id === e.id)
-      if (mine) Object.assign(mine, { status: 'settled', factoryId })
+      if (mine) Object.assign(mine, { status: 'settled', factoryId, ...(last ? { last } : {}) })
       if (engine.threadOf(e.threadId)) d.add(e.threadId, { type: 'effect', effectId: e.id, what: '工廠', status: 'done', detail: said.slice(0, 2_000), link: { kind: 'factory', id: factoryId } })
     }
     const goal = store.state.goals.find((g) => g.id === e.goalId)
     if (!engine.threadOf(e.threadId) || (goal && GOAL_OVER.includes(goal.status))) return engine.commit(also)
     // In a room it is for the one who sent it.
-    const started = store.events(e.threadId).find((x) => x.type === 'run-started' && x.runId === e.runId)
+    const to = senderOf(e)
     engine.post(e.threadId, `你交給工廠的工作結束了（專案：${path.basename(e.projectPath)}）。`, {
-      ...(started?.type === 'run-started' ? { to: started.agentId } : {}),
+      ...(to ? { to } : {}),
       source: 'factory', external: said, level: 2,
       also(d) {
         also(d)
@@ -360,13 +385,17 @@ export function createAgentServer(deps: AgentServerDeps) {
   }
 
   function checkOrders(): void {
+    const open = store.state.effects.some((e) => e.status !== 'settled')
     for (const e of store.state.effects) {
       if (e.status === 'started') void sendOrder(e).catch((err: Error) => settleOrder(e, '', `工廠沒有收下工作單：${err.message}`))
       if (e.status !== 'submitted' || !deps.factory) continue
       const found = deps.factory.find(e.id)
       if (!found) settleOrder(e, e.factoryId ?? '', '這張工作單已經從工廠刪除，沒有結果。')
-      else if (found.settled !== undefined) settleOrder(e, found.id, found.settled)
+      else if (found.outcome) settleOrder(e, found.id, deps.factory.result(e.id), found)
+      // Planning renames it; the name is all that is left of one deleted there.
+      else if (found.title !== e.last?.title) engine.commit((d) => { const mine = d.state.effects.find((x) => x.id === e.id); if (mine) mine.last = { ...found, items: [] } })
     }
+    if (open) changed()
   }
 
   // ---------------------------------------------------------------- in a terminal
@@ -457,7 +486,7 @@ export function createAgentServer(deps: AgentServerDeps) {
         const projectPath = projectFor(agent.projectPath!, p.project === undefined ? undefined : text(p.project, 'project', 4096, 1))
         // The same order for the same goal is the one already sent: a step that is done again asks again.
         const before = store.state.effects.find((e) => e.threadId === job.threadId && e.text === order && e.projectPath === projectPath && (e.goalId || e.status !== 'settled'))
-        const effect: Effect = before ?? { id: randomUUID(), runId: run.id, threadId: job.threadId, ...(job.goalId ? { goalId: job.goalId } : {}), kind: 'factory', status: 'started', text: order, projectPath, at: deps.now() }
+        const effect: Effect = before ?? { id: randomUUID(), runId: run.id, agentId: agent.id, threadId: job.threadId, ...(job.goalId ? { goalId: job.goalId } : {}), kind: 'factory', status: 'started', text: order, projectPath, at: deps.now() }
         if (!before) engine.commit((d) => d.state.effects.push(effect))
         const id = before?.factoryId ?? await sendOrder(effect)
         return { factoryId: id, note: before ? `這張工作單之前已經送出${before.status === 'settled' ? '，而且已經結束' : ''}，沒有重送。真的要再做一次，就寫明和上次有什麼不同。` : `已交給工廠（專案 ${projectPath}）。還有其他專案要改就接著送，否則結束這一輪，做完會再叫你。` }
@@ -636,7 +665,7 @@ export function createAgentServer(deps: AgentServerDeps) {
       const p = record(payload)
       const agent = needAgent(p.agentId)
       const said = text(p.text, 'text', LIMITS.text, 1)
-      if (store.state.goals.length >= LIMITS.goals) fail('TOO_MANY', `目標已經有 ${LIMITS.goals} 個，請先刪除不需要的`)
+      if (store.state.goals.length >= LIMITS.goals) fail('TOO_MANY', `工作已經有 ${LIMITS.goals} 個，請先刪除不需要的`)
       const title = p.title === undefined || p.title === '' ? titleOf(said) : line(p.title, 'title', 100, 1)
       return { id: engine.createGoal({ agentId: agent.id, text: said, title, criteria: criteria(p.criteria), limits: fullLimits(limits(p.limits)), ...(p.priority === true ? { priority: true } : {}) }) }
     },

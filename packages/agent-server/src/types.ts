@@ -220,9 +220,30 @@ export interface ThreadState {
   wakes?: number
 }
 
+/** One task of an order, or one of its plans while it is planned; worded by the factory. */
+export interface OrderItem {
+  id: string
+  title: string
+  stage: string
+  waits?: true
+  over?: true
+  pr?: { number: number; url: string }
+}
+
+/** An order as the factory has it. */
+export interface FactoryOrder {
+  id: string
+  title: string
+  /** All of it is over. done = nothing was stopped or deleted, and no pull request ended without being merged. */
+  outcome?: 'done' | 'stopped'
+  items: OrderItem[]
+}
+
 export interface Effect {
   id: string
   runId: string
+  /** Who sent it; absent on those from before it was kept. */
+  agentId?: string
   threadId: string
   goalId?: string
   kind: 'factory'
@@ -230,6 +251,8 @@ export interface Effect {
   text: string
   projectPath: string
   factoryId?: string
+  /** As the factory had it when it was last different: shown once it is deleted there. */
+  last?: FactoryOrder
   at: number
 }
 
@@ -314,7 +337,7 @@ export interface ServerState {
 export const LIMITS = {
   agents: 24, rooms: 24, rounds: 6, goals: 200, schedules: 50, hooks: 20,
   name: 40, personality: 2_000, strengths: 8, strength: 40, instructions: 8_000,
-  text: 20_000, criteria: 20, criterion: 1_000, memory: 64_000, roomFile: 10 * 1024 * 1024, roomFiles: 200,
+  text: 20_000, criteria: 20, criterion: 1_000, memory: 64_000, roomFile: 10 * 1024 * 1024, roomFiles: 200, ordersShown: 200,
   hookBytes: 64 * 1024, hookPerMinute: 10, minIntervalMs: 15 * 60_000, wakes: 10, proposals: 3, versions: 50,
 } as const
 
@@ -356,6 +379,8 @@ export interface ServerSnapshot {
   agents: AgentView[]
   threads: ThreadView[]
   goals: Goal[]
+  /** The latest first. */
+  orders: OrderView[]
   schedules: Schedule[]
   hooks: Omit<Hook, 'secretHash'>[]
   proposals: Proposal[]
@@ -364,6 +389,20 @@ export interface ServerSnapshot {
   running: number
   queued: number
   firstPass: { passed: number; judged: number }
+}
+
+/** An order to the factory, for its person to follow. */
+export interface OrderView {
+  id: string
+  agentId: string
+  threadId: string
+  goalId?: string
+  title: string
+  projectPath: string
+  at: number
+  /** sending = not there yet. gone = deleted from the factory. */
+  status: 'sending' | 'going' | 'waiting' | 'done' | 'stopped' | 'gone'
+  items: OrderItem[]
 }
 
 export interface RoomFile {

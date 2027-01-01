@@ -28,7 +28,7 @@ function permission(request: PermissionRequest, who: string, inGoal: boolean): P
     body: { kind: 'code', text: request.text },
     actions: [
       { id: 'deny', label: '拒絕並說明', input: { kind: 'text', placeholder: '告訴 agent 為什麼不行、要改成怎麼做', submitLabel: '拒絕並送出', optional: true } },
-      ...(inGoal ? [{ id: 'allow_goal', label: `這個目標都允許：${request.scope}` }] : []),
+      ...(inGoal ? [{ id: 'allow_goal', label: `這個工作都允許：${request.scope}` }] : []),
       { id: 'allow', label: '允許一次', primary: true },
     ],
   }
@@ -58,11 +58,11 @@ function goalItem(goal: Goal, who: string): RemoteItem {
   const ask = goalAsk(goal, who)
   const why = goal.status === 'waiting' ? goal.waiting?.reason : goal.note
   return {
-    key: itemKey('goal', goal.id), kind: 'goal', title: goal.title, project: who, type: '目標', state: goalState(goal),
+    key: itemKey('goal', goal.id), kind: 'goal', title: goal.title, project: who, type: '工作', state: goalState(goal),
     line: cutText([goalWord(goal), why].filter(Boolean).join(' · '), 300, '…'),
     ...(goal.endedAt ? { at: goal.endedAt } : {}),
     ...(ask ? { ask } : {}),
-    composer: { mode: 'agent', placeholder: isOver(goal) ? '問關於這個目標的事' : goal.status === 'draft' ? '條件要怎麼改' : goal.waiting?.kind === 'question' ? `回答${who}` : '補充或改方向' },
+    composer: { mode: 'agent', placeholder: isOver(goal) ? '問關於這個工作的事' : goal.status === 'draft' ? '條件要怎麼改' : goal.waiting?.kind === 'question' ? `回答${who}` : '補充或改方向' },
     ...(isOver(goal) ? {} : { canStop: true }),
   }
 }
@@ -111,7 +111,7 @@ export function createAgentPhone(handlers: CoreHandlers, dir: string): AgentsPor
   }
   const nameIn = (state: ServerSnapshot, id: string) => state.agents.find((a) => a.id === id)?.name ?? 'agent'
   const threadOf = (item: AgentTarget) => (item.kind === 'goal' ? goalThreadId(item.id) : item.id)
-  const goalIn = (state: ServerSnapshot, id: string) => state.goals.find((g) => g.id === id) ?? refuse('UNKNOWN_ITEM', '這個目標已經不在了')
+  const goalIn = (state: ServerSnapshot, id: string) => state.goals.find((g) => g.id === id) ?? refuse('UNKNOWN_ITEM', '這個工作已經不在了')
 
   return {
     async view() {

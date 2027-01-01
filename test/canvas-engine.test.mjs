@@ -662,7 +662,23 @@ test('every PR event goes to the same session, which ends when the PR merges (AC
   await event({ event: 'merged' })
   assert.deepEqual(h.log.killed, [key])
   assert.equal(h.task(id).status, 'done')
+  assert.equal(h.task(id).pr.over, 'merged')
   assert.deepEqual(h.task(id).runs.map((r) => r.nodeId), ['w', 'f'])
+})
+
+test('a PR closed without merging, or left open, is told apart from a merged one', async (t) => {
+  const closed = await watching(t)
+  await closed.handled()
+  await closed.event({ event: 'closed' })
+  assert.deepEqual([closed.h.task(closed.id).status, closed.h.task(closed.id).pr.over], ['done', 'closed'])
+
+  const left = await watching(t)
+  await left.handled()
+  await left.event({ event: 'error', message: 'gh' })
+  left.h.engine.decide(left.id, 'finish')
+  await left.h.settle()
+  await left.h.settle()
+  assert.deepEqual([left.h.task(left.id).status, left.h.task(left.id).pr.over], ['done', 'left'])
 })
 
 test('a PR event after the session ended resumes the Claude conversation; Codex starts a new one (AC-38)', async (t) => {
