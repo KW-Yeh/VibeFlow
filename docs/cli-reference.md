@@ -301,7 +301,12 @@ lists every option. An agent or room is named by its id or its name, a goal by i
 - `agent schedule`, `agent hook` (its secret is printed once), `agent memory show | versions | restore`
 - `POST http://127.0.0.1:<port>/hooks/<id>` with `Authorization: Bearer <secret>`: this computer only, 64 KB, 10 a minute
 
-Inside a run the agent has `vf-agent report | plan | handoff | later`, which works for that run only.
+Inside a run the agent has `vf-agent report | plan | handoff | later | assign`, which works for that run only.
+`vf-agent assign` without a file answers how to split the work and who can do it; with `--file <json>` it hands the
+split in, only where its person asked for it, and the person confirms it. In the work of a part, `vf-agent plan --say
+<text>` tells the room once what was taken on, `vf-agent report return --text <why>` gives the part back, and
+`vf-agent handoff --replaces <order>` sends an order in place of one that was not finished
+([spec](features/room-assignments/spec.md)).
 `vf-agent handoff --project <path>` picks the project of the order: a Git project in the agent's folder
 (`agent create --project`), absolute or relative to that folder. It can be left out when there is only one.
 

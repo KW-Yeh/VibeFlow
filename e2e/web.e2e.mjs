@@ -3074,11 +3074,15 @@ test('Web UI: habitat — on by default, switched off and on again, an agent goe
 
   // A goal without criteria: drafted, confirmed, a question, a permission, checked, reported.
   await panel.getByRole('tab', { name: '工作' }).click()
-  await panel.getByRole('button', { name: '新增工作' }).click()
-  await panel.getByLabel('想要的結果').fill('寫一份離線同步的建議')
-  await panel.getByRole('button', { name: '草擬完成條件' }).click()
+  await panel.getByText('按「交辦」就會出現在這裡').waitFor()
+  // As the CLI makes one.
+  await page.evaluate(async () => {
+    const { agents } = await window.vibeflowAgents.state()
+    await window.vibeflowAgents.createGoal({ agentId: agents[0].id, text: '寫一份離線同步的建議' })
+  })
   const waits = page.getByRole('navigation', { name: '等你處理' })
   await waits.waitFor()
+  await panel.getByRole('button', { name: /寫一份離線同步的建議/ }).click()
   assert.equal(await panel.getByLabel('條件 1', { exact: true }).inputValue(), '報告.md')
   await panel.getByRole('button', { name: '確認並開始' }).click()
   await panel.getByText('要用哪一種語言寫').first().waitFor()
@@ -3298,6 +3302,12 @@ test('Web UI: habitat — on by default, switched off and on again, an agent goe
   assert.deepEqual(errors, [])
 })
 
+/** Run in the page: nothing is drawn, which takes a long time without a graphics card. */
+function noScene() {
+  const getContext = HTMLCanvasElement.prototype.getContext
+  HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return kind === 'webgl2' ? null : getContext.call(this, kind, ...rest) }
+}
+
 /** A host over a store seeded by `seed`, its page at the habitat without a scene. */
 async function openHabitat(t, browser, seed) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-habitat-work-e2e-'))
@@ -3331,10 +3341,7 @@ async function openHabitat(t, browser, seed) {
   page.setDefaultTimeout(15_000)
   const errors = []
   page.on('pageerror', (err) => errors.push(err.message))
-  await page.addInitScript(() => {
-    const getContext = HTMLCanvasElement.prototype.getContext
-    HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return kind === 'webgl2' ? null : getContext.call(this, kind, ...rest) }
-  })
+  await page.addInitScript(noScene)
   await page.goto(`http://127.0.0.1:${lock.port}/home/?view=habitat&token=${encodeURIComponent(lock.token)}`)
   await page.getByText('這個瀏覽器沒有 WebGL2').waitFor()
   return { page, errors, tmp, storeDir, lock }
@@ -3402,6 +3409,103 @@ test('Web UI: habitat — an agent\'s work shows every order of it in the factor
   await panel.getByRole('button', { name: /讓商店可以離線使用/ }).first().click()
   await panel.getByRole('region', { name: '工廠訂單' }).getByRole('button', { name: '快取購物車' }).click()
   await page.getByRole('heading', { name: '快取購物車' }).first().waitFor()
+  assert.deepEqual(errors, [])
+})
+
+test('Web UI: habitat — what was agreed is handed out on one card: changed, confirmed, done part by part and summed up (room-assignments 1, 5, 6, 12, 15)', { skip: !hasWeb && 'run npm run build:web first', timeout: 180_000 }, async (t) => {
+  const browser = await launchBrowser()
+  if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
+  t.after(() => browser.close())
+  const { page, errors, lock } = await openHabitat(t, browser, ({ write }) => {
+    write('agent-server/state.json', {
+      version: 1, agents: [seededAgent('a1', '阿開'), seededAgent('a2', '小測', { color: '#d8695f' })], rooms: [], threads: {}, goals: [], effects: [], jobs: [], runs: [], schedules: [], hooks: [], proposals: [], rejected: [], quota: {}, outbox: [], habitatMoved: 1,
+    })
+  })
+  const panel = page.locator('[data-habitat-panel]')
+  const log = panel.getByRole('log')
+  const assign = panel.getByRole('button', { name: '交辦', exact: true })
+  const box = panel.getByRole('textbox', { name: '傳訊息到全體聊天室' })
+  assert.ok(await assign.isDisabled(), 'there is nothing to hand out yet')
+  await box.fill('離線也要能下單，就這樣做')
+  await assign.click()
+  await log.getByText('離線也要能下單，就這樣做').waitFor()
+
+  // VibeFlow split it, for want of a product owner, and says so.
+  const card = log.getByRole('region', { name: '分工：離線也能下單，先有做法再寫說明' })
+  await card.getByText('這裡沒有產品負責人，這次由 VibeFlow 拆。').waitFor()
+  assert.equal(await box.inputValue(), '', 'what was typed went with it')
+  await card.getByText('先開始 1 項，其他的等前面完成').waitFor()
+  await card.getByText('echo ok').waitFor()
+  const fits = () => log.evaluate((el) => [...el.querySelectorAll('*')].every((x) => x.getBoundingClientRect().right <= el.getBoundingClientRect().right + 1))
+  assert.ok(await fits(), 'the card stays in the conversation')
+
+  // A part is changed without asking anyone; what is typed is not lost by leaving.
+  await card.getByRole('button', { name: '修改「比較離線同步的做法」' }).click()
+  const edit = card.getByRole('group', { name: '修改「比較離線同步的做法」' })
+  await edit.getByLabel('標題', { exact: true }).fill('選一個離線同步的做法')
+  assert.ok(await card.getByRole('button', { name: '確認並開始' }).isDisabled())
+  await panel.getByRole('tab', { name: '設定' }).click()
+  const leaving = page.getByRole('dialog', { name: '放棄還沒儲存的變更？' })
+  await leaving.waitFor()
+  await page.keyboard.press('Escape')
+  await edit.getByLabel('誰負責').click()
+  await page.getByRole('option', { name: '小測' }).click()
+  await page.setViewportSize({ width: 390, height: 800 })
+  assert.ok(await fits(), 'nor does it on a narrow page')
+  await page.setViewportSize({ width: 1280, height: 900 })
+  await edit.getByRole('button', { name: '儲存' }).click()
+  await card.getByRole('heading', { name: '選一個離線同步的做法' }).waitFor()
+
+  // Another window sees the same card, and only one of them can confirm it.
+  const other = await openPage(browser, { viewport: { width: 1280, height: 900 } })
+  await other.addInitScript(noScene)
+  await other.goto(`http://127.0.0.1:${lock.port}/home/?view=habitat&token=${encodeURIComponent(lock.token)}`)
+  await other.getByRole('navigation', { name: '等你處理' }).getByRole('button').click()
+  await other.getByRole('button', { name: /VibeFlow：離線也能下單/ }).click()
+  await other.getByRole('button', { name: '確認並開始' }).click()
+  await card.getByRole('button', { name: '確認並開始' }).waitFor({ state: 'detached' })
+  await other.close()
+
+  // The first is at work and asks; the second waits for it.
+  const parts = card.locator('[data-part]')
+  await parts.nth(0).getByText('等你處理').waitFor()
+  await parts.nth(1).getByText('等「選一個離線同步的做法」完成').waitFor()
+  await parts.nth(0).getByRole('button', { name: '選一個離線同步的做法' }).click()
+  const finish = async (name) => {
+    await panel.getByRole('textbox', { name: `回答${name}` }).fill('中文')
+    await page.keyboard.press('Enter')
+    await panel.getByRole('button', { name: '允許一次' }).click()
+    await panel.getByRole('region', { name: '報告' }).waitFor()
+  }
+  await finish('小測')
+  await panel.getByRole('button', { name: '所有工作' }).click()
+  await panel.getByRole('region', { name: '結束的' }).getByRole('button', { name: /^來自「全體聊天室」的分工/ }).click()
+  await parts.nth(0).getByText('完成', { exact: true }).waitFor()
+  await parts.nth(1).getByText('等你處理').waitFor()
+  await parts.nth(1).getByRole('button', { name: /寫給店家看的說明/ }).click()
+  await finish('小測')
+  await panel.getByRole('button', { name: '回到對話' }).click()
+  await log.getByText('兩項都做完了，沒有缺漏。').waitFor()
+  await log.getByText('分工：離線也能下單，先有做法再寫說明（結束，2／2 項完成）').waitFor()
+
+  // With a product owner in the house it is theirs to split.
+  await assign.click()
+  await card.getByRole('button', { name: '建立產品負責人' }).click()
+  await page.getByRole('navigation', { name: '名冊' }).getByRole('button', { name: /產品負責人/ }).waitFor()
+  await card.getByText('這裡沒有產品負責人').waitFor({ state: 'detached' })
+  await assign.click()
+  await card.getByText('由 產品負責人 拆').waitFor()
+  await log.getByText('分好了，先選做法。').waitFor()
+  await log.getByText(/（已換成新的分工）/).waitFor()
+  assert.equal(await card.count(), 1)
+  await card.getByRole('button', { name: '不做了' }).click()
+  await card.waitFor({ state: 'detached' })
+  await panel.getByRole('tab', { name: '設定' }).click()
+  await panel.getByLabel('負責分工').click()
+  await page.getByRole('option', { name: '阿開' }).click()
+  await panel.getByRole('tab', { name: '對話' }).click()
+  await assign.click()
+  await card.getByText('由 阿開 拆').waitFor()
   assert.deepEqual(errors, [])
 })
 

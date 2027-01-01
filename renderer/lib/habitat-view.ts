@@ -167,7 +167,7 @@ export function draftOf(agent: AgentView, characters: Record<string, string> = {
 
 export const sameDraft = (a: AgentDraft, b: AgentDraft): boolean => JSON.stringify(a) === JSON.stringify(b)
 
-type Example = Pick<AgentDraft, 'name' | 'color' | 'personality' | 'temperament' | 'strengths' | 'instructions'>
+type Example = Pick<AgentDraft, 'name' | 'color' | 'personality' | 'temperament' | 'strengths' | 'instructions' | 'role'>
 
 /**
  * Who to start with: the roles that take a piece of work from an idea to a release, in
@@ -196,7 +196,7 @@ export const EXAMPLES: readonly Example[] = [
     instructions: '- 先讀程式碼再提案，指出可以直接沿用的模組與位置。\n- 只決定「分開做的人會做得互不相容」的事；沒有要求的規模與彈性都不加。\n- 每個決策說明規定是什麼、適用在哪裡、防止什麼問題。沒查證的標明沒有查證。',
   },
   {
-    name: '產品負責人', color: '#7fae5a', temperament: { energy: 45, warmth: 55, rigor: 90 }, strengths: ['拆解工作', '驗收條件'],
+    name: '產品負責人', role: 'po', color: '#7fae5a', temperament: { energy: 45, warmth: 55, rigor: 90 }, strengths: ['拆解工作', '驗收條件'],
     personality: '一絲不苟，看得出文件之間互相矛盾的地方。沒寫下來的需求不算數。說話精確，常反問「怎樣才算做完？」',
     instructions: '- 把定案的規格切成可以獨立完成的 story，每個都寫明做完之後什麼會成立。\n- 先做風險最高、最能證明做得通的那一個。\n- 發現缺口時指出該由誰補，不自己補需求或改設計。',
   },

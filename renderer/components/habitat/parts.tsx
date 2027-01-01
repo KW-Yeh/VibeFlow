@@ -171,7 +171,7 @@ export function RunFields({ value, onChange }: { value: RunChoice; onChange: (pa
 // What was typed and not sent outlives the panel it was typed in.
 const unsent = new Map<string, string>()
 
-export function TellBox({ of, label, placeholder, busy, members = [], onSend, instead }: {
+export function TellBox({ of, label, placeholder, busy, members = [], onSend, instead, under }: {
   /** Whose words these are: each keeps its own unsent text. */
   of: string
   label: string
@@ -183,6 +183,8 @@ export function TellBox({ of, label, placeholder, busy, members = [], onSend, in
   onSend: (text: string) => Promise<boolean>
   /** Offered while it works: stop what it is at and do this. */
   instead?: (text: string) => Promise<boolean>
+  /** What stands below it, given what is typed so far and a way to send that, or nothing, to somewhere else. */
+  under?: (text: string, send: (by: (text: string) => Promise<boolean>) => void) => ReactNode
 }) {
   const [text, setText] = useState(() => unsent.get(of) ?? '')
   const [caret, setCaret] = useState<number | null>(null)
@@ -227,10 +229,10 @@ export function TellBox({ of, label, placeholder, busy, members = [], onSend, in
     if (chosen >= 0) document.getElementById(optionId(chosen))?.scrollIntoView({ block: 'nearest' })
   }, [chosen])
 
-  const send = async (by = onSend) => {
+  const send = async (by = onSend, empty = false) => {
     const sent = text.trim()
     // Waking an agent takes a while; what was typed since is another message.
-    if (sent && !busy && (await by(sent)) && unsent.get(of) === text) {
+    if ((sent || empty) && !busy && (await by(sent)) && unsent.get(of) === text) {
       change('')
       setDismissed(null)
     }
@@ -297,6 +299,7 @@ export function TellBox({ of, label, placeholder, busy, members = [], onSend, in
       </IconButton>
     </div>
     {instead && text.trim() && <Button size="sm" variant="outline" className="mt-2 text-sm" disabled={busy} onClick={() => void send(instead)}>停下並改做這個</Button>}
+    {under?.(text.trim(), (by) => void send(by, true))}
     </>
   )
 }

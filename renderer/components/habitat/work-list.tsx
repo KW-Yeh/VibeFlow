@@ -1,7 +1,7 @@
-import { ExternalLink, Plus } from 'lucide-react'
+import { ExternalLink } from 'lucide-react'
 import { useState } from 'react'
 
-import type { AgentView, Goal, OrderItem, OrderView } from '../../../packages/agent-server/src/types'
+import type { AgentView, AssignmentView, Goal, OrderItem, OrderView, ThreadView } from '../../../packages/agent-server/src/types'
 import { GoalMark, TONE } from '@/components/habitat/goal-panel'
 import { Button } from '@/components/ui/button'
 import { openExternal } from '@/lib/api'
@@ -75,15 +75,23 @@ function Group({ title, children }: { title: string; children: React.ReactNode }
 }
 
 /** What an agent works on and what it sent to the factory: what waits for its person first, then what goes on, then what ended. */
-export function WorkList({ agent, goals, orders, onOpen, onNew, onFactory }: {
+export function WorkList({ agent, goals, orders, assignments, rooms, onOpen, onAssignment, onFactory }: {
   agent: AgentView
   goals: readonly Goal[]
   orders: readonly OrderView[]
+  assignments: readonly AssignmentView[]
+  rooms: readonly ThreadView[]
   onOpen: (id: string) => void
-  onNew: () => void
+  /** Shows the card a piece of work came from. */
+  onAssignment: (threadId: string, id: string) => void
   onFactory: (itemId: string) => void
 }) {
   const { waiting, going, over, chat } = workOf(goals, orders, agent.id)
+  const from = (goal: Goal) => {
+    const assignment = assignments.find((a) => a.id === goal.assignment?.id)
+    const room = rooms.find((r) => r.id === assignment?.threadId)
+    return assignment && room && <button type="button" title="看這份分工" onClick={() => onAssignment(room.id, assignment.id)} className="mx-2 mb-1 block max-w-[calc(100%-1rem)] truncate rounded-sm text-left text-xs leading-5 text-muted-foreground outline-none hover:text-foreground hover:underline focus-visible:ring-[3px] focus-visible:ring-ring/50">來自「{room.kind === 'direct' ? '單獨聊天' : room.name}」的分工：{assignment.summary}</button>
+  }
   const list = (items: readonly Goal[]) => (
     <ul className="space-y-0.5">
       {items.map((goal) => (
@@ -95,6 +103,7 @@ export function WorkList({ agent, goals, orders, onOpen, onNew, onFactory }: {
             </span>
             <span className="line-clamp-2 text-xs leading-5 text-muted-foreground">{goal.waiting?.reason ?? (isOver(goal) ? `${stamp(goal.endedAt ?? goal.createdAt)} 結束` : goal.note ?? `${goal.used.steps} 步`)}</span>
           </button>
+          {from(goal)}
           <div className="ml-2 border-l border-border pl-3 empty:hidden"><OrderList orders={ordersOf(orders, goal.id)} label={`${goal.title}的訂單`} onFactory={onFactory} /></div>
         </li>
       ))}
@@ -102,17 +111,12 @@ export function WorkList({ agent, goals, orders, onOpen, onNew, onFactory }: {
   )
   const none = !waiting.length && !going.length && !over.length && !chat.length
   return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-2 py-3">
-        {none && <p className="px-2 text-sm leading-6 text-muted-foreground">{agent.name}還沒有工作。它會自己執行、驗證、修正，做完後交出報告；改程式碼的部分會送訂單到工廠，都看得到進度。</p>}
-        {waiting.length > 0 && <Group title="等你處理">{list(waiting)}</Group>}
-        {going.length > 0 && <Group title="進行中">{list(going)}</Group>}
-        {chat.length > 0 && <Group title="聊天中送出的訂單"><div className="px-2"><OrderList orders={chat} label="聊天中送出的訂單" onFactory={onFactory} /></div></Group>}
-        {over.length > 0 && <Group title="結束的">{list(over)}</Group>}
-      </div>
-      <div className="shrink-0 border-t border-border px-4 py-3">
-        <Button size="sm" className="text-sm" onClick={onNew}><Plus className="size-4" />新增工作</Button>
-      </div>
+    <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-2 py-3">
+      {none && <p className="px-2 text-sm leading-6 text-muted-foreground">在聊天室或「對話」談好後，按「交辦」就會出現在這裡。</p>}
+      {waiting.length > 0 && <Group title="等你處理">{list(waiting)}</Group>}
+      {going.length > 0 && <Group title="進行中">{list(going)}</Group>}
+      {chat.length > 0 && <Group title="聊天中送出的訂單"><div className="px-2"><OrderList orders={chat} label="聊天中送出的訂單" onFactory={onFactory} /></div></Group>}
+      {over.length > 0 && <Group title="結束的">{list(over)}</Group>}
     </div>
   )
 }

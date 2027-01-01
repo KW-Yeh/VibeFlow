@@ -63,6 +63,7 @@ export function profile(value: unknown): AgentProfile {
     ...(blank(p.model) ? {} : { model: p.model as string }),
     ...(blank(p.effort) ? {} : { effort: p.effort as AgentProfile['effort'] }),
     ...(projectPath ? { projectPath } : {}),
+    ...(p.role === 'po' ? { role: 'po' as const } : {}),
   }
 }
 

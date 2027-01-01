@@ -301,6 +301,10 @@ State: `<userData>/agent-server/`.
 | event `agentServer:notify` | | A goal that waits, is done or incomplete |
 | `agentServer:agent:save` / `:delete` / `:stop` | `saveAgent`, `deleteAgent`, `stopAgent` | |
 | `agentServer:room:save` / `:delete` | `saveRoom`, `deleteRoom` | The lobby is `all`, an agent alone `dm-<agentId>`, a goal's thread `goal-<goalId>` |
+| `agentServer:room:lead` | `setLead(threadId, agentId \| null)` | Who splits the work of a room or the lobby; `null` = its product owner, else VibeFlow |
+| `agentServer:assignment:request` | `requestAssignment(threadId, text?)` | 交辦: posts the words, or a stock sentence, and has the work split whatever they say |
+| `agentServer:assignment:update` / `:confirm` / `:stop` | `updateAssignment(id, revision, { summary, parts })`, `confirmAssignment(id, revision)`, `stopAssignment(id)` | The first two are refused when `revision` is not the latest (`CHANGED`), and a second confirmation is `ALREADY_SETTLED`. No run's token reaches these |
+| `agentServer:assignment:part` | `changePart(id, part, { do: 'start' \| 'cancel' \| 'give', agentId? })` | One part of a confirmed split |
 | `agentServer:post` | `post(threadId, text, { mode?, rounds? })` | `mode`: `steer` (default), `queue`, `instead` |
 | `agentServer:talk:stop` | `stopTalk(threadId)` | No further round |
 | `agentServer:answer` | `answer(requestId, 'once' \| 'goal' \| 'deny')` | The first answer counts |

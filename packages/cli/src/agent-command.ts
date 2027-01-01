@@ -37,8 +37,10 @@ Usage:
 What an agent runs itself, as \`vf-agent\` (only inside a run, and only for that run):
   vf-agent report continue|done --note <text>    vf-agent report ask --text <text>
   vf-agent report wait --minutes <n> --text <text>    vf-agent report criteria --file .criteria.json
-  vf-agent plan --file <file>    vf-agent handoff [--project <path>] --file <file>
+  vf-agent plan --file <file> [--say <text>]    vf-agent handoff [--project <path>] [--replaces <id>] --file <file>
   vf-agent later --minutes <n> --text <text>
+  vf-agent assign [--file <file>]              Hand in how the work is split; without a file it tells how to
+  vf-agent report return --text <text>         Give back a part of a split
 
 Options:
   --store-path <dir>     Defaults to VIBEFLOW_STORE_DIR
@@ -53,7 +55,7 @@ function parse(argv: string[]) {
     args: argv,
     options: {
       name: { type: 'string' }, cli: { type: 'string' }, model: { type: 'string' }, project: { type: 'string' }, personality: { type: 'string' },
-      agent: { type: 'string' }, say: { type: 'string' }, text: { type: 'string' }, file: { type: 'string' }, note: { type: 'string' },
+      agent: { type: 'string' }, say: { type: 'string' }, text: { type: 'string' }, file: { type: 'string' }, note: { type: 'string' }, replaces: { type: 'string' },
       criterion: { type: 'string', multiple: true }, steps: { type: 'string' }, verifies: { type: 'string' }, minutes: { type: 'string' }, 'output-tokens': { type: 'string' },
       priority: { type: 'boolean' }, rounds: { type: 'string' }, queue: { type: 'boolean' }, instead: { type: 'boolean' }, always: { type: 'boolean' },
       cron: { type: 'string' }, timezone: { type: 'string' }, at: { type: 'string' }, 'skip-missed': { type: 'boolean' },
@@ -97,6 +99,14 @@ function read(file: string): string {
     return fs.readFileSync(file === '-' ? 0 : file, 'utf8')
   } catch (err) {
     return fail('FILE_NOT_FOUND', `cannot read ${file}: ${(err as Error).message}`)
+  }
+}
+function json(file: string): unknown {
+  const text = read(file)
+  try {
+    return JSON.parse(text)
+  } catch (err) {
+    return fail('INVALID_ARGUMENT', `${file} is not JSON: ${(err as Error).message}`)
   }
 }
 const body = (v: Values, name = '--text or --file'): string => need(v.text ?? (v.file === undefined ? undefined : read(v.file)), name)
@@ -162,10 +172,10 @@ async function agentCommand(argv: string[]): Promise<Record<string, unknown> | P
   if (v.help || !scope) return new Plain(AGENT_USAGE)
 
   const token = process.env.VIBEFLOW_AGENT_RUN
-  const own = ['report', 'plan', 'handoff', 'later'].includes(scope)
+  const own = ['report', 'plan', 'handoff', 'later', 'assign'].includes(scope)
   if (own && !token) fail('NOT_IN_A_RUN', 'only an agent can report, and only from inside its run')
   // What it may ask for is up to the server; everything else here is the person's to do.
-  if (!own && token) fail('NOT_ALLOWED', 'agent 只能用 vf-agent report、plan、handoff、later。其他的要由使用者來做')
+  if (!own && token) fail('NOT_ALLOWED', 'agent 只能用 vf-agent report、plan、handoff、later、assign。其他的要由使用者來做')
 
   const storePath = resolveStorePath(v['store-path'] ?? process.env.VIBEFLOW_STORE_DIR, v.profile)
   const lock = liveHost(storePath)
@@ -297,26 +307,23 @@ async function goalCommand(api: AgentServerClient, s: ServerSnapshot, what: stri
   }
 }
 
-async function ownCommand(api: AgentServerClient, token: string, scope: string, rest: string[], v: Values): Promise<Record<string, unknown>> {
+async function ownCommand(api: AgentServerClient, token: string, scope: string, rest: string[], v: Values): Promise<Record<string, unknown> | Plain> {
   const minutes = () => number(need(v.minutes, '--minutes'), '--minutes')
-  if (scope === 'plan') return api.report({ token, kind: 'plan', text: body(v) })
-  if (scope === 'handoff') return api.report({ token, kind: 'handoff', text: body(v), ...(v.project === undefined ? {} : { project: v.project }) })
+  if (scope === 'plan') return api.report({ token, kind: 'plan', text: body(v), ...(v.say ? { say: v.say } : {}) })
+  if (scope === 'handoff') return api.report({ token, kind: 'handoff', text: body(v), ...(v.project === undefined ? {} : { project: v.project }), ...(v.replaces === undefined ? {} : { replaces: v.replaces }) })
+  if (scope === 'assign') {
+    const answer = await api.report({ token, kind: 'assign', ...(v.file === undefined ? {} : { split: json(v.file) }) })
+    return v.file === undefined ? new Plain(String(answer.note)) : answer
+  }
   if (scope === 'later') return api.report({ token, kind: 'later', minutes: minutes(), text: body(v) })
   const [kind] = rest
   switch (kind) {
     case 'continue':
     case 'done': return api.report({ token, kind, note: v.note ?? v.text ?? '' })
+    case 'return':
     case 'ask': return api.report({ token, kind, text: body(v) })
     case 'wait': return api.report({ token, kind, minutes: minutes(), text: body(v) })
-    case 'criteria': {
-      let list: unknown
-      try {
-        list = JSON.parse(read(need(v.file, '--file')))
-      } catch (err) {
-        fail('INVALID_ARGUMENT', `${v.file} is not JSON: ${(err as Error).message}`)
-      }
-      return api.report({ token, kind, criteria: list })
-    }
-    default: return fail('UNKNOWN_COMMAND', 'Use: vf-agent report continue | done | ask | wait | criteria')
+    case 'criteria': return api.report({ token, kind, criteria: json(need(v.file, '--file')) })
+    default: return fail('UNKNOWN_COMMAND', 'Use: vf-agent report continue | done | ask | wait | return | criteria')
   }
 }

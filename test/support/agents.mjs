@@ -19,7 +19,7 @@ export async function until(check, what = 'it') {
  * with the options and what a CLI can do. What it returns is the reply, or a
  * whole TurnResult. Never answering = a turn that goes on until stopped.
  * Who answers in a room is asked of `over.route` instead, and kept in `routes`:
- * it returns names or [name, part]s; without it nothing is decided, so everyone is asked.
+ * it returns names or [name, part]s, or 'start' for words that want the work handed out; without it nothing is decided, so everyone is asked.
  */
 export function makeAgents(act, over = {}) {
   const dir = over.dir ?? makeTmpDirSync('vf-agents-')
@@ -38,7 +38,8 @@ export function makeAgents(act, over = {}) {
         queueMicrotask(async () => {
           const who = await (over.route ? over.route(turn, h.routes.length) : null)
           const idOf = (name) => h.state().agents.find((a) => a.name === name)?.id ?? name
-          if (who !== undefined) finish({ outcome: 'done', ...(who ? { structured: { replies: who.map((w) => (Array.isArray(w) ? { id: idOf(w[0]), part: w[1] } : { id: idOf(w), part: '' })) } } : {}) })
+          if (who === 'start') finish({ outcome: 'done', structured: { replies: [], start: true } })
+          else if (who !== undefined) finish({ outcome: 'done', ...(who ? { structured: { replies: who.map((w) => (Array.isArray(w) ? { id: idOf(w[0]), part: w[1] } : { id: idOf(w), part: '' })) } } : {}) })
         })
         return { done, steer: async () => false, answer: () => false, interrupt: () => { turn.interrupted = true; finish({ outcome: 'interrupted' }) } }
       }

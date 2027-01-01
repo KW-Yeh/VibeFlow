@@ -7,6 +7,7 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto'
 import type { AgentCliId } from '../../core/src/agents'
+import { assignmentView } from './assignments'
 import { createHeartbeat, type HeartbeatClock } from '../../core/src/heartbeat'
 import { createEngine, type EngineDeps, type Report } from './engine'
 import { createPaths, listFiles, readText, removeFolder } from './files'
@@ -62,6 +63,8 @@ export interface AgentServerDeps extends Pick<EngineDeps, 'executors' | 'autoMod
   /** The store whose habitat agents are taken over at the first start, and how one still running is ended. */
   habitat?: { storeDir: string; endSession(key: string): Promise<void> }
   keepAwake?(on: boolean): void
+  /** How work is split among agents, as shipped (builtin-roles). */
+  assigning?(): string
   saveSkill?(name: string, description: string, body: string): void
 }
 
@@ -141,6 +144,8 @@ export function createAgentServer(deps: AgentServerDeps) {
     },
     versions: (agentId) => ({ agent: memory.latest(store.state.agents.find((a) => a.id === agentId)!), user: memory.latest(USER) }),
     waitsForFactory: (goalId) => store.state.effects.some((e) => e.goalId === goalId && e.status !== 'settled'),
+    orders: ordersOf,
+    method: () => deps.assigning?.() ?? '',
     review: {
       async options(job) {
         const goal = store.state.goals.find((g) => g.id === job.goalId)
@@ -214,19 +219,38 @@ export function createAgentServer(deps: AgentServerDeps) {
     }
   }
 
+  function leadView(id: string, kind: ThreadView['kind']): Pick<ThreadView, 'lead'> {
+    const agentId = kind === 'group' || kind === 'lobby' ? engine.leadIn(id) : null
+    if (!agentId) return {}
+    return { lead: { agentId, set: agentId === (id === LOBBY ? store.state.settings.lead : store.state.rooms.find((r) => r.id === id)?.lead) } }
+  }
+
   function threadView(id: string): ThreadView {
     const t = engine.threadOf(id)!
     const kept = store.state.threads[id]
     const { message, broken } = store.last(id)
     const waiting = store.state.runs.flatMap((r) => (r.job.threadId === id && r.waiting ? [{ agentId: r.job.agentId, request: r.waiting }] : []))
     const busy = new Set([...store.state.runs.map((r) => r.job), ...store.state.jobs].filter((j) => j.threadId === id && j.kind !== 'review').map((j) => j.agentId))
+    const splitting = [...store.state.runs.map((r) => r.job), ...store.state.jobs].find((j) => j.threadId === id && j.kind === 'split')
     return {
       id, name: t.name, kind: t.kind, members: t.members, revision: message, talking: t.members.filter((m) => busy.has(m)),
       ...(kept?.talk ? { talk: { round: kept.talk.round, rounds: kept.talk.rounds, ...(kept.talk.routing ? { routing: true as const } : {}) } } : {}),
       ...(kept?.takeover ? { takeover: kept.takeover } : {}),
       ...(broken ? { broken: `這個對話的記錄損壞，不能再新增內容（${broken}）` } : {}),
       ...(waiting.length ? { waiting } : {}),
+      ...leadView(id, t.kind),
+      ...(splitting ? { splitting: splitting.agentId } : {}),
     }
+  }
+
+  /** How a goal's orders came out. One that failed is made up for only by one that says it replaces it. */
+  function ordersOf(goalId: string): { pass: boolean; evidence: string; lines: string[] } {
+    const mine = orderViews().filter((o) => o.goalId === goalId).reverse().map((o) => ({ ...o, status: store.state.effects.find((e) => e.id === o.id)?.last?.outcome ?? o.status }))
+    const replaced = new Set(store.state.effects.flatMap((e) => (e.goalId === goalId && e.replaces ? [e.replaces] : [])))
+    const word = { sending: '還沒送到', going: '還在進行', waiting: '等使用者處理', done: '完成', stopped: '沒有完成，被停止，或 PR 沒有合併', gone: '已從工廠刪除' }
+    const lines = mine.map((o) => `${o.title}：${word[o.status]}${replaced.has(o.id) ? '（已重送）' : ''}${o.items.flatMap((i) => (i.pr ? [`，${i.pr.url}`] : [])).join('')}`)
+    const counted = mine.filter((o) => !replaced.has(o.id))
+    return { pass: counted.length > 0 && counted.every((o) => o.status === 'done'), evidence: lines.length ? lines.join('\n') : '還沒有送出任何工廠訂單', lines }
   }
 
   /** Who sent it. Before that was kept, only the record of its run tells. */
@@ -258,7 +282,7 @@ export function createAgentServer(deps: AgentServerDeps) {
     return {
       agents: state.agents.map(agentView),
       threads: [LOBBY, ...state.rooms.map((r) => r.id), ...state.agents.map((a) => directThreadId(a.id)), ...state.goals.map((g) => goalThreadId(g.id))].map(threadView),
-      goals: state.goals, orders: orderViews(), schedules: state.schedules, hooks: state.hooks.map(({ secretHash: _secret, ...h }) => h), proposals: state.proposals,
+      goals: state.goals, orders: orderViews(), assignments: state.assignments.map((a) => assignmentView(a, (id) => state.goals.find((g) => g.id === id))).reverse(), schedules: state.schedules, hooks: state.hooks.map(({ secretHash: _secret, ...h }) => h), proposals: state.proposals,
       settings: state.settings, quota: state.quota, running: state.runs.length, queued: state.jobs.length,
       firstPass: { passed: judged.filter((g) => g.firstPass).length, judged: judged.length },
     }
@@ -347,7 +371,8 @@ export function createAgentServer(deps: AgentServerDeps) {
     if (!engine.threadOf(e.threadId) || (goal && GOAL_OVER.includes(goal.status))) return engine.commit(also)
     // In a room it is for the one who sent it.
     const to = senderOf(e)
-    engine.post(e.threadId, `你交給工廠的工作結束了（專案：${path.basename(e.projectPath)}）。`, {
+    const again = goal?.criteria.some((c) => c.kind === 'orders') && last?.outcome !== 'done' ? `這張沒有做完，所以這一項還不算完成。要重做就再送一張，並加上 \`--replaces ${factoryId || e.id}\`；不該重做就用 ask 問使用者。` : ''
+    engine.post(e.threadId, `你交給工廠的工作結束了（專案：${path.basename(e.projectPath)}）。${again}`, {
       ...(to ? { to } : {}),
       source: 'factory', external: said, level: 2,
       also(d) {
@@ -460,9 +485,20 @@ export function createAgentServer(deps: AgentServerDeps) {
         if (!items.length) invalid('至少要有一個完成條件')
         return kept({ kind: 'criteria', items })
       }
+      case 'return': {
+        only('step')
+        const goal = needGoal(job.goalId)
+        if (!goal.assignment) fail('NOT_ALLOWED', '這個工作不是分工來的，沒有人可以退回。需要使用者決定就用 ask')
+        if (store.state.effects.some((e) => e.goalId === goal.id && e.status !== 'settled')) fail('NOT_ALLOWED', '你送出的訂單還在工廠進行，不能退回')
+        return kept({ kind: 'return', text: said(1_000) })
+      }
+      case 'assign':
+        only('reply', 'split')
+        return { note: engine.handInSplit(run, p.split) }
       case 'plan':
         only('step')
         engine.plan(job.goalId!, said(20_000))
+        if (p.say !== undefined) engine.assign((d, s) => { const goal = engine.goalIn(d, job.goalId!); if (goal) s.took(d, goal, text(p.say, 'say', 300, 1)) })
         return { note: '計畫已更新，接著做。' }
       case 'later': {
         only('reply')
@@ -484,9 +520,11 @@ export function createAgentServer(deps: AgentServerDeps) {
         if (!agent.projectPath) fail('NO_PROJECT', '你沒有可以使用的資料夾，請使用者先在設定裡選一個')
         const order = said(LIMITS.text)
         const projectPath = projectFor(agent.projectPath!, p.project === undefined ? undefined : text(p.project, 'project', 4096, 1))
+        const replaces = p.replaces === undefined ? undefined : store.state.effects.find((e) => e.goalId && e.goalId === job.goalId && e.status === 'settled' && [e.id, e.factoryId].includes(p.replaces as string))
+        if (p.replaces !== undefined && !replaces) fail('UNKNOWN_ORDER', '--replaces 要是這個工作裡已經結束的訂單')
         // The same order for the same goal is the one already sent: a step that is done again asks again.
-        const before = store.state.effects.find((e) => e.threadId === job.threadId && e.text === order && e.projectPath === projectPath && (e.goalId || e.status !== 'settled'))
-        const effect: Effect = before ?? { id: randomUUID(), runId: run.id, agentId: agent.id, threadId: job.threadId, ...(job.goalId ? { goalId: job.goalId } : {}), kind: 'factory', status: 'started', text: order, projectPath, at: deps.now() }
+        const before = store.state.effects.find((e) => e.threadId === job.threadId && e.text === order && e.projectPath === projectPath && (e.goalId || e.status !== 'settled') && e.id !== replaces?.id && e.replaces === replaces?.id)
+        const effect: Effect = before ?? { id: randomUUID(), runId: run.id, agentId: agent.id, threadId: job.threadId, ...(job.goalId ? { goalId: job.goalId } : {}), kind: 'factory', status: 'started', text: order, projectPath, ...(replaces ? { replaces: replaces.id } : {}), at: deps.now() }
         if (!before) engine.commit((d) => d.state.effects.push(effect))
         const id = before?.factoryId ?? await sendOrder(effect)
         return { factoryId: id, note: before ? `這張工作單之前已經送出${before.status === 'settled' ? '，而且已經結束' : ''}，沒有重送。真的要再做一次，就寫明和上次有什麼不同。` : `已交給工廠（專案 ${projectPath}）。還有其他專案要改就接著送，否則結束這一輪，做完會再叫你。` }
@@ -519,6 +557,14 @@ export function createAgentServer(deps: AgentServerDeps) {
     })
     store.removeThread(id)
     removeFolder(paths.shared(id))
+  }
+  /** What is wrong with a split is a plain sentence, not a failure of VibeFlow's. */
+  function split<T>(act: () => T): T {
+    try {
+      return act()
+    } catch (err) {
+      return (err as { code?: string }).code ? fail((err as { code: string }).code, (err as Error).message) : invalid((err as Error).message)
+    }
   }
   const goalFile = (id: unknown, name: unknown) => {
     const work = paths.work(needGoal(id))
@@ -569,7 +615,7 @@ export function createAgentServer(deps: AgentServerDeps) {
         const old = needAgent(p.id)
         engine.commit((d) => {
           const i = d.state.agents.findIndex((a) => a.id === old.id)
-          d.state.agents[i] = { id: old.id, ...input, createdAt: old.createdAt, updatedAt: now, ...(old.dir ? { dir: old.dir } : {}) }
+          d.state.agents[i] = { id: old.id, ...input, createdAt: old.createdAt, updatedAt: now, ...(old.role ? { role: old.role } : {}), ...(old.dir ? { dir: old.dir } : {}) }
         })
         return { id: old.id }
       }
@@ -588,6 +634,7 @@ export function createAgentServer(deps: AgentServerDeps) {
       engine.commit((d) => {
         d.state.agents = d.state.agents.filter((a) => a.id !== agent.id)
         d.state.proposals = d.state.proposals.filter((p) => p.agentId !== agent.id)
+        engine.splitting.left(d, agent.id)
         d.state.schedules = d.state.schedules.filter((s) => s.action.kind !== 'goal' || s.action.agentId !== agent.id)
         d.state.hooks = d.state.hooks.filter((h) => (h.action.kind === 'goal' ? h.action.agentId !== agent.id : h.action.threadId !== directThreadId(agent.id)))
         for (const r of d.state.rooms) r.members = r.members.filter((m) => m !== agent.id)
@@ -614,6 +661,8 @@ export function createAgentServer(deps: AgentServerDeps) {
         const room = d.state.rooms.find((r) => r.id === id)
         if (!room) return void d.state.rooms.push({ id, name, members, createdAt: deps.now() })
         Object.assign(room, { name, members })
+        if (room.lead && !members.includes(room.lead)) delete room.lead
+        for (const a of d.state.assignments) if (a.threadId === id) for (const part of a.parts) if (part.agentId && !part.goalId && !members.includes(part.agentId)) delete part.agentId
         d.state.jobs = d.state.jobs.filter((j) => j.threadId !== id || j.kind === 'route' || members.includes(j.agentId))
         const { talk, named } = d.thread(id)
         for (const m of Object.keys(named ?? {})) if (!members.includes(m)) delete named![m]
@@ -625,8 +674,49 @@ export function createAgentServer(deps: AgentServerDeps) {
     'agentServer:room:delete': async (value: unknown) => {
       const { id } = needRoom(value)
       await engine.clear((j) => j.threadId === id)
-      engine.commit((d) => { d.state.rooms = d.state.rooms.filter((r) => r.id !== id) })
+      engine.commit((d) => {
+        d.state.rooms = d.state.rooms.filter((r) => r.id !== id)
+        // What is going on is finished all the same; only nobody sums it up.
+        d.state.assignments = d.state.assignments.filter((a) => a.threadId !== id || a.status === 'running')
+      })
       removeThread(id)
+    },
+
+    /** Who splits the work in a room; null = its product owner, else VibeFlow. */
+    'agentServer:room:lead': (payload: unknown) => {
+      const p = record(payload)
+      const thread = needThread(p.threadId)
+      if (thread.kind !== 'group' && thread.kind !== 'lobby') invalid('只有聊天室可以選負責分工的人')
+      const lead = p.agentId === null ? undefined : needAgent(p.agentId).id
+      if (lead && !thread.members.includes(lead)) invalid('他不在這個聊天室')
+      engine.commit((d) => { Object.assign(thread.id === LOBBY ? d.state.settings : d.state.rooms.find((r) => r.id === thread.id)!, { lead }) })
+    },
+
+    /** The person wants what was agreed handed out: never decided by anyone, unlike words that may mean it. */
+    'agentServer:assignment:request': (payload: unknown) => {
+      const p = record(payload)
+      const said = p.text === undefined ? '' : text(p.text, 'text', LIMITS.text)
+      return { seq: engine.post(needThread(p.threadId).id, said || '就照剛剛談好的，把工作分配下去。', { assign: true }) }
+    },
+    'agentServer:assignment:update': (payload: unknown) => {
+      const p = record(payload)
+      const revision = whole(p.revision, 'revision', 1, 1e9)
+      const id = text(p.id, 'id', 64, 1)
+      return { revision: engine.assign((d, s) => split(() => s.update(d, id, revision, { summary: p.summary, parts: p.parts }))) }
+    },
+    'agentServer:assignment:confirm': (payload: unknown) => {
+      const p = record(payload)
+      const revision = whole(p.revision, 'revision', 1, 1e9)
+      const id = text(p.id, 'id', 64, 1)
+      if (!deps.cli) fail('NO_CLI', '找不到 vibeflow 指令，agent 沒有辦法回報進度，所以不能開始工作')
+      engine.assign((d, s) => split(() => s.confirm(d, id, revision)))
+    },
+    'agentServer:assignment:stop': (id: unknown) => engine.assign((d, s) => s.stop(d, text(id, 'id', 64, 1), (goalId) => orderViews().filter((o) => o.goalId === goalId && ['sending', 'going', 'waiting'].includes(o.status)).map((o) => o.title))),
+    'agentServer:assignment:part': (payload: unknown) => {
+      const p = record(payload)
+      if (p.do !== 'start' && p.do !== 'cancel' && p.do !== 'give') invalid('do must be start, cancel or give')
+      const act = p.do === 'give' ? { do: 'give' as const, agentId: needAgent(p.agentId).id } : { do: p.do as 'start' | 'cancel' }
+      engine.assign((d, s) => split(() => s.change(d, text(p.id, 'id', 64, 1), text(p.part, 'part', 20, 1), act)))
     },
 
     'agentServer:post': (payload: unknown) => {

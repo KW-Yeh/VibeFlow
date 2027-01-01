@@ -25,6 +25,8 @@ export interface AgentProfile {
   effort?: AgentEffort
   /** The folder it may read, and send work orders for: a project, or a folder with several in it. */
   projectPath?: string
+  /** The product owner: splits the work in its rooms unless someone else is set to. Kept when it is renamed. */
+  role?: 'po'
 }
 
 export interface ServerAgent extends AgentProfile {
@@ -41,6 +43,9 @@ export const LOBBY = 'all'
 export const directThreadId = (agentId: string): string => `dm-${agentId}`
 export const goalThreadId = (goalId: string): string => `goal-${goalId}`
 
+/** Stands for VibeFlow where it splits the work itself; no agent has this id. */
+export const VIBEFLOW = 'vibeflow'
+
 /** The terminal session an agent's own conversation is taken over in. */
 export const takeoverKey = (agentId: string): string => `agent_t_${agentId}`
 export const isAgentTerminalKey = (key: string): boolean => /^agent_t_[A-Za-z0-9-]+$/.test(key)
@@ -53,6 +58,8 @@ export interface Room {
   name: string
   members: string[]
   createdAt: number
+  /** Who splits the work here; absent = its product owner, else VibeFlow. */
+  lead?: string
 }
 
 /** Where something came from; `external` text is data, never an instruction. */
@@ -60,7 +67,7 @@ export type Source = 'person' | 'schedule' | 'webhook' | 'factory' | 'server'
 
 export type EventBody =
   | { type: 'message'; from: 'person' | 'agent' | 'note'; agentId?: string; name?: string; text: string; source?: Source; external?: string }
-  | { type: 'run-started'; runId: string; agentId: string; what: 'reply' | 'step' | 'draft' | 'verify' | 'review' | 'route' }
+  | { type: 'run-started'; runId: string; agentId: string; what: 'reply' | 'step' | 'draft' | 'verify' | 'review' | 'route' | 'split' }
   | { type: 'run-ended'; runId: string; outcome: 'done' | 'interrupted' | 'quota' | 'error'; detail?: string }
   | { type: 'said'; runId: string; text: string }
   | { type: 'tool'; runId: string; name: string; text: string }
@@ -71,6 +78,8 @@ export type EventBody =
   | { type: 'checkpoint'; steps: number; note?: string }
   | { type: 'verdict'; round: number; results: CriterionResult[] }
   | { type: 'goal'; status: GoalStatus; reason?: string }
+  /** What it holds is in the snapshot: the card is shown once, where it was first a draft. */
+  | { type: 'assignment'; id: string; status: AssignmentStatus }
   | { type: 'effect'; effectId: string; what: string; status: 'started' | 'done' | 'failed'; detail?: string; link?: { kind: 'factory'; id: string } }
 
 export type ThreadEvent = EventBody & { seq: number; at: number }
@@ -85,7 +94,8 @@ export interface PermissionRequest {
 }
 export type Decision = 'once' | 'goal' | 'deny'
 
-export type CriterionKind = 'file' | 'command' | 'judge'
+/** `orders` is the server's own: every order the goal sent to the factory came through. */
+export type CriterionKind = 'file' | 'command' | 'judge' | 'orders'
 export interface Criterion {
   id: string
   kind: CriterionKind
@@ -161,6 +171,56 @@ export interface Goal {
   /** Versions of the memories it started with. */
   memory?: { agent: number; user: number }
   trigger?: string
+  /** The part of an assignment it does. */
+  assignment?: { id: string; part: string }
+}
+
+/** One thing of an assignment, with one owner. Once it is started a goal does it. */
+export interface Part {
+  id: string
+  /** Absent once its agent was deleted. */
+  agentId?: string
+  title: string
+  text: string
+  criteria: Criterion[]
+  /** The project whose code it changes; absent = no order to the factory is needed. */
+  projectPath?: string
+  /** Parts that come first. */
+  after: string[]
+  /** Set in the commit that makes the goal, so a restart never makes a second. */
+  goalId?: string
+  /** What its goal ended as; still known once that is deleted. */
+  over?: 'done' | 'incomplete' | 'stopped'
+  cancelled?: true
+  /** Why its owner gave it back. */
+  returned?: string
+  /** The person had it start without the ones before it. */
+  early?: true
+  /** Its owner told the room that it took it. */
+  said?: true
+}
+
+/** replaced = a newer draft took its place. closing = every part is over and the summary is being written. */
+export type AssignmentStatus = 'draft' | 'running' | 'closing' | 'over' | 'replaced' | 'stopped'
+export interface Assignment {
+  id: string
+  threadId: string
+  /** The agent that split it, or VIBEFLOW. */
+  by: string
+  /** The person's message it began with. */
+  fromSeq: number
+  summary: string
+  parts: Part[]
+  /** Members without a part, and why. */
+  left: { agentId: string; why: string }[]
+  status: AssignmentStatus
+  /** Higher with each change; a confirmation names the one it saw. */
+  revision: number
+  /** Only takes the place of a part that was given back, in another assignment. */
+  instead?: { id: string; part: string }
+  createdAt: number
+  confirmedAt?: number
+  endedAt?: number
 }
 
 /** 1 person, 2 carrying on, 3 a person's goal, 4 triggers, 5 reviews. */
@@ -168,8 +228,8 @@ export type Level = 1 | 2 | 3 | 4 | 5
 
 export interface Job {
   id: string
-  /** route = decides who answers in a room; its agentId is no agent's (routing.ts). */
-  kind: 'reply' | 'step' | 'draft' | 'verify' | 'review' | 'route'
+  /** route = decides who answers in a room; its agentId is no agent's (routing.ts). split = hands out work; its agentId may be VIBEFLOW. */
+  kind: 'reply' | 'step' | 'draft' | 'verify' | 'review' | 'route' | 'split'
   agentId: string
   threadId: string
   goalId?: string
@@ -177,6 +237,17 @@ export interface Job {
   priority?: boolean
   at: number
   trigger?: string
+  split?: Split
+}
+
+/** What a split is about: the person's words from `seq` on, the summary of one that is over, or a part that was given back. */
+export interface Split {
+  seq: number
+  closes?: string
+  returned?: { id: string; part: string }
+  /** What was wrong with VibeFlow's last try, and how many there were. */
+  problems?: string
+  tries?: number
 }
 
 export interface RunRecord {
@@ -251,6 +322,8 @@ export interface Effect {
   text: string
   projectPath: string
   factoryId?: string
+  /** An order of the same goal that failed and that this one was sent again for. */
+  replaces?: string
   /** As the factory had it when it was last different: shown once it is deleted there. */
   last?: FactoryOrder
   at: number
@@ -311,6 +384,8 @@ export interface ServerSettings {
   maxRunning: number
   review: boolean
   limits: GoalLimits
+  /** Who splits the work in the lobby, as `Room.lead`. */
+  lead?: string
 }
 
 export interface ServerState {
@@ -322,6 +397,7 @@ export interface ServerState {
   jobs: Job[]
   runs: RunRecord[]
   effects: Effect[]
+  assignments: Assignment[]
   schedules: Schedule[]
   hooks: Hook[]
   proposals: Proposal[]
@@ -338,6 +414,7 @@ export const LIMITS = {
   agents: 24, rooms: 24, rounds: 6, goals: 200, schedules: 50, hooks: 20,
   name: 40, personality: 2_000, strengths: 8, strength: 40, instructions: 8_000,
   text: 20_000, criteria: 20, criterion: 1_000, memory: 64_000, roomFile: 10 * 1024 * 1024, roomFiles: 200, ordersShown: 200,
+  parts: 8, partTitle: 100, partText: 4_000, partCriteria: 6, assignments: 100,
   hookBytes: 64 * 1024, hookPerMinute: 10, minIntervalMs: 15 * 60_000, wakes: 10, proposals: 3, versions: 50,
 } as const
 
@@ -373,6 +450,25 @@ export interface ThreadView {
   /** Its record could not be read; nothing is added to it. */
   broken?: string
   waiting?: { agentId: string; request: PermissionRequest }[]
+  /** In a room: who splits the work here; absent = VibeFlow. `set` = the person chose it. */
+  lead?: { agentId: string; set: boolean }
+  /** Who is splitting the work now, an agent or VIBEFLOW. */
+  splitting?: string
+}
+
+/**
+ * waiting = for a part before it. blocked = that one did not come through, or it has no owner.
+ * needs = its goal waits for the person.
+ */
+export type PartState = 'draft' | 'waiting' | 'blocked' | 'going' | 'needs' | 'done' | 'incomplete' | 'stopped' | 'returned' | 'cancelled'
+export interface PartView extends Part {
+  state: PartState
+  why?: string
+}
+export interface AssignmentView extends Assignment {
+  parts: PartView[]
+  /** Projects that more than one part would change at the same time. */
+  clashes: { projectPath: string; parts: string[] }[]
 }
 
 export interface ServerSnapshot {
@@ -381,6 +477,8 @@ export interface ServerSnapshot {
   goals: Goal[]
   /** The latest first. */
   orders: OrderView[]
+  /** The latest first. */
+  assignments: AssignmentView[]
   schedules: Schedule[]
   hooks: Omit<Hook, 'secretHash'>[]
   proposals: Proposal[]

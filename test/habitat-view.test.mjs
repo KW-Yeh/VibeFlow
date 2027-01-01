@@ -102,6 +102,7 @@ test('the suggested roles fill whole pages, go round at both ends and are within
   assert.equal(turnPage(pages - 1, 1, EXAMPLES.length), 0)
   assert.equal(turnPage(0, -1, EXAMPLES.length), pages - 1)
   assert.equal(new Set(EXAMPLES.map((e) => e.name)).size, EXAMPLES.length)
+  assert.deepEqual(EXAMPLES.filter((e) => e.role).map((e) => e.name), ['產品負責人'])
   for (const e of EXAMPLES) {
     assert.ok(e.name.length <= LIMITS.name && e.instructions.length <= LIMITS.instructions && e.strengths.length <= LIMITS.strengths, e.name)
     assert.ok(e.strengths.every((word) => word.length <= LIMITS.strength), e.name)

@@ -22,7 +22,7 @@
 interface Assignment {
   id: string
   threadId: string
-  /** The agent that split it, or ROUTER when none did. */
+  /** The agent that split it, or VIBEFLOW. */
   by: string
   /** The person's message it began with. */
   fromSeq: number
@@ -48,18 +48,21 @@ interface Part {
   goalId?: string
   cancelled?: true
   returned?: string
+  // and over, early, said: see types.ts
 }
 ```
 
 - `ServerAgent.role?: 'po'`，只由「建議的角色」寫入。`Room.lead?: string`；全體聊天室沒有設定頁，指定的人另存在 `settings`。
 - `Goal.assignment?: { id: string; part: string }`。
 - `CriterionKind` 多一個 `orders`：goal 的訂單 `outcome` 全部是 `done`。只由 Server 加在有 `projectPath` 的項目，不出現在使用者的選單。
-- 新事件 `assignment`（id、revision、狀態）。卡片內容從 snapshot 讀，所以對話裡只有一張。
+- 新事件 `assignment`（id、狀態）。卡片內容從 snapshot 讀，所以對話裡只有一張。
 
 ## 指令與權限
 
-- `vf-agent assign --file .assignment.json`：只在 `reply`，而且那一輪是由使用者的訊息開始、又輪到它分工時能用。檢查失敗時列出每一項問題，同一輪可以修正。
-- `vf-agent report return --text <原因>`：只在屬於某個分工的 `step`。
+- `vf-agent assign --file .assignment.json`：只在 `reply`，而且那一輪是由使用者的訊息開始、又輪到它分工時能用。檢查失敗時列出每一項問題，同一輪可以修正，最多三次。不帶 `--file` 時回答方法與成員，讓被點名的 agent 在需要時才讀，不必每次回覆都放進提示詞。
+- `vf-agent report return --text <原因>`：只在屬於某個分工的 `step`，而且它的訂單都已經收工。
+- `vf-agent plan --say <文字>`：負責人開始時在聊天室說一句，一個工作一次。
+- `vf-agent handoff --replaces <訂單>`：重做沒做完的那一張。不寫明的話，被停止的訂單會讓 `orders` 條件永遠不通過。
 - 前端：`agentServer:assignment:request|update|confirm|stop|part`。`confirm` 要帶 `revision`，不符就拒絕，避免確認到剛被換掉的內容。run 的憑證碰不到這些。
 - CLI：`vibeflow agent assignment list|show|confirm|stop`。
 
@@ -90,15 +93,15 @@ interface Part {
 | 段 | 內容 | 完成的判斷 |
 |---|---|---|
 | **1. 看得到多張訂單**（完成） | 擴充 `FactoryPort`、snapshot 的 `orders`、「工作」分頁。「新增工作」這一段先留著 | AC 13、14、16 |
-| **2. 分工與確認** | `assignments`、`vf-agent assign`、角色與負責人、檢查、分工卡、「交辦」按鈕；確認後建立 goal；拿掉「新增目標」與「把結論變成目標」 | AC 1 至 5、8 |
-| **3. 執行與收尾** | 先後關係、`orders` 條件、退回、改派、進度卡、總結 | AC 6、7、9 至 12 |
+| **2. 分工與確認**（完成） | `assignments`、`vf-agent assign`、角色與負責人、檢查、分工卡、「交辦」按鈕；確認後建立 goal；拿掉「新增目標」與「把結論變成目標」 | AC 1 至 5、8 |
+| **3. 執行與收尾**（完成） | 先後關係、`orders` 條件、退回、改派、進度卡、總結 | AC 6、7、9 至 12 |
 | **4. 其他介面** | CLI、手機、「等你」與通知 | AC 15 |
 
-第 1 段不依賴後面，可以單獨上線。第 2 段沒有先後關係時先全部同時開始，所以 `after` 在第 3 段完成前不接受。
+第 1 段不依賴後面，可以單獨上線。第 2、3 段的引擎一起做：先後關係和確認寫在同一次寫入裡，分開做要改兩次。
 
 ## 要改的檔案
 
-- `packages/agent-server/src/`：`types.ts`、`engine.ts`、`server.ts`、`routing.ts`、`prompts.ts`、`verify.ts`、`words.ts`、`client.ts`、`input.ts`，新增 `assignments.ts`（檢查、先後關係、下一步做哪些；純函式）。
+- `packages/agent-server/src/`：`types.ts`、`engine.ts`、`server.ts`、`routing.ts`、`prompts.ts`、`verify.ts`、`words.ts`、`client.ts`、`input.ts`，新增 `assignments.ts`（檢查、先後關係、下一步做哪些；純函式）與 `splitting.ts`（確認、開始、改派、收尾）。
 - `packages/core/src/factory-orders.ts`、`canvas.ts`、`canvas-engine.ts`（只記下 PR 是合併還是關閉）、`packages/cli/src/agent-host.ts`、`agent-command.ts`、`agent-phone.ts`。
 - `renderer/components/habitat/`：`room-panel.tsx`、`goal-panel.tsx`、`habitat-page.tsx`、`agent-panel.tsx`，新增 `assignment-card.tsx`；`lib/agent-view.ts`、`lib/habitat-view.ts`。
 - 文件：`feature-map.md` 的 04a.7、04a.9、04a.10，`IPC_API_MAP.md`、`cli-reference.md`、`code-map.md`，以及 agent-server 與 agent-habitat 規格裡「不包含 agent 之間互相派工」的說明。

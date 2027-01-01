@@ -10,11 +10,11 @@ import { AssetForm, AssetList, AssetView, MakerPanel } from '@/components/habita
 import { AgentForm } from '@/components/habitat/agent-form'
 import { MemoryEditor, Proposals } from '@/components/habitat/agent-panel'
 import { ServerSettingsPanel, TriggerForm, TriggerList } from '@/components/habitat/automation-panel'
-import { GoalForm, GoalPanel } from '@/components/habitat/goal-panel'
+import { GoalPanel } from '@/components/habitat/goal-panel'
 import { HabitatScene, SceneLoading } from '@/components/habitat/habitat-scene'
 import { Avatar, Problem, Status, SURFACE, Tabs } from '@/components/habitat/parts'
 import { RoomFiles } from '@/components/habitat/room-files'
-import { MemberRow, RoomChat, RoomForm } from '@/components/habitat/room-panel'
+import { LobbySettings, MemberRow, RoomChat, RoomForm } from '@/components/habitat/room-panel'
 import { Sidebar, type Place } from '@/components/habitat/sidebar'
 import { ThemeForm, ThemeList } from '@/components/habitat/theme-panel'
 import { Welcome } from '@/components/habitat/welcome'
@@ -37,7 +37,7 @@ const CHAT = { id: 'chat', label: '對話' } as const
 const FILES = { id: 'files', label: '資源' } as const
 const SETTINGS = { id: 'settings', label: '設定' } as const
 const TABS = {
-  lobby: [CHAT, FILES],
+  lobby: [CHAT, FILES, SETTINGS],
   group: [CHAT, FILES, SETTINGS],
   direct: [CHAT, { id: 'goals', label: '工作' }, FILES, { id: 'memory', label: '記憶' }, SETTINGS],
   goal: [],
@@ -46,7 +46,8 @@ type RoomTab = (typeof TABS)['direct'][number]['id']
 
 /** What the column beside the list shows; a conversation unless something else was asked for. */
 type Panel =
-  | { kind: 'room'; id: string; tab: RoomTab }
+  /** `at` = the work split there to go to; a new object goes there again. */
+  | { kind: 'room'; id: string; tab: RoomTab; at?: { id: string } }
   | { kind: 'newAgent' }
   | { kind: 'newRoom' }
   | { kind: 'themes'; at: 'list' | 'new' }
@@ -54,7 +55,6 @@ type Panel =
   | { kind: 'assets'; at: 'list' | 'add' | 'maker' | 'terminal' }
   | { kind: 'asset'; name: string }
   | { kind: 'goal'; id: string; at?: number }
-  | { kind: 'newGoal'; agentId: string; text?: string }
   | { kind: 'place'; at: Place }
   | { kind: 'trigger'; what: 'schedule' | 'hook'; id?: string }
 
@@ -109,7 +109,7 @@ export function HabitatPage({ view, onViewChange, onNewTask, onFactory, active, 
   }, [])
   /** The conversation to go back to from anything else. */
   const lastRoom = useRef(chatOf(LOBBY))
-  if (room) lastRoom.current = panel
+  if (room && panel.kind === 'room') lastRoom.current = { ...panel, at: undefined }
   const go = useCallback((next: Panel, focus = true) => {
     const then = () => {
       setError(null)
@@ -233,7 +233,6 @@ export function HabitatPage({ view, onViewChange, onNewTask, onFactory, active, 
     : panel.kind === 'newAgent' ? '新增 agent'
     : panel.kind === 'newRoom' ? '新增聊天室'
     : panel.kind === 'goal' ? goal?.title ?? ''
-    : panel.kind === 'newGoal' ? '新增工作'
     : panel.kind === 'place' ? PLACE[panel.at]
     : panel.kind === 'trigger' ? (panel.what === 'hook' ? '新增 webhook' : panel.id ? '修改排程' : '新增排程')
     : panel.kind === 'designer' ? `${designing?.name ?? ''}的設計者`
@@ -285,7 +284,7 @@ export function HabitatPage({ view, onViewChange, onNewTask, onFactory, active, 
                   {away && <IconButton aria-label="回到對話" title="回到對話" className="-mr-1" onClick={back}><X className="size-4" /></IconButton>}
                 </div>
                 {libraryTabs && <Tabs label="布置場景" tabs={[{ id: 'themes', label: '主題' }, { id: 'assets', label: '素材庫' }]} value={panel.kind as 'themes' | 'assets'} onChange={(kind) => go({ kind, at: 'list' }, false)} />}
-                {room && panel.kind === 'room' && <Tabs label={room.name} tabs={TABS[room.kind].map((tab) => (tab.id === 'goals' ? { ...tab, label: goalsLabel } : tab))} value={panel.tab} onChange={(tab) => go({ ...panel, tab }, false)} />}
+                {room && panel.kind === 'room' && <Tabs label={room.name} tabs={TABS[room.kind].map((tab) => (tab.id === 'goals' ? { ...tab, label: goalsLabel } : tab))} value={panel.tab} onChange={(tab) => go({ kind: 'room', id: room.id, tab }, false)} />}
               </div>
               {!connected && <p role="status" className="shrink-0 border-b border-border px-4 py-2 text-sm text-warning">已斷線，恢復連線前不能操作。</p>}
               {/* It stays mounted while hidden: a terminal opened once is not opened again. */}
@@ -297,8 +296,9 @@ export function HabitatPage({ view, onViewChange, onNewTask, onFactory, active, 
               {!missing && !showsTerminal && (
                 // As a box of its own a fieldset does not pass its height on, and what is in it could not scroll.
                 <fieldset disabled={!connected} className="contents">
-                  {room && panel.kind === 'room' && panel.tab === 'chat' && <RoomChat key={room.id} room={room} agents={agents} onTakeOver={() => setError(null)} onGoal={(agentId, text) => go({ kind: 'newGoal', agentId, text })} />}
-                  {agent && panel.kind === 'room' && panel.tab === 'goals' && <WorkList agent={agent} goals={goals} orders={server.orders} onFactory={onFactory} onOpen={(id) => go({ kind: 'goal', id })} onNew={() => go({ kind: 'newGoal', agentId: agent.id })} />}
+                  {room && panel.kind === 'room' && panel.tab === 'chat' && <RoomChat key={room.id} room={room} agents={agents} onTakeOver={() => setError(null)} assignments={server.assignments} orders={server.orders} at={panel.at} onGoal={(id) => go({ kind: 'goal', id })} onDirty={markDirty} />}
+                  {room?.kind === 'lobby' && panel.kind === 'room' && panel.tab === 'settings' && <LobbySettings room={room} agents={agents} />}
+                  {agent && panel.kind === 'room' && panel.tab === 'goals' && <WorkList agent={agent} goals={goals} orders={server.orders} onFactory={onFactory} onOpen={(id) => go({ kind: 'goal', id })} assignments={server.assignments} rooms={rooms} onAssignment={(id, at) => go({ kind: 'room', id, tab: 'chat', at: { id: at } })} />}
                   {room && panel.kind === 'room' && panel.tab === 'files' && <RoomFiles key={room.id} room={room} active={active} />}
                   {agent && panel.kind === 'room' && panel.tab === 'memory' && <MemoryEditor key={agent.id} id={agent.id} name={`${agent.name}的記憶`} note={`${agent.name}自己寫下的事，只有它會讀。你可以修改，它下次讀取時就會照新的內容。`} onDirty={markDirty} />}
                   {agent && drawn && panel.kind === 'room' && panel.tab === 'settings' && (
@@ -313,13 +313,12 @@ export function HabitatPage({ view, onViewChange, onNewTask, onFactory, active, 
                     </>
                   )}
                   {goal && doer && <GoalPanel key={goal.id} goal={goal} agent={doer} orders={goalOrders.length > 0 && <OrderList orders={goalOrders} label="這個工作的訂單" onFactory={onFactory} />} at={panel.kind === 'goal' ? panel.at : undefined} connected={connected} onDirty={markDirty} onDeleted={() => { dirty.current = false; setPanel({ kind: 'room', id: directThreadId(doer.id), tab: 'goals' }) }} />}
-                  {panel.kind === 'newGoal' && <GoalForm agents={agents} start={panel} limits={server.settings.limits} onDirty={markDirty} onSaved={(id) => setPanel({ kind: 'goal', id })} onCancel={back} />}
                   {panel.kind === 'place' && panel.at === 'waits' && (
                     <ul className="min-h-0 flex-1 space-y-0.5 overflow-y-auto px-2 py-3">
                       {waits.length === 0 && <li className="px-2 text-sm text-muted-foreground">沒有事等你處理。</li>}
                       {waits.map((w) => (
                         <li key={w.key}>
-                          <button type="button" onClick={() => go(w.goalId ? { kind: 'goal', id: w.goalId } : chatOf(w.threadId))} className="flex w-full flex-col gap-0.5 rounded-md px-2 py-2 text-left outline-none hover:bg-foreground/5 focus-visible:ring-[3px] focus-visible:ring-ring/50">
+                          <button type="button" onClick={() => go(w.goalId ? { kind: 'goal', id: w.goalId } : { kind: 'room', id: w.threadId, tab: 'chat', ...(w.assignmentId ? { at: { id: w.assignmentId } } : {}) })} className="flex w-full flex-col gap-0.5 rounded-md px-2 py-2 text-left outline-none hover:bg-foreground/5 focus-visible:ring-[3px] focus-visible:ring-ring/50">
                             <span className="text-sm font-medium">{w.name}：{w.title}</span>
                             <span className="line-clamp-2 text-xs leading-5 text-warning">{w.reason}</span>
                           </button>
