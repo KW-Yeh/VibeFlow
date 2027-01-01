@@ -32,7 +32,6 @@ const TEXT_MAX = 20_000
 
 export interface HabitatDeps {
   now(): number
-  enabled(): boolean
   builtins: Record<(typeof BUILTIN_THEMES)[number], HabitatTheme>
   changed(snapshot: HabitatSnapshot): void
   command(key: string, spec: LaunchSpec): Promise<string>
@@ -273,10 +272,6 @@ export function createHabitat(deps: HabitatDeps) {
     follow({ ...seat, session: { ...own, ...patch } })
     later(SILENT_MS + 100, changed)
     changed()
-  }
-
-  function requireEnabled(): void {
-    if (!deps.enabled()) fail('HABITAT_OFF', 'Agent 棲地沒有打開，請到「設定 › 實驗功能」打開')
   }
 
   /** `find` is asked in turn: it may have been deleted or changed while this waited. */
@@ -549,7 +544,6 @@ export function createHabitat(deps: HabitatDeps) {
   }
 
   async function tellMaker(payload: unknown): Promise<void> {
-    requireEnabled()
     const p = record(payload, 'payload'), said = text(p.text, 'text', TEXT_MAX, 1), choice = agentChoice(p)
     const brief = path.join(habitatFolder('workshop'), 'BRIEF.md')
     await tell(HABITAT_MAKER_KEY, () => makerFor(choice), frameMessage('person', said), () => {
@@ -657,7 +651,6 @@ export function createHabitat(deps: HabitatDeps) {
   const noteBrief = (id: string, said: string) => fs.appendFileSync(briefFile(id), `\n## ${new Date(deps.now()).toISOString()}\n\n${said}\n`)
 
   async function createTheme(payload: unknown): Promise<{ id: string }> {
-    requireEnabled()
     const p = record(payload, 'payload')
     const name = line(p.name, 'name', HABITAT_LIMITS.name, 1)
     const brief = text(p.brief, 'brief', HABITAT_LIMITS.brief, 1)
@@ -733,7 +726,6 @@ export function createHabitat(deps: HabitatDeps) {
     },
     'habitat:theme:create': (payload: unknown) => createTheme(payload),
     'habitat:theme:tell': async (payload: unknown) => {
-      requireEnabled()
       const { id: value, said } = message(payload)
       const { id } = requireOwnTheme(value)
       await tell(habitatDesignerKey(id), () => designerFor(id), frameMessage('person', said), () => noteBrief(id, said))

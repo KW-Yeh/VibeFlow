@@ -1,8 +1,8 @@
-import { Bell, Bot, FlaskConical, Library, Link2, Moon, Palette, SlidersHorizontal, Smartphone, type LucideIcon } from 'lucide-react'
+import { Bell, Bot, Library, Link2, Moon, Palette, SlidersHorizontal, Smartphone, type LucideIcon } from 'lucide-react'
 
 import { cn } from '@/lib/utils'
 
-export type SettingsCategory = 'general' | 'appearance' | 'notifications' | 'remote' | 'autonomous' | 'models' | 'accounts' | 'library' | 'experimental'
+export type SettingsCategory = 'general' | 'appearance' | 'notifications' | 'remote' | 'autonomous' | 'models' | 'accounts' | 'library'
 
 export interface SettingsCategoryDef {
   id: SettingsCategory
@@ -20,7 +20,6 @@ export const SETTINGS_CATEGORIES: SettingsCategoryDef[] = [
   { id: 'models', label: '模型與 Agent', description: 'Claude Code 全螢幕、Jev 自動選擇與各 Agent CLI 的 model 清單。', icon: Bot },
   { id: 'accounts', label: '帳號連線', description: 'GitHub CLI 與 Atlassian（Jira）登入。', icon: Link2 },
   { id: 'library', label: 'Library', description: 'VibeFlow 自有的 skill / prompt / script，啟動任務時投遞給 Claude 與 Codex。', icon: Library },
-  { id: 'experimental', label: '實驗功能', description: '還在試用的功能，開關立即生效。', icon: FlaskConical },
 ]
 
 export function SettingsNav({

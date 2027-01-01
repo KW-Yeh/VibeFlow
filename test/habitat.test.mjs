@@ -36,12 +36,11 @@ function fakeSessions(alive = new Set()) {
   }
 }
 
-/** `on`: the stored switch; left out, the store never had one. */
-async function setup(t, { on } = {}) {
+async function setup(t) {
   const storeDir = await makeTmpDir('vf-habitat-')
   const home = await makeTmpDir('vf-habitat-home-')
   setPlatform(createNodePlatform({ userDataDir: storeDir }))
-  getStore().set('settings', { workstationPath: path.join(home, 'ws'), ...(on === undefined ? {} : { experimental: { agentHabitat: on } }) })
+  getStore().set('settings', { workstationPath: path.join(home, 'ws') })
   const alive = new Set()
   const boot = () => {
     const sessions = fakeSessions(alive)
@@ -88,27 +87,11 @@ test('ids never lead out of the folder', async (t) => {
   }
 })
 
-test('with the feature off no designer starts, and one that runs is left alone', async (t) => {
-  const { call, core, sessions } = await setup(t)
+test('the habitat has no switch: an off choice stored while it was on trial no longer counts', async (t) => {
+  const { call, sessions } = await setup(t)
+  getStore().set('settings', { ...getStore().get('settings'), experimental: { agentHabitat: false } })
   const { id } = await call('theme:create', DESIGN)
-  assert.throws(() => core.handlers['vibeflow:setSettings']({ experimental: { agentHabitat: 'yes' } }), { code: 'INVALID_REQUEST' })
-  core.handlers['vibeflow:setSettings']({ experimental: { agentHabitat: false } })
-  await assert.rejects(call('theme:create', DESIGN), { code: 'HABITAT_OFF' })
-  await assert.rejects(call('theme:tell', { id, text: 'y' }), { code: 'HABITAT_OFF' })
   assert.equal(await sessions.isAlive(`habitat_t_${id}`), true)
-  await call('theme:stop', id)
-  assert.equal(await sessions.isAlive(`habitat_t_${id}`), false)
-})
-
-test('the feature is on until it is switched off, and a stored off stays off', async (t) => {
-  const fresh = await setup(t)
-  assert.equal(getStore().get('settings').experimental, undefined)
-  await fresh.call('theme:create', DESIGN)
-  const off = await setup(t, { on: false })
-  await assert.rejects(off.call('theme:create', DESIGN), { code: 'HABITAT_OFF' })
-  // Another flag left by a removed feature does not count as a choice.
-  getStore().set('settings', { ...getStore().get('settings'), experimental: { multiCardWorkspace: true } })
-  await off.call('theme:create', DESIGN)
 })
 
 test('a host that never saw the habitat makes no file for it', async (t) => {
