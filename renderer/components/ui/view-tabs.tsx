@@ -1,6 +1,6 @@
-import { Fragment, useLayoutEffect, useRef } from 'react'
+import { createContext, Fragment, useContext, useLayoutEffect, useRef } from 'react'
 import { animate, motion, useMotionValue, useReducedMotion, type AnimationPlaybackControls } from 'motion/react'
-import { LayoutPanelLeft, SquareKanban, Workflow, type LucideIcon } from 'lucide-react'
+import { LayoutPanelLeft, PawPrint, SquareKanban, Workflow, type LucideIcon } from 'lucide-react'
 
 import { MoreMenu } from '@/components/more-menu'
 import { useAttention } from '@/lib/attention-context'
@@ -10,8 +10,12 @@ import { cn } from '@/lib/utils'
 
 export type BoardView = 'board' | 'workspace' | 'canvas' | 'github' | 'terminals' | 'habitat'
 
+/** How many things the agents wait for the person with; provided once by the home page. */
+export const AgentsWaitingContext = createContext(0)
+
 const TABS: { id: BoardView; label: string; icon: LucideIcon }[] = [
   { id: 'canvas', label: '工廠', icon: Workflow },
+  { id: 'habitat', label: 'Agent 棲地', icon: PawPrint },
   { id: 'board', label: '看板', icon: SquareKanban },
   { id: 'workspace', label: '任務詳情', icon: LayoutPanelLeft },
 ]
@@ -34,7 +38,7 @@ function WaitingBadge({ count, said }: { count: number; said: string }) {
   )
 }
 
-/** The「工廠 ｜ 看板 ｜ 任務詳情 ｜ 更多」switch heading every page; the factory stands apart from the fallbacks. */
+/** The「工廠、Agent 棲地 ｜ 看板、任務詳情、更多」switch heading every page; the two main pages stand apart from the fallbacks. */
 export function ViewTabs({
   value,
   onChange,
@@ -47,6 +51,7 @@ export function ViewTabs({
   const x = useMotionValue(0)
   const width = useMotionValue(0)
   const factoryWaiting = useFactoryWaiting()
+  const agentsWaiting = useContext(AgentsWaitingContext)
   const { items } = useAttention()
   // Said on the tab because the board is no longer the page that opens.
   const boardWaiting = new Set(items.flatMap((item) => (item.taskId ? [item.taskId] : []))).size
@@ -94,7 +99,7 @@ export function ViewTabs({
       observer.disconnect()
     }
     // A badge coming or going moves the tabs without always resizing the list.
-  }, [value, reducedMotion, x, width, factoryWaiting, boardWaiting])
+  }, [value, reducedMotion, x, width, factoryWaiting, agentsWaiting, boardWaiting])
 
   return (
     <div ref={listRef} role="tablist" aria-label="檢視" className="relative flex h-full items-stretch gap-2 sm:gap-4">
@@ -112,14 +117,15 @@ export function ViewTabs({
               active ? 'text-foreground' : 'text-muted-foreground hover:text-foreground'
             )}
           >
-            {/* Narrow screens keep the words and the counts; the icons would push 更多 off. */}
-            <view.icon aria-hidden="true" className="size-4 shrink-0 max-sm:hidden" />
-            {view.label}
+            {/* Below 1024px the row keeps the words and the counts; the icons would push the header's buttons off. */}
+            <view.icon aria-hidden="true" className="size-4 shrink-0 max-lg:hidden" />
+            {view.id === 'habitat' ? <span><span className="max-lg:hidden">Agent </span>棲地</span> : view.label}
             {view.id === 'canvas' && <WaitingBadge count={factoryWaiting} said={`${factoryWaiting} 件等你決定`} />}
+            {view.id === 'habitat' && <WaitingBadge count={agentsWaiting} said={`${agentsWaiting} 件等你`} />}
             {view.id === 'board' && <WaitingBadge count={boardWaiting} said={`${boardWaiting} 張卡片等你`} />}
           </button>
         )
-        if (view.id !== 'canvas') return tab
+        if (view.id !== 'habitat') return tab
         return (
           <Fragment key={view.id}>
             {tab}

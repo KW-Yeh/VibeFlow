@@ -16,7 +16,7 @@
 
 ## 頂列（每個頁面都有）
 
-頁籤：**工廠**｜**看板**／**任務詳情**／**更多 ▾**。工廠是預設頁面，看板與任務詳情是備援，中間有分隔線（[factory-first](features/factory-first/spec.md)）。工廠頁籤顯示「等你決定」的件數，看板頁籤顯示等你處理的卡片數，瀏覽器分頁標題寫成 `(3) VibeFlow`（只算工廠）；沒有時都不顯示。看板上等你的事不另開頁面，在卡片上處理（看板置頂、決定列）。「更多」的選單是：收件匣、終端機、下班派工 (N)、晨報，有沒有卡片可放的品味提案時多一項「品味提案 (n)」，以及「Agent 棲地」（實驗，預設開啟，可在設定關掉，見 04a）；目前在收件匣、終端機或棲地時，「更多」顯示該頁名稱。網址會記錄 `?view=board|workspace|canvas|github|terminals|habitat&task=<id>`（工廠的 `task` 是打開側邊欄的規劃或工廠任務），重新整理後仍停在同一個畫面；工廠沒有打開側邊欄時網址不帶參數，只有 `task=<id>` 時打開任務詳情；舊的 `view=queue`、`view=agents` 打開工廠（[view-persistence](features/view-persistence/spec.md)、[attention-queue](features/attention-queue/spec.md)）。右側按鈕：
+頁籤：**工廠**／**Agent 棲地**｜**看板**／**任務詳情**／**更多 ▾**。工廠與 Agent 棲地是主力功能，工廠是預設頁面；看板與任務詳情是備援，中間有分隔線（[factory-first](features/factory-first/spec.md)）。視窗窄於 1024px 時頁籤不顯示圖示，棲地頁籤只寫「棲地」。工廠頁籤顯示「等你決定」的件數，棲地頁籤顯示 agent 等你處理的件數，看板頁籤顯示等你處理的卡片數，瀏覽器分頁標題寫成 `(3) VibeFlow`（只算工廠）；沒有時都不顯示。看板上等你的事不另開頁面，在卡片上處理（看板置頂、決定列）。「更多」的選單是：收件匣、終端機、下班派工 (N)、晨報，有沒有卡片可放的品味提案時多一項「品味提案 (n)」；目前在收件匣或終端機時，「更多」顯示該頁名稱。網址會記錄 `?view=board|workspace|canvas|github|terminals|habitat&task=<id>`（工廠的 `task` 是打開側邊欄的規劃或工廠任務），重新整理後仍停在同一個畫面；工廠沒有打開側邊欄時網址不帶參數，只有 `task=<id>` 時打開任務詳情；舊的 `view=queue`、`view=agents` 打開工廠（[view-persistence](features/view-persistence/spec.md)、[attention-queue](features/attention-queue/spec.md)）。右側按鈕：
 
 | 頁面 | 右側按鈕 |
 |---|---|
@@ -115,9 +115,9 @@
 - **04.1｜獨立終端機** ✅（空狀態）：「新增 Terminal」→ 選專案或資料夾。**預期：** 在那個目錄開一個不屬於任何卡片的 shell；每個 Terminal 固定半寬、640px 高，依開啟順序兩個一排（頁面窄時一排一個），不能拖曳或改大小；關掉一個，後面的往前補；重新整理後還在。分岔和成員的 session 也排在這裡。沒有開任何 Terminal 時顯示「尚未開啟 Terminal」。規格：[terminal-grid](features/terminal-grid/spec.md)、[terminal-page-columns](features/terminal-page-columns/spec.md)。元件：`terminal-grid.tsx`、`standalone-terminal.tsx`、`terminal-host.tsx`。
 - **04.2｜拖曳文字到另一個 Terminal**：在一個 Terminal 選取文字 → 按住選取區拖到另一個 Terminal 放開（全螢幕 Claude 要先按住 Shift 才能選取）。**預期：** 文字以貼上（bracketed paste）的方式進入目標，不會自動按 Enter；拖回同一個 Terminal 沒有作用；只點一下選取區會取消選取。規格：[text-drag-and-pane-identity](features/text-drag-and-pane-identity/spec.md)。元件：`task-terminal.tsx`、`terminal-text-drag.ts`。
 
-## 04a｜Agent 棲地（實驗）
+## 04a｜Agent 棲地
 
-**入口：** 頂列「更多」›「Agent 棲地」，網址 `?view=habitat`。預設開啟；到設定 › 實驗功能可以關掉，關掉過的人維持關閉。關閉只藏起頁面，agent 的目標、排程與 `vibeflow agent` 照常；關閉時選單沒有這一項，`?view=habitat` 打開工廠；agent 與主題都保留。
+**入口：** 頂列「Agent 棲地」（工廠右邊），網址 `?view=habitat`。沒有開關；還在試用時關掉過的人，升級後也會看到這個頁籤。
 
 - **04a.1｜第一次使用**：還沒有 agent 時進入 → 在「這裡還沒有人住」用左右箭頭翻看九個建議的角色（一次三個，頭尾相接），按「建立」，或「自己設定一個…」。**預期：** 可以建立好幾個；角色出現在場景與名冊，狀態是「閒晃」。之後從名冊的「＋」新增，那裡的「從建議的角色挑選」會再打開這一塊。
 - **04a.2｜跟一個 agent 單獨聊天**：點左側名冊的名字，或場景裡的角色、名牌 → 「對話」→ 輸入後按 Enter。**預期：** 只有它聽得到，接續上次的對話；名冊的狀態（閒晃／工作中／等你／終端機中）跟著變；回應到一半又說話時它會接著讀到，也可以選「停下並改做這個」或「停止」；要允許的動作直接顯示在對話裡，可以允許一次或拒絕。Claude 的 agent 有「在終端機接手」，按「關閉並交還」後接回來；終端機裡說的話不會出現在「對話」。
@@ -129,7 +129,7 @@
 - **04a.7｜聊天室**：進入棲地就停在「全體聊天室」→ 輸入後按 Enter；輸入框下方選討論幾輪。在輸入框打 `@` 會列出這個聊天室的成員，繼續打字過濾，↑↓ 移動，Enter、Tab 或點一下插入「@名字 」（不送出），Escape 只關清單；單獨聊天沒有清單。**預期：** 先顯示「正在看這句話該由誰回答…」，再由最適合的 agent 回答，一次一個人說話；問題需要兩個人以上時，才把彼此的話交給對方接著討論，直到沒有人補充或到了輪數；「停止討論」後正在回答的會說完；VibeFlow 重啟後從中斷的那一輪繼續；沒能加入的 agent 會寫出原因；用 `@名字` 點名就只問那個 agent，它一定要回覆，沒回覆時聊天室會寫出名字；`@大家` 請每個人依序說；只是道謝時不會有人回應，聊天室會說明。「把結論變成目標」打開新增目標並帶入內容。沒在看的聊天室有新訊息時，清單上有圓點。
 - **04a.8｜自己的聊天室**：左側「聊天室」旁的「＋」→ 填名稱、勾選成員 →「建立」；切到它的「設定」改名稱與成員，或「按住刪除」。**預期：** 只有勾選的成員聽得到；刪除會清掉訊息與共用檔案，agent 還在；全體聊天室沒有設定。
 - **04a.9｜交給 agent 一個目標**：agent 的「目標」→「新增目標」→ 寫想要的結果 → 自己加完成條件後「開始」，或留空按「草擬完成條件」→ 看過、修改 →「確認並開始」。**預期：** 草擬的條件確認前不會開始；執行中看得到狀態、用量、計畫、產出的檔案與記錄，可以補充或改方向、「停下並改做這個」、停止；全部條件通過後是「完成」，並有逐條證據的報告；到了上限是「未完成」，可以提高上限接著做；關掉再開 VibeFlow 會自己接著做。
-- **04a.10｜等你處理**：agent 有問題、要允許、要確認條件或停在錯誤時，棲地左側最上面出現「等你」，頂列「更多」與「Agent 棲地」顯示件數，並依通知設定發通知 → 點進去回答。**預期：** 開到那個目標或對話；在 CLI 或手機上先回答了，這裡的請求就消失。
+- **04a.10｜等你處理**：agent 有問題、要允許、要確認條件或停在錯誤時，棲地左側最上面出現「等你」，頂列「Agent 棲地」顯示件數，並依通知設定發通知 → 點進去回答。**預期：** 開到那個目標或對話；在 CLI 或手機上先回答了，這裡的請求就消失。
 - **04a.11｜排程與 webhook**：左側「排程與 webhook」→「新增排程」（一次、每天、平日、每週或 cron）或「新增 webhook」→ 選開始一個目標或說一句話 →「建立」。**預期：** 自動開始的目標一定要先寫好完成條件；清單顯示下次時間與上次結果；VibeFlow 沒開時錯過的，回來後補做一次；webhook 的網址與密鑰只顯示一次，只收這台電腦送來的請求；agent 自己約的時間也在清單裡，可以刪除。
 - **04a.12｜關於你與執行設定**：左側「關於你」看與改所有 agent 都會讀的 `USER.md`；「執行設定」改同時執行幾個、做完後要不要回顧、新目標的上限、登入時自動啟動 VibeFlow（全域 npm 安裝的 macOS 與 Windows）。**預期：** agent 不能直接改「關於你」，只能提案；設定頁寫明 agent 能碰到什麼。
 - 規格：[agent-habitat](features/agent-habitat/spec.md)（畫面）、[agent-server](features/agent-server/spec.md)（agent 做的事）。元件：`components/habitat/`、`lib/habitat-view.ts`、`lib/agent-view.ts`、`lib/use-agents.ts`、`lib/use-habitat.ts`；場景在 `lib/habitat/`。
@@ -150,7 +150,7 @@ Agent 頁、成員、階段流程與造型已移除，由工廠取代（[agent-c
 
 ## 07｜設定
 
-**入口：** 頂列齒輪。左側導覽列有 9 個分類：
+**入口：** 頂列齒輪。左側導覽列有 8 個分類：
 
 | 分類 | 內容 | 規格 |
 |---|---|---|
@@ -162,7 +162,6 @@ Agent 頁、成員、階段流程與造型已移除，由工廠取代（[agent-c
 | 模型與 Agent | Claude Code 全螢幕開關、Jev 自動選擇、各 CLI 的 model 清單與重新整理 | [claude-fullscreen](features/claude-fullscreen/spec.md)、[agent-model-catalog](features/agent-model-catalog/spec.md) |
 | 帳號連線 | GitHub CLI 與 Atlassian（Jira）登入 | [jira-inbox](features/jira-inbox/spec.md) |
 | Library | skill／prompt／script 的新增、編輯、匯入，以及還原內建版本 | [builtin-skills](features/builtin-skills/spec.md) |
-| 實驗功能 | Agent 棲地（預設開啟，見 04a） | [agent-habitat](features/agent-habitat/spec.md) |
 
 - **07.1｜Claude Code 全螢幕**：設定 › 模型與 Agent → 打開「Claude Code 全螢幕」→ 儲存設定 → 啟動或 resume 一張 Claude 卡片。**預期：** 預設是關閉；開啟後下一次啟動的 Claude 使用全螢幕畫面（輸入框固定在底部，對話要用滑鼠滾輪捲動 Claude 自己的畫面，終端機右側的捲軸看不到對話）；關閉後的下一次啟動回到一般模式。執行中的卡片不受影響，Codex 也不受影響。
 - **07.2｜開啟手機遠端**：設定 › 手機遠端 → 填「中繼網址」與「註冊碼」→「儲存中繼」（或「儲存設定」）→ 打開「手機遠端」開關。**預期：** 預設關閉，沒有任何對外連線；網址與註冊碼都儲存後開關才能按。開關立即生效，下方顯示「正在連線到中繼…」「已連線到中繼」或沒連上的原因。儲存過的註冊碼不會再顯示，只能輸入新的取代。「不要睡眠」在手機遠端開啟時讓電腦閒置也不自動睡眠（Windows、macOS），螢幕仍會關閉；闔上筆電或使用電池時仍可能睡眠。

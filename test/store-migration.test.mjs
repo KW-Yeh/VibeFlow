@@ -162,7 +162,6 @@ test('a store that still holds the removed multi-card workspace loads, and no st
   assert.deepEqual(state.board.in_progress.map((t) => t.id), ['b'])
   assert.equal('workspaceGrid' in state, false)
   assert.equal(state.settings.autoMode, false)
-  assert.equal(state.settings.experimental.agentHabitat, false)
   writeBoard(getStore(), { ...state.board, in_progress: [], done: [...state.board.in_progress, ...state.board.done] })
   assert.deepEqual(getState().board.done.map((t) => t.id), ['b', 'c'])
 })

@@ -68,7 +68,7 @@ renderer/                  Next.js app (Pages Router)
 │   ├── resume-summary.tsx        one line above a running card's terminal: its state and the reason behind it
 │   ├── backlog-task-pane.tsx     a Backlog card picked in the workspace: its content, 編輯 and 開始
 │   ├── canvas/                   the factory page: task box, lists, the one task drawer, flow settings
-│   ├── habitat/                  the Agent 棲地 page (experimental): rooms and agents, the open conversation, the scene
+│   ├── habitat/                  the Agent 棲地 page: rooms and agents, the open conversation, the scene
 │   └── ui/button.tsx      shadcn button
 ├── lib/
 │   ├── types.ts           re-exports domain types FROM core (single source of truth)

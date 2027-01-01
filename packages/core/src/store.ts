@@ -339,16 +339,7 @@ export interface AppSettings {
   claudeFullscreen?: boolean
   /** The person chose 「不再提示」 for the tmux suggestion. Absent = not chosen. Spec: docs/features/tmux-prompt-and-update-sudo/. */
   tmuxPromptDismissed?: boolean
-  /** Features still on trial; each says what an absent flag means. */
-  experimental?: ExperimentalSettings
-  /** The experimental Agent page. Spec: docs/features/agent-crew/. */
 }
-
-export interface ExperimentalSettings {
-  /** Persistent agents in a scene. Absent = on; only a stored `false` turns it off. Spec: docs/features/agent-habitat/. */
-  agentHabitat?: boolean
-}
-
 
 export interface AutonomousSettings {
   /** How many non-master In Progress cards may run at once while release is on. */
@@ -810,9 +801,6 @@ export function setSettings(patch: Partial<AppSettings>): AppSettings {
     next.notifications = resolveNotificationSettings({
       notifications: { ...resolveNotificationSettings(getSettings()), ...(patch.notifications ?? {}) },
     })
-  }
-  if (patch.experimental !== undefined) {
-    next.experimental = { ...getSettings().experimental, ...(patch.experimental ?? {}) }
   }
   if (patch.autonomous !== undefined) {
     next.autonomous = resolveAutonomousSettings({
