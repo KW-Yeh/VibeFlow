@@ -159,7 +159,7 @@ export function AgentForm({ start, themeId, theme, onDraft, onSaved, onCancel, o
         <RunFields value={draft} onChange={patch} />
         {draft.id && onDeleted && (
           <div className="flex flex-col gap-2 border-t border-border pt-4">
-            <p className="text-sm text-muted-foreground">刪除會停止它的工作，並刪掉它的目標、對話和所有記憶，無法復原。</p>
+            <p className="text-sm text-muted-foreground">刪除會停止它，並刪掉它的工作、對話和所有記憶，無法復原。</p>
             <HoldButton disabled={busy} title="按住以刪除" className={cn(DANGER, 'self-start')} onConfirm={() => void run(async () => { await agentServer().deleteAgent(draft.id!); await habitat().setCharacters(draft.id!, null) }).then((ok) => { if (ok) onDeleted() })}>按住刪除 {saved.name}</HoldButton>
           </div>
         )}

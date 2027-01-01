@@ -13,16 +13,18 @@ import { cn } from '@/lib/utils'
 
 const PAGES = Math.ceil(EXAMPLES.length / EXAMPLES_SHOWN)
 
+/** Makes one of the suggested roles, run by the CLI there is. Answers its id. */
+export async function makeAgent(example: (typeof EXAMPLES)[number]): Promise<string> {
+  const found = await detectAgents().catch(() => [])
+  const cli = found.length && !found.some((a) => a.id === 'claude') ? 'codex' : 'claude'
+  const { characters: _none, ...blank } = blankDraft(example.color, cli)
+  return (await agentServer().saveAgent({ ...blank, ...example, strengths: [...example.strengths], temperament: { ...example.temperament } })).id
+}
+
 /** The suggested roles, a few at a time, each made in one click; or one's own. It stays until closed, so more than one can be taken. */
 export function Welcome({ agents, onOwn, onClose, className }: { agents: readonly Pick<AgentProfile, 'name'>[]; onOwn: () => void; onClose: () => void; className?: string }) {
   const [page, setPage] = useState(0)
   const { busy, error, run } = useAction()
-  const create = (example: (typeof EXAMPLES)[number]) => run(async () => {
-    const found = await detectAgents().catch(() => [])
-    const cli = found.length && !found.some((a) => a.id === 'claude') ? 'codex' : 'claude'
-    const { characters: _none, ...blank } = blankDraft(example.color, cli)
-    await agentServer().saveAgent({ ...blank, ...example, strengths: [...example.strengths], temperament: { ...example.temperament } })
-  })
   const turn = (by: 1 | -1) => setPage((now) => turnPage(now, by, EXAMPLES.length))
   return (
     <section data-habitat-cover aria-label="建議的角色" className={cn(SURFACE, 'pointer-events-auto max-h-full w-full max-w-3xl overflow-y-auto p-4', className)}>
@@ -47,7 +49,7 @@ export function Welcome({ agents, onOwn, onClose, className }: { agents: readonl
                     <span className="min-w-0 truncate text-xs text-muted-foreground">{example.strengths.join('、')}</span>
                   </div>
                   <p className="text-xs leading-5 text-muted-foreground @max-[760px]/habitat:line-clamp-2 @min-[760px]/habitat:flex-1">{example.personality}</p>
-                  <Button size="sm" variant="outline" className="self-start text-sm" disabled={busy || done} aria-label={`建立${example.name}`} onClick={() => void create(example)}>{done ? '已建立' : '建立'}</Button>
+                  <Button size="sm" variant="outline" className="self-start text-sm" disabled={busy || done} aria-label={`建立${example.name}`} onClick={() => void run(() => makeAgent(example))}>{done ? '已建立' : '建立'}</Button>
                 </li>
               )
             })}

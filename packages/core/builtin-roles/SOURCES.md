@@ -20,6 +20,7 @@ Agent 棲地的建議 agent（`renderer/lib/habitat-view.ts` 的 `EXAMPLES`）�
 | `reviewer.md` | `bmad-agent-dev/references/review-two-pass.md` |
 | `methods/quick-spec.md` | `bmad-agent-dev/references/spec.md` |
 | `methods/slicing.md` | `bmad-agent-po/references/slice.md`、`bmod-method/help/epic-sizing-and-inception.md` |
+| `methods/assigning.md`（Agent 棲地的聊天室分工，工廠不用） | `bmad-agent-po/references/slice.md`、`validate-checks.md` |
 | `methods/readiness.md` | `bmad-agent-po/references/validate-checks.md` |
 | `methods/debug.md` | `bmad-agent-dev/references/debug.md` |
 | `methods/refactor.md` | `bmad-agent-dev/references/refactor.md` |

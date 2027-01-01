@@ -10,7 +10,7 @@ import { renameWithRetry } from '../../core/src/json-store'
 import { DEFAULT_SETTINGS, type EventBody, type ServerState, type ThreadEvent, type ThreadState } from './types'
 
 export const emptyState = (): ServerState => ({
-  version: 1, agents: [], rooms: [], threads: {}, goals: [], jobs: [], runs: [], effects: [], schedules: [], hooks: [],
+  version: 1, agents: [], rooms: [], threads: {}, goals: [], jobs: [], runs: [], effects: [], assignments: [], schedules: [], hooks: [],
   proposals: [], rejected: [], quota: {}, settings: DEFAULT_SETTINGS, outbox: [],
 })
 

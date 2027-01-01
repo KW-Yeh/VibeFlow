@@ -2497,6 +2497,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
     // The watcher reports a thing once: what nobody can take now is kept until the watch goes on.
     if (node?.kind !== 'watch_pr' || atWork(task) || task.adjustment || (task.status !== 'running' && !over)) return event.event === 'error' ? undefined : night.hold(taskId, event)
     if (over) {
+      patchTask(taskId, (t) => (t.pr ? { ...t, pr: { ...t.pr, over: event.event as 'merged' | 'closed' } } : t))
       if (!currentRun(task)) {
         const seq = nextSeq(task)
         patchTask(taskId, (t) => ({
@@ -2547,6 +2548,7 @@ export function createCanvasEngine(deps: CanvasDeps) {
       night: undefined,
       heldPrEvents: undefined,
       doneAt: deps.now(),
+      ...(t.pr && !t.pr.over ? { pr: { ...t.pr, over: 'left' as const } } : {}),
       placement: { ...t.placement!, theirs: undefined, left: undefined },
       worktreePath: left ? t.worktreePath : undefined,
       ...(scored ? {} : { tasteScoring: 'skipped' as const }),

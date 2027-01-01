@@ -183,7 +183,7 @@ export function AskCard(props: AskProps) {
       {!onReply && (
         <button type="button" className="-mt-2 -mb-1.5 flex min-h-11 w-full flex-col justify-center text-left text-sm" onClick={() => nav.push({ name: 'detail', item: item.key })}>
           <span className="block w-full truncate font-medium [unicode-bidi:isolate]">{revealed(item.title)}</span>
-          <span className="block w-full truncate text-[13px] text-muted-foreground">{[revealed(item.project), { card: '看板', plan: '工廠', task: '工廠', goal: '目標', chat: '對話' }[item.kind], ask.since ? ago(ask.since, now) : ''].filter(Boolean).join(' · ')}</span>
+          <span className="block w-full truncate text-[13px] text-muted-foreground">{[revealed(item.project), { card: '看板', plan: '工廠', task: '工廠', goal: '工作', chat: '對話' }[item.kind], ask.since ? ago(ask.since, now) : ''].filter(Boolean).join(' · ')}</span>
         </button>
       )}
       <h2 className="text-lg leading-snug font-semibold"><Said text={ask.question} /></h2>

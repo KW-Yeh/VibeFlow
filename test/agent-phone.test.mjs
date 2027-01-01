@@ -130,3 +130,35 @@ test('without agents, or without the server, the phone shows none; a goal that e
   assert.deepEqual(notifier.look(state('done'), 3).notices, [])
   await h.server.stop()
 })
+
+test('work split in a room from the phone: all of it is shown, asked to be changed by words, and confirmed once (room-assignments 15)', async () => {
+  const part = (title, more = {}) => ({ id: title, agent: '小麥', title, text: `${title}做好了`, criteria: [{ kind: 'judge', text: '看得到' }], after: [], ...more })
+  const h = withPhone(async (turn, cli) => {
+    if (turn.options.schema?.properties.summary) return { outcome: 'done', text: '', structured: { say: '分好了', summary: '做出購物車', left: [], parts: [part('結帳'), part(turn.prompt.includes('改成說明') ? '說明' : '測試', { after: ['結帳'], criteria: [{ kind: 'command', text: 'node `x`.js' }] })] } }
+    return turn.prompt.includes('負責的一項') ? undefined : '好'
+  })
+  h.agent()
+  await h.server.start()
+  const item = 'chat:all'
+  h.call('assignment:request', { threadId: 'all' })
+  await h.idle()
+  let shown = (await h.look()).items[item]
+  assert.deepEqual([shown.state, shown.line, shown.ask.question], ['waiting', '分工等你確認', '這樣分工可以嗎？'])
+  assert.deepEqual(shown.ask.evidence, ['確認後會在電腦上執行：node `x`.js'])
+  for (const text of ['做出購物車', '**1. 結帳**', '小麥・等「結帳」完成', '- 看得到']) assert.ok(shown.ask.body.text.includes(text), text)
+  assert.deepEqual(shown.ask.actions.map((a) => a.id), ['drop', 'reply', 'confirm'])
+  const old = shown.ask.id
+  h.call('assignment:request', { threadId: 'all', text: '測試改成說明' })
+  await h.idle()
+  assert.equal((await h.do({ name: 'act', item, ask: old, action: 'confirm' })).error.code, 'STALE_PROMPT')
+  shown = (await h.look()).items[item]
+  assert.ok(shown.ask.body.text.includes('說明做好了'))
+  assert.equal((await h.do({ name: 'act', item, ask: shown.ask.id, action: 'confirm' })).state, 'done')
+  assert.equal((await h.do({ name: 'act', item, ask: shown.ask.id, action: 'confirm' })).error.code, 'ALREADY_SETTLED')
+  shown = (await h.look()).items[item]
+  assert.deepEqual([shown.ask, shown.line], [undefined, '分工進行中：做出購物車（0／2 項完成）'])
+  // The computer tells of it as well, of the whole and not of each part.
+  const told = h.emitted.filter(([channel]) => channel === 'agentServer:notify').map(([, n]) => [n.assignment?.threadId, n.title, n.kind, n.reason])
+  assert.deepEqual(told, [['all', '做出購物車', 'waiting', '分工好了，等你確認'], ['all', '做出購物車', 'waiting', '分工好了，等你確認']])
+  await h.server.stop()
+})

@@ -9,8 +9,8 @@ import type { CoreHandlers } from '../../core/src/service'
 import type { AgentsPort } from '../../core/src/remote/gateway'
 import { itemKey, MAX_DONE, MAX_TURNS, type RemoteAction, type RemoteAsk, type RemoteItem, type RemoteTurn } from '../../core/src/remote/protocol'
 import { cutText, type AgentTarget } from '../../core/src/remote/snapshot'
-import { goalThreadId, type Goal, type PermissionRequest, type ServerSnapshot, type ThreadEvent, type ThreadView } from '../../agent-server/src/types'
-import { CRITERION_WORD, goalWord, isOver, needsPerson } from '../../agent-server/src/words'
+import { goalThreadId, VIBEFLOW, type AssignmentView, type Goal, type PermissionRequest, type ServerSnapshot, type ThreadEvent, type ThreadView } from '../../agent-server/src/types'
+import { ASSIGNMENT_WORD, CRITERION_WORD, doneText, goalWord, isOver, needsPerson } from '../../agent-server/src/words'
 
 const TURN_MAX = 6_000
 /** Rounds a room discusses in when its person writes from the phone, as on the page. */
@@ -28,7 +28,7 @@ function permission(request: PermissionRequest, who: string, inGoal: boolean): P
     body: { kind: 'code', text: request.text },
     actions: [
       { id: 'deny', label: '拒絕並說明', input: { kind: 'text', placeholder: '告訴 agent 為什麼不行、要改成怎麼做', submitLabel: '拒絕並送出', optional: true } },
-      ...(inGoal ? [{ id: 'allow_goal', label: `這個目標都允許：${request.scope}` }] : []),
+      ...(inGoal ? [{ id: 'allow_goal', label: `這個工作都允許：${request.scope}` }] : []),
       { id: 'allow', label: '允許一次', primary: true },
     ],
   }
@@ -51,6 +51,26 @@ function goalAsk(goal: Goal, who: string): RemoteAsk | undefined {
   return { id, order: 2, since, question: `${who}有問題要問你`, evidence: [], body: { kind: 'text', text: waiting!.reason }, actions: [REPLY] }
 }
 
+/** A split to confirm, all of it: what is confirmed here runs on the computer. */
+function splitAsk(a: AssignmentView, nameOf: (id: string) => string): RemoteAsk {
+  const titleOf = (id: string) => a.parts.find((p) => p.id === id)?.title ?? ''
+  const parts = a.parts.map((p, i) => [
+    `**${i + 1}. ${p.title}**`,
+    [p.agentId ? nameOf(p.agentId) : '沒有負責人', p.projectPath && `改 ${path.basename(p.projectPath)} 的程式碼`, p.after.length && `等${p.after.map((id) => `「${titleOf(id)}」`).join('、')}完成`].filter(Boolean).join('・'),
+    p.text, ...p.criteria.map((c) => (c.kind === 'command' ? '- 指令成功（列在上面）' : `- ${c.kind === 'judge' ? '' : `${CRITERION_WORD[c.kind]}：`}${c.text}`)),
+  ].join('\n\n'))
+  return {
+    id: askId('assignment', a.id, a.revision), order: 2, since: a.createdAt, question: a.instead ? '這樣修改分工可以嗎？' : '這樣分工可以嗎？',
+    evidence: [
+      ...a.clashes.map((c) => `會同時改 ${path.basename(c.projectPath)}：${c.parts.map((id) => `「${titleOf(id)}」`).join('、')}`),
+      // Plainly and in full: as Markdown a command could look like another one.
+      ...a.parts.flatMap((p) => p.criteria.filter((c) => c.kind === 'command').map((c) => `確認後會在電腦上執行：${c.text}`)),
+    ],
+    body: { kind: 'text', text: [a.summary, ...parts].join('\n\n') },
+    actions: [{ id: 'drop', label: '不做了' }, { ...REPLY, primary: false, label: '要改' }, { id: 'confirm', label: '確認並開始', primary: true }],
+  }
+}
+
 const goalState = (goal: Goal): RemoteItem['state'] =>
   isOver(goal) ? 'done' : needsPerson(goal) ? 'waiting' : goal.status === 'waiting' ? 'stopped' : goal.status === 'queued' ? 'idle' : 'working'
 
@@ -58,26 +78,31 @@ function goalItem(goal: Goal, who: string): RemoteItem {
   const ask = goalAsk(goal, who)
   const why = goal.status === 'waiting' ? goal.waiting?.reason : goal.note
   return {
-    key: itemKey('goal', goal.id), kind: 'goal', title: goal.title, project: who, type: '目標', state: goalState(goal),
+    key: itemKey('goal', goal.id), kind: 'goal', title: goal.title, project: who, type: '工作', state: goalState(goal),
     line: cutText([goalWord(goal), why].filter(Boolean).join(' · '), 300, '…'),
     ...(goal.endedAt ? { at: goal.endedAt } : {}),
     ...(ask ? { ask } : {}),
-    composer: { mode: 'agent', placeholder: isOver(goal) ? '問關於這個目標的事' : goal.status === 'draft' ? '條件要怎麼改' : goal.waiting?.kind === 'question' ? `回答${who}` : '補充或改方向' },
+    composer: { mode: 'agent', placeholder: isOver(goal) ? '問關於這個工作的事' : goal.status === 'draft' ? '條件要怎麼改' : goal.waiting?.kind === 'question' ? `回答${who}` : '補充或改方向' },
     ...(isOver(goal) ? {} : { canStop: true }),
   }
 }
 
+/** The one that has waited longest; the next one follows once it is settled. */
+const draftIn = (thread: ThreadView, state: ServerSnapshot) => state.assignments.filter((a) => a.threadId === thread.id && a.status === 'draft').at(-1)
+
 function chatItem(thread: ThreadView, state: ServerSnapshot): RemoteItem {
-  const nameOf = (id: string) => state.agents.find((a) => a.id === id)?.name ?? ''
+  const nameOf = (id: string) => (id === VIBEFLOW ? 'VibeFlow' : state.agents.find((a) => a.id === id)?.name ?? '')
   const first = thread.waiting?.[0]
+  const draft = draftIn(thread, state)
+  const going = state.assignments.find((a) => a.threadId === thread.id && (a.status === 'running' || a.status === 'closing'))
   const agent = thread.kind === 'direct' ? state.agents.find((a) => a.id === thread.members[0]) : undefined
   const talking = thread.talking.map(nameOf).filter(Boolean).join('、')
   const off = thread.broken ? '這個對話的記錄讀不到，請在電腦上處理。' : thread.takeover ? '正在電腦的終端機裡對話，交還後才能傳訊息。' : !thread.members.length ? '聊天室裡沒有 agent。' : undefined
   return {
     key: itemKey('chat', thread.id), kind: 'chat', title: thread.name, project: '', type: agent ? agent.agentCli === 'codex' ? 'Codex' : 'Claude' : '聊天室',
-    state: first ? 'waiting' : talking ? 'working' : 'idle',
-    line: thread.takeover ? '終端機中' : talking ? `${talking}回應中` : agent?.line ? cutText(agent.line, 300, '…') : agent ? agent.strengths.join('、') : `${thread.members.length} 個 agent`,
-    ...(first ? { ask: { id: askId('chat', thread.id, first.request.id), order: 1, since: 0, ...permission(first.request, nameOf(first.agentId), false) } } : {}),
+    state: first || draft ? 'waiting' : talking ? 'working' : 'idle',
+    line: thread.takeover ? '終端機中' : talking ? `${talking}回應中` : thread.splitting ? `${nameOf(thread.splitting)}分工中` : draft ? '分工等你確認' : going ? cutText(`分工${ASSIGNMENT_WORD[going.status]}：${going.summary}（${doneText(going)}）`, 300, '…') : agent?.line ? cutText(agent.line, 300, '…') : agent ? agent.strengths.join('、') : `${thread.members.length} 個 agent`,
+    ...(first ? { ask: { id: askId('chat', thread.id, first.request.id), order: 1, since: 0, ...permission(first.request, nameOf(first.agentId), false) } } : draft ? { ask: splitAsk(draft, nameOf) } : {}),
     composer: { mode: 'agent', placeholder: agent ? `跟${agent.name}說話` : '傳訊息到聊天室', ...(off ? { off } : {}) },
     ...(talking ? { canStop: true } : {}),
   }
@@ -111,7 +136,7 @@ export function createAgentPhone(handlers: CoreHandlers, dir: string): AgentsPor
   }
   const nameIn = (state: ServerSnapshot, id: string) => state.agents.find((a) => a.id === id)?.name ?? 'agent'
   const threadOf = (item: AgentTarget) => (item.kind === 'goal' ? goalThreadId(item.id) : item.id)
-  const goalIn = (state: ServerSnapshot, id: string) => state.goals.find((g) => g.id === id) ?? refuse('UNKNOWN_ITEM', '這個目標已經不在了')
+  const goalIn = (state: ServerSnapshot, id: string) => state.goals.find((g) => g.id === id) ?? refuse('UNKNOWN_ITEM', '這個工作已經不在了')
 
   return {
     async view() {
@@ -159,6 +184,9 @@ export function createAgentPhone(handlers: CoreHandlers, dir: string): AgentsPor
       const thread = state.threads.find((t) => t.id === threadOf(item)) ?? refuse('UNKNOWN_ITEM', '這一項已經不在了')
       const asked = goal ? goalAsk(goal, '') : chatItem(thread, state).ask
       if (asked?.id !== ask) refuse('STALE_PROMPT', '請求已經換了，請看新的內容')
+      const draft = goal || thread.waiting?.length ? undefined : draftIn(thread, state)
+      if (draft && action === 'confirm') return void handlers['agentServer:assignment:confirm']({ id: draft.id, revision: draft.revision })
+      if (draft && action === 'drop') return void handlers['agentServer:assignment:stop'](draft.id)
       if (action === 'confirm') return void handlers['agentServer:goal:criteria']({ id: goal!.id, criteria: goal!.criteria.map(({ kind, text }) => ({ kind, text })) })
       if (action === 'resume') return void handlers['agentServer:goal:resume']({ id: goal!.id })
       const request = goal ? goal.waiting!.request! : thread.waiting![0].request

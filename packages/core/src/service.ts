@@ -135,7 +135,7 @@ import { mutateCanvas, readCanvas, readText, researchDir, taskDir } from './canv
 import { ADJUST_EFFECTS, type AdjustEffect } from './canvas-adjust'
 import { extractCriteria, isCanvasKey, MAX_SIGNALS, NO_REMOTE, parseCanvasKey, parseCloudChoice, parseCloudEnvironment, parseNodes, parseProposalInput, sameCloud, PLAN_GATES, RESEARCH_KINDS, RESEARCH_ROUTES, validateTemplate, type CanvasTask, type CloudEnvironment, type TaskProposal, type PlanGate, type PlanSchedule, type ResearchKind, type ResearchRoute } from './canvas'
 import { buildLaunchCommand, type LaunchSpec } from './launch'
-import { factoryOrder, type FactoryOrder } from './factory-orders'
+import { factoryOrder, factoryResult, type FactoryOrder } from './factory-orders'
 import { isHabitatKey } from './habitat'
 import { createHabitat } from './habitat-service'
 import { OPTIONAL_ROLES, parseRoles, ROLE_IDS, type RoleId } from './canvas-roles'
@@ -451,6 +451,8 @@ export interface RemotePort extends GatewayPort {
 export interface FactoryOrders {
   submit(order: { origin: string; text: string; projectPath: string }): Promise<{ id: string }>
   find(origin: string): FactoryOrder | null
+  /** What came of an order that is over. */
+  result(origin: string): string
 }
 
 export interface HostTerminals {
@@ -3397,7 +3399,8 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
         const project = canvasProject(projectPath)
         return canvas.submit({ text, projectPath: project, ...planningAgent({}), origin })
       },
-      find: (origin) => factoryOrder(readCanvas(), origin, {
+      find: (origin) => factoryOrder(readCanvas(), origin, Date.now()),
+      result: (origin) => factoryResult(readCanvas(), origin, {
         conclusion: (id) => readText(path.join(researchDir(id), 'conclusion.md')),
         report: (task) => {
           const last = task.runs.at(-1)

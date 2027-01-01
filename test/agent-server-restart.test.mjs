@@ -20,8 +20,9 @@ function factory(orders = []) {
     },
     find(origin) {
       const i = orders.findIndex((o) => o.origin === origin)
-      return i < 0 ? null : { id: `f-${i + 1}`, settled: '完成，PR 開好了' }
+      return i < 0 ? null : { id: `f-${i + 1}`, title: '工作單', outcome: 'done', items: [] }
     },
+    result: () => '完成，PR 開好了',
   }
 }
 

@@ -10,6 +10,7 @@ import type { EventBus } from '../../core/src/events'
 import { createKeepAwake } from '../../core/src/keep-awake'
 import { createEntry, libraryLaunchInfo, libraryRoot } from '../../core/src/library'
 import { probeAgent } from '../../core/src/quota-probe'
+import { assigningMethod } from '../../core/src/roles'
 import type { AgentsPort } from '../../core/src/remote/gateway'
 import type { Core, CoreHandlers } from '../../core/src/service'
 import { getSettings } from '../../core/src/store'
@@ -55,6 +56,7 @@ export async function createAgentHost({ core, bus, userDataDir }: { core: Core; 
         }, ended),
       },
       habitat: { storeDir: userDataDir, endSession: (key) => core.terminals.close(key) },
+      assigning: () => assigningMethod(),
       keepAwake: (on) => keepAwake.set(on),
       saveSkill: (name, description, body) => void createEntry(root, 'skill', name, `---\nname: ${name}\ndescription: ${JSON.stringify(description)}\n---\n\n${body}\n`, description),
     })

@@ -63,6 +63,7 @@ export function profile(value: unknown): AgentProfile {
     ...(blank(p.model) ? {} : { model: p.model as string }),
     ...(blank(p.effort) ? {} : { effort: p.effort as AgentProfile['effort'] }),
     ...(projectPath ? { projectPath } : {}),
+    ...(p.role === 'po' ? { role: 'po' as const } : {}),
   }
 }
 
@@ -93,7 +94,7 @@ export function action(value: unknown, known: { agent(id: unknown): string; thre
   if (p.kind !== 'goal') invalid('action.kind must be say or goal')
   const list = criteria(p.criteria)
   // Nobody is there to confirm what it would write itself.
-  if (!list.length) invalid('自動開始的目標要先寫好完成條件')
+  if (!list.length) invalid('自動開始的工作要先寫好完成條件')
   return { kind: 'goal', agentId: known.agent(p.agentId), text: said, criteria: list }
 }
 

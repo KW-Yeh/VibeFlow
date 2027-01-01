@@ -133,12 +133,13 @@ NODE_OPTIONS="--experimental-strip-types --import ./test/support/register.mjs" \
 | `agent-server-goals.test.mjs` | `engine.ts`, `verify.ts`, `prompts.ts` | goals with a fake CLI (`support/agents.mjs`): criteria of every kind, drafts, corrections, limits, questions, permissions, what a run's token may do |
 | `agent-server-chat.test.mjs` | `engine.ts`, `queue.ts`, `routing.ts`, `client.ts` | the queue's order and slots, one conversation, steering, rooms, who is asked to answer, one at a time, their rounds and who is named with @, two frontends seeing the same events |
 | `agent-server-restart.test.mjs` | `store.ts`, `engine.ts`, `processes.ts` | the server ending at every point where it writes, nothing done twice, processes left behind |
+| `agent-server-assignments.test.mjs` | `assignments.ts`, `splitting.ts`, `roles.ts` | work split in a room: what can be used, who splits, the card, the order of the parts, factory orders, a part given back, the summary, a kill at every write of the confirmation |
 | `agent-server-executors.test.mjs` | `executors/claude.ts`, `executors/codex.ts`, `permissions.ts` | messages as the real CLIs sent them, arguments without line breaks, what may be written |
 | `agent-server-triggers.test.mjs` | `triggers.ts`, `server.ts` | cron in a time zone, missed and overlapping times, webhooks and what they refuse, factory orders |
 | `agent-server-memory.test.mjs` | `memory.ts`, `review.ts` | versions, proposals and their sources, secrets, what was refused before |
 | `agent-server-habitat.test.mjs` | `from-habitat.ts` | the habitat's agents, chats, memory and files moved once, a move that failed half-way |
 | `agent-phone.test.mjs` | `packages/cli/src/agent-phone.ts`, `packages/core/src/remote/{gateway,snapshot}.ts` | goals and chats from the phone over a real server: confirm, answer, allow, refuse with a reason, stop, read; asks that changed; no folder of this computer |
-| `agent-view.test.mjs` | `renderer/lib/agent-view.ts` | what waits for the person, the goals' order, a record as lines, schedules as cron and back |
+| `agent-view.test.mjs` | `renderer/lib/agent-view.ts` | what waits for the person, the goals' order, split work in few words, a record as lines, schedules as cron and back |
 | `autostart.test.mjs` | `packages/cli/src/autostart.ts` | the LaunchAgent and the Run key on throwaway places, where it is not offered |
 | `service.test.mjs` | `packages/core/src/service.ts` | the handler table with a fake session backend: launches, resume, refusals, progress events and usage folded into the card, `continueTask` (usage folded once, brief as the first message, busy / duplicate / failed-start handling), tag and `moveTask` handlers, `taste:*` validation, progress reaching the taste verify loop, taste material captured before cleanup removes the worktree, `watchStore` announcing each change once |
 | `subagents.test.mjs` | `packages/core/src/subagents.ts` | resetting sub-agent hook events |

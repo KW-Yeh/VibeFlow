@@ -25,6 +25,9 @@ export function roleText(role: RoleId, methods: readonly MethodId[] = [], extra?
   return parts.length ? [`## 你的角色：${ROLE_LABELS[role]}`, ...parts].join('\n\n') : ''
 }
 
+/** How the habitat's agents split what was agreed in a room; no role of the factory uses it. */
+export const assigningMethod = (dir: string | null = rolesDir()): string => read(dir, path.join('methods', 'assigning.md'))
+
 export interface RoleDoc {
   id: RoleId
   text: string

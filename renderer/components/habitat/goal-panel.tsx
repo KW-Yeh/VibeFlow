@@ -2,7 +2,7 @@ import { FileText, Plus, X } from 'lucide-react'
 import { useEffect, useRef, useState } from 'react'
 
 import type { CriterionInput } from '../../../packages/agent-server/src/client'
-import { DEFAULT_LIMITS, LIMITS, type AgentView, type CriterionKind, type Goal, type GoalLimits, type ThreadEvent } from '../../../packages/agent-server/src/types'
+import { LIMITS, type AgentView, type CriterionKind, type Goal, type GoalLimits, type ThreadEvent } from '../../../packages/agent-server/src/types'
 import { DANGER, Field, FIELD, PermissionAsk, Problem, TellBox } from '@/components/habitat/parts'
 import { FileView, opened, type Opened } from '@/components/habitat/room-files'
 import { MarkdownContent } from '@/components/markdown-content'
@@ -10,12 +10,12 @@ import { Button } from '@/components/ui/button'
 import { HoldButton } from '@/components/ui/hold-button'
 import { IconButton } from '@/components/ui/icon-button'
 import { Select } from '@/components/ui/select'
-import { CRITERION_WORD, goalsOf, goalTone, goalWord, isOver, limitReached, needsPerson, stamp, timeline, usedText, type GoalTone, type TimelineEntry } from '@/lib/agent-view'
+import { CRITERION_WORD, goalTone, goalWord, isOver, limitReached, needsPerson, stamp, timeline, usedText, type GoalTone, type TimelineEntry } from '@/lib/agent-view'
 import { agentServer, useThread } from '@/lib/use-agents'
 import { useAction } from '@/lib/use-habitat'
 import { cn } from '@/lib/utils'
 
-const TONE: Record<GoalTone, string> = { warning: 'bg-warning', work: 'bg-tag-blue', good: 'bg-success', bad: 'bg-destructive', quiet: 'bg-muted-foreground' }
+export const TONE: Record<GoalTone, string> = { warning: 'bg-warning', work: 'bg-tag-blue', good: 'bg-success', bad: 'bg-destructive', quiet: 'bg-muted-foreground' }
 
 export function GoalMark({ goal }: { goal: Goal }) {
   const tone = goalTone(goal)
@@ -26,39 +26,13 @@ export function GoalMark({ goal }: { goal: Goal }) {
   )
 }
 
-/** An agent's goals: what goes on first, then what ended. */
-export function GoalList({ agent, goals, onOpen, onNew }: { agent: AgentView; goals: readonly Goal[]; onOpen: (id: string) => void; onNew: () => void }) {
-  const mine = goalsOf(goals, agent.id)
-  return (
-    <div className="flex min-h-0 flex-1 flex-col">
-      <div className="min-h-0 flex-1 overflow-y-auto px-2 py-3">
-        {mine.length === 0 && <p className="px-2 text-sm leading-6 text-muted-foreground">給{agent.name}一個目標，它會自己執行、驗證、修正，做完後交出報告。中途關掉 VibeFlow，下次開啟會接著做。</p>}
-        <ul className="space-y-0.5">
-          {mine.map((goal) => (
-            <li key={goal.id}>
-              <button type="button" data-agent-goal={goal.id} onClick={() => onOpen(goal.id)} className="flex w-full flex-col gap-0.5 rounded-md px-2 py-2 text-left outline-none hover:bg-foreground/5 focus-visible:ring-[3px] focus-visible:ring-ring/50">
-                <span className="flex items-center gap-2">
-                  <span className={cn('min-w-0 flex-1 truncate text-sm', !isOver(goal) && 'font-medium')}>{goal.title}</span>
-                  <GoalMark goal={goal} />
-                </span>
-                <span className="line-clamp-2 text-xs leading-5 text-muted-foreground">{goal.waiting?.reason ?? (isOver(goal) ? `${stamp(goal.endedAt ?? goal.createdAt)} 結束` : goal.note ?? `${goal.used.steps} 步`)}</span>
-              </button>
-            </li>
-          ))}
-        </ul>
-      </div>
-      <div className="shrink-0 border-t border-border px-4 py-3">
-        <Button size="sm" className="text-sm" onClick={onNew}><Plus className="size-4" />新增目標</Button>
-      </div>
-    </div>
-  )
-}
-
-const KINDS = (Object.keys(CRITERION_WORD) as CriterionKind[]).map((value) => ({ value, label: CRITERION_WORD[value] }))
-const HINT: Record<CriterionKind, string> = { file: '工作資料夾裡的檔案，例如：報告.md', command: '結束碼為 0 就算通過，例如：node check.js', judge: '例如：列出三個以上的方案並比較優缺點' }
+/** `orders` is VibeFlow's own and not the person's to choose. */
+type Chosen = Exclude<CriterionKind, 'orders'>
+const KINDS = (Object.keys(CRITERION_WORD) as CriterionKind[]).filter((k) => k !== 'orders').map((value) => ({ value, label: CRITERION_WORD[value] }))
+const HINT: Record<Chosen, string> = { file: '工作資料夾裡的檔案，例如：報告.md', command: '結束碼為 0 就算通過，例如：node check.js', judge: '例如：列出三個以上的方案並比較優缺點' }
 
 /** What counts as done, one line each. */
-export function CriteriaField({ value, onChange }: { value: CriterionInput[]; onChange: (next: CriterionInput[]) => void }) {
+export function CriteriaField({ value, onChange, max = LIMITS.criteria }: { value: CriterionInput[]; onChange: (next: CriterionInput[]) => void; max?: number }) {
   const patch = (at: number, next: Partial<CriterionInput>) => onChange(value.map((c, i) => (i === at ? { ...c, ...next } : c)))
   return (
     <div className="space-y-2">
@@ -69,15 +43,15 @@ export function CriteriaField({ value, onChange }: { value: CriterionInput[]; on
             <span className="flex-1" />
             <IconButton type="button" aria-label={`移除條件 ${i + 1}`} title="移除" onClick={() => onChange(value.filter((_, at) => at !== i))}><X className="size-4" /></IconButton>
           </div>
-          <textarea aria-label={`條件 ${i + 1}`} rows={criterion.kind === 'judge' ? 2 : 1} value={criterion.text} maxLength={LIMITS.criterion} placeholder={HINT[criterion.kind]} onChange={(event) => patch(i, { text: event.target.value })} className={cn(FIELD, 'block resize-y', criterion.kind !== 'judge' && 'font-mono')} />
+          <textarea aria-label={`條件 ${i + 1}`} rows={criterion.kind === 'judge' ? 2 : 1} value={criterion.text} maxLength={LIMITS.criterion} placeholder={HINT[criterion.kind as Chosen]} onChange={(event) => patch(i, { text: event.target.value })} className={cn(FIELD, 'block resize-y', criterion.kind !== 'judge' && 'font-mono')} />
         </div>
       ))}
-      <Button type="button" size="sm" variant="outline" className="text-sm" disabled={value.length >= LIMITS.criteria} onClick={() => onChange([...value, { kind: 'judge', text: '' }])}><Plus className="size-4" />加一個條件</Button>
+      <Button type="button" size="sm" variant="outline" className="text-sm" disabled={value.length >= max} onClick={() => onChange([...value, { kind: 'judge', text: '' }])}><Plus className="size-4" />加一個條件</Button>
     </div>
   )
 }
 
-const filled = (list: CriterionInput[]) => list.map((c) => ({ kind: c.kind, text: c.text.trim() })).filter((c) => c.text)
+export const filled = (list: CriterionInput[]) => list.map((c) => ({ kind: c.kind, text: c.text.trim() })).filter((c) => c.text)
 
 /** The limits as a person writes them: hours, and nothing for no limit on tokens. */
 interface LimitText { steps: string; verifies: string; hours: string; outputTokens: string }
@@ -104,67 +78,6 @@ export function LimitFields({ value, onChange }: { value: GoalLimits; onChange: 
       {field('hours', '最多執行幾小時', { step: '0.1' })}
       {field('outputTokens', '輸出 token 上限', { placeholder: '不限' })}
     </div>
-  )
-}
-
-/** A new goal: what is wanted, and what counts as done if the person already knows. */
-export function GoalForm({ agents, start, limits = DEFAULT_LIMITS, onDirty, onSaved, onCancel }: {
-  agents: readonly AgentView[]
-  /** Read once, when the form opens. */
-  start: { agentId: string; text?: string }
-  limits?: GoalLimits
-  onDirty: (dirty: boolean) => void
-  onSaved: (id: string) => void
-  onCancel: () => void
-}) {
-  const [agentId, setAgentId] = useState(start.agentId)
-  const [text, setText] = useState(start.text ?? '')
-  const [criteria, setCriteria] = useState<CriterionInput[]>([])
-  const [own, setOwn] = useState<Partial<GoalLimits> | null>({})
-  const [priority, setPriority] = useState(false)
-  const { busy, error, run } = useAction()
-  const changed = text !== (start.text ?? '') || criteria.length > 0
-  useEffect(() => onDirty(changed), [changed, onDirty])
-  useEffect(() => () => onDirty(false), [onDirty])
-  const agent = agents.find((a) => a.id === agentId)
-  const written = filled(criteria)
-  const ready = Boolean(agent && text.trim() && own)
-  const create = async () => {
-    let id = ''
-    if (!(await run(async () => { id = (await agentServer().createGoal({ agentId, text: text.trim(), ...(written.length ? { criteria: written } : {}), limits: own!, ...(priority ? { priority } : {}) })).id }))) return
-    onDirty(false)
-    onSaved(id)
-  }
-  return (
-    <form className="flex min-h-0 flex-1 flex-col" onSubmit={(event) => { event.preventDefault(); if (ready && !busy) void create() }}>
-      <div className="min-h-0 flex-1 space-y-5 overflow-y-auto px-4 py-4">
-        <Field label="交給誰">
-          <Select aria-label="交給誰" value={agentId} onChange={setAgentId} className={FIELD} options={agents.map((a) => ({ value: a.id, label: a.name }))} />
-        </Field>
-        <Field label="想要的結果" note="寫出要得到什麼。改程式碼的部分，它會送工作單交給工廠">
-          <textarea rows={6} value={text} maxLength={LIMITS.text} placeholder="例如：比較三個離線同步的做法，寫成一頁建議，說明選哪一個和為什麼" onChange={(event) => setText(event.target.value)} className={cn(FIELD, 'leading-6')} />
-        </Field>
-        <div className="space-y-1.5">
-          <h3 className="text-sm font-medium">怎樣算完成</h3>
-          <p className="text-xs text-muted-foreground">可以不寫，{agent?.name ?? '它'}會先草擬，等你確認後才開始。</p>
-          <CriteriaField value={criteria} onChange={setCriteria} />
-        </div>
-        <label className="flex cursor-pointer items-center gap-2 text-sm">
-          <input type="checkbox" checked={priority} onChange={(event) => setPriority(event.target.checked)} className="size-4 accent-primary outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50" />優先，排在其他目標前面
-        </label>
-        <details>
-          <summary className="cursor-pointer rounded-sm text-sm text-muted-foreground outline-none hover:text-foreground focus-visible:ring-[3px] focus-visible:ring-ring/50">上限</summary>
-          <div className="mt-3"><LimitFields value={limits} onChange={setOwn} /></div>
-        </details>
-      </div>
-      <div className="shrink-0 space-y-2 border-t border-border px-4 py-3">
-        <Problem>{error}</Problem>
-        <div className="flex items-center gap-2">
-          <Button type="submit" size="sm" className="text-sm" disabled={!ready || busy}>{written.length ? '開始' : '草擬完成條件'}</Button>
-          <Button type="button" size="sm" variant="ghost" className="text-sm" disabled={busy} onClick={onCancel}>取消</Button>
-        </div>
-      </div>
-    </form>
   )
 }
 
@@ -259,9 +172,11 @@ function Record({ events, typing, threadId, at }: { events: readonly ThreadEvent
 }
 
 /** Everything about one goal: what it waits for, how far it is, what came of it, and its record. */
-export function GoalPanel({ goal, agent, at, connected, onDirty, onDeleted }: {
+export function GoalPanel({ goal, agent, orders, at, connected, onDirty, onDeleted }: {
   goal: Goal
   agent: AgentView
+  /** What it sent to the factory. */
+  orders: React.ReactNode
   /** An event to go to, in its record. */
   at?: number
   connected: boolean
@@ -290,10 +205,10 @@ export function GoalPanel({ goal, agent, at, connected, onDirty, onDeleted }: {
   const more = goal.status === 'incomplete' ? limitReached(goal) : null
   const act = (work: () => Promise<unknown>) => void run(work)
   const say = (mode: 'steer' | 'instead') => (text: string) => run(() => agentServer().post(threadId, text, { mode }))
-  if (file) return <FileView file={file} back="回目標" onBack={() => setFile(null)} />
+  if (file) return <FileView file={file} back="回工作" onBack={() => setFile(null)} />
   return (
     <div className="flex min-h-0 flex-1 flex-col">
-      <div tabIndex={0} role="region" aria-label={`目標：${goal.title}`} className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4 outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50">
+      <div tabIndex={0} role="region" aria-label={`工作：${goal.title}`} className="min-h-0 flex-1 space-y-6 overflow-y-auto px-4 py-4 outline-none focus-visible:ring-[3px] focus-visible:ring-inset focus-visible:ring-ring/50">
         <div className="space-y-1.5">
           <div className="flex flex-wrap items-center gap-x-3 gap-y-1"><GoalMark goal={goal} />{goal.priority && <span className="text-xs text-muted-foreground">優先</span>}<span className="text-xs text-muted-foreground">{usedText(goal).join('・')}</span></div>
           <p className="whitespace-pre-wrap break-words text-sm leading-6">{goal.text}</p>
@@ -340,6 +255,8 @@ export function GoalPanel({ goal, agent, at, connected, onDirty, onDeleted }: {
 
         {goal.plan && !over && <Section title="計畫"><MarkdownContent source={goal.plan} className="rounded-none bg-transparent p-0 text-foreground" /></Section>}
 
+        {orders && <Section title="工廠訂單">{orders}</Section>}
+
         {files.length > 0 && (
           <Section title="產出的檔案">
             <ul className="space-y-0.5">
@@ -372,13 +289,13 @@ export function GoalPanel({ goal, agent, at, connected, onDirty, onDeleted }: {
           )}
           <div className="flex flex-wrap items-center gap-2">
             {goal.status === 'queued' && <Button size="sm" variant="ghost" className="-ml-2.5 text-sm" disabled={busy} onClick={() => act(() => agentServer().setPriority(goal.id, !goal.priority))}>{goal.priority ? '取消優先' : '優先處理'}</Button>}
-            <HoldButton disabled={busy} title="按住以刪除" className={DANGER} onConfirm={() => void run(() => agentServer().deleteGoal(goal.id)).then((ok) => { if (ok) onDeleted() })}>按住刪除目標與檔案</HoldButton>
+            <HoldButton disabled={busy} title="按住以刪除" className={DANGER} onConfirm={() => void run(() => agentServer().deleteGoal(goal.id)).then((ok) => { if (ok) onDeleted() })}>按住刪除工作與檔案</HoldButton>
           </div>
         </fieldset>
       </div>
       <div className="shrink-0 space-y-2 border-t border-border px-4 py-3">
         <Problem>{error}</Problem>
-        {goal.status !== 'draft' && <TellBox key={goal.id} of={threadId} label={goal.waiting?.kind === 'question' ? `回答${agent.name}` : `告訴${agent.name}`} placeholder={goal.waiting?.kind === 'question' ? '你的回答' : over ? '問它關於這個目標的事' : '補充或改方向，它在下一個動作前就會讀到'} busy={busy} onSend={say('steer')} {...(goal.status === 'running' ? { instead: say('instead') } : {})} />}
+        {goal.status !== 'draft' && <TellBox key={goal.id} of={threadId} label={goal.waiting?.kind === 'question' ? `回答${agent.name}` : `告訴${agent.name}`} placeholder={goal.waiting?.kind === 'question' ? '你的回答' : over ? '問它關於這個工作的事' : '補充或改方向，它在下一個動作前就會讀到'} busy={busy} onSend={say('steer')} {...(goal.status === 'running' ? { instead: say('instead') } : {})} />}
         {goal.status === 'draft' && <TellBox key={`${goal.id}-draft`} of={`${threadId}-draft`} label="告訴它條件要怎麼改" placeholder="條件不對？說要怎麼改，它會重新草擬" busy={busy} onSend={say('steer')} />}
         <div className="flex flex-wrap items-center gap-2">
           {!over && <Button size="sm" variant="outline" className="text-sm" disabled={busy} onClick={() => act(() => agentServer().stopGoal(goal.id))}>停止</Button>}

@@ -121,7 +121,7 @@ export function Proposals({ proposals, agents, onSource }: { proposals: readonly
   return (
     <div className="min-h-0 flex-1 overflow-y-auto px-4 py-4">
       {proposals.length === 0
-        ? <p className="text-sm leading-6 text-muted-foreground">沒有等你確認的提案。目標結束後，agent 會回顧做過的事，把值得記住的提出來。</p>
+        ? <p className="text-sm leading-6 text-muted-foreground">沒有等你確認的提案。工作結束後，agent 會回顧做過的事，把值得記住的提出來。</p>
         : <ul className="space-y-3">{proposals.map((p) => <ProposalCard key={p.id} proposal={p} name={agents.find((a) => a.id === p.agentId)?.name ?? ''} onSource={onSource} />)}</ul>}
     </div>
   )

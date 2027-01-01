@@ -2,7 +2,7 @@
 
 - 狀態：已實作（2026-12-29）。使用者照建議確認「[已確認的四題](#已確認的四題)」。沒有驗證到的部分列在 [plan.md 的已知限制](plan.md#已知限制)
 - 需求來源：使用者對話（2026-12-29）。參考 LangSmith Managed Agents 的架構圖
-- 相關：[agent-habitat](../agent-habitat/spec.md)、[factory-first](../factory-first/spec.md)、[mobile-remote](../mobile-remote/spec.md)、[taste-loop](../taste-loop/spec.md)
+- 相關：[agent-habitat](../agent-habitat/spec.md)、[factory-first](../factory-first/spec.md)、[mobile-remote](../mobile-remote/spec.md)、[taste-loop](../taste-loop/spec.md)、[room-assignments](../room-assignments/spec.md)（從聊天室交辦，實作中）
 - 怎麼做、分幾段：[plan.md](plan.md)
 
 ## 問題與目標
@@ -92,7 +92,7 @@ VibeFlow 有兩種 agent，都不能獨立完成一個一般的目標：
 
 ### 目標與閉環
 
-**建立。** 使用者寫想要的結果，選 agent。完成條件可以自己寫，也可以留給 agent 草擬。
+**建立。** 在網頁由分工卡建立（[room-assignments](../room-assignments/spec.md)），也可以用 CLI、排程或 webhook。寫想要的結果，選 agent。完成條件可以自己寫，也可以留給 agent 草擬。
 
 **確認完成條件。** agent 草擬的條件要由使用者確認才開始執行。使用者自己寫的條件不必再確認。條件有三種：
 
@@ -232,7 +232,7 @@ VibeFlow 重新啟動時，對每個執行中的 run：
 - **一次一個人說話**（2026-12-30，原本同時開始）。後面的人看得到前面說了什麼，才不會重複。正在做別的事、額度已滿或等你允許的人不擋住下一個；一個人超過 5 分鐘也不再等他。
 - 沒被選到的人不會被叫醒，下次輪到他時才一起讀到之前的對話。下一輪只問參與的人。agent 用 `@名字` 問還沒參與的成員，會把他加進同一輪；他可以略過，只有使用者的點名一定要回覆。
 - 工廠的結果回到聊天室時，只交給送出工作單的那個 agent。
-- 討論中可以由使用者把結論變成一個目標，交給其中一個 agent。
+- 談好的事由使用者交辦：拆成幾項、分給成員，確認一次後各自成為目標（[room-assignments](../room-assignments/spec.md)）。
 
 ### 介面
 

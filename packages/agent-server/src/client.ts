@@ -1,7 +1,7 @@
 /* What a frontend calls: the same over the browser's socket, the CLI's and inside the host. Renderer-safe. */
 import type { BridgeTransport } from '../../core/src/client'
 import type {
-  AgentProfile, CriterionKind, Decision, GoalLimits, MemoryStat, MemoryVersion, NoticePayload, RoomFile, Schedule, ServerSettings, ServerSnapshot, ThreadEvent, TriggerAction,
+  AgentProfile, AssignmentView, CriterionKind, Decision, GoalLimits, MemoryStat, MemoryVersion, NoticePayload, RoomFile, Schedule, ServerSettings, ServerSnapshot, ThreadEvent, TriggerAction,
 } from './types'
 
 export type CriterionInput = { kind: CriterionKind; text: string }
@@ -14,6 +14,9 @@ export interface GoalInput {
   limits?: Partial<GoalLimits>
   priority?: boolean
 }
+/** A part as its card has it; the project only when there is code to change. */
+export type PartInput = Pick<AssignmentView['parts'][number], 'id' | 'agentId' | 'title' | 'text' | 'projectPath' | 'after'> & { criteria: CriterionInput[] }
+
 export interface ScheduleInput extends Pick<Schedule, 'name' | 'when' | 'action'> {
   id?: string
   missed?: Schedule['missed']
@@ -85,6 +88,16 @@ export function createAgentServerClient(t: BridgeTransport) {
     stopAgent: (id: string): Promise<void> => t.invoke('agentServer:agent:stop', id),
     saveRoom: (room: { id?: string; name: string; members: string[] }): Promise<{ id: string }> => t.invoke('agentServer:room:save', room),
     deleteRoom: (id: string): Promise<void> => t.invoke('agentServer:room:delete', id),
+
+    setLead: (threadId: string, agentId: string | null): Promise<void> => t.invoke('agentServer:room:lead', { threadId, agentId }),
+
+    /** Has what was agreed split into parts; `text` is what the person adds to it. */
+    requestAssignment: (threadId: string, text?: string): Promise<{ seq: number }> => t.invoke('agentServer:assignment:request', { threadId, ...(text ? { text } : {}) }),
+    /** Each of these names the revision it was made from, and is refused when that is not the latest. */
+    updateAssignment: (id: string, revision: number, next: { summary: string; parts: PartInput[] }): Promise<{ revision: number }> => t.invoke('agentServer:assignment:update', { id, revision, ...next }),
+    confirmAssignment: (id: string, revision: number): Promise<void> => t.invoke('agentServer:assignment:confirm', { id, revision }),
+    stopAssignment: (id: string): Promise<void> => t.invoke('agentServer:assignment:stop', id),
+    changePart: (id: string, part: string, act: { do: 'start' | 'cancel' } | { do: 'give'; agentId: string }): Promise<void> => t.invoke('agentServer:assignment:part', { id, part, ...act }),
 
     post: (threadId: string, text: string, o: { rounds?: number; mode?: 'steer' | 'queue' | 'instead' } = {}): Promise<{ seq: number }> => t.invoke('agentServer:post', { threadId, text, ...o }),
     stopTalk: (threadId: string): Promise<void> => t.invoke('agentServer:talk:stop', threadId),

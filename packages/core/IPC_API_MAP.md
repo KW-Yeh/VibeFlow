@@ -298,9 +298,13 @@ State: `<userData>/agent-server/`.
 | `agentServer:state` / event `agentServer:changed` | `state()` / `onChanged(cb)` | The whole `ServerSnapshot` |
 | `agentServer:events` / event `agentServer:event` | `events(threadId, after?, limit?)` / `follow(threadId, …)` | From a `seq` on, without a gap; `follow` asks again after a reconnect |
 | event `agentServer:delta` | | Text while it is written; never kept |
-| event `agentServer:notify` | | A goal that waits, is done or incomplete |
+| event `agentServer:notify` | | `{ goalId?, assignment?: { id, threadId }, title, kind: 'waiting' \| 'done' \| 'incomplete', reason }`: a goal that waits, is done or incomplete, or split work that waits to be confirmed or is all over. A part that is done is not told by itself |
 | `agentServer:agent:save` / `:delete` / `:stop` | `saveAgent`, `deleteAgent`, `stopAgent` | |
 | `agentServer:room:save` / `:delete` | `saveRoom`, `deleteRoom` | The lobby is `all`, an agent alone `dm-<agentId>`, a goal's thread `goal-<goalId>` |
+| `agentServer:room:lead` | `setLead(threadId, agentId \| null)` | Who splits the work of a room or the lobby; `null` = its product owner, else VibeFlow |
+| `agentServer:assignment:request` | `requestAssignment(threadId, text?)` | 交辦: posts the words, or a stock sentence, and has the work split whatever they say |
+| `agentServer:assignment:update` / `:confirm` / `:stop` | `updateAssignment(id, revision, { summary, parts })`, `confirmAssignment(id, revision)`, `stopAssignment(id)` | The first two are refused when `revision` is not the latest (`CHANGED`), and a second confirmation is `ALREADY_SETTLED`. No run's token reaches these |
+| `agentServer:assignment:part` | `changePart(id, part, { do: 'start' \| 'cancel' \| 'give', agentId? })` | One part of a confirmed split |
 | `agentServer:post` | `post(threadId, text, { mode?, rounds? })` | `mode`: `steer` (default), `queue`, `instead` |
 | `agentServer:talk:stop` | `stopTalk(threadId)` | No further round |
 | `agentServer:answer` | `answer(requestId, 'once' \| 'goal' \| 'deny')` | The first answer counts |

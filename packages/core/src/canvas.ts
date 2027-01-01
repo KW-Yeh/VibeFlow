@@ -499,7 +499,8 @@ export interface CanvasTask {
   baseSha?: string
   /** A task that took over an existing PR keeps its branch. */
   adoptedBranch?: string
-  pr?: { number: number; url: string }
+  /** `over`: what became of it. `left` = the task finished with it still open. Absent = open, or finished before this was kept. */
+  pr?: { number: number; url: string; over?: 'merged' | 'closed' | 'left' }
   runs: NodeRun[]
   waiting?: CanvasWaiting
   launchError?: string

@@ -20,7 +20,7 @@ const lastStart = (h) => h.log.starts.at(-1).command
 
 test('every role and method ships, stays short, and carries nothing of the tool it was adapted from (factory-roles AC-19)', () => {
   const texts = files().filter((f) => f.endsWith('.md') && f !== 'SOURCES.md')
-  assert.deepEqual(texts.sort(), [...ROLE_IDS.map((id) => `${id}.md`), ...ROLE_IDS.flatMap((id) => ROLE_METHODS[id].map((m) => `methods/${m}.md`))].sort())
+  assert.deepEqual(texts.sort(), ['methods/assigning.md', ...ROLE_IDS.map((id) => `${id}.md`), ...ROLE_IDS.flatMap((id) => ROLE_METHODS[id].map((m) => `methods/${m}.md`))].sort())
   for (const f of texts) {
     const text = fs.readFileSync(path.join(DIR, f), 'utf8')
     assert.ok(Buffer.byteLength(text) <= 6144, `${f} is over 6 KB`)

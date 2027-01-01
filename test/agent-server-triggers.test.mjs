@@ -6,7 +6,7 @@ import path from 'node:path'
 import { EventBus } from '../packages/core/src/events.ts'
 import { startWebServer } from '../packages/core/src/web-server.ts'
 import { checkCron, nextCron } from '../packages/agent-server/src/triggers.ts'
-import { factoryOrder } from '../packages/core/src/factory-orders.ts'
+import { factoryOrder, factoryResult } from '../packages/core/src/factory-orders.ts'
 import { makeAgents, NOW, until } from './support/agents.mjs'
 import { makeTmpDirSync } from './support/tmp.mjs'
 
@@ -147,8 +147,13 @@ test('a webhook: wrong secret, too much and too often are refused; what it sends
 
 test('an order to the factory: its result comes back to the same thread and the goal goes on', async () => {
   let settled
+  let item = { id: 't1', title: '加按鈕', stage: '實作 · 執行中' }
   const orders = []
-  const factory = { submit: async (o) => (orders.push(o), { id: 'f1' }), find: (origin) => (orders.some((o) => o.origin === origin) ? { id: 'f1', ...(settled ? { settled } : {}) } : null) }
+  const factory = {
+    submit: async (o) => (orders.push(o), { id: 'f1' }),
+    find: (origin) => (item && orders.some((o) => o.origin === origin) ? { id: 'f1', title: '加按鈕', items: [item], ...(settled ? { outcome: 'done' } : {}) } : null),
+    result: () => settled,
+  }
   const h = makeAgents(async (turn, cli) => {
     if (turn.prompt.includes('交給工廠的工作結束了')) {
       await cli.report('ask', { text: '看過了' })
@@ -166,6 +171,12 @@ test('an order to the factory: its result comes back to the same thread and the 
   h.server.tick()
   assert.equal(h.turns.length, 1)
   assert.deepEqual([orders.length, orders[0].projectPath, orders[0].text], [1, project, '加一個按鈕'])
+  // What its person follows it by: its goal, where it is, and whether it waits for them.
+  const shown = () => h.server.snapshot().orders.map((o) => [o.goalId, o.title, o.status, o.items.map((i) => i.stage).join()])
+  assert.deepEqual(shown(), [[id, '加按鈕', 'going', '實作 · 執行中']])
+  item = { ...item, stage: '審查 · 等你確認', waits: true }
+  assert.deepEqual(shown(), [[id, '加按鈕', 'waiting', '審查 · 等你確認']])
+  item = { ...item, stage: '完成，PR 已合併', waits: undefined, over: true }
   settled = '## 加一個按鈕\n完成\nPR：https://example.com/1'
   h.server.tick()
   await until(() => h.goal(id).waiting?.kind === 'question')
@@ -173,6 +184,28 @@ test('an order to the factory: its result comes back to the same thread and the 
   h.server.tick()
   await h.idle()
   assert.equal(h.turns.length, 2)
+  assert.equal(shown()[0][2], 'done')
+  // Deleted there later, it is still here by its name and how it ended.
+  item = null
+  assert.deepEqual(shown(), [[id, '加按鈕', 'gone', '完成，PR 已合併']])
+  await h.server.stop()
+})
+
+test('an order sent while talking is shown too, and by whom one from before that was kept was sent', async () => {
+  const items = [{ id: 't', title: '改', stage: '實作 · 執行中' }]
+  const factory = { submit: async () => ({ id: 'f' }), find: () => ({ id: 'f', title: '改文件', items }), result: () => '' }
+  const h = makeAgents(async (_turn, cli) => void (await cli.report('handoff', { text: '改文件' })) ?? '好', { deps: { factory } })
+  const agentId = h.agent({ projectPath: makeTmpDirSync('vf-proj-') })
+  h.agent({ name: '別人' })
+  await h.server.start()
+  h.call('post', { threadId: 'all', text: '@小麥 改' })
+  await h.idle()
+  const shown = () => h.server.snapshot().orders.map((o) => [o.agentId, o.threadId, o.goalId, o.status])
+  assert.deepEqual(shown(), [[agentId, 'all', undefined, 'going']])
+  h.server.store.commit((d) => { delete d.state.effects[0].agentId })
+  assert.deepEqual(shown(), [[agentId, 'all', undefined, 'going']])
+  await h.call('agent:delete', agentId)
+  assert.deepEqual(shown(), [])
   await h.server.stop()
 })
 
@@ -202,7 +235,7 @@ test('a folder with several projects: each order names its own, and none outside
   fs.symlinkSync(path.join(root, 'other'), path.join(folder, 'link'), 'junction')
   const orders = []
   const refused = {}
-  const factory = { submit: async (o) => (orders.push(o), { id: `f${orders.length}` }), find: (origin) => (orders.some((o) => o.origin === origin) ? { id: 'f' } : null) }
+  const factory = { submit: async (o) => (orders.push(o), { id: `f${orders.length}` }), find: (origin) => (orders.some((o) => o.origin === origin) ? { id: 'f', title: 'f', items: [] } : null) }
   const h = makeAgents(async (turn, cli) => {
     if (turn.prompt.includes('單一專案')) return void (await cli.report('handoff', { text: '改' })) ?? '好'
     for (const project of [undefined, '../other', path.join(root, 'other'), 'link', 'notes', 'nowhere']) {
@@ -229,20 +262,40 @@ test('a folder with several projects: each order names its own, and none outside
   await h.server.stop()
 })
 
-test('an order is over once every task of every batch is, and not while anything waits', () => {
+test('an order is over once every task of every batch is, and done only when all of it came through', () => {
   const read = { conclusion: () => '結論', report: (t) => `${t.title}的報告` }
-  const of = (researches, tasks = []) => factoryOrder({ researches, tasks }, 'o', read)
-  const plan = { id: 'p', origin: 'o', status: 'confirmed' }
-  const task = (id, more = {}) => ({ id, title: id, researchId: 'p', status: 'done', runs: [], ...more })
+  const of = (researches, tasks = []) => factoryOrder({ researches, tasks }, 'o', NOW)
+  const said = (researches, tasks = []) => factoryResult({ researches, tasks }, 'o', read)
+  const plan = { id: 'p', origin: 'o', title: '訂單', status: 'confirmed', createdAt: NOW - 60_000 }
+  const task = (id, more = {}) => ({ id, title: id, researchId: 'p', status: 'done', runs: [], after: [], ...more })
+  const merged = { number: 1, url: 'https://x/1', over: 'merged' }
+  const stages = (order) => order.items.map((i) => [i.id, i.stage, i.waits ?? false])
   assert.equal(of([]), null)
-  assert.deepEqual(of([{ ...plan, status: 'awaiting_confirm' }]), { id: 'p' })
-  assert.match(of([{ ...plan, status: 'concluded' }]).settled, /結論/)
-  assert.deepEqual(of([plan], [task('a'), task('b', { status: 'running' })]), { id: 'p' })
-  assert.deepEqual(of([plan], [task('a', { status: 'confirmed' })]), { id: 'p' }, 'not started yet')
-  const over = of([plan], [task('a', { pr: { number: 1, url: 'https://x/1' } }), task('b', { status: 'confirmed', parked: {} })]).settled
-  for (const part of ['https://x/1', 'a的報告', '使用者停止了它']) assert.ok(over.includes(part), part)
+  assert.deepEqual(stages(of([{ ...plan, status: 'awaiting_confirm' }])), [['p', '規格等你確認', true]])
+  // No clock in it: nothing would tell its reader that a minute went by.
+  assert.deepEqual(stages(of([{ ...plan, status: 'running' }])), [['p', '規劃中', false]])
+  assert.equal(of([{ ...plan, status: 'concluded' }]).outcome, 'done')
+  assert.match(said([{ ...plan, status: 'concluded' }]), /結論/)
+  const placement = { nodes: [{ id: 'n', kind: 'review', name: '審查' }], index: 0 }
+  const going = of([plan], [task('a', { pr: merged }), task('b', { status: 'waiting', placement, waiting: { kind: 'confirm' } })])
+  assert.deepEqual([going.title, going.outcome, stages(going)], ['訂單', undefined, [['a', '完成，PR 已合併', false], ['b', '審查 · 等你確認', true]]])
+  assert.deepEqual(going.items[0].pr, { number: 1, url: 'https://x/1' })
+  assert.equal(of([plan], [task('a', { status: 'confirmed' })]).outcome, undefined, 'not started yet')
+
+  const stopped = [task('a', { pr: merged }), task('b', { status: 'confirmed', parked: placement })]
+  assert.equal(of([plan], stopped).outcome, 'stopped')
+  for (const part of ['https://x/1', 'a的報告', '使用者停止了它']) assert.ok(said([plan], stopped).includes(part), part)
+  assert.equal(of([plan], [task('a', { pr: merged }), task('b')]).outcome, 'done')
+  assert.equal(of([plan], [task('a', { pr: { ...merged, over: undefined } })]).outcome, 'done', 'one from before it was kept')
+  assert.equal(of([plan], [task('a', { pr: { ...merged, over: 'closed' } })]).outcome, 'stopped')
+  assert.match(said([plan], [task('a', { pr: { ...merged, over: 'closed' } })]), /沒有合併就關閉/)
+  assert.equal(of([plan], [task('a', { pr: { ...merged, over: 'left' } })]).outcome, 'stopped')
+  assert.equal(of([{ ...plan, taskIds: ['a', 'x'] }], [task('a')]).outcome, 'stopped', 'one was deleted')
+  assert.equal(of([plan]).outcome, 'stopped', 'nothing came of it')
+
   const large = { ...plan, batches: [{ key: '1' }, { key: '2', researchId: 'q' }] }
-  assert.deepEqual(of([large], [task('a')]), { id: 'p' }, 'a batch without its plan')
-  assert.ok(of([large, { id: 'q', parentId: 'p', status: 'confirmed' }], [task('a'), task('c', { researchId: 'q' })]).settled)
-  assert.equal(factoryOrder({ researches: [], tasks: [task('t', { origin: 'o', status: 'running' })] }, 'o', read).settled, undefined)
+  assert.equal(of([large], [task('a')]).outcome, undefined, 'a batch without its plan')
+  assert.equal(of([large, { ...plan, id: 'q', origin: undefined, parentId: 'p' }], [task('a'), task('c', { researchId: 'q' })]).outcome, 'done')
+  assert.equal(of([{ ...large, batches: [{ key: '1' }, { key: '2', cancelled: true }] }], [task('a')]).outcome, 'stopped')
+  assert.equal(factoryOrder({ researches: [], tasks: [task('t', { origin: 'o', status: 'running', placement })] }, 'o', NOW).outcome, undefined)
 })

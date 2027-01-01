@@ -371,7 +371,7 @@ export type FactoryItem =
   | { kind: 'plan'; id: string; title: string; projectName: string; projectPath: string; plan: Research }
   | { kind: 'task'; id: string; title: string; projectName: string; projectPath: string; task: CanvasTask }
 
-const planItem = (plan: Research): FactoryItem => ({ kind: 'plan', id: plan.id, title: plan.title, projectName: plan.projectName, projectPath: plan.projectPath, plan })
+export const planItem = (plan: Research): FactoryItem => ({ kind: 'plan', id: plan.id, title: plan.title, projectName: plan.projectName, projectPath: plan.projectPath, plan })
 export const taskItem = (task: CanvasTask): FactoryItem => ({ kind: 'task', id: task.id, title: task.title, projectName: task.projectName, projectPath: task.projectPath, task })
 
 export function findItem(state: Pick<CanvasState, 'tasks' | 'researches'>, id: string | null): FactoryItem | null {
@@ -381,7 +381,7 @@ export function findItem(state: Pick<CanvasState, 'tasks' | 'researches'>, id: s
   return plan ? planItem(plan) : null
 }
 
-const planWaits = (r: Research) => r.status === 'waiting' || (r.status === 'awaiting_confirm' && !r.autoPass)
+export const planWaits = (r: Research) => r.status === 'waiting' || (r.status === 'awaiting_confirm' && !r.autoPass)
 
 const waitingSince = (item: FactoryItem): number =>
   item.kind === 'task' ? item.task.waiting?.at ?? 0 : item.plan.waiting?.at ?? item.plan.reportedAt ?? 0

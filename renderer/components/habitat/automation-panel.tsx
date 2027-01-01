@@ -19,7 +19,7 @@ const HERE = Intl.DateTimeFormat().resolvedOptions().timeZone
 type Trigger = 'schedule' | 'hook'
 
 const targetOf = (action: TriggerAction, state: ServerSnapshot) =>
-  action.kind === 'goal' ? `給${state.agents.find((a) => a.id === action.agentId)?.name ?? '？'}一個目標`
+  action.kind === 'goal' ? `給${state.agents.find((a) => a.id === action.agentId)?.name ?? '？'}一個工作`
     : `在「${state.threads.find((t) => t.id === action.threadId)?.name ?? '？'}」說`
 
 function Row({ name, when, note, action, state, enabled, onEnable, onEdit, onDelete }: {
@@ -165,7 +165,7 @@ export function TriggerForm({ kind, state, start, onDirty, onDone }: {
           </div>
         )}
         <Field label="要做什麼">
-          <Select aria-label="要做什麼" value={does} onChange={setDoes} className={FIELD} options={[{ value: 'goal', label: '開始一個新的目標' }, { value: 'say', label: '在對話裡說一句話' }]} />
+          <Select aria-label="要做什麼" value={does} onChange={setDoes} className={FIELD} options={[{ value: 'goal', label: '開始一個新的工作' }, { value: 'say', label: '在對話裡說一句話' }]} />
         </Field>
         {does === 'goal'
           ? <Field label="交給誰"><Select aria-label="交給誰" value={agentId} onChange={setAgentId} className={FIELD} options={state.agents.map((a) => ({ value: a.id, label: a.name }))} /></Field>
@@ -204,24 +204,24 @@ export function ServerSettingsPanel({ state }: { state: ServerSnapshot }) {
         <Select aria-label="同時執行幾個" value={String(settings.maxRunning)} disabled={busy} onChange={(n) => void run(() => agentServer().saveSettings({ maxRunning: Number(n) }))} className={FIELD} options={[1, 2, 3, 4, 5, 6, 7, 8].map((n) => ({ value: String(n), label: String(n) }))} />
       </Field>
       <div className="space-y-1">
-        <label className="flex cursor-pointer items-center gap-2 text-sm font-medium"><input type="checkbox" checked={settings.review} disabled={busy} onChange={(event) => { const review = event.target.checked; void run(() => agentServer().saveSettings({ review })) }} className="size-4 accent-primary outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50" />目標結束後回顧</label>
-        <p className="text-xs leading-5 text-muted-foreground">找出值得記住的事向你提案，會多用一些額度。{firstPass.judged > 0 && `目前第一次驗證就通過的目標：${firstPass.passed}／${firstPass.judged}。`}</p>
+        <label className="flex cursor-pointer items-center gap-2 text-sm font-medium"><input type="checkbox" checked={settings.review} disabled={busy} onChange={(event) => { const review = event.target.checked; void run(() => agentServer().saveSettings({ review })) }} className="size-4 accent-primary outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50" />工作結束後回顧</label>
+        <p className="text-xs leading-5 text-muted-foreground">找出值得記住的事向你提案，會多用一些額度。{firstPass.judged > 0 && `目前第一次驗證就通過的工作：${firstPass.passed}／${firstPass.judged}。`}</p>
       </div>
       {auto?.supported && (
         <div className="space-y-1">
           <label className="flex cursor-pointer items-center gap-2 text-sm font-medium"><input type="checkbox" checked={auto.enabled} disabled={busy} onChange={(event) => { const on = event.target.checked; void run(async () => setAuto(await setAutostart(on))) }} className="size-4 accent-primary outline-none focus-visible:ring-[3px] focus-visible:ring-ring/50" />登入電腦時啟動 VibeFlow</label>
-          <p className="text-xs leading-5 text-muted-foreground">在背景執行，不開瀏覽器。排程和沒做完的目標才會在重開機後繼續。</p>
+          <p className="text-xs leading-5 text-muted-foreground">在背景執行，不開瀏覽器。排程和沒做完的工作才會在重開機後繼續。</p>
         </div>
       )}
-      <section aria-label="新目標的上限" className="space-y-3">
-        <h3 className="text-sm font-medium">新目標的上限</h3>
+      <section aria-label="新工作的上限" className="space-y-3">
+        <h3 className="text-sm font-medium">新工作的上限</h3>
         <LimitFields key={JSON.stringify(settings.limits)} value={{ ...DEFAULT_LIMITS, ...settings.limits }} onChange={setLimits} />
         <Button size="sm" variant="outline" className="text-sm" disabled={busy || !limits || !Object.keys(limits).length} onClick={() => void run(() => agentServer().saveSettings({ limits: limits! }))}>儲存</Button>
       </section>
       <section aria-label="執行的限制" className="space-y-1.5 border-t border-border pt-4 text-xs leading-5 text-muted-foreground">
         <h3 className="text-sm font-medium text-foreground">Agent 能碰到什麼</h3>
         <p>它們用你的帳號在這台電腦執行，不在容器裡。Codex 由作業系統的沙盒限制，Claude 由它自己的權限規則限制，不是完全隔離。</p>
-        <p>可以寫的只有目標的工作資料夾、自己的記憶和聊天室的共用檔案；設定的專案只能讀。改程式碼會交給工廠。</p>
+        <p>可以寫的只有工作自己的資料夾、自己的記憶和聊天室的共用檔案；設定的專案只能讀。改程式碼會交給工廠。</p>
         <p>電腦關機或睡眠時不會執行，回來後接著做。</p>
       </section>
     </div>

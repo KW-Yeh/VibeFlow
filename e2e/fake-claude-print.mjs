@@ -28,13 +28,32 @@ else {
     send({ type: 'control_request', request_id: 'ask-1', request: { subtype: 'can_use_tool', tool_name: 'Bash', input: { command } } })
   })
 
+  /** Work for the first two it may be given to, the second after the first. */
+  function split(text) {
+    const [first, second = first] = [.../## 可以負責的人\n+((?:- .*\n)+)/.exec(text)[1].matchAll(/^- ([^，。\n]+)/gm)].map((m) => m[1])
+    return {
+      summary: '離線也能下單，先有做法再寫說明', left: [],
+      parts: [
+        { id: 'A', agent: first, title: '比較離線同步的做法', text: '有一份比較，選出一個做法。', project: '', after: [], criteria: [{ kind: 'judge', text: '比較了兩個以上的做法' }] },
+        { id: 'B', agent: second, title: '寫給店家看的說明，標題故意寫得很長，要在很窄的畫面上也能好好換行', text: '店家看得懂離線時會發生什麼。', project: '', after: ['A'], criteria: [{ kind: 'command', text: 'echo ok' }] },
+      ],
+    }
+  }
+
   async function reply(text) {
     // The checker: everything it is asked about is there.
     if (args.includes('--json-schema')) {
       if (flag('--json-schema').includes('proposals')) return { structured: { proposals: [] } }
+      if (flag('--json-schema').includes('summary')) return { structured: text.includes('每一項都結束了') ? { say: '兩項都做完了，沒有缺漏。', summary: '', parts: [], left: [] } : { say: '先選做法，再寫說明。', ...split(text) } }
       // Who answers in a room: undecided, so everyone is asked.
       if (flag('--json-schema').includes('replies')) return { structured: {} }
       return { structured: { results: [...new Set(text.match(/\bC\d+\b/g))].map((id) => ({ id, pass: true, evidence: '報告.md 第一段', sameAsBefore: false })) } }
+    }
+    const handIn = /`vf-agent assign --file ([^`]+)`/.exec(text)
+    if (handIn && text.includes('分配下去')) {
+      fs.writeFileSync(handIn[1], JSON.stringify(split(text)))
+      vfAgent('assign', '--file', handIn[1])
+      return { text: '分好了，先選做法。' }
     }
     if (text.includes('怎樣算完成')) {
       fs.writeFileSync('.criteria.json', JSON.stringify([{ kind: 'file', text: '報告.md' }, { kind: 'judge', text: '報告有寫出建議' }]))

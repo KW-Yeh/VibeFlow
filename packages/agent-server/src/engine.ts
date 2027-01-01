@@ -7,20 +7,24 @@ import fs from 'node:fs'
 import path from 'node:path'
 import { createHash, randomUUID } from 'node:crypto'
 import type { AgentCliId } from '../../core/src/agents'
+import { leadOf } from './assignments'
 import type { Executor, PermissionAsk, Turn, TurnEvent, TurnOptions, TurnResult } from './executors/types'
 import { listFiles, readText, type Paths } from './files'
 import { grantFor } from './permissions'
 import { MARK_ENV, type RunProcesses } from './processes'
 import {
-  agentSystemPrompt, CONTINUE, directPrompt, draftPrompt, failedPrompt, isPass, mentionedIn, recordText, roomPrompt, stepPrompt, VERIFY_SCHEMA, VERIFY_SYSTEM, verifyPrompt,
+  agentSystemPrompt, CONTINUE, directPrompt, draftPrompt, failedPrompt, isPass, mentionedIn, newest, recordText, roomPrompt, stepPrompt, VERIFY_SCHEMA, VERIFY_SYSTEM, verifyPrompt,
+  closePrompt, handIn, SPLIT_SCHEMA, SPLIT_SYSTEM, splitAlone, splitGuide, splitPrompt,
 } from './prompts'
 import { occupies, pickNext, slotFor } from './queue'
-import { addressed, ROUTE_MS, ROUTE_SCHEMA, ROUTE_SYSTEM, routed, routedPlainly, routePrompt, ROUTER, type Reply } from './routing'
+import { addressed, ROUTE_MS, ROUTE_SCHEMA, ROUTE_SYSTEM, routed, routedPlainly, routePrompt, ROUTER, starts, type Reply } from './routing'
+import { projectsIn } from './scope'
+import { createSplitting } from './splitting'
 import type { Draft, Store } from './store'
 import {
-  directThreadId, GOAL_OVER, goalThreadId, LIMITS, LOBBY, ROOM_LOG,
-  type Criterion, type CriterionKind, type CriterionResult, type Decision, type Goal, type GoalLimits, type GoalWait, type Job, type NoticePayload, type PermissionRequest,
-  type RunRecord, type ServerAgent, type Source, type Talk, type ThreadEvent, type ThreadKind,
+  directThreadId, GOAL_OVER, goalThreadId, LIMITS, LOBBY, ROOM_LOG, VIBEFLOW,
+  type Assignment, type Criterion, type CriterionKind, type CriterionResult, type Decision, type Goal, type GoalLimits, type GoalWait, type Job, type NoticePayload, type PermissionRequest,
+  type RunRecord, type ServerAgent, type Source, type Split, type Talk, type ThreadEvent, type ThreadKind,
 } from './types'
 import { checkFile, judged, numbered, runCheck, sameFailure } from './verify'
 
@@ -29,6 +33,11 @@ const HOLD_MS = 5 * 60_000
 /** Told to an agent that starts without a conversation. */
 const CONTEXT = 20
 const KILL_MS = 5_000
+/** VibeFlow's own split has nobody to ask when it hangs. */
+const SPLIT_MS = 5 * 60_000
+const SPLIT_TRIES = 3
+/** A split is handed in through this, in the shared folder where it is not listed. */
+const HANDED_IN = '.assignment.json'
 const DETAIL_MAX = 2_000
 const RESULT_MAX = 600
 
@@ -37,6 +46,7 @@ export type Report =
   | { kind: 'done'; note: string }
   | { kind: 'ask'; text: string }
   | { kind: 'wait'; until: number; text: string }
+  | { kind: 'return'; text: string }
   | { kind: 'criteria'; items: { kind: CriterionKind; text: string }[] }
 
 export interface EngineDeps {
@@ -62,6 +72,10 @@ export interface EngineDeps {
   review: { options(job: Job): Promise<Partial<TurnOptions> | null>; done(job: Job, result: TurnResult): void }
   /** `submitted` effects of a run that ended: is there still something to wait for? */
   waitsForFactory(goalId: string): boolean
+  /** What a goal's orders came to, and how each of them is told. */
+  orders(goalId: string): { pass: boolean; evidence: string; lines: string[] }
+  /** How work is split, as shipped. */
+  method(): string
   versions(agentId: string): { agent: number; user: number }
 }
 
@@ -83,6 +97,9 @@ interface Live {
   waitingSince?: number
   results?: CriterionResult[]
   what?: string
+  /** The split it handed in, and how often it was sent back. */
+  handed?: string
+  refused?: number
 }
 
 function fail(code: string, message: string): never {
@@ -114,7 +131,7 @@ export function createEngine(deps: EngineDeps) {
     return room ? { id, kind: 'group', name: room.name, members: room.members.filter((m) => agents.some((a) => a.id === m)) } : null
   }
   const needThread = (id: string) => threadOf(id) ?? fail('UNKNOWN_THREAD', '找不到這個對話')
-  const needGoal = (id: string) => goalOf(id) ?? fail('UNKNOWN_GOAL', '找不到這個目標')
+  const needGoal = (id: string) => goalOf(id) ?? fail('UNKNOWN_GOAL', '找不到這個工作')
 
   type Message = Extract<ThreadEvent, { type: 'message' }>
   const messages = (threadId: string) => store.events(threadId).filter((e): e is Message => e.type === 'message')
@@ -146,7 +163,8 @@ export function createEngine(deps: EngineDeps) {
   // ---------------------------------------------------------------- jobs
 
   function enqueue(d: Draft, job: Omit<Job, 'id' | 'at'> & { at?: number }): void {
-    if (d.state.jobs.some((j) => j.agentId === job.agentId && j.threadId === job.threadId && j.kind === job.kind)) return
+    const about = (j: Pick<Job, 'split'>) => `${j.split?.closes ?? ''} ${j.split?.returned?.part ?? ''}`
+    if (d.state.jobs.some((j) => j.agentId === job.agentId && j.threadId === job.threadId && j.kind === job.kind && about(j) === about(job))) return
     d.state.jobs.push({ id: randomUUID().slice(0, 8), at: deps.now(), ...job })
   }
 
@@ -165,6 +183,7 @@ export function createEngine(deps: EngineDeps) {
     goal.waiting = { ...wait, at: deps.now() }
     setGoal(d, goal, 'waiting', wait.reason)
     if (['question', 'permission', 'error'].includes(wait.kind)) notices.push({ goalId: goal.id, title: goal.title, kind: 'waiting', reason: wait.reason })
+    if (['question', 'permission', 'error'].includes(wait.kind)) splitting.needs(d, goal, wait.reason)
   }
 
   function carryOn(d: Draft, goal: Goal, next?: string, kind: 'step' | 'verify' | 'draft' = 'step', level: Job['level'] = 2): void {
@@ -197,11 +216,13 @@ export function createEngine(deps: EngineDeps) {
     d.state.jobs = d.state.jobs.filter((j) => j.goalId !== goal.id)
     setGoal(d, goal, status, reason)
     writeReport(goal, reason)
-    if (status !== 'stopped') notices.push({ goalId: goal.id, title: goal.title, kind: status, reason: reason ?? null })
+    // A part that is done is one line in its room; the person is told when all of them are.
+    if (status === 'incomplete' || (status === 'done' && !goal.assignment)) notices.push({ goalId: goal.id, title: goal.title, kind: status, reason: reason ?? null })
     const heard = d.thread(goalThreadId(goal.id)).heard[goal.agentId] ?? 0
     // Said while it was being checked: it still gets an answer.
     if (status !== 'stopped' && unheardAfter(goalThreadId(goal.id), goal.agentId, heard)) enqueue(d, { kind: 'reply', agentId: goal.agentId, threadId: goalThreadId(goal.id), level: 1 })
     if (status !== 'stopped' && d.state.settings.review) enqueue(d, { kind: 'review', agentId: goal.agentId, threadId: goalThreadId(goal.id), goalId: goal.id, level: 5 })
+    splitting.ended(d, goal, reason)
   }
 
   function writeReport(goal: Goal, reason?: string): void {
@@ -224,6 +245,143 @@ export function createEngine(deps: EngineDeps) {
     fs.writeFileSync(paths.report(goal), text)
   }
 
+  /** Work on a split that is going on already: nobody's talk, so stopping that leaves it. */
+  const owed = (j: Job): boolean => Boolean(j.split?.closes || j.split?.returned)
+  const apart = (agentId: string): boolean => agentId === ROUTER || agentId === VIBEFLOW
+
+  // ---------------------------------------------------------------- work split among agents
+
+  const splitting = createSplitting({
+    now: deps.now, paths, enqueue, threadOf,
+    notice: (n) => { notices.push(n) },
+    addGoal: (d, o) => addGoal(d, { ...o, limits: { ...d.state.settings.limits, ...(d.state.settings.limits.outputTokens ? {} : { outputTokens: undefined }) } }),
+    stopGoal(d, goal, reason) {
+      endGoal(d, goal, 'stopped', reason)
+      stopped.push(goal.id)
+    },
+  })
+  /** Goals ended inside a commit whose runs are to be stopped after it. */
+  const stopped: string[] = []
+  function stopRuns(): void {
+    for (const id of stopped.splice(0)) for (const run of store.state.runs) if (run.job.goalId === id) stopRun(run.id, 'person')
+  }
+
+  const leadIn = (threadId: string): string | null => {
+    const thread = threadOf(threadId)
+    if (!thread || thread.kind === 'goal') return null
+    if (thread.kind === 'direct') return thread.members[0]
+    const { agents, rooms, settings } = store.state
+    return leadOf(agents.filter((a) => thread.members.includes(a.id)), threadId === LOBBY ? settings.lead : rooms.find((r) => r.id === threadId)?.lead)
+  }
+
+  const nameOf = (id: string): string => (id === VIBEFLOW ? 'VibeFlow' : agentOf(id)?.name ?? '')
+  const byPerson = (m: Message): boolean => m.from === 'person' && (!m.source || m.source === 'person')
+
+  /** Whether an answer may hand in a split: only to the person's own words, and from who is asked for it. The message, or undefined. */
+  function mayAssign(job: Job, told: number): number | undefined {
+    const thread = threadOf(job.threadId)
+    if (!thread || thread.kind === 'goal' || !deps.canReport) return undefined
+    const said = unheard(job.threadId, job.agentId).filter((m) => byPerson(m) && m.seq <= told)
+    if (thread.members.length === 1 || leadIn(job.threadId) === job.agentId) return said.at(-1)?.seq
+    const named = store.state.threads[job.threadId]?.named?.[job.agentId]
+    return said.find((m) => m.seq === named)?.seq
+  }
+
+  const draftIn = (threadId: string, instead?: Split['returned']): Assignment | undefined =>
+    store.state.assignments.filter((a) => a.threadId === threadId && a.status === 'draft' && a.instead?.id === instead?.id && a.instead?.part === instead?.part).at(-1)
+
+  function guideFor(threadId: string, split?: Split): string {
+    const members = store.state.agents.filter((a) => threadOf(threadId)!.members.includes(a.id))
+    return splitGuide({
+      method: deps.method(), draft: split?.closes ? undefined : draftIn(threadId, split?.returned), nameOf,
+      members: members.map((a) => ({ ...a, projects: a.projectPath ? projectsIn(a.projectPath) : [], going: store.state.goals.filter((g) => g.agentId === a.id && !GOAL_OVER.includes(g.status)).length })),
+    })
+  }
+
+  const handedIn = (threadId: string): string => path.join(paths.shared(threadId), HANDED_IN)
+
+  function splitAbout(split: Split): { returned?: { title: string; why: string } } {
+    const part = split.returned && store.state.assignments.find((a) => a.id === split.returned!.id)?.parts.find((p) => p.id === split.returned!.part)
+    return part ? { returned: { title: part.title, why: part.returned ?? '' } } : {}
+  }
+
+  function closing(id: string, guide: string, file: string | null): string {
+    const a = store.state.assignments.find((x) => x.id === id)!
+    return closePrompt({
+      summary: a.summary, guide, file, asked: a.parts.map((p) => `- ${p.title}：${p.text.replace(/\s+/g, ' ').slice(0, 500)}`).join('\n'),
+      parts: a.parts.map((p) => {
+        const goal = goalOf(p.goalId)
+        return { title: p.title, owner: p.agentId ? nameOf(p.agentId) : '沒有負責人', state: p.cancelled ? '取消了，沒有做' : '完成', ...(goal?.note ? { note: goal.note } : {}), ...(goal ? { report: paths.report(goal) } : {}), orders: p.goalId ? deps.orders(p.goalId).lines : [] }
+      }),
+    })
+  }
+
+  /** Now it is its turn to split, in the room's talk when there is one. */
+  function startSplit(d: Draft, threadId: string, talk: Talk | undefined, seq: number): void {
+    const by = leadIn(threadId) ?? VIBEFLOW
+    if (talk) {
+      talk.since = deps.now()
+      if (!talk.due.includes(by)) talk.due.push(by)
+      if (talk.picked && !talk.picked.includes(by)) talk.picked.push(by)
+    }
+    enqueue(d, { kind: 'split', agentId: by, threadId, level: 1, split: { seq } })
+  }
+
+  /** What VibeFlow's own session answered, when no agent splits the work. */
+  function finishSplit(d: Draft, run: RunRecord, result: TurnResult | null, stop: Live['stop']): void {
+    const { threadId, split } = run.job as Job & { split: Split }
+    const { talk } = d.thread(threadId)
+    if (talk) {
+      talk.due = talk.due.filter((id) => id !== VIBEFLOW)
+      talk.since = deps.now()
+      talk.answered = true
+    }
+    const tell = (text: string) => d.add(threadId, { type: 'message', from: 'note', text })
+    const over = () => { if (split.closes) splitting.closed(d, split.closes) }
+    if (result?.outcome !== 'done') {
+      over()
+      if (stop === 'person') return
+      const why = !result ? '沒有可以用的 CLI' : result.outcome === 'quota' ? '用量額度已滿' : stop === 'limit' ? '等太久了' : result.error ?? '中斷了'
+      return void tell(split.closes ? `總結沒有寫出來：${why}。` : `VibeFlow 沒有分好工作：${why}。再按一次「交辦」，或用 @ 請一個 agent 分工。`)
+    }
+    const answer = (result.structured ?? {}) as { say?: unknown; parts?: unknown }
+    const say = typeof answer.say === 'string' ? answer.say.trim() : ''
+    let offered = false
+    if (Array.isArray(answer.parts) && answer.parts.length) {
+      try {
+        splitting.offer(d, splitting.read(d.state.agents, threadId, answer), { threadId, by: VIBEFLOW, seq: split.seq, ...(split.returned ? { instead: split.returned } : {}) })
+        offered = true
+      } catch (err) {
+        const tries = (split.tries ?? 0) + 1
+        if (tries < SPLIT_TRIES) {
+          if (talk) talk.due.push(VIBEFLOW)
+          return enqueue(d, { ...run.job, split: { ...split, tries, problems: (err as Error).message } })
+        }
+        tell(`VibeFlow 試了 ${tries} 次，分工還是不能用：\n${(err as Error).message}`)
+        return over()
+      }
+    }
+    if (say) tell(say)
+    else if (!offered && !split.closes) tell('VibeFlow 沒有交出分工，也沒有說原因。再說清楚一點要做什麼，再按一次「交辦」。')
+    over()
+  }
+
+  function addGoal(d: Draft, o: { agentId: string; text: string; title: string; criteria: { kind: CriterionKind; text: string }[]; limits: GoalLimits; priority?: boolean; trigger?: string; source?: Source; external?: string; level?: Job['level']; assignment?: Goal['assignment'] }): string {
+    const id = randomUUID().slice(0, 8)
+    const goal: Goal = {
+      id, agentId: o.agentId, title: o.title, text: o.text, criteria: numbered(o.criteria), status: o.criteria.length ? 'queued' : 'drafting', limits: o.limits,
+      used: { steps: 0, verifies: 0, activeMs: 0, inputTokens: 0, outputTokens: 0 }, grants: [], wakes: 0, createdAt: deps.now(), ...(o.priority ? { priority: true } : {}), ...(o.trigger ? { trigger: o.trigger } : {}), ...(o.assignment ? { assignment: o.assignment } : {}),
+    }
+    d.state.goals.push(goal)
+    const said = d.add(goalThreadId(id), { type: 'message', from: 'person', text: o.text, ...(o.source ?? (o.assignment && 'server') ? { source: o.source ?? 'server' } : {}) })
+    // Every prompt of the goal has it already.
+    d.thread(goalThreadId(id)).heard[o.agentId] = said.seq
+    if (o.external) d.add(goalThreadId(id), { type: 'message', from: 'person', source: 'webhook', text: '這次觸發附帶的內容：', external: o.external })
+    d.add(goalThreadId(id), { type: 'goal', status: goal.status })
+    enqueue(d, { kind: o.criteria.length ? 'step' : 'draft', agentId: o.agentId, threadId: goalThreadId(id), goalId: id, level: o.level ?? 3, ...(o.priority ? { priority: true } : {}) })
+    return id
+  }
+
   // ---------------------------------------------------------------- rooms
 
   function leaveOut(d: Draft, threadId: string, agentId: string, why?: string): void {
@@ -232,7 +390,7 @@ export function createEngine(deps: EngineDeps) {
       talk.due = talk.due.filter((id) => id !== agentId)
       if (!talk.out.includes(agentId)) talk.out.push(agentId)
     }
-    d.state.jobs = d.state.jobs.filter((j) => j.agentId !== agentId || j.threadId !== threadId)
+    d.state.jobs = d.state.jobs.filter((j) => j.agentId !== agentId || j.threadId !== threadId || owed(j))
     // Without a reason it was stopped, which is only worth telling about one that was named.
     const named = d.thread(threadId).named?.[agentId] !== undefined
     if (!why && !named) return
@@ -258,7 +416,7 @@ export function createEngine(deps: EngineDeps) {
     const talk = store.state.threads[threadId]?.talk
     if (!talk || !room || talk.routing) return
     const blocked = (id: string) => Boolean(runIn(id, threadId)?.waiting)
-    const holding = talk.due.filter((id) => room.members.includes(id) && !blocked(id))
+    const holding = talk.due.filter((id) => (id === VIBEFLOW || room.members.includes(id)) && !blocked(id))
     if (holding.length && deps.now() - talk.since < HOLD_MS) return
     const next = talk.round >= talk.rounds ? [] : room.members.filter((id) => (talk.picked?.includes(id) ?? true) && !talk.out.includes(id) && !talk.due.includes(id) && unheard(threadId, id).length)
     if (!next.length && talk.due.length) return
@@ -290,6 +448,8 @@ export function createEngine(deps: EngineDeps) {
     const members = threadOf(threadId)!.members.map((id) => agentOf(id)!)
     const asked = messages(threadId).filter((m) => m.seq >= talk.routing! && m.from === 'person')
     delete talk.routing
+    // Only the person is listened to here, so nobody else's words can have work handed out.
+    if (result?.outcome === 'done' && starts(result.structured) && deps.canReport && asked.some(byPerson)) return startSplit(d, threadId, talk, asked.filter(byPerson).at(-1)!.seq)
     const picks: Reply[] = (result?.outcome === 'done' ? routed(result.structured, members) : null) ?? routedPlainly(asked.map((m) => m.text).join('\n'), members)
     if (!picks.length && !talk.due.length) {
       talk.answered = true
@@ -321,8 +481,21 @@ export function createEngine(deps: EngineDeps) {
       const all = messages(job.threadId).filter((m) => m.from !== 'note')
       return {
         cwd, ...(cli === 'claude' ? { model: 'haiku' } : { effort: 'low' as const }), autoMode: false, env: { ...deps.env(), [MARK_ENV]: run.mark },
-        prompt: routePrompt({ members: thread.members.map((id) => agentOf(id)!), before: all.filter((m) => m.seq < talk.routing!).slice(-8), asked: all.filter((m) => m.seq >= talk.routing! && m.from === 'person') }),
+        prompt: routePrompt({ members: thread.members.map((id) => agentOf(id)!), draft: Boolean(draftIn(job.threadId)), before: all.filter((m) => m.seq < talk.routing!).slice(-8), asked: all.filter((m) => m.seq >= talk.routing! && m.from === 'person') }),
         systemPrompt: ROUTE_SYSTEM, readDirs: [], writeDirs: [], writeFiles: [], denyDirs: [], readOnly: true, schema: ROUTE_SCHEMA,
+      }
+    }
+    if (job.agentId === VIBEFLOW) {
+      const cli = routerCli(job.threadId)
+      if (!thread || !cli || !job.split) return null
+      const cwd = path.join(paths.dir, ROUTER)
+      fs.mkdirSync(cwd, { recursive: true })
+      const guide = guideFor(job.threadId, job.split)
+      const all = messages(job.threadId).filter((m) => m.from !== 'note').slice(-80)
+      return {
+        cwd, autoMode: false, env: { ...deps.env(), [MARK_ENV]: run.mark }, systemPrompt: SPLIT_SYSTEM,
+        prompt: job.split.closes ? `${closing(job.split.closes, guide, null)}\n\n總結寫在 say。沒有要提出新的分工時，parts 回覆空的清單。` : splitAlone({ messages: all, guide, problems: job.split.problems, ...splitAbout(job.split) }),
+        readDirs: [], writeDirs: [], writeFiles: [], denyDirs: [], readOnly: true, schema: SPLIT_SCHEMA,
       }
     }
     const agent = agentOf(job.agentId)
@@ -354,20 +527,27 @@ export function createEngine(deps: EngineDeps) {
     const again = Boolean(job.trigger === 'again')
     const isFresh = !sessionId
     let prompt: string
+    const may = job.kind === 'reply' && mayAssign(job, l.told) !== undefined
     if (job.kind === 'draft') prompt = draftPrompt(goal!, said)
-    else if (job.kind === 'step') {
+    else if (job.kind === 'split') {
+      const guide = guideFor(job.threadId, job.split)
+      const file = handedIn(job.threadId)
+      prompt = job.split!.closes
+        ? [...(isFresh ? ['先讀你的記憶。', ''] : []), closing(job.split!.closes, guide, file), ...(said.length ? ['', '## 你還沒看過的對話', newest(said).text] : []), '', '你這一輪最後的回覆會原樣貼到對話裡。'].join('\n')
+        : splitPrompt({ messages: isFresh ? messages(job.threadId).filter((m) => m.from !== 'note').slice(-80) : said, fresh: isFresh, again, guide, file, ...splitAbout(job.split!) })
+    } else if (job.kind === 'step') {
       prompt = stepPrompt({
         goal: goal!, first: !goal!.used.steps, fresh: isFresh, messages: said, files: isFresh ? listFiles(cwd) : [],
         recent: isFresh ? recordText(store.events(job.threadId), 8_000) : '', canReport: deps.canReport, projectPath: agent.projectPath,
       })
     } else if (thread.kind === 'direct' || thread.kind === 'goal') {
       const before = isFresh ? messages(job.threadId).filter((m) => m.from !== 'note' && !said.includes(m)).slice(-CONTEXT) : []
-      prompt = directPrompt({ messages: said, before, fresh: isFresh, again, canReport: deps.canReport })
+      prompt = directPrompt({ messages: said, before, fresh: isFresh, again, canReport: deps.canReport, mayAssign: may })
     } else {
       const talk = store.state.threads[job.threadId]?.talk
       const members = store.state.agents.filter((a) => thread.members.includes(a.id))
       const all = messages(job.threadId).filter((m) => m.from !== 'note')
-      prompt = roomPrompt({ room: thread.name, shared: paths.shared(job.threadId), self: agent, members, messages: isFresh ? all.slice(-CONTEXT) : said, round: talk?.round ?? 1, rounds: talk?.rounds ?? 1, fresh: isFresh, ...(talk?.round === 1 ? { part: talk.parts?.[agent.id] } : {}), mustReply: store.state.threads[job.threadId]?.named?.[agent.id] !== undefined })
+      prompt = roomPrompt({ room: thread.name, shared: paths.shared(job.threadId), self: agent, members, messages: isFresh ? all.slice(-CONTEXT) : said, round: talk?.round ?? 1, rounds: talk?.rounds ?? 1, fresh: isFresh, ...(talk?.round === 1 ? { part: talk.parts?.[agent.id] } : {}), mustReply: store.state.threads[job.threadId]?.named?.[agent.id] !== undefined, mayAssign: may })
     }
     // A conversation keeps the instructions it began with, so what changed since is said.
     const known = session && store.state.threads[job.threadId].heard[`${agent.id}~profile`]
@@ -388,7 +568,7 @@ export function createEngine(deps: EngineDeps) {
     if (closed) return
     const { threadId, agentId, goalId } = run.job
     // It says nothing to anyone: only what comes of it counts.
-    if (run.job.kind === 'route' && e.type !== 'process') return
+    if (apart(run.job.agentId) && e.type !== 'process') return
     switch (e.type) {
       case 'process':
         void deps.startedAt(e.pid).then((pidStarted) => {
@@ -495,7 +675,7 @@ export function createEngine(deps: EngineDeps) {
       const options = await optionsFor(run, l, fresh)
       if (!options) return null
       if (l.stop || closed) return { outcome: 'interrupted', text: '', usage: { input: 0, output: 0 } }
-      const cli = run.job.kind === 'route' ? routerCli(run.job.threadId)! : agentOf(run.job.agentId)!.agentCli
+      const cli = apart(run.job.agentId) ? routerCli(run.job.threadId)! : agentOf(run.job.agentId)!.agentCli
       if (options.systemPrompt && !options.readOnly) {
         const profile = profileOf(options.systemPrompt)
         if (store.state.threads[run.job.threadId]?.heard[`${run.job.agentId}~profile`] !== profile) commit((d) => { d.thread(run.job.threadId).heard[`${run.job.agentId}~profile`] = profile })
@@ -526,6 +706,7 @@ export function createEngine(deps: EngineDeps) {
       l.what = `檢查：${c.text}`
       note(c, await runCheck(c.text, work, { ...deps.env(), [MARK_ENV]: run.mark }, () => {}, l.abort.signal))
     }
+    for (const c of goal.criteria.filter((x) => x.kind === 'orders')) note(c, deps.orders(goal.id))
     const usage = { input: 0, output: 0 }
     if (l.stop || closed) return { outcome: 'interrupted', text: '', usage }
     const open = goal.criteria.filter((c) => c.kind === 'judge')
@@ -604,6 +785,14 @@ export function createEngine(deps: EngineDeps) {
       })
       return
     }
+    if (job.agentId === VIBEFLOW && threadOf(job.threadId)) {
+      commit((d) => {
+        d.state.runs = d.state.runs.filter((r) => r.id !== run.id)
+        d.add(job.threadId, { type: 'run-ended', runId: run.id, outcome: result?.outcome ?? 'interrupted', ...(result?.error ? { detail: result.error.slice(0, 500) } : {}) })
+        finishSplit(d, run, result, l.stop)
+      })
+      return
+    }
     if (!threadOf(job.threadId) || !agent) {
       commit((d) => { d.state.runs = d.state.runs.filter((r) => r.id !== run.id) })
       return
@@ -647,15 +836,19 @@ export function createEngine(deps: EngineDeps) {
     const state = d.thread(threadId)
     const group = thread.kind === 'group' || thread.kind === 'lobby'
     // Spoken to again while it was at this one: its next turn is still to come.
-    const more = d.state.jobs.some((j) => j.kind === 'reply' && j.agentId === agent.id && j.threadId === threadId)
+    const more = d.state.jobs.some((j) => (j.kind === 'reply' || j.kind === 'split') && j.agentId === agent.id && j.threadId === threadId)
+    const { split } = run.job
     if (state.talk) {
       if (!more) state.talk.due = state.talk.due.filter((id) => id !== agent.id)
       // The next one's time starts now.
       state.talk.since = deps.now()
     }
+    // Written or not, it is not tried for ever.
+    if (split?.closes && result?.outcome !== 'quota') splitting.closed(d, split.closes)
     if (!thread.members.includes(agent.id)) return
     if (!clean) return leaveOut(d, threadId, agent.id, '它啟動的指令沒有辦法結束，請先在工作管理員裡處理')
     if (result?.outcome === 'quota') {
+      if (owed(run.job)) return enqueue(d, { ...run.job, trigger: 'again' })
       if (group) return leaveOut(d, threadId, agent.id, '用量額度已滿')
       return enqueue(d, { ...run.job, trigger: 'again' })
     }
@@ -682,6 +875,11 @@ export function createEngine(deps: EngineDeps) {
       // Asked by it with an `@`, one who was not part of this yet joins; whoever is hears it next round anyway.
       const { talk } = state
       if (group && talk?.picked) beginRound(d, threadId, talk, mentionedIn(text, thread.members.map((id) => agentOf(id)!)).map((a) => a.id).filter((id) => id !== agent.id && !talk.picked!.includes(id) && !talk.out.includes(id)))
+    } else if (split && !l.handed) {
+      if (state.talk) state.talk.answered = true
+      d.add(threadId, { type: 'message', from: 'note', text: split.closes ? `${agent.name}沒有寫總結。` : `${agent.name}沒有交出分工，也沒有說原因。再說一次要做什麼，或用 @ 請別人分工。` })
+    } else if (l.handed) {
+      if (state.talk) state.talk.answered = true
     } else if (!group && result.outcome === 'done') d.add(threadId, { type: 'message', from: 'note', text: `${agent.name}這次沒有回應。` })
     // Said while it was finishing, or instead of what it was at.
     if (!group) d.state.jobs = d.state.jobs.filter((j) => j.threadId !== threadId || j.kind !== 'reply')
@@ -737,7 +935,14 @@ export function createEngine(deps: EngineDeps) {
     const note = report && 'note' in report ? report.note : undefined
     if (note) goal.note = note
     d.add(goalThreadId(goal.id), { type: 'checkpoint', steps: goal.used.steps, ...(note ? { note } : {}) })
-    if (report?.kind === 'done' && !more) {
+    if (report?.kind === 'return' && !more) {
+      const at = splitting.partOf(d, goal)
+      if (at) at.p.returned = report.text
+      return endGoal(d, goal, 'stopped', `退回給分工的人：${report.text}`)
+    }
+    // Only the factory can say whether it is done, and it has not finished.
+    const early = report?.kind === 'done' && goal.criteria.some((c) => c.kind === 'orders') && deps.waitsForFactory(goal.id)
+    if (report?.kind === 'done' && !more && !early) {
       const over = limitReached(goal, true)
       return over ? endGoal(d, goal, 'incomplete', over) : carryOn(d, goal, undefined, 'verify')
     }
@@ -784,9 +989,9 @@ export function createEngine(deps: EngineDeps) {
   // ---------------------------------------------------------------- the pump
 
   function held(job: Job): boolean {
-    if (job.kind === 'route') return false
+    if (apart(job.agentId)) return false
     // One at a time in a room, so nobody says what another is just saying.
-    if (job.kind === 'reply' && isRoom(job.threadId) && store.state.runs.some((r) => r.job.threadId === job.threadId && r.job.kind === 'reply' && occupies(r) && deps.now() - r.startedAt < HOLD_MS)) return true
+    if (['reply', 'split'].includes(job.kind) && isRoom(job.threadId) && store.state.runs.some((r) => r.job.threadId === job.threadId && ['reply', 'split'].includes(r.job.kind) && occupies(r) && deps.now() - r.startedAt < HOLD_MS)) return true
     const agent = agentOf(job.agentId)
     if (!agent) return true
     if (store.state.quota[agent.agentCli]) return true
@@ -810,7 +1015,7 @@ export function createEngine(deps: EngineDeps) {
     if (!open || closed) return
     const now = deps.now()
     for (const run of store.state.runs) {
-      if (run.job.kind === 'route' && now - run.startedAt >= ROUTE_MS) stopRun(run.id, 'limit')
+      if (apart(run.job.agentId) && now - run.startedAt >= (run.job.kind === 'route' ? ROUTE_MS : SPLIT_MS)) stopRun(run.id, 'limit')
       const l = live.get(run.id)
       const goal = goalOf(run.job.goalId)
       if (!l || !goal || run.job.kind === 'review' || run.waiting) continue
@@ -848,17 +1053,23 @@ export function createEngine(deps: EngineDeps) {
         d.state.runs = d.state.runs.filter((r) => r.id !== run.id)
         const { job } = run
         const thread = threadOf(job.threadId)
-        if (thread && job.kind === 'route') return enqueue(d, { ...job })
+        if (thread && apart(job.agentId)) return enqueue(d, { ...job })
         if (!thread || !agentOf(job.agentId)) return
         d.add(job.threadId, { type: 'run-ended', runId: run.id, outcome: 'interrupted', detail: 'VibeFlow 重新啟動' })
         const goal = job.goalId ? goalIn(d, job.goalId) : undefined
-        if (goal && job.kind !== 'reply' && job.kind !== 'review' && job.kind !== 'route') {
+        if (goal && job.kind !== 'reply' && job.kind !== 'review' && job.kind !== 'route' && job.kind !== 'split') {
           if (GOAL_OVER.includes(goal.status)) return
           if (!clean) return goalWaits(d, goal, { kind: 'error', redo: job.kind, reason: 'VibeFlow 重新啟動時，它先前啟動的指令沒有辦法結束。請先結束那個程序，再按繼續' })
           // What was to be said first is still to be said.
           return carryOn(d, goal, job.kind === 'step' ? [CONTINUE.crashed, goal.next].filter(Boolean).join('\n\n') : undefined, job.kind)
         }
         if (!clean) return leaveOut(d, job.threadId, job.agentId, 'VibeFlow 重新啟動時，它先前啟動的指令沒有辦法結束')
+        // Its card is there: only the sentence that goes with it was lost.
+        if (job.split && !job.split.closes && d.state.assignments.some((a) => a.by === job.agentId && a.createdAt >= run.startedAt && a.threadId === job.threadId)) {
+          const { talk } = d.thread(job.threadId)
+          if (talk) Object.assign(talk, { due: talk.due.filter((id) => id !== job.agentId), answered: true })
+          return
+        }
         enqueue(d, { ...job, trigger: 'again' })
       })
     }))
@@ -885,9 +1096,11 @@ export function createEngine(deps: EngineDeps) {
       await Promise.race([Promise.all(executing.values()), new Promise((resolve) => setTimeout(resolve, 3_000).unref?.())])
     },
 
-    post(threadId: string, text: string, o: { rounds?: number; mode?: 'steer' | 'queue' | 'instead'; source?: Source; external?: string; level?: Job['level']; /** In a room: who it is for, when that is known. */ to?: string; also?(d: Draft, seq: number): void } = {}): number {
+    post(threadId: string, text: string, o: { rounds?: number; mode?: 'steer' | 'queue' | 'instead'; source?: Source; external?: string; level?: Job['level']; /** In a room: who it is for, when that is known. */ to?: string; /** The person wants the work handed out: nobody decides that first. */ assign?: boolean; also?(d: Draft, seq: number): void } = {}): number {
       const thread = needThread(threadId)
       if (!thread.members.length) fail('EMPTY_ROOM', '這個聊天室裡還沒有 agent')
+      if (o.assign && thread.goal) fail('INVALID_REQUEST', '請在聊天室或單獨的對話裡交辦')
+      if (o.assign && !deps.canReport) fail('NO_CLI', '找不到 vibeflow 指令，agent 沒有辦法回報進度，所以不能交辦工作')
       const personal = !o.source || o.source === 'person'
       const goal = thread.goal
       const group = thread.kind === 'group' || thread.kind === 'lobby'
@@ -905,9 +1118,11 @@ export function createEngine(deps: EngineDeps) {
           const members = d.state.agents.filter((x) => thread.members.includes(x.id))
           // Only words of the person's own oblige anyone to answer.
           const said = personal || o.source === 'schedule' ? addressed(text, members) : null
-          for (const a of said?.named ?? []) (state.named ??= {})[a.id] = message.seq
+          if (o.assign) startSplit(d, threadId, talk, message.seq)
+          for (const a of o.assign ? [] : said?.named ?? []) (state.named ??= {})[a.id] = message.seq
           const who = o.to && thread.members.includes(o.to) ? [o.to] : said ? said.who.map((a) => a.id) : members.length === 1 ? [members[0].id] : null
-          if (who) beginRound(d, threadId, talk, who)
+          if (o.assign) delete talk.routing
+          else if (who) beginRound(d, threadId, talk, who)
           else {
             talk.routing ??= message.seq
             enqueue(d, { kind: 'route', agentId: ROUTER, threadId, level: 1 })
@@ -918,7 +1133,8 @@ export function createEngine(deps: EngineDeps) {
           if (g.status === 'draft' || (g.status === 'waiting' && g.waiting?.redo === 'draft')) carryOn(d, g, undefined, 'draft', 1)
           else if (g.status === 'waiting' && ['question', 'time', 'error'].includes(g.waiting!.kind)) carryOn(d, g, undefined, 'step', personal ? 1 : 2)
           else if (GOAL_OVER.includes(g.status) || (g.status === 'waiting' && g.waiting?.kind === 'factory')) enqueue(d, { kind: 'reply', agentId: g.agentId, threadId, level })
-        } else enqueue(d, { kind: 'reply', agentId: thread.members[0], threadId, level })
+        } else if (o.assign) startSplit(d, threadId, undefined, message.seq)
+        else enqueue(d, { kind: 'reply', agentId: thread.members[0], threadId, level })
         o.also?.(d, message.seq)
         return message.seq
       })
@@ -927,7 +1143,7 @@ export function createEngine(deps: EngineDeps) {
       const l = run && live.get(run.id)
       if (run && l && run.job.kind !== 'verify' && run.job.kind !== 'review') {
         if (o.mode === 'instead') stopRun(run.id, 'instead')
-        else if (o.mode !== 'queue' && personal && l.turn) {
+        else if (o.mode !== 'queue' && !o.assign && personal && l.turn) {
           const id = randomUUID()
           // With what was left for later before it: being told the last means having been told all.
           const upTo = Math.max(l.told, ...l.steering.values())
@@ -949,7 +1165,7 @@ export function createEngine(deps: EngineDeps) {
       if (!l || !ask || l.answers.has(askId)) fail('ALREADY_SETTLED', '這個請求已經處理過了')
       const goalId = store.state.runs.find((r) => r.id === runId)?.job.goalId
       if (decision === 'goal') {
-        if (!goalId) fail('INVALID_REQUEST', '只有目標可以允許之後的同類動作')
+        if (!goalId) fail('INVALID_REQUEST', '只有工作可以允許之後的同類動作')
         commit((d) => {
           const { key } = grantFor(ask)
           const goal = goalIn(d, goalId!)
@@ -961,21 +1177,11 @@ export function createEngine(deps: EngineDeps) {
     },
 
     createGoal(o: { agentId: string; text: string; title: string; criteria: { kind: CriterionKind; text: string }[]; limits: GoalLimits; priority?: boolean; trigger?: string; source?: Source; external?: string; level?: Job['level']; also?(d: Draft): void }): string {
-      if (!deps.canReport) fail('NO_CLI', '找不到 vibeflow 指令，agent 沒有辦法回報進度，所以不能開始目標')
-      const id = randomUUID().slice(0, 8)
-      commit((d) => {
-        const goal: Goal = {
-          id, agentId: o.agentId, title: o.title, text: o.text, criteria: numbered(o.criteria), status: o.criteria.length ? 'queued' : 'drafting', limits: o.limits,
-          used: { steps: 0, verifies: 0, activeMs: 0, inputTokens: 0, outputTokens: 0 }, grants: [], wakes: 0, createdAt: deps.now(), ...(o.priority ? { priority: true } : {}), ...(o.trigger ? { trigger: o.trigger } : {}),
-        }
-        d.state.goals.push(goal)
-        const said = d.add(goalThreadId(id), { type: 'message', from: 'person', text: o.text, ...(o.source ? { source: o.source } : {}) })
-        // Every prompt of the goal has it already.
-        d.thread(goalThreadId(id)).heard[o.agentId] = said.seq
-        if (o.external) d.add(goalThreadId(id), { type: 'message', from: 'person', source: 'webhook', text: '這次觸發附帶的內容：', external: o.external })
-        d.add(goalThreadId(id), { type: 'goal', status: goal.status })
-        enqueue(d, { kind: o.criteria.length ? 'step' : 'draft', agentId: o.agentId, threadId: goalThreadId(id), goalId: id, level: o.level ?? 3, ...(o.priority ? { priority: true } : {}) })
+      if (!deps.canReport) fail('NO_CLI', '找不到 vibeflow 指令，agent 沒有辦法回報進度，所以不能開始工作')
+      const id = commit((d) => {
+        const made = addGoal(d, o)
         o.also?.(d)
+        return made
       })
       pump()
       return id
@@ -984,6 +1190,9 @@ export function createEngine(deps: EngineDeps) {
     /** The person says what counts as done: starts a goal, or has one that ran be checked again by the new list. */
     setCriteria(id: string, criteria: { kind: CriterionKind; text: string }[]): void {
       const goal = needGoal(id)
+      // Not the person's to leave out by accident: it is not in their list.
+      const own = goal.criteria.filter((c) => c.kind === 'orders').map(({ kind, text }) => ({ kind, text }))
+      criteria = [...criteria, ...own]
       if (!criteria.length) fail('INVALID_REQUEST', '至少要有一個完成條件')
       commit((d) => {
         const g = goalIn(d, id)!
@@ -1010,7 +1219,7 @@ export function createEngine(deps: EngineDeps) {
       if (limits) commit((d) => { Object.assign(goalIn(d, id)!.limits, limits) })
       if (goal.status === 'done' || !(goal.status === 'waiting' || GOAL_OVER.includes(goal.status))) {
         if (limits) return
-        fail('NOT_WAITING', '這個目標沒有停下來')
+        fail('NOT_WAITING', '這個工作沒有停下來')
       }
       if (goal.waiting?.kind === 'permission') fail('NOT_WAITING', '它在等你確認權限，先回答那個請求')
       if (!goal.criteria.length && goal.waiting?.redo !== 'draft') fail('NOT_WAITING', '還沒有完成條件')
@@ -1036,7 +1245,7 @@ export function createEngine(deps: EngineDeps) {
     /** Stops what it is at; what waits in line for it goes too. */
     stopAgent(agentId: string): void {
       commit((d) => {
-        for (const job of d.state.jobs.filter((j) => j.agentId === agentId && j.kind === 'reply')) leaveOut(d, job.threadId, agentId)
+        for (const job of d.state.jobs.filter((j) => j.agentId === agentId && (j.kind === 'reply' || (j.kind === 'split' && !owed(j))))) leaveOut(d, job.threadId, agentId)
       })
       for (const run of store.state.runs) if (run.job.agentId === agentId) stopRun(run.id, 'person')
       pump()
@@ -1055,20 +1264,53 @@ export function createEngine(deps: EngineDeps) {
       commit((d) => { d.state.jobs = d.state.jobs.filter((j) => !match(j)) })
     },
 
+    /** What `vf-agent assign` hands in. Without anything it tells how to. */
+    handInSplit(run: RunRecord, value: unknown): string {
+      const { job } = run
+      const l = live.get(run.id)!
+      const seq = job.split?.seq ?? (job.kind === 'reply' ? mayAssign(job, l.told) : undefined)
+      if (seq === undefined) fail('NOT_ALLOWED', '只有使用者要開始做、而且輪到你分工時，才能交出分工')
+      if (value === undefined) return [guideFor(job.threadId, job.split), '', handIn(handedIn(job.threadId)), '', '還有沒決定、又會影響做法的事，就不要交出分工，直接在回覆裡問清楚。'].join('\n')
+      if ((l.refused ?? 0) >= SPLIT_TRIES) fail('TOO_MANY', '已經試了好幾次。不要再試，在回覆裡說明卡在哪裡')
+      try {
+        const split = splitting.read(store.state.agents, job.threadId, value)
+        commit((d) => {
+          l.handed = splitting.offer(d, split, { threadId: job.threadId, by: job.agentId, seq: seq!, ...(job.split?.returned ? { instead: job.split.returned } : {}), ...(l.handed ? { again: l.handed } : {}) }).id
+        })
+        return '分工卡已經出現在對話裡，等使用者確認。用一兩句話說你怎麼分，然後結束這一輪。'
+      } catch (err) {
+        l.refused = (l.refused ?? 0) + 1
+        return fail('INVALID_SPLIT', `這份分工不能用，還沒有給使用者看：\n${(err as Error).message}${l.refused >= SPLIT_TRIES ? '\n\n已經試了好幾次。不要再試，在回覆裡說明卡在哪裡。' : ''}`)
+      }
+    },
+
+    /** What the person does with a split, told to the rest of the engine. */
+    assign<T>(change: (d: Draft, s: typeof splitting) => T): T {
+      const result = commit((d) => change(d, splitting))
+      stopRuns()
+      pump()
+      return result
+    },
+
+    leadIn,
+    splitting,
+
     /** Ends the discussion; who is speaking may finish. */
     stopTalk(threadId: string): void {
       needThread(threadId)
       commit((d) => {
         const t = d.thread(threadId)
-        d.state.jobs = d.state.jobs.filter((j) => j.threadId !== threadId || (j.kind !== 'reply' && j.kind !== 'route'))
+        d.state.jobs = d.state.jobs.filter((j) => j.threadId !== threadId || (j.kind !== 'reply' && j.kind !== 'route' && (j.kind !== 'split' || owed(j))))
         delete t.named
         if (!t.talk) return
         // Nobody joins any more, whoever the one still speaking asks.
         t.talk = { ...t.talk, rounds: t.talk.round, due: t.talk.due.filter((id) => runIn(id, threadId)), out: [...(threadOf(threadId)?.members ?? [])], answered: true }
         delete t.talk.routing
       })
-      const deciding = runIn(ROUTER, threadId)
-      if (deciding) stopRun(deciding.id, 'person')
+      for (const who of [ROUTER, VIBEFLOW]) {
+        const deciding = runIn(who, threadId)
+        if (deciding && !owed(deciding.job)) stopRun(deciding.id, 'person')
+      }
       advance(threadId)
       pump()
     },
