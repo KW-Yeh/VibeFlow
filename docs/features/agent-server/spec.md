@@ -2,7 +2,7 @@
 
 - 狀態：已實作（2026-12-29）。使用者照建議確認「[已確認的四題](#已確認的四題)」。沒有驗證到的部分列在 [plan.md 的已知限制](plan.md#已知限制)
 - 需求來源：使用者對話（2026-12-29）。參考 LangSmith Managed Agents 的架構圖
-- 相關：[agent-habitat](../agent-habitat/spec.md)、[factory-first](../factory-first/spec.md)、[mobile-remote](../mobile-remote/spec.md)、[taste-loop](../taste-loop/spec.md)
+- 相關：[agent-habitat](../agent-habitat/spec.md)、[factory-first](../factory-first/spec.md)、[mobile-remote](../mobile-remote/spec.md)、[taste-loop](../taste-loop/spec.md)、[room-assignments](../room-assignments/spec.md)（草稿：從聊天室交辦）
 - 怎麼做、分幾段：[plan.md](plan.md)
 
 ## 問題與目標
