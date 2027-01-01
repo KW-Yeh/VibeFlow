@@ -8,7 +8,9 @@
 
 打開 VibeFlow 就是**工廠**：交辦一句話，agent 先讀專案、寫規格，你確認後依序實作、驗收、審查並開 Draft PR，需要你決定的時候才停下來。想自己指揮每一個 agent 時，也可以用**看板**：每張卡片是一個任務，卡片一開始，VibeFlow 就幫它開一條獨立的 Git 分支與 worktree，在裡面啟動 Claude Code 或 Codex，並把即時終端機放在卡片旁邊。好幾張卡可以同時跑，彼此不會改到同一份檔案，你的專案資料夾本身也不會被切換分支。
 
-https://github.com/user-attachments/assets/ed1e417e-1c49-4713-b986-5a576eb2d8b6
+
+https://github.com/user-attachments/assets/321fdb0a-095b-491e-992c-8cb3567d91ca
+
 
 ```bash
 npm i -g @kw-yeh/vibeflow@latest
@@ -23,6 +25,7 @@ vibeflow
 
 - **工廠：交辦後自動做到 Draft PR**：agent 判斷任務類型、寫規格與驗收條件，每個步驟用新的 session 執行。沒過驗收會自己退回重做，忘了 commit 或回報會自己補；發問、要權限或規格要改時，集中在「等你決定」處理。
 - **中斷了會接著做**：VibeFlow 重新啟動後，工廠裡的 Claude 接回原本的對話繼續，已完成的步驟不重跑。
+- **Agent 棲地：養一群長期存在的 agent**：各有個性、專長與記憶，住在一個 3D 場景裡。可以單獨聊、在聊天室一起討論，或交給其中一個一個目標，讓它做到條件都通過為止；關掉 VibeFlow 再開會接著做。
 - **一卡一分支一 worktree**：卡片開始執行時，從當下最新的基準分支自動建立分支與 worktree、複製 `.env` 等被忽略的檔案，相依套件也在背景複製好，worktree 建好就能直接跑。
 - **看板式管理多個 agent**：Backlog → In Progress → Done。把卡片拖進 In Progress，agent 就在它的 worktree 裡開始工作。
 - **即時終端機**：每張卡都有自己的互動式終端機，agent 要你確認時直接在畫面上回答。

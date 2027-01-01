@@ -14,8 +14,6 @@ export interface MoreEntry {
   icon: LucideIcon
   /** A count or a tag drawn after the label. */
   badge?: string | number
-  /** How many things there wait for the person; said on the 更多 tab as well. */
-  waiting?: number
   /** A page: choosing it switches there and the 更多 tab names it. */
   page?: BoardView
   /** An action that is not a page (start the night shift, open the reports). */
@@ -48,7 +46,6 @@ export function MoreMenu({ value, onChange }: { value: BoardView; onChange: (nex
     setOpen((v) => !v)
   }
   const current = entries.find((entry) => entry.page === value)
-  const waiting = entries.reduce((sum, entry) => sum + (entry.waiting ?? 0), 0)
 
   useEffect(() => {
     if (!open) return
@@ -96,12 +93,6 @@ export function MoreMenu({ value, onChange }: { value: BoardView; onChange: (nex
         ) : (
           '更多'
         )}
-        {waiting > 0 && (
-          <>
-            <span aria-hidden="true" className="rounded-full bg-warning/15 px-1.5 text-xs leading-4 tabular-nums text-warning">{waiting}</span>
-            <span className="sr-only">，{waiting} 件等你</span>
-          </>
-        )}
         <ChevronDown aria-hidden="true" className="size-3.5 shrink-0" />
       </button>
       {open && (
@@ -121,7 +112,6 @@ export function MoreMenu({ value, onChange }: { value: BoardView; onChange: (nex
             >
               <entry.icon aria-hidden="true" className="size-4 shrink-0 text-muted-foreground" />
               <span className="min-w-0 flex-1 truncate text-left">{entry.label}</span>
-              {Boolean(entry.waiting) && <span className="shrink-0 text-xs tabular-nums text-warning">{entry.waiting} 等你</span>}
               {entry.badge !== undefined && (
                 <span className="shrink-0 rounded-xs bg-primary/15 px-1 py-px text-[10px] font-medium leading-none text-primary">{entry.badge}</span>
               )}

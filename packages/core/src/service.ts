@@ -1290,7 +1290,6 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
   })
   const habitat = createHabitat({
     now: () => Date.now(),
-    enabled: () => getSettings().experimental?.agentHabitat !== false,
     builtins: BUILTIN,
     changed: (snapshot) => bus.emit('habitat:changed', snapshot),
     command: sessionCommand,
@@ -2054,10 +2053,6 @@ export function createCore({ sessions, bus, version, homeDir, ghRunner, githubAu
       const { appearance: _appearance, ...value } = obj<Partial<AppSettings>>(patch, 'patch')
       if (value.claudeFullscreen !== undefined && typeof value.claudeFullscreen !== 'boolean') invalid('claudeFullscreen must be a boolean')
       if (value.tmuxPromptDismissed !== undefined && typeof value.tmuxPromptDismissed !== 'boolean') invalid('tmuxPromptDismissed must be a boolean')
-      if (value.experimental !== undefined) {
-        const { agentHabitat } = obj<{ agentHabitat?: unknown }>(value.experimental, 'experimental')
-        if (agentHabitat !== undefined && typeof agentHabitat !== 'boolean') invalid('experimental.agentHabitat must be a boolean')
-      }
       if (value.jira !== undefined) {
         const fields = obj<{ storyPointsFields?: unknown }>(value.jira, 'jira')?.storyPointsFields
         if (fields !== undefined && (!Array.isArray(fields) || !fields.every((field) => typeof field === 'string' && /^customfield_\d+$/.test(field)))) invalid('jira.storyPointsFields must contain customfield IDs')

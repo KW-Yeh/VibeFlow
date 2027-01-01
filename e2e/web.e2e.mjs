@@ -125,7 +125,7 @@ function boardUrl(address) {
 /** A tab by the start of its name, which a waiting count may follow. */
 const tabNamed = (page, name) => page.getByRole('tab', { name: new RegExp(`^${name}`) }).filter({ visible: true })
 
-/** Pages other than the first three live under 更多. */
+/** Pages with no tab of their own live under 更多. */
 async function goMore(page, label) {
   await page.locator('[role="tab"][aria-haspopup="menu"]').filter({ visible: true }).click()
   const { left, right } = await page.getByRole('menu', { name: '更多', exact: true }).filter({ visible: true }).evaluate((menu) => menu.getBoundingClientRect().toJSON())
@@ -363,7 +363,7 @@ test('Web UI: create, start, type, diff, approve, finish', { skip: !hasWeb && 'r
   assert.equal(new URL(page.url()).search, '', 'the token leaves the address bar')
   // No side menu: the tab row switches pages and holds settings and new task.
   await page.getByRole('tab', { name: '看板' }).first().waitFor()
-  assert.ok(!(await moreEntries(page)).some((entry) => entry.startsWith('Agent') && !entry.startsWith('Agent 棲地')), 'the removed Agent page has no entry')
+  assert.ok(!(await moreEntries(page)).some((entry) => entry.startsWith('Agent')), 'the removed Agent page has no entry')
   assert.equal(await page.locator('aside').filter({ has: page.getByRole('img', { name: 'VibeFlow' }) }).count(), 0)
   await goMore(page, '收件匣')
   assert.equal(await page.getByRole('tab', { name: '收件匣' }).last().getAttribute('aria-selected'), 'true')
@@ -1540,6 +1540,8 @@ test('Web UI: the settings footer saves the night shift section, and the tab und
     return tab && line && Math.abs(tab.x - line.x) < 1.5 && Math.abs(tab.width - line.width) < 1.5
   }, `the underline sits under ${name}`, 5_000)
   await underlined('看板')
+  await tabNamed(page, 'Agent 棲地').click()
+  await underlined('Agent 棲地')
   for (const label of ['收件匣', '終端機', '收件匣']) {
     await goMore(page, label)
     await underlined(label)
@@ -2952,7 +2954,7 @@ esac
 
 // The page is driven without its scene: a runner draws WebGL2 in software, seconds a frame, and
 // with no WebGL2 everything but the drawing must work anyway (agent-habitat, acceptance 7).
-test('Web UI: habitat — on by default, switched off and on again, an agent goes on with its conversation, in a terminal and back, does a goal with its person, rooms and what they share, themes, reload, a designer\'s good and broken file (agent-habitat)', { skip: !hasWeb && 'run npm run build:web first', timeout: 180_000 }, async (t) => {
+test('Web UI: habitat — a tab beside the factory, an agent goes on with its conversation, in a terminal and back, does a goal with its person, rooms and what they share, themes, reload, a designer\'s good and broken file (agent-habitat)', { skip: !hasWeb && 'run npm run build:web first', timeout: 180_000 }, async (t) => {
   const browser = await launchBrowser()
   if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
   t.after(() => browser.close())
@@ -2997,34 +2999,25 @@ test('Web UI: habitat — on by default, switched off and on again, an agent goe
   const scripts = []
   page.on('request', (request) => { if (request.resourceType() === 'script') scripts.push(path.basename(new URL(request.url()).pathname)) })
 
-  // On by default: it is in the menu, and three.js waits until the page is opened.
+  // three.js waits until the page is opened.
   const chunks = path.join(webDir, '_next', 'static', 'chunks')
   const three = fs.readdirSync(chunks).filter((name) => name.endsWith('.js') && fs.readFileSync(path.join(chunks, name), 'utf8').includes('WebGLRenderer'))
   assert.ok(three.length > 0, 'the build holds three.js')
   const threeLoaded = () => scripts.filter((name) => three.includes(name))
   await page.goto(`http://127.0.0.1:${lock.port}/home/?token=${encodeURIComponent(lock.token)}`)
   await page.locator('[data-canvas-page]').waitFor()
-  assert.ok((await moreEntries(page)).some((entry) => entry.includes('棲地')))
   assert.deepEqual(threeLoaded(), [])
 
-  const toggle = async () => {
-    await page.getByRole('button', { name: '設定', exact: true }).filter({ visible: true }).first().click()
-    const dialog = page.getByRole('dialog', { name: '設定' })
-    await dialog.getByRole('button', { name: '實驗功能' }).click()
-    await dialog.getByRole('switch', { name: 'Agent 棲地' }).click()
-    await page.keyboard.press('Escape')
-    await dialog.waitFor({ state: 'detached' })
-  }
-  // Switched off: no entry, and its address opens the factory, also after a reload.
-  await toggle()
-  const stored = () => JSON.parse(fs.readFileSync(path.join(storeDir, 'vibeflow-state.json'), 'utf8')).settings.experimental?.agentHabitat
-  await eventually(() => stored() === false, 'the off choice is stored')
-  await page.goto(`http://127.0.0.1:${lock.port}/home/?view=habitat`)
-  await page.locator('[data-canvas-page]').waitFor()
+  // Beside the factory, not under 更多, and nothing in the settings switches it off.
+  const names = await page.getByRole('tablist', { name: '檢視' }).filter({ visible: true }).getByRole('tab').allTextContents()
+  assert.deepEqual(names, ['工廠', 'Agent 棲地', '看板', '任務詳情', '更多'])
   assert.ok(!(await moreEntries(page)).some((entry) => entry.includes('棲地')))
-  assert.deepEqual(threeLoaded(), [])
-  await toggle()
-  await goMore(page, 'Agent 棲地')
+  await page.getByRole('button', { name: '設定', exact: true }).filter({ visible: true }).first().click()
+  await page.getByRole('dialog', { name: '設定' }).waitFor()
+  assert.equal(await page.getByRole('button', { name: '實驗功能' }).count(), 0)
+  await page.keyboard.press('Escape')
+  await page.getByRole('dialog', { name: '設定' }).waitFor({ state: 'detached' })
+  await tabNamed(page, 'Agent 棲地').click()
   await page.getByText('這個瀏覽器沒有 WebGL2').waitFor()
 
   // An agent, renamed; leaving with unsaved changes asks, and Escape goes back to them.
@@ -3294,10 +3287,6 @@ test('Web UI: habitat — on by default, switched off and on again, an agent goe
   await panel.getByRole('button', { name: '終端機' }).click()
   await waitForTerminal(page, 'fake-habitat-agent new')
 
-  // Off again: the page is left, its agents stay.
-  await toggle()
-  await page.locator('[data-canvas-page]').waitFor()
-  assert.equal(await page.locator('[data-habitat-page]').count(), 0)
   assert.equal(JSON.parse(fs.readFileSync(path.join(storeDir, 'agent-server', 'state.json'), 'utf8')).agents.length, 2)
   assert.deepEqual(errors, [])
 })

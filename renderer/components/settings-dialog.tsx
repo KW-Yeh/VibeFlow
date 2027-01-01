@@ -6,7 +6,6 @@ import {
   CheckCircle2,
   Clipboard,
   ExternalLink,
-  PawPrint,
   Loader2,
   LogOut,
   Maximize2,
@@ -94,8 +93,6 @@ interface SettingsDialogProps {
   appearance: ResolvedAppearance
   /** Applied as soon as it changes; not part of the save. */
   /** Applied as soon as it changes; not part of the save. */
-  agentHabitat: boolean
-  onAgentHabitatChange: (value: boolean) => void
   saving: boolean
   error: string | null
   /** Called with the new custom prompt ('' = default), workstation path ('' = default), Auto Mode, notifications, Jira fields, Claude fullscreen and the night shift's settings (undefined = unchanged). */
@@ -123,8 +120,6 @@ export function SettingsDialog({
   notifications,
   jiraStoryPointsFields,
   appearance,
-  agentHabitat,
-  onAgentHabitatChange,
   saving,
   error,
   onSave,
@@ -646,20 +641,6 @@ export function SettingsDialog({
     )
 
   const content: Record<SettingsCategory, React.ReactNode> = {
-    experimental: (
-      <section className="space-y-2.5 rounded-lg border border-border/50 p-4">
-        <div className="flex items-center justify-between gap-3">
-          <span className="flex items-center gap-1.5 text-base font-medium">
-            <PawPrint className="size-4 text-muted-foreground" />
-            Agent 棲地
-          </span>
-          <AutoModeSwitch label="Agent 棲地" value={agentHabitat} onChange={onAgentHabitatChange} />
-        </div>
-        <p className="text-sm text-muted-foreground">
-          養一群長期存在的 agent，各有個性與記憶，住在一個 3D 場景裡。從「更多」選單進入。預設開啟；關閉不會刪除任何 agent。
-        </p>
-      </section>
-    ),
     general: (
         <div className="space-y-6">
           <UpdateCheckSection appVersion={appVersion} />

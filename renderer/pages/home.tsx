@@ -25,7 +25,7 @@ import { useFactoryWaiting } from '@/lib/use-canvas'
 import { agentWaits, type HabitatTarget } from '@/lib/agent-view'
 import { agentsApi, useAgentServer } from '@/lib/use-agents'
 import { MoreMenuContext, type MoreEntry } from '@/components/more-menu'
-import type { BoardView } from '@/components/ui/view-tabs'
+import { AgentsWaitingContext, type BoardView } from '@/components/ui/view-tabs'
 import { AttentionProvider } from '@/lib/attention-context'
 import { CardBusyProvider, useCardBusyState } from '@/lib/card-busy'
 import { NotificationToaster, type Toast } from '@/components/notification-toaster'
@@ -33,7 +33,7 @@ import { withNotificationDefaults } from '@/components/notification-settings'
 import { DialogShell } from '@/components/ui/dialog-shell'
 import { TagsProvider } from '@/components/task-tags'
 import { moveTaskInColumn } from '@/lib/board-order'
-import { FileText, Inbox, Loader2, Moon, PawPrint, Terminal, X } from 'lucide-react'
+import { FileText, Inbox, Loader2, Moon, Terminal, X } from 'lucide-react'
 import {
   canvasApi,
   cleanupTask,
@@ -222,7 +222,6 @@ export default function HomePage() {
   gridTerminalsRef.current = gridTerminals
   const [focusedGridTerminal, setFocusedGridTerminal] = useState<string | null>(null)
   const [terminalLayouts, setTerminalLayouts] = useState<TerminalLayouts>({ workspace: {} })
-  const [agentHabitat, setAgentHabitat] = useState(false)
   const [terminalFocus, setTerminalFocus] = useState<{ sessionKey: string; nonce: number } | null>(null)
   const [newTaskOpen, setNewTaskOpen] = useState(false)
   /** Set when the sheet was opened from an inbox item. */
@@ -262,7 +261,6 @@ export default function HomePage() {
         setAppearance(resolveAppearanceSettings(state.settings))
         setGridTerminals((prev) => withStoredTerminals(prev, state.terminals ?? []))
         if (state.terminalLayouts) setTerminalLayouts(state.terminalLayouts)
-        setAgentHabitat(state.settings.experimental?.agentHabitat !== false)
       }
       const where = readViewUrl()
       setView(where.view)
@@ -296,7 +294,6 @@ export default function HomePage() {
       setAppearance(resolveAppearanceSettings(state.settings))
       setGridTerminals((prev) => withStoredTerminals(prev, state.terminals ?? []))
       if (state.terminalLayouts) setTerminalLayouts(state.terminalLayouts)
-      setAgentHabitat(state.settings.experimental?.agentHabitat !== false)
     })
   }, [])
 
@@ -315,23 +312,12 @@ export default function HomePage() {
     }))
   }, [])
 
-  const changeAgentHabitat = useCallback((next: boolean) => {
-    setAgentHabitat(next)
-    void setSettings({ experimental: { agentHabitat: next } }).catch(() => setAgentHabitat(!next))
-  }, [])
-
-  // Switched off, the page is left and its scene let go; it is mounted again the next time it is opened.
   const [openInHabitat, setOpenInHabitat] = useState<(HabitatTarget & { nonce: number }) | null>(null)
   const { state: agentServerState } = useAgentServer()
   const agentsWaiting = React.useMemo(() => (agentServerState ? agentWaits(agentServerState).length : 0), [agentServerState])
+  // Mounted the first time it is opened, so its scene costs nothing before that.
   const [habitatOpened, setHabitatOpened] = useState(false)
-  useEffect(() => {
-    if (!loaded) return
-    if (!agentHabitat) {
-      setHabitatOpened(false)
-      setView((current) => (current === 'habitat' ? 'canvas' : current))
-    } else if (view === 'habitat') setHabitatOpened(true)
-  }, [loaded, agentHabitat, view])
+  useEffect(() => { if (view === 'habitat') setHabitatOpened(true) }, [view])
 
   // Written only once restored, so the first render cannot overwrite what a reload should bring back.
   useEffect(() => {
@@ -795,7 +781,6 @@ export default function HomePage() {
     () => [
       { id: 'inbox', label: '收件匣', icon: Inbox, page: 'github' },
       { id: 'terminals', label: '終端機', icon: Terminal, page: 'terminals' },
-      ...(agentHabitat ? [{ id: 'habitat', label: 'Agent 棲地', icon: PawPrint, badge: '實驗', waiting: agentsWaiting, page: 'habitat' as const }] : []),
       {
         id: 'release',
         label: `下班派工（${tonight}）`,
@@ -813,7 +798,7 @@ export default function HomePage() {
       },
       { id: 'reports', label: '晨報', icon: FileText, onSelect: () => setReportsOpen(true) },
     ],
-    [tonight, release?.enabled, concurrency, agentHabitat, agentsWaiting]
+    [tonight, release?.enabled, concurrency]
   )
 
   const openSettings = (category: SettingsCategory = 'general') => {
@@ -850,6 +835,7 @@ export default function HomePage() {
         <AppBackdrop appearance={appearance} />
         {loaded ? (
           <MoreMenuContext.Provider value={moreEntries}>
+          <AgentsWaitingContext.Provider value={agentsWaiting}>
           <AttentionProvider board={board} progress={progress} view={view} selectedTaskId={selectedTaskId} openTerminal={openWaitingCard}>
           <CardBusyProvider busy={cardBusy} setBusy={setCardBusy}>
           <AppHeaderContext.Provider value={headerActions}>
@@ -1062,8 +1048,6 @@ export default function HomePage() {
               notifications={notificationSettings}
               jiraStoryPointsFields={jiraStoryPointsFields}
               appearance={appearance}
-              agentHabitat={agentHabitat}
-              onAgentHabitatChange={changeAgentHabitat}
               saving={savingSettings}
               error={settingsError}
               onSave={handleSaveSettings}
@@ -1105,6 +1089,7 @@ export default function HomePage() {
           </AppHeaderContext.Provider>
           </CardBusyProvider>
           </AttentionProvider>
+          </AgentsWaitingContext.Provider>
           </MoreMenuContext.Provider>
         ) : (
           <div className="flex min-h-screen items-center justify-center bg-background text-base text-muted-foreground">
