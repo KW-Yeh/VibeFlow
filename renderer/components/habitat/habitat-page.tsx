@@ -23,7 +23,7 @@ import { Button } from '@/components/ui/button'
 import { DialogShell } from '@/components/ui/dialog-shell'
 import { IconButton } from '@/components/ui/icon-button'
 import { ViewTabs, type BoardView } from '@/components/ui/view-tabs'
-import { agentWaits, ordersOf, workOf } from '@/lib/agent-view'
+import { agentWaits, ordersOf, workOf, type HabitatTarget } from '@/lib/agent-view'
 import { blankDraft, draftOf, freeColor, inkOn, readableAccent, residentsOf, type AgentDraft } from '@/lib/habitat-view'
 import { useBackgroundBake, useBakedLight } from '@/lib/habitat-bake'
 import { lightFor } from '@/lib/habitat/bake/load'
@@ -70,8 +70,8 @@ export function HabitatPage({ view, onViewChange, onNewTask, onFactory, active, 
   onFactory: (itemId: string) => void
   /** The habitat is the page on screen. */
   active: boolean
-  /** A goal asked for from elsewhere: a notification. */
-  open: { goalId: string; nonce: number } | null
+  /** Asked for from elsewhere: a notification. */
+  open: (HabitatTarget & { nonce: number }) | null
 }) {
   const { state: habitatState, error: habitatError } = useHabitat()
   const { state: server, error: serverError } = useAgentServer()
@@ -150,7 +150,9 @@ export function HabitatPage({ view, onViewChange, onNewTask, onFactory, active, 
   useEffect(() => {
     if (!open || !server || asked.current === open.nonce) return
     asked.current = open.nonce
-    if (server.goals.some((g) => g.id === open.goalId)) go({ kind: 'goal', id: open.goalId })
+    const { goalId, assignment } = open
+    if (goalId && server.goals.some((g) => g.id === goalId)) go({ kind: 'goal', id: goalId })
+    else if (assignment && server.threads.some((t) => t.id === assignment.threadId)) go({ kind: 'room', id: assignment.threadId, tab: 'chat', at: { id: assignment.id } })
   }, [open, server, go])
 
   const away = panel.kind !== 'room'

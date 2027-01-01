@@ -1,6 +1,6 @@
 # Spec：聊天室交辦
 
-- 狀態：實作中（2027-01-01）。四段的進度在 [plan.md](plan.md#分段)
+- 狀態：完成（2027-01-01）。實測的範圍在 [plan.md](plan.md#測試)
 - 需求來源：使用者對話（2027-01-01）
 - 相關：[agent-server](../agent-server/spec.md)、[agent-habitat](../agent-habitat/spec.md)、[factory-roles](../factory-roles/spec.md)
 - 怎麼做、分幾段：[plan.md](plan.md)

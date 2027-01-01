@@ -3,6 +3,7 @@ import { AnimatePresence, motion, useReducedMotion } from 'motion/react'
 import { Bell, X } from 'lucide-react'
 
 import { IconButton } from '@/components/ui/icon-button'
+import type { HabitatTarget } from '@/lib/agent-view'
 import { MOTION_SPRING, timed } from '@/lib/motion'
 import { cn } from '@/lib/utils'
 
@@ -13,8 +14,8 @@ export interface Toast {
   body: string
   /** The task is a canvas task: opening it goes to the canvas, not the board. */
   canvas?: boolean
-  /** `taskId` is an agent's goal: opening it goes to the habitat. */
-  goal?: boolean
+  /** It is about an agent's work: opening it goes there in the habitat. */
+  habitat?: HabitatTarget
 }
 
 /** How long a toast stays before it dismisses itself. */

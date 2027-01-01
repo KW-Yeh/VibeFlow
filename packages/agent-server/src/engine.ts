@@ -216,7 +216,8 @@ export function createEngine(deps: EngineDeps) {
     d.state.jobs = d.state.jobs.filter((j) => j.goalId !== goal.id)
     setGoal(d, goal, status, reason)
     writeReport(goal, reason)
-    if (status !== 'stopped') notices.push({ goalId: goal.id, title: goal.title, kind: status, reason: reason ?? null })
+    // A part that is done is one line in its room; the person is told when all of them are.
+    if (status === 'incomplete' || (status === 'done' && !goal.assignment)) notices.push({ goalId: goal.id, title: goal.title, kind: status, reason: reason ?? null })
     const heard = d.thread(goalThreadId(goal.id)).heard[goal.agentId] ?? 0
     // Said while it was being checked: it still gets an answer.
     if (status !== 'stopped' && unheardAfter(goalThreadId(goal.id), goal.agentId, heard)) enqueue(d, { kind: 'reply', agentId: goal.agentId, threadId: goalThreadId(goal.id), level: 1 })
@@ -252,6 +253,7 @@ export function createEngine(deps: EngineDeps) {
 
   const splitting = createSplitting({
     now: deps.now, paths, enqueue, threadOf,
+    notice: (n) => { notices.push(n) },
     addGoal: (d, o) => addGoal(d, { ...o, limits: { ...d.state.settings.limits, ...(d.state.settings.limits.outputTokens ? {} : { outputTokens: undefined }) } }),
     stopGoal(d, goal, reason) {
       endGoal(d, goal, 'stopped', reason)

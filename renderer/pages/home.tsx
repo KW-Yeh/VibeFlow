@@ -22,7 +22,7 @@ import { InboxView, type InboxTab } from '@/components/inbox-view'
 import { CanvasPage } from '@/components/canvas/canvas-page'
 import { handToFactory, requestFactoryFocus, type FactoryFocus } from '@/lib/factory-draft'
 import { useFactoryWaiting } from '@/lib/use-canvas'
-import { agentWaits } from '@/lib/agent-view'
+import { agentWaits, type HabitatTarget } from '@/lib/agent-view'
 import { agentsApi, useAgentServer } from '@/lib/use-agents'
 import { MoreMenuContext, type MoreEntry } from '@/components/more-menu'
 import type { BoardView } from '@/components/ui/view-tabs'
@@ -321,7 +321,7 @@ export default function HomePage() {
   }, [])
 
   // Switched off, the page is left and its scene let go; it is mounted again the next time it is opened.
-  const [openGoal, setOpenGoal] = useState<{ goalId: string; nonce: number } | null>(null)
+  const [openInHabitat, setOpenInHabitat] = useState<(HabitatTarget & { nonce: number }) | null>(null)
   const { state: agentServerState } = useAgentServer()
   const agentsWaiting = React.useMemo(() => (agentServerState ? agentWaits(agentServerState).length : 0), [agentServerState])
   const [habitatOpened, setHabitatOpened] = useState(false)
@@ -559,31 +559,31 @@ export default function HomePage() {
     })
   }, [openCanvasTask])
 
-  const openAgentGoal = useCallback((goalId: string) => {
-    setOpenGoal((prev) => ({ goalId, nonce: (prev?.nonce ?? 0) + 1 }))
+  const openHabitat = useCallback(({ goalId, assignment }: HabitatTarget) => {
+    setOpenInHabitat((prev) => ({ goalId, assignment, nonce: (prev?.nonce ?? 0) + 1 }))
     setView('habitat')
   }, [])
   useEffect(() => {
     let seq = 0
-    return agentsApi()?.onNotify(({ goalId, title, kind, reason }) => {
+    return agentsApi()?.onNotify(({ goalId, assignment, title, kind, reason }) => {
       const prefs = notificationsRef.current
       if (!prefs.enabled) return
       // The habitat shows it, in its list of what waits and at the goal itself.
       if (document.visibilityState === 'visible' && document.hasFocus() && viewRef.current === 'habitat') return
       const body = kind === 'done' ? '完成了' : kind === 'incomplete' ? `沒有完成：${reason ?? ''}` : `在等你：${reason ?? ''}`
-      const toast: Toast = { id: `goal-${Date.now()}-${seq++}`, taskId: goalId, title, body, goal: true }
+      const toast: Toast = { id: `goal-${Date.now()}-${seq++}`, taskId: (goalId ?? assignment?.id)!, title, body, habitat: { goalId, assignment } }
       setToasts((prev) => [...prev, toast].slice(-5))
       const canDesktop = prefs.desktop && typeof Notification !== 'undefined' && Notification.permission === 'granted'
       if (canDesktop && !document.hasFocus()) {
-        const n = new Notification(title, { body, tag: `goal:${goalId}:${kind}` })
+        const n = new Notification(title, { body, tag: `goal:${goalId ?? assignment?.id}:${kind}` })
         n.onclick = () => {
           window.focus()
-          openAgentGoal(goalId)
+          openHabitat({ goalId, assignment })
           n.close()
         }
       }
     })
-  }, [openAgentGoal])
+  }, [openHabitat])
 
   const openNewTaskSheet = (initial: NewTaskInitial | null) => {
     setCreateError(null)
@@ -969,7 +969,7 @@ export default function HomePage() {
                 </div>
                 {habitatOpened && (
                   <div className={view === 'habitat' ? 'h-full' : 'hidden'}>
-                    <HabitatPage view={view} onViewChange={selectView} onNewTask={handleOpenNewTask} onFactory={openCanvasTask} active={view === 'habitat'} open={openGoal} />
+                    <HabitatPage view={view} onViewChange={selectView} onNewTask={handleOpenNewTask} onFactory={openCanvasTask} active={view === 'habitat'} open={openInHabitat} />
                   </div>
                 )}
                 </TerminalHostProvider>
@@ -1099,7 +1099,7 @@ export default function HomePage() {
             </AnimatePresence>
             <NotificationToaster
               toasts={toasts}
-              onOpen={(toast) => (toast.goal ? openAgentGoal(toast.taskId) : toast.canvas ? openCanvasTask(toast.taskId) : openTaskRef.current(toast.taskId))}
+              onOpen={(toast) => (toast.habitat ? openHabitat(toast.habitat) : toast.canvas ? openCanvasTask(toast.taskId) : openTaskRef.current(toast.taskId))}
               onDismiss={dismissToast}
             />
           </AppHeaderContext.Provider>

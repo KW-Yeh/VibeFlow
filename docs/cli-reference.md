@@ -298,6 +298,7 @@ lists every option. An agent or room is named by its id or its name, a goal by i
 - `agent list | create | delete | stop`, `agent say <agent|room> <text>` (`--queue` waits for the turn, `--instead` stops it, `--rounds` for a room)
 - `agent goal create --agent <a> --text <t> [--criterion file:… | command:… | judge:…]…`: without a criterion the agent drafts them
   and the goal waits for `goal confirm`. Then `goal list | show | watch | answer | allow | deny | stop | resume | report | delete`
+- `agent assignment list | show | confirm [--revision <n>] | stop`: work split in a room. It is asked for and edited in the browser; `confirm` starts it as it is, once, and with `--revision` only if nobody changed it since
 - `agent schedule`, `agent hook` (its secret is printed once), `agent memory show | versions | restore`
 - `POST http://127.0.0.1:<port>/hooks/<id>` with `Authorization: Bearer <secret>`: this computer only, 64 KB, 10 a minute
 

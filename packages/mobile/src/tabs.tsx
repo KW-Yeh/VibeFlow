@@ -122,7 +122,7 @@ function AgentsTab({ state }: { state: RemoteState }) {
       <h2 className="section first-of-type:pt-0">對話</h2>
       <Rows items={lists.chats} />
       {lists.over.length > 0 && <><h2 className="section">結束的工作</h2><Rows items={lists.over} /></>}
-      <p className="px-1 pt-3 text-[13px] text-muted-foreground">新增工作、排程與設定要在電腦上做。</p>
+      <p className="px-1 pt-3 text-[13px] text-muted-foreground">要交代工作就在對話裡說；排程與設定要在電腦上做。</p>
     </>
   )
 }

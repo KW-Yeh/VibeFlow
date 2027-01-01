@@ -10,7 +10,7 @@ import { projectFor } from './scope'
 import type { Draft } from './store'
 import {
   GOAL_OVER, LIMITS, VIBEFLOW,
-  type Assignment, type Criterion, type Goal, type Job, type Part, type ServerAgent, type ThreadKind,
+  type Assignment, type Criterion, type Goal, type Job, type NoticePayload, type Part, type ServerAgent, type ThreadKind,
 } from './types'
 
 export interface SplittingPort {
@@ -19,6 +19,8 @@ export interface SplittingPort {
   enqueue(d: Draft, job: Omit<Job, 'id' | 'at'>): void
   addGoal(d: Draft, o: { agentId: string; text: string; title: string; criteria: Omit<Criterion, 'id'>[]; assignment: Goal['assignment'] }): string
   stopGoal(d: Draft, goal: Goal, reason?: string): void
+  /** Told once the commit is on the disk. */
+  notice(payload: NoticePayload): void
   threadOf(id: string): { id: string; kind: ThreadKind; members: string[] } | null
 }
 
@@ -44,7 +46,10 @@ export function createSplitting(port: SplittingPort) {
     a.status = status
     if (ENDED.includes(status)) a.endedAt = port.now()
     if (port.threadOf(a.threadId)) d.add(a.threadId, { type: 'assignment', id: a.id, status })
+    if (status === 'over' && !a.instead) tell(a, 'done')
   }
+
+  const tell = (a: Assignment, kind: 'waiting' | 'done') => port.notice({ assignment: { id: a.id, threadId: a.threadId }, title: a.summary, kind, reason: kind === 'waiting' ? '分工好了，等你確認' : null })
 
   /** The members of a room as they are now, and the folder a project is in. */
   const read = (agents: readonly ServerAgent[], threadId: string, value: unknown): NewSplit => {
@@ -60,6 +65,7 @@ export function createSplitting(port: SplittingPort) {
     const made: Assignment = { id: randomUUID().slice(0, 8), threadId: o.threadId, by: o.by, fromSeq: o.seq, ...split, status: 'draft', revision: 1, ...(o.instead ? { instead: o.instead } : {}), createdAt: port.now() }
     d.state.assignments.push(made)
     d.add(o.threadId, { type: 'assignment', id: made.id, status: 'draft' })
+    tell(made, 'waiting')
     // Old ones are only kept to be looked at.
     const ended = d.state.assignments.filter((a) => ENDED.includes(a.status))
     const gone = new Set(ended.slice(0, Math.max(0, d.state.assignments.length - LIMITS.assignments)).map((a) => a.id))

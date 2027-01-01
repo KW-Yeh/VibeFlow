@@ -1,7 +1,7 @@
 import fs from 'node:fs'
 import { parseArgs } from 'node:util'
 import { createAgentServerClient, type AgentServerClient, type CriterionInput } from '../../agent-server/src/client'
-import { directThreadId, goalThreadId, LOBBY, type Goal, type GoalLimits, type ServerSnapshot, type ThreadEvent } from '../../agent-server/src/types'
+import { directThreadId, goalThreadId, LOBBY, VIBEFLOW, type AssignmentView, type Goal, type GoalLimits, type ServerSnapshot, type ThreadEvent } from '../../agent-server/src/types'
 import { liveHost } from '../../core/src/lock'
 import { connectToHost } from './remote'
 import { fail, resolveStorePath } from './task-command'
@@ -27,6 +27,10 @@ Usage:
   vibeflow agent goal answer <goal> <text>    Answer its question, or tell it something while it works
   vibeflow agent goal allow <goal> [--always] | deny <goal>    The permission it waits for
   vibeflow agent goal stop <goal> | resume <goal> [--steps …] | delete <goal>
+
+  vibeflow agent assignment list | show <id>  Work split in a room or a chat, and how far each part is
+  vibeflow agent assignment confirm <id> [--revision <n>]    Start it as it is; with --revision only if it is still that one
+  vibeflow agent assignment stop <id>         Drop one not confirmed yet, or stop all of it
 
   vibeflow agent schedule list | delete <id>
   vibeflow agent schedule create --name <name> (--cron "0 9 * * 1-5" [--timezone <zone>] | --at <time>) [--skip-missed]
@@ -55,7 +59,7 @@ function parse(argv: string[]) {
     args: argv,
     options: {
       name: { type: 'string' }, cli: { type: 'string' }, model: { type: 'string' }, project: { type: 'string' }, personality: { type: 'string' },
-      agent: { type: 'string' }, say: { type: 'string' }, text: { type: 'string' }, file: { type: 'string' }, note: { type: 'string' }, replaces: { type: 'string' },
+      agent: { type: 'string' }, say: { type: 'string' }, text: { type: 'string' }, file: { type: 'string' }, note: { type: 'string' }, replaces: { type: 'string' }, revision: { type: 'string' },
       criterion: { type: 'string', multiple: true }, steps: { type: 'string' }, verifies: { type: 'string' }, minutes: { type: 'string' }, 'output-tokens': { type: 'string' },
       priority: { type: 'boolean' }, rounds: { type: 'string' }, queue: { type: 'boolean' }, instead: { type: 'boolean' }, always: { type: 'boolean' },
       cron: { type: 'string' }, timezone: { type: 'string' }, at: { type: 'string' }, 'skip-missed': { type: 'boolean' },
@@ -141,6 +145,14 @@ function threadOf(s: ServerSnapshot, given: string | undefined): string {
 
 const goalLine = (g: Goal) => ({ id: g.id, title: g.title, status: g.status, ...(g.waiting ? { waiting: g.waiting.kind, reason: g.waiting.reason } : {}), steps: `${g.used.steps}/${g.limits.steps}` })
 
+function assignmentLine(s: ServerSnapshot, a: AssignmentView) {
+  const nameOf = (id: string | undefined) => (id === VIBEFLOW ? 'VibeFlow' : s.agents.find((x) => x.id === id)?.name ?? null)
+  return {
+    id: a.id, summary: a.summary, status: a.status, revision: a.revision, room: s.threads.find((t) => t.id === a.threadId)?.name ?? null, by: nameOf(a.by),
+    parts: a.parts.map((p) => ({ id: p.id, title: p.title, agent: nameOf(p.agentId), state: p.state, ...(p.why ? { why: p.why } : {}), ...(p.goalId ? { goal: p.goalId } : {}) })),
+  }
+}
+
 export function eventLine(e: ThreadEvent): string | null {
   const first = (s: string, n = 200) => (s.length > n ? `${s.slice(0, n)}…` : s).replace(/\n/g, '\n    ')
   switch (e.type) {
@@ -155,6 +167,7 @@ export function eventLine(e: ThreadEvent): string | null {
     case 'verdict': return `檢查 ${e.round}:\n${e.results.map((r) => `    ${r.pass ? '✓' : '✗'} ${r.id} ${first(r.evidence)}`).join('\n')}`
     case 'goal': return `[${e.status}]${e.reason ? ` ${first(e.reason, 1000)}` : ''}`
     case 'effect': return `${e.what}: ${e.status} ${first(e.detail ?? '')}`
+    case 'assignment': return `分工 ${e.id}: ${e.status}`
     case 'run-ended': return e.outcome === 'done' ? null : `  (${e.outcome}${e.detail ? `: ${first(e.detail)}` : ''})`
     default: return null
   }
@@ -208,6 +221,16 @@ async function agentCommand(argv: string[]): Promise<Record<string, unknown> | P
         return await api.post(threadOf(s, first), need(rest.slice(1).join(' ') || v.text, 'text'), { ...(v.rounds ? { rounds: number(v.rounds, '--rounds') } : {}), ...(v.queue ? { mode: 'queue' } : v.instead ? { mode: 'instead' } : {}) })
       case 'goal':
         return await goalCommand(api, s, first, rest.slice(1), v, (resync) => { onReconnect = resync })
+      case 'assignment': {
+        if (first === 'list') return { assignments: s.assignments.map((a) => assignmentLine(s, a)) }
+        if (!['show', 'confirm', 'stop'].includes(first ?? '')) fail('UNKNOWN_COMMAND', 'Use: agent assignment list | show | confirm | stop')
+        const a = pick(s.assignments, need(second, 'an assignment id'), (x) => x.summary, 'assignment')
+        if (first === 'show') return { assignment: { ...assignmentLine(s, a), parts: a.parts, clashes: a.clashes, left: a.left } }
+        if (first === 'stop') await api.stopAssignment(a.id)
+        else await api.confirmAssignment(a.id, number(v.revision, '--revision') ?? a.revision)
+        const now = (await api.state()).assignments.find((x) => x.id === a.id)
+        return now ? { assignment: assignmentLine(s, now) } : {}
+      }
       case 'schedule': {
         if (first === 'list') return { schedules: s.schedules }
         if (first === 'delete') {

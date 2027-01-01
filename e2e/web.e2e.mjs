@@ -14,7 +14,7 @@
 // VIBEFLOW_E2E_EXECUTABLE=<path>. Skipped when no browser can be launched.
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { spawn } from 'node:child_process'
+import { spawn, spawnSync } from 'node:child_process'
 import fs from 'node:fs'
 import http from 'node:http'
 import os from 'node:os'
@@ -3416,7 +3416,7 @@ test('Web UI: habitat — what was agreed is handed out on one card: changed, co
   const browser = await launchBrowser()
   if (browser.error) { t.skip(`no browser: ${browser.error.message.split('\n')[0]}`); return }
   t.after(() => browser.close())
-  const { page, errors, lock } = await openHabitat(t, browser, ({ write }) => {
+  const { page, errors, lock, storeDir } = await openHabitat(t, browser, ({ write }) => {
     write('agent-server/state.json', {
       version: 1, agents: [seededAgent('a1', '阿開'), seededAgent('a2', '小測', { color: '#d8695f' })], rooms: [], threads: {}, goals: [], effects: [], jobs: [], runs: [], schedules: [], hooks: [], proposals: [], rejected: [], quota: {}, outbox: [], habitatMoved: 1,
     })
@@ -3506,6 +3506,25 @@ test('Web UI: habitat — what was agreed is handed out on one card: changed, co
   await panel.getByRole('tab', { name: '對話' }).click()
   await assign.click()
   await card.getByText('由 阿開 拆').waitFor()
+
+  // Confirmed in a terminal the card goes on at once, and not a second time.
+  const cli = (...argv) => JSON.parse(spawnSync(process.execPath, ['--experimental-strip-types', '--no-warnings', '--import', pathToFileURL(path.join(root, 'test', 'support', 'register.mjs')).href, path.join(root, 'packages', 'cli', 'src', 'bin.ts'), 'agent', 'assignment', ...argv, '--store-path', storeDir], { encoding: 'utf8' }).stdout)
+  const draft = cli('list').assignments.find((a) => a.status === 'draft')
+  assert.deepEqual([draft.room, draft.by, draft.parts.map((p) => p.agent)], ['全體聊天室', '阿開', ['阿開', '小測']])
+  assert.equal(cli('confirm', draft.id, '--revision', '9').error.code, 'CHANGED')
+  assert.equal(cli('confirm', draft.id).assignment.parts[1].state, 'waiting')
+  await card.getByRole('button', { name: '確認並開始' }).waitFor({ state: 'detached' })
+  assert.equal(cli('confirm', draft.id).error.code, 'ALREADY_SETTLED')
+  cli('stop', draft.id)
+  await card.waitFor({ state: 'detached' })
+
+  // On another page a notification tells of the next one, and leads to its card.
+  await page.getByRole('navigation', { name: '名冊' }).getByRole('button', { name: /阿開/ }).click()
+  await page.getByRole('tab', { name: /^工廠/ }).filter({ visible: true }).first().click()
+  await page.locator('[data-canvas-page]').waitFor()
+  await page.evaluate(() => window.vibeflowAgents.requestAssignment('all'))
+  await page.getByLabel('通知', { exact: true }).getByRole('button', { name: /在等你：分工好了，等你確認/ }).click()
+  await card.getByRole('button', { name: '確認並開始' }).waitFor()
   assert.deepEqual(errors, [])
 })
 

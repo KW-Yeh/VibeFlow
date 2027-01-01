@@ -1,6 +1,6 @@
 /* What the page says about the Agent Server's agents and goals (docs/features/agent-server). No React. */
 import type {
-  AgentStatus, AgentView, AssignmentView, Goal, GoalLimits, OrderView, PartState, PermissionRequest, Schedule, ServerSnapshot, ThreadEvent,
+  AgentStatus, AgentView, AssignmentView, Goal, GoalLimits, NoticePayload, OrderView, PartState, PermissionRequest, Schedule, ServerSnapshot, ThreadEvent,
 } from '../../packages/agent-server/src/types'
 import { VIBEFLOW } from '../../packages/agent-server/src/types'
 import { ASSIGNMENT_WORD, GOAL_WORD, goalWord, isOver, needsPerson } from '../../packages/agent-server/src/words'
@@ -10,11 +10,14 @@ export const AGENT_WORD: Record<AgentStatus, string> = { idle: '閒晃', working
 /** How it looks in the scene: whoever talks with its person in a terminal is at work. */
 export const moodOf = (status: AgentStatus): HabitatStatus => (status === 'terminal' ? 'working' : status)
 
-export { ASSIGNMENT_WORD, CRITERION_WORD, goalWord, isOver, needsPerson, PART_WORD } from '../../packages/agent-server/src/words'
+export { ASSIGNMENT_WORD, CRITERION_WORD, doneText, goalWord, isOver, needsPerson, PART_WORD } from '../../packages/agent-server/src/words'
 
 export type GoalTone = 'warning' | 'work' | 'good' | 'bad' | 'quiet'
 export const goalTone = (goal: Pick<Goal, 'status' | 'waiting'>): GoalTone =>
   needsPerson(goal) ? 'warning' : goal.status === 'done' ? 'good' : goal.status === 'incomplete' ? 'bad' : ['running', 'verifying', 'drafting'].includes(goal.status) ? 'work' : 'quiet'
+
+/** What a notification opens in the habitat. */
+export type HabitatTarget = Pick<NoticePayload, 'goalId' | 'assignment'>
 
 export interface AgentWait {
   key: string
@@ -81,11 +84,6 @@ export const PART_TONE: Record<PartState, GoalTone> = {
 /** Work split among agents waits as soon as one part of it does. */
 export const assignmentTone = ({ status, parts }: Pick<AssignmentView, 'status' | 'parts'>): GoalTone =>
   status === 'draft' || (status === 'running' && parts.some((p) => ['warning', 'bad'].includes(PART_TONE[p.state]))) ? 'warning' : status === 'running' || status === 'closing' ? 'work' : 'quiet'
-/** One that was cancelled is not counted. */
-export function doneText({ parts }: Pick<AssignmentView, 'parts'>): string {
-  const wanted = parts.filter((p) => p.state !== 'cancelled')
-  return `${wanted.filter((p) => p.state === 'done').length}／${wanted.length} 項完成`
-}
 /** A part's orders in few words: how many, and the pull requests it waits for. */
 export function ordersText(orders: readonly Pick<OrderView, 'status' | 'items'>[]): string {
   const over = orders.filter((o) => ['done', 'stopped', 'gone'].includes(o.status)).length

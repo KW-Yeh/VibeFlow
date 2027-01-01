@@ -523,7 +523,9 @@ export interface MemoryStat {
 }
 
 export interface NoticePayload {
-  goalId: string
+  /** What it is about: a goal, or work that was split in a conversation. */
+  goalId?: string
+  assignment?: { id: string; threadId: string }
   title: string
   kind: 'waiting' | 'done' | 'incomplete'
   reason: string | null

@@ -476,6 +476,7 @@ test('when every part is over whoever split it sums it up; what is missing is a 
   await until(() => s.view(a.id).status === 'over')
   await s.h.idle()
   assert.equal(s.h.said(s.id).at(-1), '阿產: 結帳做好了，還缺折扣碼。')
+  assert.deepEqual(s.h.emitted.filter(([channel]) => channel === 'agentServer:notify').map(([, n]) => `${n.title} ${n.kind}`), ['做出購物車 waiting', '做出購物車 waiting', '做出購物車 done'], 'told of the whole, not of each part')
   assert.deepEqual([s.latest().status, s.latest().parts[0].title], ['draft', '折扣碼'])
   assert.equal(s.h.state().goals.length, 2)
   assert.equal(s.h.said(s.id).filter((line) => /還缺折扣碼/.test(line)).length, 1)

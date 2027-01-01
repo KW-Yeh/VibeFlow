@@ -30,7 +30,7 @@ else {
 
   /** Work for the first two it may be given to, the second after the first. */
   function split(text) {
-    const [first, second = first] = [...text.split('## 可以負責的人')[1].matchAll(/^- ([^，。\n]+)/gm)].map((m) => m[1])
+    const [first, second = first] = [.../## 可以負責的人\n+((?:- .*\n)+)/.exec(text)[1].matchAll(/^- ([^，。\n]+)/gm)].map((m) => m[1])
     return {
       summary: '離線也能下單，先有做法再寫說明', left: [],
       parts: [

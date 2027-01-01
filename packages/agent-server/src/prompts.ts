@@ -165,7 +165,7 @@ export function splitGuide(o: { method: string; members: readonly SplitMember[];
     ] : []),
     '', '## 欄位',
     '- `summary`：這次要達成什麼，一句話。',
-    `- \`parts\`：1 到 ${LIMITS.parts} 項，每一項有 \`id\`（A、B…）、\`agent\`（負責人的名字）、\`title\`、\`text\`（做完之後什麼會成立，以及負責人需要知道的前提與決定）、\`criteria\`、\`after\`（要先完成的項目 id，沒有就是空的）。`,
+    `- \`parts\`：1 到 ${LIMITS.parts} 項，每一項有 \`id\`（A、B…）、\`agent\`（負責人的名字）、\`title\`、\`text\`（做完之後什麼會成立，以及負責人需要知道的前提與決定）、\`criteria\`、\`after\`（要先完成的項目 id，沒有就是空的）。id 只用在 \`after\`，交出後會重新編號；\`text\` 和 \`criteria\` 提到另一項時寫它的標題。`,
     '- `project`：要改程式碼的項目才寫，是負責人可以使用的專案資料夾。不改程式碼就不寫，或留空字串。',
     `- \`criteria\`：1 到 ${LIMITS.partCriteria} 個 {"kind", "text"}。kind 是 \`judge\`（一句要成立的敘述）、\`file\`（工作資料夾裡的相對路徑）或 \`command\`（一行檢查用的指令，會在使用者的電腦執行）。改程式碼的項目都用 \`judge\`。`,
     '- `left`：沒分到的人，每一個是 {"agent", "why"}。',
