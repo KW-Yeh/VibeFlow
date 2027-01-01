@@ -3308,6 +3308,15 @@ function noScene() {
   HTMLCanvasElement.prototype.getContext = function (kind, ...rest) { return kind === 'webgl2' ? null : getContext.call(this, kind, ...rest) }
 }
 
+/** Asked to stop, not killed: on Windows that leaves the files of an agent that is at work behind. */
+async function endHost(host, storeDir) {
+  const ended = new Promise((resolve) => (host.exitCode === null && host.signalCode === null ? host.once('exit', resolve) : resolve()))
+  spawn(process.execPath, ['--experimental-strip-types', '--no-warnings', '--import', pathToFileURL(path.join(root, 'test', 'support', 'register.mjs')).href, path.join(root, 'packages', 'cli', 'src', 'bin.ts'), 'shutdown', '--store-path', storeDir], { stdio: 'ignore' })
+  const late = setTimeout(() => host.kill(), 15_000)
+  await ended
+  clearTimeout(late)
+}
+
 /** A host over a store seeded by `seed`, its page at the habitat without a scene. */
 async function openHabitat(t, browser, seed) {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'vf-habitat-work-e2e-'))
@@ -3333,7 +3342,7 @@ async function openHabitat(t, browser, seed) {
     { env: { ...process.env, [pathKey]: `${fakeBin}${path.delimiter}${process.env[pathKey]}`, HOME: home, USERPROFILE: home, VIBEFLOW_WEB_DIR: webDir }, stdio: 'ignore' }
   )
   t.after(async () => {
-    host.kill()
+    await endHost(host, storeDir)
     await removeDir(tmp)
   })
   const lock = await waitForLock(storeDir)
