@@ -3,11 +3,11 @@ import * as THREE from 'three'
 import type { HabitatTheme } from '../../../../packages/core/src/habitat-theme'
 
 import type { CharacterRig, LabelSpot, Resident, World } from '../contract'
-import { measureBody, type Body } from './body'
-import { createSteps, reachLeg, stepLegs, type LegPose, type Steps } from './legs'
+import { measureBody, type Body, type LegShape } from './body'
+import { createSteps, reachLeg, reachPaw, stepLegs, type ChainPose, type LegPose, type Steps } from './legs'
 import { createFlock, groundOf, type Walker } from './mind'
 import type { Circle } from './nav'
-import { addPose, blink, CH, jointOffset, POSE_SIZE, type PoseInput, type PoseName } from './poses'
+import { addPose, blink, CH, jointOffset, share, POSE_SIZE, type PoseInput, type PoseName } from './poses'
 
 export interface Residents {
   setTheme(theme: HabitatTheme, world: World): void
@@ -72,6 +72,7 @@ interface Doll {
 }
 
 const X = new THREE.Vector3(1, 0, 0)
+const Z = new THREE.Vector3(0, 0, 1)
 const FULL_STEP = 1 / 30
 const BLEND_SECONDS = 0.38
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
@@ -93,6 +94,7 @@ export function createResidents(scene: THREE.Scene): Residents {
   let motion = 1
 
   const legPose: LegPose = { hipX: 0, hipZ: 0, knee: 0, stretch: 0 }
+  const chainPose: ChainPose = { out: 0, hip: 0, knee: 0, heel: 0, paw: 0, stretch: 0 }
   const v = new THREE.Vector3()
   const w3 = new THREE.Vector3()
   const pivot = new THREE.Vector3()
@@ -107,7 +109,7 @@ export function createResidents(scene: THREE.Scene): Residents {
   /** A resident may name a character of another theme; it gets one of this theme's all the same. */
   const characterOf = (r: Resident) => {
     if (Object.hasOwn(theme!.characters, r.character)) return r.character
-    const keys = Object.keys(theme!.characters)
+    const all = Object.keys(theme!.characters), given = all.filter((key) => !theme!.characters[key].trial), keys = given.length ? given : all
     let n = 0
     for (const ch of r.id) n = (n * 31 + ch.charCodeAt(0)) >>> 0
     return keys[n % keys.length]
@@ -218,6 +220,37 @@ export function createResidents(scene: THREE.Scene): Residents {
     out.sub(parent.position).applyQuaternion(q.copy(parent.quaternion).conjugate())
   }
 
+  /** A leg down to its paw: the paw goes where the step or the pose wants it, the rest follows. */
+  const plantPaw = (doll: Doll, leg: LegShape, i: number, planted: number) => {
+    const { body, pose, byName, steps, rig } = doll
+    const chain = leg.chain!, foot = steps.feet[i], side = Math.sign(leg.x) || 1
+    const nodes = chain.joints.map((name) => byName.get(name)!)
+    const [hip] = nodes
+    // A paw is lifted less than a leg without a knee must be.
+    const lift = foot.lift * 0.75 + (leg.front ? pose[side > 0 ? CH.tapL : CH.tapR] : 0)
+    const ahead = pose[leg.front ? CH.frontZ : CH.hindZ]
+    v.set(leg.x + foot.x + side * pose[leg.front ? CH.footX : CH.hindX], chain.sole + lift, leg.z + foot.z + ahead)
+    w3.copy(v)
+    w3.y += 1
+    intoParent(hip.node, rig.root, v)
+    intoParent(hip.node, rig.root, w3)
+    w3.sub(v)
+    v.sub(hip.rest)
+    // What is upright for the character leans this much for the trunk the leg hangs from.
+    const level = Math.atan2(w3.z, w3.y)
+    const raised = clamp(lift / (body.hip * 0.18), 0, 1)
+    const tilt = (leg.front ? 1.15 : 0.55) * raised - 0.55 * Math.atan2(foot.z, body.hip) * (1 - raised) + pose[leg.front ? CH.frontTilt : CH.hindTilt]
+    reachPaw(chain, v.x, v.y, v.z, level + tilt, level + raised * 0.45, chainPose)
+    q.setFromAxisAngle(Z, chainPose.out).multiply(bent.setFromAxisAngle(X, chainPose.hip))
+    hip.node.quaternion.slerp(q.premultiply(hip.turned), planted)
+    const long = leg.upper + leg.lower
+    hip.node.position.copy(hip.rest).addScaledVector(v.normalize(), clamp(chainPose.stretch, -long * 0.2, long * 0.15) * planted)
+    for (const [k, turn] of [[1, chainPose.knee], [2, chainPose.heel], [3, chainPose.paw]] as const) {
+      const { node, turned } = nodes[k]
+      node.quaternion.slerp(q.copy(turned).multiply(bent.setFromAxisAngle(X, turn)), planted)
+    }
+  }
+
   const plantLegs = (doll: Doll) => {
     const { body, pose, byName, steps, rig } = doll
     const back = body.gait === 'bird'
@@ -226,6 +259,7 @@ export function createResidents(scene: THREE.Scene): Residents {
       const hip = byName.get(leg.joint)
       const planted = clamp(leg.front ? pose[CH.plantFront] : pose[CH.plant], 0, 1)
       if (!hip || planted < 0.001) return
+      if (leg.chain) return plantPaw(doll, leg, i, planted)
       const foot = steps.feet[i]
       const side = Math.sign(leg.x) || 1
       const tap = body.legs.length === 2 || leg.front ? pose[side > 0 ? CH.tapL : CH.tapR] : 0
@@ -268,6 +302,7 @@ export function createResidents(scene: THREE.Scene): Residents {
     const ground = height(walker.x, walker.z) + walker.rise
     doll.y = Number.isNaN(doll.y) ? ground : doll.y + (ground - doll.y) * (1 - Math.exp(-dt * 18))
     lookAt(doll, camera, dt)
+    share(pose, body)
 
     doll.size += (1 - doll.size) * (1 - Math.exp(-dt * 7))
     root.scale.setScalar(doll.size > 0.995 ? 1 : doll.size)

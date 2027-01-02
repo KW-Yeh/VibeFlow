@@ -245,6 +245,7 @@ export function themeGuide(): string {
 
 會動的關節只有這些名稱，其他名稱只會跟著父關節：${code(JOINTS)}。
 biped 用 legL／legR、armL／armR；quadruped 用 legFL／legFR／legBL／legBR、tail、earL／earR；bird 用 legL／legR、wingL／wingR。
+quadruped 也可以做得更靈活：spine、chest（父關節 spine）、neck（父關節 chest）、head（父關節 neck），尾巴接 tail2、tail3，每條腿依序是 leg、shin、foot、paw（例如 legFL → shinFL → footFL → pawFL）。四條腿都要齊全才有作用。
 
 每個角色至少有一個 \`accent\` 部件（圍巾、項圈、背心），使用者才能分辨是哪個 agent。角色種類多一點，每個 agent 才不會長得一樣。
 

@@ -9,12 +9,14 @@ import { melt, meltArea } from './melt'
 import { clamp, smooth } from './noise'
 import { addPart, melts, toned } from './parts'
 import { expandParts } from './repeat'
+import { ringSkin } from './rings'
 import { simplify } from './simplify'
 
 /*
  * A character is one skinned mesh whose bones are its joints, so however many
  * joints it has it costs one draw (a second for its coat). Where a joint melts
- * into its parent the seam is weighted to both and bends like skin.
+ * into its parent the seam is weighted to both and bends like skin. A theme may
+ * instead give the body as rings round its limbs (rings.ts).
  */
 
 /** Triangles spent on the melted parts of one character. */
@@ -64,6 +66,32 @@ export function characterMaker(theme: HabitatTheme, kit: MaterialKit, stuffOf: (
     const furLength = (s: Stuff, part: ThemePart) => (s.surface === 'fur' ? Math.min(s.grain * 0.2, Math.min(...part.size) * 0.22) : 0)
     // Hair stays out of the eyes.
     const bare = (x: number, y: number, z: number) => eyes.reduce((k, eye) => Math.min(k, smooth(eye.size * 0.55, eye.size * 1.5, Math.hypot(x - eye.at[0], y - eye.at[1], z - eye.at[2]))), 1)
+
+    if (character.skin) {
+      const skin = ringSkin(character.skin, Object.fromEntries(names.map((name, i) => [name, pivots[i]])))
+      const bones = skin.joints.map(boneOf), stuffs = skin.materials.map(stuff), start = solid.count
+      const { grain } = stuffs[skin.materials.indexOf(character.skin.limbs[0].material)]
+      const own = bones.map((bone, j) => ({ bone, weight: 0, j }))
+      for (let v = 0; v < skin.thin.length; v++) {
+        const p = [0, 1, 2].map((k) => skin.position[v * 3 + k]), n = [0, 1, 2].map((k) => skin.normal[v * 3 + k])
+        const mixed: Stuff = { ...stuffs[0], a: [0, 0, 0, 0], b: [0, 0, 0, 0], subsurface: 0, glow: 0, accent: 0 }
+        let most = 0, coat = 0
+        stuffs.forEach((s, i) => {
+          const w = skin.shares[v * stuffs.length + i]
+          if (w > most) { most = w; mixed.layer = s.layer }
+          for (let k = 0; k < 4; k++) { mixed.a[k] += s.a[k] * w; mixed.b[k] += s.b[k] * w }
+          mixed.subsurface += s.subsurface * w; mixed.glow += s.glow * w; mixed.accent += s.accent * w
+          if (s.surface === 'fur') coat += Math.min(s.grain * 0.2, skin.thin[v] * 0.22) * w
+        })
+        solid.vertex(p, n, p.map((c) => c / grain), n, mixed)
+        // The graphics card takes four joints for each point; the four that matter most.
+        for (const one of own) one.weight = skin.weights[v * own.length + one.j]
+        const four = [...own].sort((a, b) => b.weight - a.weight).slice(0, 4), sum = four.reduce((s, one) => s + one.weight, 0) || 1
+        for (let k = 0; k < 4; k++) { solid.bones.push(four[k]?.bone ?? 0); solid.weights.push((four[k]?.weight ?? 0) / sum) }
+        solid.fur.push(coat * bare(p[0], p[1], p[2]))
+      }
+      LEVELS.forEach((_, i) => { for (const v of skin.levels[Math.min(i, skin.levels.length - 1)]) levels[i].push(start + v) })
+    }
 
     const groups = new Map<number, { melted: ThemePart[]; plain: ThemePart[] }>()
     for (const part of expandParts(character.parts)) {

@@ -1,0 +1,284 @@
+import type { ThemeLimb, ThemeSkin, Vec3 } from '../../../../packages/core/src/habitat-theme'
+
+/*
+ * A body made the way a modeller makes one: rings of points round every limb,
+ * joined into squares. A limb grows out of an opening in another one, so rings
+ * run round its root too, and the whole is one closed surface. It is rounded off
+ * by Catmull-Clark subdivision, which keeps every ring a ring. Pure, so that a
+ * body is tested without drawing it.
+ */
+
+export interface RingSkin {
+  position: Float32Array
+  normal: Float32Array
+  /** Triangles, finest first; every level uses the same points. */
+  levels: number[][]
+  /** Joints and materials as they are numbered in `weights` and `shares`. */
+  joints: string[]
+  materials: string[]
+  /** For each point: how much each joint moves it, adding up to 1. */
+  weights: Float32Array
+  /** For each point: how much of each material it is, adding up to 1. */
+  shares: Float32Array
+  /** For each point: metres across the limb where it is thinnest. */
+  thin: Float32Array
+}
+
+type V = readonly [number, number, number]
+const sub = (a: V, b: V): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
+const dot = (a: V, b: V) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+const cross = (a: V, b: V): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]]
+const unit = (a: V): Vec3 => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l] }
+const apart = (a: V, b: V) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2])
+const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
+const smooth = (t: number) => { const k = clamp(t, 0, 1); return k * k * (3 - 2 * k) }
+
+const right = (name: string) => name.replace(/L$/, 'R')
+const flip = (at: Vec3): Vec3 => [-at[0], at[1], at[2]]
+
+/** Every limb as it is built: a mirrored one twice, its right side under its own joints. */
+export function wholeLimbs(skin: ThemeSkin): { limb: ThemeLimb; from?: number; to?: number }[] {
+  const out: { limb: ThemeLimb; from?: number; to?: number }[] = []
+  /** Where a limb of the theme ended up. */
+  const place: number[] = []
+  for (const limb of skin.limbs) {
+    const from = limb.from === undefined ? undefined : place[limb.from], to = limb.to === undefined ? undefined : place[limb.to]
+    place.push(out.length)
+    out.push({ limb, from, to })
+    if (limb.mirror) out.push({ limb: { ...limb, joints: limb.joints.map(right), rings: limb.rings.map((r) => ({ ...r, at: flip(r.at) })) }, from, to })
+  }
+  return out
+}
+
+/** How many points each ring of a limb has: as many as the opening it grows from has round it. */
+export const pointsRound = (limb: ThemeLimb): number => (limb.open ? 2 * (limb.open[0] + limb.open[1]) : limb.around ?? 16)
+
+interface Cage { at: Vec3[]; traits: Float64Array[]; faces: number[][] }
+
+/** The way a limb runs at each of its rings. */
+function directions(limb: ThemeLimb): Vec3[] {
+  const { rings } = limb
+  return rings.map((_, i) => {
+    const before = i > 0 ? unit(sub(rings[i].at, rings[i - 1].at)) : null, after = i < rings.length - 1 ? unit(sub(rings[i + 1].at, rings[i].at)) : null
+    return unit(before && after ? [before[0] + after[0], before[1] + after[1], before[2] + after[2]] : (before ?? after)!)
+  })
+}
+
+/** Points of one ring, anticlockwise seen from ahead of it, starting at its top (or front, for a limb that hangs down). */
+function ringPoints(at: Vec3, size: readonly [number, number], along: Vec3, count: number): Vec3[] {
+  // `size[0]` lies along x wherever the limb does not itself run that way.
+  const aside: Vec3 = Math.abs(along[0]) > 0.85 ? [0, 0, -Math.sign(along[0])] : [1, 0, 0]
+  const k = dot(aside, along), side = unit([aside[0] - along[0] * k, aside[1] - along[1] * k, aside[2] - along[2] * k]), up = cross(along, side)
+  // Rounding off pulls a ring in; it starts that much wider.
+  const wide = 1 / (2 / 3 + Math.cos((Math.PI * 2) / count) / 3)
+  return Array.from({ length: count }, (_, i) => {
+    const a = (i / count) * Math.PI * 2, u = (Math.cos(a) * size[1] * wide) / 2, s = (-Math.sin(a) * size[0] * wide) / 2
+    return [at[0] + up[0] * u + side[0] * s, at[1] + up[1] * u + side[1] * s, at[2] + up[2] * u + side[2] * s]
+  })
+}
+
+/** How much each joint of a limb moves each of its rings: one gives way to the next around the point they turn about. */
+function ringWeights(limb: ThemeLimb, pivots: Record<string, Vec3>): number[][] {
+  const { rings, joints } = limb
+  const along = [0]
+  for (let i = 1; i < rings.length; i++) along.push(along[i - 1] + apart(rings[i].at, rings[i - 1].at))
+  const turns = joints.slice(1).map((name) => {
+    const pivot = pivots[name] ?? [0, 0, 0]
+    let best = 0, near = Infinity, wide = 0
+    for (let i = 1; i < rings.length; i++) {
+      const a = rings[i - 1], b = rings[i], ab = sub(b.at, a.at), t = clamp(dot(sub(pivot, a.at), ab) / (dot(ab, ab) || 1), 0, 1)
+      const d = apart(pivot, [a.at[0] + ab[0] * t, a.at[1] + ab[1] * t, a.at[2] + ab[2] * t])
+      if (d < near) { near = d; best = along[i - 1] + (along[i] - along[i - 1]) * t; wide = (a.size[0] + a.size[1]) / 2 * (1 - t) + (b.size[0] + b.size[1]) / 2 * t }
+    }
+    return { at: best, reach: wide * 0.45 }
+  })
+  return along.map((s) => {
+    const own = joints.map(() => 0)
+    own[0] = 1
+    turns.forEach(({ at, reach }, i) => {
+      const k = smooth((s - at) / (reach * 2) + 0.5)
+      for (let j = 0; j <= i; j++) own[j] *= 1 - k
+      own[i + 1] = k
+    })
+    return own
+  })
+}
+
+/** One round of Catmull-Clark. The points there were come first, then one for each face, then one for each edge. */
+function subdivide({ at, traits, faces }: Cage): Cage {
+  const points: Vec3[] = at.map(() => [0, 0, 0]), marks: Float64Array[] = traits.map((t) => new Float64Array(t.length))
+  const mean = (ids: number[]): [Vec3, Float64Array] => {
+    const p: Vec3 = [0, 0, 0], t = new Float64Array(traits[0].length)
+    for (const i of ids) { for (let k = 0; k < 3; k++) p[k] += at[i][k] / ids.length; for (let k = 0; k < t.length; k++) t[k] += traits[i][k] / ids.length }
+    return [p, t]
+  }
+  const faceAt = faces.length ? at.length : 0
+  for (const face of faces) { const [p, t] = mean(face); points.push(p); marks.push(t) }
+  const edges = new Map<number, { a: number; b: number; faces: number[]; id: number }>()
+  const keyOf = (a: number, b: number) => Math.min(a, b) * at.length + Math.max(a, b)
+  faces.forEach((face, f) => face.forEach((a, i) => {
+    const b = face[(i + 1) % face.length], key = keyOf(a, b), edge = edges.get(key)
+    if (edge) edge.faces.push(f)
+    else edges.set(key, { a, b, faces: [f], id: 0 })
+  }))
+  const valence = new Int32Array(at.length)
+  const sumFace: Vec3[] = at.map(() => [0, 0, 0]), sumEdge: Vec3[] = at.map(() => [0, 0, 0])
+  faces.forEach((face, f) => { for (const i of face) for (let k = 0; k < 3; k++) sumFace[i][k] += points[faceAt + f][k] })
+  for (const edge of edges.values()) {
+    edge.id = points.length
+    const [p, t] = mean([edge.a, edge.b])
+    for (const i of [edge.a, edge.b]) { valence[i]++; for (let k = 0; k < 3; k++) sumEdge[i][k] += p[k] }
+    const [f, g] = edge.faces.map((n) => points[faceAt + n])
+    points.push(g ? [(p[0] * 2 + f[0] + g[0]) / 4, (p[1] * 2 + f[1] + g[1]) / 4, (p[2] * 2 + f[2] + g[2]) / 4] : p)
+    marks.push(t)
+  }
+  for (let i = 0; i < at.length; i++) {
+    const n = valence[i]
+    for (let k = 0; k < 3; k++) points[i][k] = n ? (sumFace[i][k] / n + (2 * sumEdge[i][k]) / n + (n - 3) * at[i][k]) / n : at[i][k]
+    marks[i].set(traits[i])
+  }
+  const squares = faces.flatMap((face, f) => face.map((a, i) => {
+    const next = face[(i + 1) % face.length], last = face[(i + face.length - 1) % face.length]
+    return [a, edges.get(keyOf(a, next))!.id, faceAt + f, edges.get(keyOf(last, a))!.id]
+  }))
+  return { at: points, traits: marks, faces: squares }
+}
+
+const triangles = (faces: number[][], at: Vec3[]): number[] => faces.flatMap((f) => {
+  // The shorter way across a square folds less.
+  if (f.length === 4) return apart(at[f[0]], at[f[2]]) <= apart(at[f[1]], at[f[3]]) ? [f[0], f[1], f[2], f[0], f[2], f[3]] : [f[1], f[2], f[3], f[1], f[3], f[0]]
+  return f.slice(2).flatMap((_, i) => [f[0], f[i + 1], f[i + 2]])
+})
+
+/** The squares every limb is made of, before rounding off. Exported for its tests. */
+export function ringCage(skin: ThemeSkin, pivots: Record<string, Vec3>): Cage & { joints: string[]; materials: string[] } {
+  const limbs = wholeLimbs(skin)
+  const joints = [...new Set(limbs.flatMap(({ limb }) => limb.joints))]
+  const materials = [...new Set([...limbs.flatMap(({ limb }) => [limb.material, ...limb.rings.flatMap((r) => r.material ?? [])]), ...(skin.paint ?? []).map((p) => p.material)])]
+  const at: Vec3[] = [], traits: Float64Array[] = []
+  /** For each limb its squares by row and column; null once something grows there. */
+  const grids: (number[] | null)[][][] = []
+  const caps: number[][] = []
+
+  /** Takes squares out of a limb where `near` is, and gives the points round the hole, in the order of the squares' own sides. */
+  const openUp = (host: number, open: readonly [number, number], near: Vec3): number[] => {
+    const grid = grids[host], [across, down] = open, round = grid[0].length
+    let best: { row: number; col: number; gap: number } | null = null
+    for (let row = 0; row + down <= grid.length; row++) for (let col = 0; col < round; col++) {
+      const middle: Vec3 = [0, 0, 0]
+      let free = true
+      for (let r = 0; r < down; r++) for (let c = 0; c < across; c++) {
+        const face = grid[row + r][(col + c) % round]
+        if (!face) { free = false; continue }
+        for (const i of face) for (let k = 0; k < 3; k++) middle[k] += at[i][k] / (4 * across * down)
+      }
+      const gap = apart(middle, near)
+      if (free && (!best || gap < best.gap - 1e-9)) best = { row, col, gap }
+    }
+    if (!best) throw new Error('no room for a limb')
+    const next = new Map<number, number>()
+    for (let r = 0; r < down; r++) for (let c = 0; c < across; c++) {
+      const face = grid[best.row + r][(best.col + c) % round]!
+      face.forEach((a, i) => next.set(a * 1e6 + face[(i + 1) % 4], a))
+      grid[best.row + r][(best.col + c) % round] = null
+    }
+    // Sides two of the squares share cancel out; the rest go round the hole.
+    const rim = new Map<number, number>()
+    for (const key of next.keys()) { const a = Math.floor(key / 1e6), b = key % 1e6; if (!next.has(b * 1e6 + a)) rim.set(a, b) }
+    const loop = [rim.keys().next().value as number]
+    while (loop.length < rim.size) loop.push(rim.get(loop[loop.length - 1])!)
+    return loop
+  }
+  /** The loop turned, and run backwards if need be, until it lies best along the ring. */
+  const match = (loop: number[], ring: readonly number[], backwards: boolean): number[] => {
+    const way = backwards ? [...loop].reverse() : loop, n = ring.length
+    const middle = (ids: readonly number[]) => ids.reduce<Vec3>((m, i) => [m[0] + at[i][0] / n, m[1] + at[i][1] / n, m[2] + at[i][2] / n], [0, 0, 0])
+    const a = middle(way), b = middle(ring)
+    let best = way, least = Infinity
+    for (let shift = 0; shift < n; shift++) {
+      const turned = way.map((_, i) => way[(i + shift) % n])
+      const sum = turned.reduce((s, id, i) => s + apart(sub(at[id], a), sub(at[ring[i]], b)) ** 2, 0)
+      if (sum < least) { least = sum; best = turned }
+    }
+    return best
+  }
+  const band = (a: readonly number[], b: readonly number[]) => a.map((_, i) => { const j = (i + 1) % a.length; return [a[i], a[j], b[j], b[i]] })
+
+  limbs.forEach(({ limb, from, to }, n) => {
+    const round = pointsRound(limb), ways = directions(limb), weights = ringWeights(limb, pivots)
+    const loops = limb.rings.map((ring, r) => ringPoints(ring.at, ring.size, ways[r], round).map((p) => {
+      const t = new Float64Array(joints.length + materials.length + 1)
+      limb.joints.forEach((name, j) => { t[joints.indexOf(name)] += weights[r][j] })
+      t[joints.length + materials.indexOf(ring.material ?? limb.material)] = 1
+      t[t.length - 1] = Math.min(...ring.size)
+      at.push(p); traits.push(t)
+      return at.length - 1
+    }))
+    const rows: number[][][] = []
+    let inwards = false
+    if (from === undefined) caps.push([...loops[0]].reverse())
+    else {
+      const loop = openUp(from, limb.open!, limb.rings[0].at)
+      // A limb that goes inwards (an eye's socket) has its rings the other way round.
+      const [a, b, c] = [at[loop[0]], at[loop[Math.floor(round / 3)]], at[loop[Math.floor((2 * round) / 3)]]]
+      inwards = dot(cross(sub(b, a), sub(c, a)), ways[0]) < 0
+      if (inwards) for (const l of loops) l.reverse()
+      rows.push(band(match(loop, loops[0], false), loops[0]))
+    }
+    for (let r = 1; r < loops.length; r++) rows.push(band(loops[r - 1], loops[r]))
+    const end = loops[loops.length - 1]
+    if (to === undefined) caps.push(end)
+    else rows.push(band(end, match(openUp(to, limb.open!, limb.rings[limb.rings.length - 1].at), end, true)))
+    grids[n] = rows
+  })
+  const faces = [...grids.flatMap((rows) => rows.flatMap((row) => row.filter((f) => f !== null))), ...caps]
+  // The points in the middle of an opening belong to nothing any more.
+  const kept = [...new Set(faces.flat())].sort((a, b) => a - b), renamed = new Map(kept.map((old, i) => [old, i]))
+  return { at: kept.map((i) => at[i]), traits: kept.map((i) => traits[i]), faces: faces.map((f) => f.map((i) => renamed.get(i)!)), joints, materials }
+}
+
+/** Lets what a point belongs to run over into its neighbours, so that a shoulder moves a little of the chest. */
+function blendJoints({ at, traits, faces }: Cage, joints: number, rounds: number): void {
+  const near: Set<number>[] = at.map(() => new Set())
+  for (const face of faces) face.forEach((a, i) => { const b = face[(i + 1) % face.length]; near[a].add(b); near[b].add(a) })
+  for (let n = 0; n < rounds; n++) {
+    const before = traits.map((t) => t.slice(0, joints))
+    traits.forEach((t, i) => {
+      for (let j = 0; j < joints; j++) {
+        let sum = 0
+        for (const other of near[i]) sum += before[other][j]
+        t[j] = before[i][j] * 0.6 + (sum / near[i].size) * 0.4
+      }
+    })
+  }
+}
+
+export function ringSkin(skin: ThemeSkin, pivots: Record<string, Vec3>): RingSkin {
+  const cage = ringCage(skin, pivots), { joints, materials } = cage
+  blendJoints(cage, joints.length, 3)
+  const once = subdivide(cage), twice = subdivide(once)
+  // Drawn are the points of the first round, where the second puts them: closer to the surface this is heading for.
+  const count = once.at.length, at = twice.at.slice(0, count), traits = twice.traits
+  const normals: Vec3[] = twice.at.map(() => [0, 0, 0])
+  for (const [a, b, c, d] of twice.faces) {
+    const n = cross(sub(twice.at[c], twice.at[a]), sub(twice.at[d], twice.at[b]))
+    for (const i of [a, b, c, d]) for (let k = 0; k < 3; k++) normals[i][k] += n[k]
+  }
+  const shares = new Float32Array(count * materials.length), weights = new Float32Array(count * joints.length)
+  const paint = (skin.paint ?? []).flatMap((p) => (p.mirror ? [p, { ...p, at: flip(p.at) }] : [p]))
+  for (let i = 0; i < count; i++) {
+    const own = Array.from(traits[i].subarray(joints.length, joints.length + materials.length))
+    for (const spot of paint) {
+      const d = Math.hypot(...at[i].map((v, k) => (v - spot.at[k]) / (spot.size[k] / 2)))
+      const k = 1 - smooth((d - 0.75) / 0.4)
+      if (k > 0) own.forEach((v, m) => { own[m] = v * (1 - k) + (materials[m] === spot.material ? k : 0) })
+    }
+    shares.set(own, i * materials.length)
+    weights.set(traits[i].subarray(0, joints.length), i * joints.length)
+  }
+  return {
+    position: Float32Array.from(at.flat()), normal: Float32Array.from(normals.slice(0, count).flatMap((n) => unit(n))),
+    levels: [triangles(once.faces, at), triangles(cage.faces, at)], joints, materials, weights, shares,
+    thin: Float32Array.from({ length: count }, (_, i) => traits[i][traits[i].length - 1]),
+  }
+}

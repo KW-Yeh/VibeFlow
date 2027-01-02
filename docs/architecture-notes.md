@@ -172,6 +172,9 @@ conventions"). Each note pins the decisions behind one feature; its spec under
     `scripts/make-habitat-meshes.mjs` to `public/habitat/meshes.bin` and the table `habitat-meshes.ts`. A name that has
     shipped stays, because copied themes hold it. All three built-in themes ship their light: after changing one, run
     `node scripts/bake-habitat.mjs <name>` (a test says so).
+  - A character's body is melted parts (`world/melt.ts`) or, on trial, rings (`skin`, `world/rings.ts`, spec:
+    `docs/features/habitat-rings/`). New joints animate only a body that has all of them (`Body.supple`). `trial: true`
+    keeps a character out of `characterFor`, so adding it changes nobody's.
   - A person's own theme gets its light in the background (`renderer/lib/habitat-bake.ts`, `lib/habitat/bake/worker.ts`):
     a rough version, then the finished one, worked out in web workers, checked and kept by core
     (`habitat/light/<id>.bin`, one a theme) and put on with `engine.setLight`, which never builds the world again.

@@ -1,0 +1,103 @@
+import test from 'node:test'
+import assert from 'node:assert/strict'
+import { FARM_THEME } from '../packages/core/src/habitat-farm.ts'
+import { characterFor } from '../packages/core/src/habitat.ts'
+import { checkTheme } from '../packages/core/src/habitat-theme.ts'
+import { measureBody } from '../renderer/lib/habitat/residents/body.ts'
+import { reachPaw } from '../renderer/lib/habitat/residents/legs.ts'
+import { addPose, CH, jointOffset, POSE_NAMES, POSE_SIZE, share } from '../renderer/lib/habitat/residents/poses.ts'
+import { ringCage, ringSkin } from '../renderer/lib/habitat/world/rings.ts'
+
+const DOG = FARM_THEME.characters.shibaRings
+const pivots = Object.fromEntries(Object.entries(DOG.joints).map(([name, joint]) => [name, joint.pivot]))
+const skin = ringSkin(DOG.skin, pivots)
+
+test('a body of rings is one closed surface, facing out, the same on both sides', () => {
+  const cage = ringCage(DOG.skin, pivots)
+  const sides = new Set()
+  for (const face of cage.faces) face.forEach((a, i) => {
+    const key = `${a}>${face[(i + 1) % face.length]}`
+    assert.ok(!sides.has(key), `side ${key} is used twice the same way`)
+    sides.add(key)
+  })
+  for (const key of sides) assert.ok(sides.has(key.split('>').reverse().join('>')), `side ${key} has nothing beside it`)
+  // All but the ends of limbs are squares: that is what lets the rings run through.
+  assert.ok(cage.faces.filter((f) => f.length !== 4).length <= 12)
+
+  assert.equal(new Set(cage.faces.flat()).size, cage.at.length, 'every point is part of it')
+
+  const at = (i) => [...skin.position.slice(i * 3, i * 3 + 3)]
+  for (const index of skin.levels) {
+    let volume = 0
+    for (let i = 0; i < index.length; i += 3) {
+      const [a, b, c] = [at(index[i]), at(index[i + 1]), at(index[i + 2])]
+      volume += (a[0] * (b[1] * c[2] - b[2] * c[1]) + a[1] * (b[2] * c[0] - b[0] * c[2]) + a[2] * (b[0] * c[1] - b[1] * c[0])) / 6
+    }
+    assert.ok(volume > 0.07 && volume < 0.14, `${volume} m3`)
+  }
+  const points = Array.from({ length: skin.thin.length }, (_, i) => at(i))
+  for (const [x, y, z] of points) assert.ok(points.some((q) => Math.abs(q[0] + x) < 1e-4 && Math.abs(q[1] - y) < 1e-4 && Math.abs(q[2] - z) < 1e-4), `${[x, y, z]} has no mirror image`)
+  assert.ok(Math.min(...skin.position.filter((_, i) => i % 3 === 1)) > -0.005, 'it does not stand in the ground')
+})
+
+test('every point is moved by joints near it, in full', () => {
+  const n = skin.joints.length
+  for (let i = 0; i < skin.thin.length; i++) {
+    const own = [...skin.weights.slice(i * n, i * n + n)]
+    assert.ok(Math.abs(own.reduce((a, b) => a + b, 0) - 1) < 1e-5)
+    assert.ok([...own].sort((a, b) => b - a).slice(0, 4).reduce((a, b) => a + b, 0) > 0.97, 'four joints are enough')
+    const x = skin.position[i * 3]
+    own.forEach((w, j) => { if (w > 0.5 && /^(leg|shin|foot|paw).*[LR]$/.test(skin.joints[j])) assert.equal(x > 0, skin.joints[j].endsWith('L')) })
+  }
+})
+
+test('a leg with a heel puts its paw where it is told, whatever the lean', () => {
+  const body = measureBody(DOG)
+  assert.ok(body.supple)
+  const turn = ([y, z], a) => [y * Math.cos(a) - z * Math.sin(a), y * Math.sin(a) + z * Math.cos(a)]
+  for (const { chain, x } of body.legs) {
+    const rest = [chain.sole - chain.hip[1], chain.thigh[1] + chain.shin[1] + chain.foot[1]]
+    const still = reachPaw(chain, 0, rest[0], rest[1], 0, 0, {})
+    for (const k of ['hip', 'knee', 'heel', 'paw', 'stretch']) assert.ok(Math.abs(still[k]) < 0.03, `${chain.joints[0]} rests as it was made: ${k} ${still[k]}`)
+    for (const [dy, dz, tilt] of [[0.06, 0.05, 0.3], [0.1, -0.08, 0.5], [0.12, 0.1, -0.4]]) {
+      const p = reachPaw(chain, 0, rest[0] + dy, rest[1] + dz, tilt, 0, {})
+      const thigh = turn(chain.thigh, p.hip), shin = turn(chain.shin, p.hip + p.knee), foot = turn(chain.foot, p.hip + p.knee + p.heel)
+      if (Math.abs(p.stretch) > 1e-6) continue
+      assert.ok(Math.hypot(thigh[0] + shin[0] + foot[0] - rest[0] - dy, thigh[1] + shin[1] + foot[1] - rest[1] - dz) < 1e-6)
+      const flat = p.hip + p.knee + p.heel + p.paw
+      assert.ok(Math.abs(Math.sin(flat / 2)) < 1e-6, 'the paw lies flat')
+    }
+    assert.ok(Math.abs(x) > 0.05)
+  }
+})
+
+test('the bending dog keeps every pose within bounds, and its neck takes part of each turn of the head', () => {
+  const body = measureBody(DOG)
+  for (const name of POSE_NAMES) for (const pace of [0, 1, 2]) for (let t = 0; t < 12; t += 0.37) {
+    const out = new Float32Array(POSE_SIZE)
+    addPose(out, name, 1, { body, t, since: t, energy: 0.7, warmth: 0.5, motion: 1, phase: (t * 0.7) % 1, pace, seat: null })
+    const head = out[jointOffset('head')]
+    share(out, body)
+    assert.ok(Math.abs(out[jointOffset('head')] + out[jointOffset('neck')] - head) < 1e-5)
+    for (const v of out) assert.ok(Number.isFinite(v) && Math.abs(v) < 2, `${name}: ${v}`)
+  }
+  const sleeping = new Float32Array(POSE_SIZE)
+  addPose(sleeping, 'sleep', 1, { body, t: 1, since: 1, energy: 0.5, warmth: 0.5, motion: 1, phase: 0, pace: 0, seat: null })
+  assert.equal(sleeping[CH.plant], 1)
+})
+
+test('a character on trial is only given to who picks it', () => {
+  const ids = Array.from({ length: 200 }, (_, i) => `agent${i}`)
+  assert.ok(ids.every((id) => characterFor(id, undefined, FARM_THEME) !== 'shibaRings'))
+  assert.equal(characterFor('agent1', 'shibaRings', FARM_THEME), 'shibaRings')
+})
+
+test('a body of rings that cannot be built is refused with the place', () => {
+  const refused = (change) => { const theme = structuredClone(FARM_THEME); change(theme.characters.shibaRings.skin.limbs); return checkTheme(theme).problems.map((p) => p.path.replace('characters.shibaRings.skin.limbs', '')) }
+  assert.deepEqual(refused(() => {}), [])
+  assert.deepEqual(refused((l) => { l[2].from = 5 }), ['[2].from'])
+  assert.deepEqual(refused((l) => { l[5].from = 3 }), ['[5].from'])
+  assert.deepEqual(refused((l) => { delete l[3].open }), ['[3].open'])
+  assert.deepEqual(refused((l) => { l[0].joints[1] = 'nowhere' }), ['[0].joints[1]'])
+  assert.deepEqual(refused((l) => { l[0].rings[2].at = l[0].rings[1].at }), ['[0].rings[2].at'])
+})
