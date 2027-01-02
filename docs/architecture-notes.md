@@ -172,10 +172,12 @@ conventions"). Each note pins the decisions behind one feature; its spec under
     `scripts/make-habitat-meshes.mjs` to `public/habitat/meshes.bin` and the table `habitat-meshes.ts`. A name that has
     shipped stays, because copied themes hold it. All three built-in themes ship their light: after changing one, run
     `node scripts/bake-habitat.mjs <name>` (a test says so).
-  - A character's body is melted parts (`world/melt.ts`) or, on trial, rings (`skin`, `world/rings.ts`, spec:
-    `docs/features/habitat-rings/`). New joints animate only a body that has all of them (`Body.supple`). `trial: true`
-    keeps a character out of `characterFor`, so adding it changes nobody's. The ring twins of the built-in
-    characters are worked out from the old ones in `habitat-ring-bodies.ts`, a hand-made dog (`PATTERN`) being the pattern.
+  - A character's body is melted parts (`world/melt.ts`), rings made from those (`rings: true`, `world/refine.ts`, worked out
+    in workers before the theme is built; a body that fails its checks stays melted) or rings written by hand (`skin`,
+    `world/rings.ts`, spec: `docs/features/habitat-rings/`). Ask `refined(theme, character)` for the
+    joints it really has. New joints animate only a body that has all of them (`Body.supple`). `trial: true` keeps a
+    character out of `characterFor`, so adding it changes nobody's. The ring twins of the built-in characters are
+    `inRings(old)`; only the shiba's is written by hand (`habitat-ring-bodies.ts`).
     With `skin.coat` (only the shiba) the body is also laid out flat and gets its own picture, painted once by the graphics
     card when first drawn (`world/coat.ts`), and hair that lies as it is combed. A material added for a character
     still changes the theme's bake fingerprint.

@@ -7,10 +7,9 @@
  * with a scarf in its agent's colour.
  */
 import {
-  ball, bloom, box, cone, cushion, drape, eyes, leaves, mesh, pair, pairJoints, petal, pill, r3, RAD, ring,
+  ball, bloom, box, cone, cushion, drape, eyes, inRings, leaves, mesh, pair, pairJoints, petal, pill, r3, RAD, ring,
   rod, say, times, tip, turned, wire,
 } from './habitat-build'
-import { beastOfRings, type BeastMeasures } from './habitat-ring-bodies'
 import type { HabitatTheme, ThemeCharacter, ThemePart, ThemePlacement, ThemeStation, Vec3 } from './habitat-theme'
 
 // ---- Animals: feet at the origin, facing +z, their left at +x; large heads and short legs ----
@@ -137,25 +136,9 @@ const coats: Record<string, Coat> = {
   },
 }
 
-/** The same animal with a body of rings, on trial beside the melted one (docs/features/habitat-rings). */
-function animalOfRings(c: Coat): ThemeCharacter {
-  const w = c.stout ?? 1, short = c.ears === 'cat' || c.ears === 'long', tip = c.tailTip ?? c.coat
-  const tails: Record<Coat['tail'], BeastMeasures['tail']> = {
-    thin: [[0.31, -0.25, 0.085], [0.37, -0.33, 0.075], [0.46, -0.385, 0.07, tip], [0.55, -0.385, 0.068, tip], [0.62, -0.37, 0.046, tip]],
-    curl: [[0.35, -0.25, 0.1], [0.41, -0.29, 0.115], [0.48, -0.295, 0.125], [0.535, -0.255, 0.125, tip], [0.53, -0.195, 0.115, tip], [0.5, -0.165, 0.07, tip]],
-    brush: [[0.3, -0.25, 0.09], [0.305, -0.32, 0.14], [0.335, -0.41, 0.175], [0.385, -0.49, 0.18], [0.44, -0.555, 0.14, c.tailTip ?? c.pale], [0.49, -0.605, 0.07, c.tailTip ?? c.pale]],
-    puff: undefined,
-  }
-  return beastOfRings(animal(c), {
-    coat: c.coat, paws: c.paws, mouth: 'noseDark', muzzled: c.pale, skull: [0.4, 0.335, 0.33, 0.61, 0.165], muzzle: [c.ears === 'fox' ? 0.145 : 0.19, 0.115, 0.56, c.ears === 'fox' ? 0.402 : short ? 0.36 : 0.378],
-    trunk: { from: -0.285, to: 0.235, hind: [0.31 * w, 0.3 * w, 0.285], waist: [0.3 * w, 0.29 * w, 0.285], chest: [0.3 * w, 0.29 * w, 0.29] },
-    legs: [0.09, 0.12, 0.095, -0.14, 0.98], form: 0.5, brow: 0.3, earTip: c.ears === 'round' ? undefined : c.earTip, tail: tails[c.tail],
-  })
-}
-
 const characters: HabitatTheme['characters'] = {
   ...Object.fromEntries(Object.entries(coats).map(([name, c]) => [name, animal(c)])),
-  ...Object.fromEntries(Object.entries(coats).map(([name, c]) => [`${name}Rings`, animalOfRings(c)])),
+  ...Object.fromEntries(Object.entries(coats).map(([name, c]) => [`${name}Rings`, inRings(animal(c))])),
 }
 
 // ---- The room: 9 by 7 metres round the origin; walls 2.8 high ----

@@ -7,11 +7,10 @@
  * stand at +x, where the morning sun is.
  */
 import {
-  ball, box, curtain, cushion, drape, leaves, mesh, pair, part, petal, pill, r3, ring, rod, say, times, tip,
+  ball, box, curtain, cushion, drape, inRings, leaves, mesh, pair, part, petal, pill, r3, ring, rod, say, times, tip,
   turned, wire,
   type Extra,
 } from './habitat-build'
-import { personOfRings } from './habitat-ring-bodies'
 import type { HabitatTheme, ThemeCharacter, ThemePart, ThemePlacement, ThemeStation, Vec2, Vec3 } from './habitat-theme'
 
 // ---- People: feet at the origin, facing +z, their left at +x ----
@@ -223,15 +222,7 @@ const outfits: Record<string, Outfit> = {
 const people = Object.fromEntries(Object.entries(outfits).map(([name, outfit]) => [name, person(outfit)]))
 people.ops.joints.hat = { ...people.ops.joints.hair }
 
-/** The same person with a body of rings, on trial beside the melted one (docs/features/habitat-rings). */
-function onTrial(name: string): ThemeCharacter {
-  const { tall = 1, wide = 1, belly = 0, skin, top, sleeves = top, cuffs = sleeves, bottom, shoes, extras } = outfits[name], old = people[name]
-  const body = old.parts.slice(0, -extras.length)
-  // Lips, soles and thumbs stay parts of their own.
-  const kept = body.filter((p) => p.material === 'lips' || p.material === 'sole' || (p.shape === 'capsule' && p.material === skin))
-  return personOfRings(old, { tall, wide, belly, skin, top, sleeves, cuffs, bottom, shoes, flare: name === 'designer' ? 0.5 : 0 }, [...kept, ...old.parts.slice(-extras.length).filter((p) => p.joint !== 'shinL' && p.joint !== 'shinR')])
-}
-const characters: HabitatTheme['characters'] = { ...people, ...Object.fromEntries(Object.keys(outfits).map((name) => [`${name}Rings`, onTrial(name)])) }
+const characters: HabitatTheme['characters'] = { ...people, ...Object.fromEntries(Object.entries(people).map(([name, someone]) => [`${name}Rings`, inRings(someone)])) }
 
 // ---- Things ----
 

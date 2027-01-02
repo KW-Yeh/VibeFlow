@@ -24,7 +24,7 @@ export interface Melted {
   own: Float32Array
 }
 
-interface Field {
+export interface PartField {
   part: ThemePart
   /** World to part, row by row. */
   m: Float64Array
@@ -35,7 +35,7 @@ interface Field {
   distance(x: number, y: number, z: number): number
 }
 
-function compile(part: ThemePart, cell: number): Field {
+export function partField(part: ThemePart, cell: number): PartField {
   const e = partMatrix(part).elements
   const [ax, ay, az] = part.at ?? [0, 0, 0]
   const m = Float64Array.from([
@@ -70,7 +70,7 @@ function compile(part: ThemePart, cell: number): Field {
     return Math.sqrt(a * a + b * b) + Math.min(Math.max(dr, dy), 0) - r
   }
 
-  let distance: Field['distance']
+  let distance: PartField['distance']
   switch (part.shape) {
     case 'box': {
       const r = Math.min(flat, Math.max(cell * 0.6, (part.round ?? 0.2) * flat))
@@ -123,13 +123,13 @@ function compile(part: ThemePart, cell: number): Field {
   }
 }
 
-const join = (a: number, b: number, k: number) => {
+export const join = (a: number, b: number, k: number) => {
   const h = k - Math.abs(a - b)
   return h <= 0 ? Math.min(a, b) : Math.min(a, b) - (h * h) / (4 * k)
 }
 
 /** Smooth union of the listed fields. */
-function union(fields: Field[], list: ArrayLike<number>, n: number, x: number, y: number, z: number): number {
+function union(fields: PartField[], list: ArrayLike<number>, n: number, x: number, y: number, z: number): number {
   let d = 1e9, k = 0
   for (let i = 0; i < n; i++) {
     const f = fields[list[i]], own = f.distance(x, y, z)
@@ -164,8 +164,8 @@ export function melt(group: MeltGroup, cell: number): Melted {
 const shapeOnly = ({ shape, size, at, turn, round, taper, tube, profile, blend }: ThemePart) => [shape, size, at, turn, round, taper, tube, profile, blend]
 
 function compute(group: MeltGroup, cell: number): Melted {
-  const own = group.own.map((part) => compile(part, cell))
-  const parent = group.parent?.parts.map((part) => compile(part, cell)) ?? []
+  const own = group.own.map((part) => partField(part, cell))
+  const parent = group.parent?.parts.map((part) => partField(part, cell)) ?? []
   const fields = [...own, ...parent]
   const pivot = group.parent?.pivot ?? [0, 0, 0]
   const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]

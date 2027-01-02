@@ -37,6 +37,9 @@ export function turned(profile: Vec2[], at: Vec3, material: string, extra?: Extr
   return part('lathe', [wide * 2, tall, wide * 2], [at[0], at[1] + tall / 2, at[2]], material, { profile: profile.map(([r, y]) => [r3(r / wide), r3(y / tall)] as Vec2), ...extra })
 }
 
+/** A character with its melted body drawn as rings, on trial beside itself (docs/features/habitat-rings). */
+export const inRings = (old: ThemeCharacter): ThemeCharacter => ({ ...old, label: `${old.label}（環形試作）`, rings: true, trial: true })
+
 /** A wire, stalk or handle through points given in metres. */
 export function wire(points: Vec3[], thick: number, material: string, extra?: Extra): ThemePart {
   const low = [0, 1, 2].map((i) => Math.min(...points.map((p) => p[i]))), high = [0, 1, 2].map((i) => Math.max(...points.map((p) => p[i])))

@@ -28,6 +28,15 @@ export interface RingSkin {
   chart?: Chart
 }
 
+/** Another surface this one is laid onto once it is rounded off, and whose colours it takes. */
+export interface Wrap {
+  /** Only to see how it will fit: a round less of rounding off. */
+  draft?: boolean
+  materials: string[]
+  settle(at: Vec3[], near: number[][], weights: (i: number) => ArrayLike<number>, joints: string[], rounds: number): void
+  shares(at: Vec3, weights: ArrayLike<number>, joints: string[]): number[]
+}
+
 type V = readonly [number, number, number]
 const sub = (a: V, b: V): Vec3 => [a[0] - b[0], a[1] - b[1], a[2] - b[2]]
 const dot = (a: V, b: V) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
@@ -78,11 +87,16 @@ function directions(limb: ThemeLimb): Vec3[] {
   })
 }
 
+/** The two ways across a limb that runs `along`: `size[0]` lies along x wherever the limb does not itself run that way. */
+export function ringFrame(along: V): [side: Vec3, up: Vec3] {
+  const aside: Vec3 = Math.abs(along[0]) > 0.85 ? [0, 0, -Math.sign(along[0])] : [1, 0, 0]
+  const k = dot(aside, along), side = unit([aside[0] - along[0] * k, aside[1] - along[1] * k, aside[2] - along[2] * k])
+  return [side, cross(along, side)]
+}
+
 /** Points of one ring, anticlockwise seen from ahead of it, starting at its top (or front, for a limb that hangs down). */
 function ringPoints(at: Vec3, size: readonly [number, number], along: Vec3, count: number): Vec3[] {
-  // `size[0]` lies along x wherever the limb does not itself run that way.
-  const aside: Vec3 = Math.abs(along[0]) > 0.85 ? [0, 0, -Math.sign(along[0])] : [1, 0, 0]
-  const k = dot(aside, along), side = unit([aside[0] - along[0] * k, aside[1] - along[1] * k, aside[2] - along[2] * k]), up = cross(along, side)
+  const [side, up] = ringFrame(along)
   // Rounding off pulls a ring in; it starts that much wider.
   const wide = 1 / (2 / 3 + Math.cos((Math.PI * 2) / count) / 3)
   return Array.from({ length: count }, (_, i) => {
@@ -381,7 +395,7 @@ function eased(at: Vec3[], near: number[][], i: number): Vec3 {
 }
 
 /** Where a limb leaves its host the surface can fold over itself; those spots, and a little round them, are eased until they lie flat. */
-function unfold(body: Cage): void {
+function unfold(body: Cage, rounds = 80): void {
   const { faces } = body, near = neighbours(body), normals = facing(body), own: number[][] = body.at.map(() => [])
   faces.forEach((face, f) => { for (const v of face) own[v].push(f) })
   const lean = ([a, b, c, d]: number[]) => cross(sub(body.at[c], body.at[a]), sub(body.at[d], body.at[b]))
@@ -392,7 +406,7 @@ function unfold(body: Cage): void {
   const loose = new Set<number>()
   // Only what was moved can have changed, so after the first look only that is looked at.
   let look: Iterable<number> = faces.keys()
-  for (let round = 0; round < 80; round++) {
+  for (let round = 0; round < rounds; round++) {
     let any = false
     for (const f of look) {
       if (flat(faces[f])) continue
@@ -440,20 +454,24 @@ function laidOut(levels: Cage[], at: Vec3[]): Chart {
   return { uv: Float32Array.from(uv), of: Int32Array.from(of), levels: levels.map(({ faces }, i) => triangles(faces, at, named[i])) }
 }
 
-export function ringSkin(skin: ThemeSkin, pivots: Record<string, Vec3>): RingSkin {
-  const cage = ringCage(skin, pivots), { joints, materials } = cage
+export function ringSkin(skin: ThemeSkin, pivots: Record<string, Vec3>, wrap?: Wrap): RingSkin {
+  const cage = ringCage(skin, pivots), { joints } = cage, materials = wrap?.materials ?? cage.materials
   blendJoints(cage, joints.length, 3)
   // The points of each round come first in the next, so the coarser levels lie on the finest one.
-  const once = subdivide(cage), twice = subdivide(once)
-  unfold(twice)
-  carve(twice, skin)
-  unfold(twice)
+  const once = subdivide(cage)
+  const laid = (body: Cage, rounds: number) => { wrap!.settle(body.at, neighbours(body), (i) => body.traits[i].subarray(0, joints.length), joints, rounds); unfold(body, 10) }
+  // Most of the way with few points; the many only finish it.
+  if (wrap) laid(once, 6)
+  const twice = wrap?.draft ? once : subdivide(once)
+  if (wrap) { if (!wrap.draft) laid(twice, 2) }
+  else { unfold(twice); carve(twice, skin); unfold(twice) }
+  const moves = (i: number) => twice.traits[i].subarray(0, joints.length)
   const { at, traits } = twice, count = at.length, normals = facing(twice)
   const shares = new Float32Array(count * materials.length), weights = new Float32Array(count * joints.length)
   // With a picture of its own the spots are painted there, finer than the points lie.
   const paint = skin.coat ? [] : mirrored(skin.paint)
   for (let i = 0; i < count; i++) {
-    const own = Array.from(traits[i].subarray(joints.length, joints.length + materials.length))
+    const own = wrap ? wrap.shares(at[i], moves(i), joints) : Array.from(traits[i].subarray(joints.length, joints.length + materials.length))
     for (const spot of paint) {
       const d = Math.hypot(...at[i].map((v, k) => (v - spot.at[k]) / (spot.size[k] / 2)))
       const k = 1 - smooth((d - 0.75) / 0.4)
@@ -465,7 +483,7 @@ export function ringSkin(skin: ThemeSkin, pivots: Record<string, Vec3>): RingSki
   return {
     position: Float32Array.from(at.flat()), normal: Float32Array.from(normals.flat()),
     levels: [twice, once, cage].map(({ faces }) => triangles(faces, at)), joints, materials, weights, shares,
-    thin: Float32Array.from(traits, (t) => t[t.length - 1]), open: openness(twice, normals),
+    thin: Float32Array.from(traits, (t) => t[t.length - 1]), open: wrap?.draft ? new Float32Array(count).fill(1) : openness(twice, normals),
     ...(skin.coat ? { chart: laidOut([twice, once, cage], at) } : {}),
   }
 }

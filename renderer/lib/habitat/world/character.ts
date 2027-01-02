@@ -6,9 +6,10 @@ import { MeshBuffer, type Stuff } from './buffer'
 import { combed, pictureOf, type Picture } from './coat'
 import { apparent, centreOf, drawLevels, type Level } from './levels'
 import { FINE_SHELLS, FUR_SHELLS, type MaterialKit } from './materials'
-import { melt, meltArea } from './melt'
+import { melt, meltArea, partField } from './melt'
 import { clamp, smooth } from './noise'
 import { addPart, melts, toned } from './parts'
+import { refined } from './refine'
 import { expandParts } from './repeat'
 import { ringSkin } from './rings'
 import { simplify } from './simplify'
@@ -46,7 +47,7 @@ export function characterMaker(theme: HabitatTheme, kit: MaterialKit, stuffOf: (
   const builds = new Map<string, Build>()
 
   const make = (key: string): Build => {
-    const character = theme.characters[key]
+    const better = refined(theme, theme.characters[key]), character = better?.character ?? theme.characters[key]
     const names = ['body', ...Object.keys(character.joints).filter((name) => name !== 'body')]
     const pivots = names.map((name) => character.joints[name]?.pivot ?? [0, 0, 0]) as [number, number, number][]
     const parents = names.map((name, i) => (i === 0 ? -1 : Math.max(0, names.indexOf(character.joints[name].parent ?? 'body'))))
@@ -75,7 +76,10 @@ export function characterMaker(theme: HabitatTheme, kit: MaterialKit, stuffOf: (
     const bare = (x: number, y: number, z: number) => eyes.reduce((k, eye) => Math.min(k, smooth(eye.size * 0.55, eye.size * 1.5, Math.hypot(x - eye.at[0], y - eye.at[1], z - eye.at[2]))), 1)
 
     if (character.skin) {
-      const skin = ringSkin(character.skin, Object.fromEntries(names.map((name, i) => [name, pivots[i]])))
+      const skin = better?.skin ?? ringSkin(character.skin, Object.fromEntries(names.map((name, i) => [name, pivots[i]])))
+      // Hair keeps off a nose, a collar, a bell: whatever hard stands on the body.
+      const hard = better ? character.parts.filter((p) => !['tube', 'petal', 'mesh', 'foliage', 'text', 'drape', 'curtain', 'cushion'].includes(p.shape) && !p.repeat && stuff(p.material).surface !== 'fur').map((p) => partField(p, 1e-4)) : []
+      const clear = (p: number[], hair: number) => hard.reduce((k, f) => Math.min(k, smooth(hair * 0.1, hair * 0.7, f.distance(p[0], p[1], p[2]))), 1)
       const bones = skin.joints.map(boneOf), stuffs = skin.materials.map(stuff), start = solid.count
       const { chart } = skin, comb = character.skin.coat ? combed(character.skin.coat, skin.position, skin.normal) : null
       const { grain } = stuffs[skin.materials.indexOf(character.skin.limbs[0].material)]
@@ -93,14 +97,14 @@ export function characterMaker(theme: HabitatTheme, kit: MaterialKit, stuffOf: (
           if (s.surface === 'fur') coat += Math.min(s.grain * 0.2, skin.thin[v] * 0.22) * w
         })
         // Hollows are darker and their hair shorter, or the coat would fill them up again.
-        const open = skin.open[v]
-        if (!chart) for (let k = 0; k < 3; k++) { mixed.a[k] *= 0.6 + 0.4 * open; mixed.b[k] *= 0.6 + 0.4 * open }
+        const open = skin.open[v], shade = better ? 0.85 + 0.15 * open : 0.6 + 0.4 * open
+        if (!chart) for (let k = 0; k < 3; k++) { mixed.a[k] *= shade; mixed.b[k] *= shade }
         solid.vertex(p, n, p.map((c) => c / grain), n, mixed, open)
         // The graphics card takes four joints for each point; the four that matter most.
         for (const one of own) one.weight = skin.weights[v * own.length + one.j]
         const four = [...own].sort((a, b) => b.weight - a.weight).slice(0, 4), sum = four.reduce((s, one) => s + one.weight, 0) || 1
         for (let k = 0; k < 4; k++) { solid.bones.push(four[k]?.bone ?? 0); solid.weights.push((four[k]?.weight ?? 0) / sum) }
-        solid.fur.push(coat * bare(p[0], p[1], p[2]) * (0.25 + 0.75 * open) * (comb?.length[v] ?? 1))
+        solid.fur.push(coat * bare(p[0], p[1], p[2]) * (0.25 + 0.75 * open) * (comb?.length[v] ?? 1) * (coat > 0 && hard.length ? Math.max(0.3, clear(p, coat)) : 1))
         if (chart && comb) { solid.place.push(chart.uv[i * 2], chart.uv[i * 2 + 1]); solid.lie.push(comb.lie[v * 3], comb.lie[v * 3 + 1], comb.lie[v * 3 + 2]) }
       }
       if (chart && comb) {
@@ -112,7 +116,14 @@ export function characterMaker(theme: HabitatTheme, kit: MaterialKit, stuffOf: (
       }
       const index = chart?.levels ?? skin.levels
       for (const v of index[0]) nearSkin.push(start + v)
-      for (const v of index[1]) { nearCoat.push(start + v); levels[1].push(start + v) }
+      // Where a small patch would fall between its points the coat is as fine as the skin.
+      const tone = (v: number, k: number) => solid.a[(start + v) * 4 + k]
+      for (let f = 0; f < index[1].length; f += 6) {
+        const few = index[1].slice(f, f + 6), many = index[0].slice(f * 4, f * 4 + 24)
+        const spread = better ? Math.max(...[0, 2].map((k) => { const all = many.map((v) => tone(v, k)); return Math.max(...all) - Math.min(...all) })) : 0
+        for (const v of spread > 28 ? many : few) nearCoat.push(start + v)
+        for (const v of few) levels[1].push(start + v)
+      }
       for (const v of index[2]) levels[2].push(start + v)
     }
 
@@ -188,7 +199,7 @@ export function characterMaker(theme: HabitatTheme, kit: MaterialKit, stuffOf: (
     const placed = () => { if (picture) while (solid.lie.length < solid.count * 3) { solid.place.push(-1, -1); solid.lie.push(0, 0, 0) } }
     placed()
     const fineEye = (eye: NonNullable<typeof character.eyes>[number], i: number) => {
-      const iris = stuff(eye.iris!), r = eye.size / 2, side = Math.sign(eye.at[0])
+      const iris = eye.iris ? stuff(eye.iris) : EYE, r = eye.size / 2, side = Math.sign(eye.at[0])
       /** Rows of points by turn and lift, on every level alike: an eye is small and there are two. */
       const sheet = (rows: number, cols: number, bone: number, s: (row: number) => Stuff, point: (u: number, v: number) => { way: number[]; far: number }, eyeball: boolean) => {
         const first = solid.count
@@ -196,7 +207,7 @@ export function characterMaker(theme: HabitatTheme, kit: MaterialKit, stuffOf: (
           const { way, far } = point(x / cols, y / rows), turn = eyeball ? 0.24 * side : 0, c = Math.cos(turn), d = Math.sin(turn)
           solid.vertex(way.map((w, k) => eye.at[k] + w * far), way, eyeball ? [c * way[0] - d * way[2], way[1], d * way[0] + c * way[2]] : way.map((w) => w * 0.2), way, s(y), 1, turn)
           solid.bones.push(bone, 0, 0, 0); solid.weights.push(1, 0, 0, 0); solid.fur.push(0)
-          solid.place.push(eyeball ? -2 : -1, -1); solid.lie.push(0, 0, 0)
+          if (picture) { solid.place.push(eyeball ? -2 : -1, -1); solid.lie.push(0, 0, 0) }
         }
         for (let y = 0; y < rows; y++) for (let x = 0; x < cols; x++) {
           const a = first + y * (cols + 1) + x, b = a + 1, c = a + cols + 1, d = c + 1
@@ -205,7 +216,8 @@ export function characterMaker(theme: HabitatTheme, kit: MaterialKit, stuffOf: (
         }
       }
       const black: Stuff = { ...EYE, layer: plainLayer, a: [14, 9, 8, 10], b: [14, 9, 8, 0] }
-      sheet(20, 28, names.length + i, () => ({ ...black, a: [iris.a[0], iris.a[1], iris.a[2], 10] }), (u, v) => {
+      if (!picture || !eye.iris) ball(eye, i)
+      else sheet(20, 28, names.length + i, () => ({ ...black, a: [iris.a[0], iris.a[1], iris.a[2], 10] }), (u, v) => {
         // Seen from ahead: the pole looks forward, where the iris needs its points.
         const a = u * Math.PI * 2, b = v * Math.PI * 0.72
         return { way: [Math.sin(b) * Math.cos(a), Math.sin(b) * Math.sin(a), Math.cos(b)], far: r }
@@ -219,13 +231,13 @@ export function characterMaker(theme: HabitatTheme, kit: MaterialKit, stuffOf: (
         return { way: [c * x + d * z, Math.cos(along) * Math.sin(lift), c * z - d * x], far: r * (v < 0.12 ? 0.95 + (v / 0.12) * 0.13 : 1.06 + 0.03 * Math.sin(Math.min(1, over * 5) * Math.PI)) }
       }, false)
     }
-    eyes.forEach((eye, i) => {
-      if (picture && eye.iris) return fineEye(eye, i)
+    const ball = (eye: NonNullable<typeof character.eyes>[number], i: number) => {
       const tag = () => { solid.bones.push(names.length + i, 0, 0, 0); solid.weights.push(1, 0, 0, 0); solid.fur.push(0) }
       plain({ shape: 'sphere', size: [eye.size, eye.size, eye.size], at: eye.at, material: '' }, { ...EYE, layer: plainLayer }, 0.8, tag)
       const r = eye.size * 0.5
       plain({ shape: 'sphere', size: [r * 0.5, r * 0.5, r * 0.3], at: [eye.at[0] + r * 0.28, eye.at[1] + r * 0.42, eye.at[2] + r * 0.82], material: '' }, { ...GLINT, layer: plainLayer }, 0.4, tag)
-    })
+    }
+    eyes.forEach((eye, i) => (eye.lid || (picture && eye.iris) ? fineEye(eye, i) : ball(eye, i)))
 
     placed()
     // The coat reuses the skin's vertices; only its triangles are its own.
@@ -256,7 +268,7 @@ export function characterMaker(theme: HabitatTheme, kit: MaterialKit, stuffOf: (
   return {
     build(key, accent) {
       const known = Object.hasOwn(theme.characters, key) ? key : Object.keys(theme.characters)[0]
-      const character = theme.characters[known]
+      const character = refined(theme, theme.characters[known])?.character ?? theme.characters[known]
       let build = builds.get(known)
       if (!build) { build = make(known); builds.set(known, build) }
 
@@ -329,7 +341,7 @@ export function characterMaker(theme: HabitatTheme, kit: MaterialKit, stuffOf: (
         root,
         joints: Object.fromEntries(build.names.map((name, i) => [name, bones[i]])),
         eyes,
-        lids: lids.map((lid, i) => (build.picture && character.eyes![i].iris && character.eyes![i].lid ? lid : null)),
+        lids: lids.map((lid, i) => (character.eyes![i].lid ? lid : null)),
         dispose() {
           root.removeFromParent()
           skeleton.dispose()

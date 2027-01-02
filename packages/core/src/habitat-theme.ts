@@ -229,6 +229,8 @@ export interface ThemeCharacter {
   /** With a `skin`, only what is not one with the body: a collar, a nose. */
   parts: ThemePart[]
   skin?: ThemeSkin
+  /** Draws the melted body as one skin of rings, which bends better and has eyes that close. Left as it is where that does not come out well. */
+  rings?: boolean
   /** Where each joint turns, from the character's origin at its feet. `body` needs no entry; a parent defaults to `body`. */
   joints: Record<string, { pivot: Vec3; parent?: string }>
   /** Eyes: small dark glossy spheres that blink. With the material of its `iris` an eye has an iris and a pupil; with that of its `lid`, lids that close. */
@@ -517,7 +519,7 @@ const themeCheck = shape({
   characters: named(shape({
     label: text(20, 1), gait: oneOf(GAITS), height: num(0.1, 10), parts: list(part, L.partsPerObject, 1),
     joints: named(shape({ pivot: at3 }, { parent: key }), 32),
-  }, { eyes: list(shape({ at: at3, size: num(0.002, 1) }, { joint: key, iris: key, lid: key }), 8), speed: num(0.05, 5), skin, trial: yes }), L.characters, 1),
+  }, { eyes: list(shape({ at: at3, size: num(0.002, 1) }, { joint: key, iris: key, lid: key }), 8), speed: num(0.05, 5), skin, rings: yes, trial: yes }), L.characters, 1),
   placements: list(placement, L.placements),
   stations: list(shape({ at: at3, pose: oneOf(POSES) }, { turn, seat: num(0, 5), activity: text(20), props: list(placement, 24) }), L.stations, 1),
   roam: list(rect, 12, 1),

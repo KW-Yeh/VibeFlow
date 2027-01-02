@@ -3,9 +3,9 @@
  * Data only. Agents that design a theme read the JSON this makes, so small
  * helpers may repeat a shape but the result stays plain values.
  */
-import { beastOfRings, henOfRings, duckOfRings, shibaOfRings } from './habitat-ring-bodies'
+import { shibaOfRings } from './habitat-ring-bodies'
 import {
-  ball, bloom, box, cone, curtain, cushion, drape, eyes, face, leaves, mesh, pair, pairJoints, part, petal,
+  ball, bloom, box, cone, curtain, cushion, drape, eyes, face, inRings, leaves, mesh, pair, pairJoints, part, petal,
   pill, r3, RAD, ring, rod, say, shingles, tip, turned, wire,
 } from './habitat-build'
 import type { HabitatTheme, ThemeCharacter, ThemePart, ThemePlacement, Vec2, Vec3 } from './habitat-theme'
@@ -311,44 +311,10 @@ const duck: ThemeCharacter = {
   eyes: eyes(0.083, 0.725, 0.287, 0.036),
 }
 
-/** The same animals with bodies of rings, on trial beside the ones of melted parts (docs/features/habitat-rings). */
+/** The same animals with bodies of rings, on trial beside the ones of melted parts (docs/features/habitat-rings). The shiba's was made by hand. */
 const onTrial: Record<string, ThemeCharacter> = {
   shibaRings: shibaOfRings(shiba),
-  catRings: beastOfRings(cat, {
-    coat: 'greyCoat', paws: 'whiteCoat', skull: [0.33, 0.27, 0.27, 0.63, 0.25], muzzle: [0.13, 0.085, 0.578, 0.412],
-    trunk: { from: -0.36, to: 0.3, hind: [0.25, 0.265, 0.35], waist: [0.225, 0.235, 0.35], chest: [0.25, 0.275, 0.35] },
-    legs: [0.07, 0.15, 0.08, -0.2, 0.84],
-    tail: [[0.43, -0.32, 0.085], [0.5, -0.4, 0.078], [0.62, -0.445, 0.074], [0.73, -0.44, 0.074, 'charcoalCoat'], [0.82, -0.405, 0.074, 'charcoalCoat'], [0.88, -0.375, 0.05, 'whiteCoat']],
-  }),
-  cowRings: beastOfRings(cow, {
-    coat: 'whiteCoat', hoof: 'hoof', skull: [0.44, 0.46, 0.46, 1.43, 1.0], muzzle: [0.35, 0.27, 1.285, 1.385], jaw: 0.045, muzzled: 'pinkSkin', mouth: 'pinkSkin',
-    trunk: { from: -0.83, to: 0.76, hind: [0.7, 0.74, 1.0], waist: [0.78, 0.8, 0.96], chest: [0.68, 0.8, 0.97] },
-    legs: [0.2, 0.42, 0.2, -0.5, 1.9], form: 0.8,
-    tail: [[1.18, -0.76, 0.1], [1.14, -0.88, 0.08], [0.98, -0.9, 0.066], [0.8, -0.895, 0.062], [0.68, -0.895, 0.085, 'blackCoat'], [0.57, -0.9, 0.125, 'blackCoat'], [0.48, -0.9, 0.07, 'blackCoat']],
-    sculpt: [{ at: [0, 0.6, -0.36], reach: 0.2, push: 0.07 }],
-  }),
-  sheepRings: beastOfRings(sheep, {
-    coat: 'wool', face: 'charcoalCoat', shank: 'charcoalCoat', hoof: 'hoof', skull: [0.27, 0.28, 0.32, 0.985, 0.55], muzzle: [0.16, 0.15, 0.905, 0.76],
-    trunk: { from: -0.62, to: 0.5, hind: [0.62, 0.58, 0.66], waist: [0.68, 0.64, 0.65], chest: [0.58, 0.58, 0.66] },
-    legs: [0.15, 0.2, 0.15, -0.32, 0.9], form: 0.2, top: 'wool',
-    tail: [[0.7, -0.56, 0.16], [0.66, -0.64, 0.17], [0.58, -0.68, 0.16], [0.51, -0.68, 0.09]],
-    // Lumps are what make it read as wool from across the yard.
-    sculpt: ([[0.14, 0.9, 0.2], [0.17, 0.88, 0], [0.16, 0.9, -0.2], [0.14, 0.88, -0.42], [0.28, 0.72, 0.28], [0.32, 0.7, 0.1], [0.33, 0.72, -0.1], [0.32, 0.7, -0.3], [0.26, 0.72, -0.48], [0.26, 0.53, 0.2], [0.3, 0.52, 0], [0.3, 0.52, -0.2], [0.24, 0.53, -0.42]] as Vec3[])
-      .map((at) => ({ at, reach: 0.115, push: 0.05, mirror: true })).concat([{ at: [0, 1.11, 0.5], reach: 0.14, push: 0.05, mirror: false }]),
-  }),
-  foxRings: beastOfRings(fox, {
-    coat: 'foxCoat', shank: 'charcoalCoat', paws: 'charcoalCoat', skull: [0.32, 0.275, 0.29, 0.76, 0.3], muzzle: [0.115, 0.095, 0.715, 0.58],
-    trunk: { from: -0.4, to: 0.34, hind: [0.25, 0.275, 0.45], waist: [0.23, 0.245, 0.45], chest: [0.265, 0.3, 0.45] },
-    legs: [0.075, 0.17, 0.085, -0.24, 0.84], earTip: 'charcoalCoat',
-    tail: [[0.5, -0.35, 0.1], [0.475, -0.43, 0.125], [0.43, -0.53, 0.19], [0.395, -0.64, 0.225], [0.375, -0.75, 0.21], [0.375, -0.84, 0.165, 'whiteCoat'], [0.385, -0.93, 0.09, 'whiteCoat']],
-  }),
-  pigRings: beastOfRings(pig, {
-    coat: 'pigSkin', hoof: 'hoof', skull: [0.42, 0.4, 0.38, 0.71, 0.48], muzzle: [0.21, 0.16, 0.69, 0.72], muzzled: 'pinkSkin', mouth: 'pinkSkin',
-    trunk: { from: -0.47, to: 0.44, hind: [0.52, 0.5, 0.485], waist: [0.55, 0.53, 0.475], chest: [0.5, 0.5, 0.5] },
-    legs: [0.14, 0.2, 0.14, -0.28, 1.2], form: 0.45, brow: 0.15,
-  }),
-  henRings: henOfRings(hen),
-  duckRings: duckOfRings(duck),
+  ...Object.fromEntries(Object.entries({ cat, cow, sheep, fox, pig, hen, duck }).map(([name, animal]) => [`${name}Rings`, inRings(animal)])),
 }
 
 // ---- Things ----

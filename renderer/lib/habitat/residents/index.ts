@@ -2,6 +2,7 @@ import * as THREE from 'three'
 
 import type { HabitatTheme } from '../../../../packages/core/src/habitat-theme'
 
+import { refined } from '../world/refine'
 import type { CharacterRig, LabelSpot, Resident, World } from '../contract'
 import { measureBody, type Body, type LegShape } from './body'
 import { createSteps, reachLeg, reachPaw, stepLegs, type ChainPose, type LegPose, type Steps } from './legs'
@@ -352,7 +353,9 @@ export function createResidents(scene: THREE.Scene): Residents {
   return {
     setTheme(next, built) {
       // Everything that can fail comes first: the engine keeps the old theme then.
-      const measured = Object.fromEntries(Object.entries(next.characters).map(([key, c]) => [key, measureBody(c)]))
+      // As it is drawn; only who is here is measured, for a body of rings takes a moment to make.
+      const measured: Record<string, Body> = {}
+      for (const key of Object.keys(next.characters)) { let body: Body | undefined; Object.defineProperty(measured, key, { enumerable: true, get: () => (body ??= measureBody(refined(next, next.characters[key])?.character ?? next.characters[key])) }) }
       const before = { theme, world, bodies }
       const old = [...dolls.values()]
       theme = next
