@@ -78,8 +78,8 @@ const BLEND_SECONDS = 0.38
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 const wrap = (a: number) => a - Math.PI * 2 * Math.round(a / (Math.PI * 2))
 
-/** How far an upper lid comes down, in turns about its eye. */
-const LID_SHUT = 1.95
+/** How far an upper lid comes down and the lower one, with the ball, up: they meet about the middle, where the line shows from above. */
+const LID_SHUT = 1.33, LID_RISE = 1.55
 
 export function createResidents(scene: THREE.Scene): Residents {
   const flock = createFlock()
@@ -333,9 +333,11 @@ export function createResidents(scene: THREE.Scene): Residents {
     rig.eyes.forEach((eye, i) => {
       const lid = rig.lids[i]
       if (lid) {
-        lid.rotation.x = LID_SHUT * (1 - open)
+        const shut = Math.max(0, 1 - open)
+        lid.rotation.x = LID_SHUT * shut
+        eye.rotation.x = -LID_RISE * shut
         // Shut, the ball draws back, or it stands out of the face like a bead.
-        eye.position.z = lid.position.z = THREE.MathUtils.lerp(lid.userData.shut, lid.userData.open, Math.min(1, open))
+        eye.position.z = lid.position.z = THREE.MathUtils.lerp(lid.userData.open, lid.userData.shut, shut)
         return
       }
       eye.scale.y = doll.eyeHeights[i] * open

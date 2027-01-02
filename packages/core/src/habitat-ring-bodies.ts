@@ -3,7 +3,7 @@
  * animals on four legs are that dog drawn out to their own measures, so its edge loops, joints and muscles come
  * along. Birds and people have rings of their own. Plain data comes out, as from habitat-build.ts.
  */
-import { ball, eyes, pair, pairJoints, pill, r3, RAD, ring } from './habitat-build'
+import { eyes, pairJoints, r3, RAD } from './habitat-build'
 import type { ThemeCharacter, ThemeLimb, ThemePart, ThemeRing, ThemeSkin, ThemeStroke, Vec2, Vec3 } from './habitat-theme'
 
 /** The dog the others on four legs are drawn from: a grown one, with every muscle in its place. */
@@ -198,8 +198,6 @@ export interface BeastMeasures {
   /** How strongly muscles show, and brows and cheeks. */
   form?: number
   brow?: number
-  /** Where its eyes are on the pattern's face. */
-  eye?: Vec3
   /** Root to tip: height, place ahead, thickness. */
   tail?: [y: number, z: number, thick: number, material?: string][]
   sculpt?: ThemeStroke[]
@@ -303,7 +301,7 @@ export function beastOfRings(old: ThemeCharacter, m: BeastMeasures): ThemeCharac
 
   const jawAt = old.parts.find((p) => p.joint === 'jaw')!.material
   const ear = old.parts.find((p) => p.joint === 'earL')!, eye = old.eyes![0].size
-  const eyeAt = onHead.at(m.eye ?? [0.091, 0.816, 0.447]).map((v, i) => r3(v + (i === 2 ? 0.014 * (m.skull[2] / 0.33) : 0))) as Vec3, k = eye / 0.05
+  const eyeAt = onHead.at([0.091, 0.816, 0.447]).map((v, i) => r3(v + (i === 2 ? 0.014 * (m.skull[2] / 0.33) : 0))) as Vec3, k = eye / 0.05
   const tail = m.tail?.map(([y, z, s, material]): ThemeRing => ({ at: [0, y, z], size: [s, s], ...(material ? { material } : {}) }))
   const limbs: ThemeLimb[] = [
     { ...DOG_TRUNK, material: coat, rings: as(trunk) },
@@ -370,79 +368,65 @@ export function beastOfRings(old: ThemeCharacter, m: BeastMeasures): ThemeCharac
 }
 
 /**
- * The shiba as a toy of itself: a big round head with a short muzzle, eyes low and wide apart, short thick legs. What
- * is fine about it is in the eyes, the hair and the edges of its patches; its shape stays simple.
+ * The shiba as it always looked, in a body of rings: every ring was measured off the melted one, and nothing is added to
+ * its face. Standing still it is the same dog, tidier; what is new shows when it moves, blinks and sleeps.
  */
 export function shibaOfRings(old: ThemeCharacter): ThemeCharacter {
-  const made = beastOfRings({
-    ...old,
-    parts: [
-      ring(0.33, 0.055, [0, 0.55, 0.225], 'accent', { turn: [22, 0, 0] }),
-      ball([0.062, 0.066, 0.06], [0, 0.475, 0.4], 'brass'),
-      ball([0.17, 0.16, 0.5], [0, 0.235, 0], 'creamCoat', { blend: 0.05 }),
-      ball([0.25, 0.25, 0.17], [0, 0.385, 0.305], 'creamCoat', { blend: 0.05 }),
-      ...pair(ball([0.21, 0.19, 0.21], [0.125, 0.645, 0.4], 'creamCoat', { joint: 'head', blend: 0.05 })),
-      ball([0.19, 0.13, 0.15], [0, 0.665, 0.5], 'creamCoat', { joint: 'head', blend: 0.04 }),
-      ball([0.066, 0.046, 0.044], [0, 0.716, 0.548], 'darkSkin', { joint: 'head' }),
-      ball([0.1, 0.045, 0.1], [0, 0.63, 0.48], 'creamCoat', { joint: 'jaw' }),
-      ...pair(pill([0.17, 0.17, 0.1], [0.142, 0.95, 0.285], 'shibaCoat', { joint: 'earL', turn: [0, 0, -16] })),
-    ],
-    joints: { ...old.joints, earL: { ...old.joints.earL, pivot: [0.125, 0.885, 0.285] }, earR: { ...old.joints.earR, pivot: [-0.125, 0.885, 0.285] } },
-    eyes: eyes(0, 0, 0, 0.078),
-  }, {
-    coat: 'shibaCoat', paws: 'creamCoat', skull: [0.47, 0.41, 0.4, 0.745, 0.29], muzzle: [0.155, 0.115, 0.675, 0.545],
-    trunk: { from: -0.34, to: 0.32, hind: [0.36, 0.36, 0.37], waist: [0.35, 0.35, 0.37], chest: [0.36, 0.37, 0.375] },
-    legs: [0.105, 0.165, 0.11, -0.2, 1.3], form: 0.3, brow: 0, jaw: 0.026, eye: [0.094, 0.778, 0.447],
-    tail: [[0.49, -0.3, 0.14], [0.545, -0.35, 0.16], [0.62, -0.375, 0.18], [0.69, -0.35, 0.185], [0.72, -0.285, 0.175], [0.695, -0.225, 0.15, 'creamCoat'], [0.65, -0.2, 0.095, 'creamCoat']],
-    // Cheeks like dumplings.
-    sculpt: [{ at: [0.175, 0.66, 0.36], reach: 0.13, push: 0.03, mirror: true }, { at: [0.15, 0.33, -0.16], reach: 0.11, push: 0.018, mirror: true }],
+  const made = beastOfRings(old, {
+    coat: 'shibaCoat', paws: 'creamCoat', skull: [0.374, 0.35, 0.33, 0.775, 0.31], muzzle: [0.137, 0.115, 0.725, 0.565],
+    trunk: { from: -0.365, to: 0.366, hind: [0.338, 0.36, 0.432], waist: [0.327, 0.366, 0.42], chest: [0.345, 0.375, 0.432] },
+    legs: [0.1, 0.165, 0.105, -0.215, 1.25], form: 0.25,
+    tail: [[0.545, -0.325, 0.125], [0.61, -0.362, 0.13], [0.69, -0.378, 0.142], [0.765, -0.355, 0.147], [0.8, -0.3, 0.142], [0.775, -0.245, 0.128, 'creamCoat'], [0.72, -0.215, 0.085, 'creamCoat']],
   })
-  const comb: NonNullable<ThemeSkin['coat']>['comb'] = [
-    // Face: short round the nose, out and down over the cheeks, back over the crown.
-    { at: [0.03, 0.69, 0.54], to: [0.1, 0.66, 0.47], reach: 0.05, length: 0.4, lay: 0.5, mirror: true },
-    { at: [0, 0.73, 0.5], to: [0, 0.82, 0.46], reach: 0.05, length: 0.4, lay: 0.55 },
-    { at: [0.12, 0.72, 0.46], to: [0.17, 0.74, 0.42], reach: 0.05, length: 0.45, lay: 0.6, mirror: true },
-    { at: [0, 0.86, 0.43], to: [0, 0.95, 0.27], reach: 0.11, length: 0.8, lay: 0.55 },
-    { at: [0.11, 0.84, 0.43], to: [0.16, 0.9, 0.3], reach: 0.07, length: 0.75, lay: 0.5, mirror: true },
-    { at: [0.13, 0.65, 0.43], to: [0.235, 0.62, 0.32], reach: 0.1, length: 1.45, lay: 0.4, mirror: true },
-    { at: [0.2, 0.76, 0.3], to: [0.2, 0.66, 0.18], reach: 0.1, length: 1.35, lay: 0.5, mirror: true },
-    { at: [0, 0.9, 0.16], to: [0, 0.7, 0.09], reach: 0.12, length: 1.1, lay: 0.5 },
-    { at: [0.13, 0.9, 0.285], to: [0.16, 1.02, 0.28], reach: 0.06, length: 0.5, lay: 0.6, mirror: true },
-    // Trunk: full in front, a little closer along the back.
-    { at: [0, 0.52, 0.33], to: [0, 0.3, 0.33], reach: 0.13, length: 1.6, lay: 0.45 },
-    { at: [0, 0.55, 0.12], to: [0, 0.54, -0.3], reach: 0.14, length: 1.1, lay: 0.6 },
-    { at: [0.17, 0.42, 0.16], to: [0.18, 0.34, -0.24], reach: 0.14, length: 1.15, lay: 0.55, mirror: true },
-    { at: [0, 0.2, 0.16], to: [0, 0.2, -0.2], reach: 0.1, length: 0.9, lay: 0.5 },
-    { at: [0.1, 0.42, -0.34], to: [0.13, 0.24, -0.28], reach: 0.09, length: 1.5, lay: 0.45, mirror: true },
-    // Legs and paws.
-    { at: [0.11, 0.24, 0.18], to: [0.105, 0.1, 0.19], reach: 0.08, length: 0.85, lay: 0.5, mirror: true },
-    { at: [0.12, 0.24, -0.2], to: [0.11, 0.1, -0.25], reach: 0.08, length: 0.85, lay: 0.5, mirror: true },
-    { at: [0.105, 0.09, 0.22], to: [0.105, 0.04, 0.32], reach: 0.07, length: 0.6, lay: 0.45, mirror: true },
-    { at: [0.11, 0.09, -0.22], to: [0.11, 0.04, -0.12], reach: 0.07, length: 0.6, lay: 0.45, mirror: true },
-    // A brush that follows the curl.
-    { at: [0, 0.5, -0.32], to: [0, 0.64, -0.4], reach: 0.1, length: 1.7, lay: 0.45 },
-    { at: [0, 0.64, -0.4], to: [0, 0.74, -0.3], reach: 0.1, length: 1.9, lay: 0.45 },
-    { at: [0, 0.74, -0.3], to: [0, 0.64, -0.17], reach: 0.09, length: 1.7, lay: 0.45 },
+  const head: ThemeRing[] = ([
+    [0.15, 0.775, 0.14, 0.12], [0.187, 0.78, 0.25, 0.235], [0.24, 0.785, 0.336, 0.305], [0.32, 0.772, 0.374, 0.355], [0.385, 0.757, 0.372, 0.312],
+    [0.44, 0.745, 0.33, 0.215], [0.487, 0.73, 0.168, 0.135], [0.525, 0.725, 0.137, 0.112], [0.562, 0.725, 0.085, 0.07],
+  ] as const).map(([z, y, w, h]) => ({ at: [0, y, z], size: [w, h] }))
+  // Plain under the hair: no sockets, lips or stop. The jaw is the ball it was.
+  const limbs = made.skin!.limbs.filter((limb, i) => i < 2 || (limb.joints[0] !== 'jaw' && limb.joints[0] !== 'head'))
+    .map((limb, i) => (i === 1 ? { ...limb, rings: head }
+      // An ear's foot, lifted to where it leaves the rounder head.
+      : limb.joints[0] === 'earL' ? { ...limb, rings: limb.rings.map((r, k) => (k ? r : { at: at3([r.at[0] + 0.002, r.at[1] + 0.022, r.at[2]]), size: two(r.size[0] * 0.95, r.size[1]) })) }
+        : limb))
+  const sculpt: ThemeStroke[] = [...made.skin!.sculpt!.filter((s) => s.at[1] < 0.64), 
+    // The round cheeks, and the flat of the face between them where the eyes sit.
+    { at: [0.13, 0.685, 0.42], reach: 0.085, push: 0.022, mirror: true },
+    { at: [0.1, 0.815, 0.43], to: [0.055, 0.82, 0.45], reach: 0.065, push: -0.015, mirror: true },
+    { at: [0.175, 0.69, 0.35], reach: 0.08, push: 0.01, mirror: true },
+    { at: [0.17, 0.815, 0.4], reach: 0.06, push: -0.014, mirror: true },
+    // Plain legs: thighs run into the flank and knees do not stick out.
+    { at: [0.17, 0.36, -0.1], reach: 0.1, push: 0.016, mirror: true },
+    { at: [0.12, 0.255, -0.09], reach: 0.085, push: -0.03, mirror: true },
+    { at: [0.11, 0.33, -0.36], reach: 0.07, push: -0.014, mirror: true },
   ]
-  const marks: NonNullable<ThemeSkin['coat']>['marks'] = [
-    { at: [0, 0.56, 0.1], to: [0, 0.54, -0.3], reach: 0.14, material: 'henFeather', soft: 1, strength: 0.3, ragged: 2 },
-    { at: [0, 0.94, 0.3], to: [0, 0.88, 0.14], reach: 0.14, material: 'henFeather', soft: 1, strength: 0.25, ragged: 2 },
-    // Round spots for brows, and ears pink inside.
-    { at: [0.088, 0.845, 0.49], reach: 0.045, material: 'creamCoat', soft: 0.5, ragged: 0.5, mirror: true },
-    { at: [0.136, 0.92, 0.33], to: [0.148, 0.965, 0.32], reach: 0.042, material: 'earSkin', soft: 0.45, ragged: 0.4, hair: 0.35, mirror: true },
-    { at: [0.12, 0.745, 0.46], reach: 0.062, material: 'shibaCoat', soft: 0.5, ragged: 0.8, mirror: true },
-    // A blush, and the smallest of smiles under the nose.
-    { at: [0.185, 0.665, 0.42], reach: 0.05, material: 'earSkin', soft: 1, strength: 0.45, ragged: 0.6, mirror: true },
-    { at: [0, 0.7, 0.558], to: [0, 0.682, 0.562], reach: 0.006, material: 'darkSkin', soft: 0.5, ragged: 0, hair: 0.15 },
-    ...[[0, 0.682, 0.562], [0.006, 0.674, 0.563], [0.017, 0.67, 0.562], [0.029, 0.673, 0.56], [0.036, 0.682, 0.556]].flatMap((at, i, all) => (i ? [{ at: all[i - 1] as Vec3, to: at as Vec3, reach: 0.0065, material: 'darkSkin', soft: 0.5, ragged: 0, hair: 0.15, mirror: true }] : [])),
-  ]
-  // Ears that are triangles still, with soft sides and a round tip.
-  const ear: ThemeRing[] = [
-    { at: [0.123, 0.885, 0.285], size: [0.2, 0.11] }, { at: [0.139, 0.945, 0.285], size: [0.152, 0.085] },
-    { at: [0.154, 1.01, 0.284], size: [0.088, 0.055] }, { at: [0.163, 1.05, 0.283], size: [0.032, 0.022] },
-  ]
-  const limbs = made.skin!.limbs.map((limb) => (limb.joints[0] === 'earL' ? { ...limb, rings: ear } : limb))
-  return { ...made, skin: { ...made.skin!, limbs, coat: { comb, marks } }, eyes: made.eyes!.map((eye) => ({ ...eye, at: at3([eye.at[0], eye.at[1], eye.at[2] - 0.016]), iris: 'darkWood', lid: 'shibaCoat' })) }
+  return {
+    ...made, parts: [...made.parts, ...old.parts.filter((p) => p.joint === 'jaw')],
+    skin: {
+      ...made.skin!, limbs, sculpt,
+      coat: {
+        comb: [
+          { at: [0.05, 0.72, 0.53], to: [0.19, 0.69, 0.36], reach: 0.09, length: 0.95, lay: 0.6, mirror: true },
+          // Plush on the crown, and a full breast that falls.
+          { at: [0, 0.9, 0.42], to: [0, 0.84, 0.46], reach: 0.11, length: 0.7, lay: 0.3 },
+          { at: [0, 0.56, 0.36], to: [0, 0.36, 0.34], reach: 0.12, length: 0.85, lay: 0.8 },
+          { at: [0, 0.62, 0.12], to: [0, 0.6, -0.3], reach: 0.14, lay: 0.9 },
+          { at: [0.17, 0.48, 0.16], to: [0.17, 0.4, -0.24], reach: 0.14, lay: 0.9, mirror: true },
+          { at: [0, 0.55, -0.34], to: [0, 0.7, -0.4], reach: 0.09, lay: 0.7 },
+          { at: [0, 0.7, -0.4], to: [0, 0.82, -0.3], reach: 0.09, lay: 0.7 },
+          { at: [0, 0.82, -0.3], to: [0, 0.7, -0.18], reach: 0.09, lay: 0.7 },
+        ],
+        marks: [
+          { at: [0, 0.56, 0.36], to: [0, 0.34, 0.34], reach: 0.15, material: 'creamCoat', soft: 0.45 },
+          { at: [0, 0.715, 0.56], to: [0, 0.715, 0.47], reach: 0.085, material: 'creamCoat', soft: 0.5 },
+          { at: [0.1, 0.7, 0.45], to: [0.15, 0.7, 0.38], reach: 0.09, material: 'creamCoat', soft: 0.5, mirror: true },
+          { at: [0.082, 0.868, 0.43], reach: 0.05, material: 'creamCoat', soft: 0.9, mirror: true },
+          // Hair keeps off the nose.
+          { at: [0, 0.75, 0.57], reach: 0.042, material: 'creamCoat', soft: 0.7, hair: 0.1 },
+        ],
+      },
+    },
+    eyes: eyes(0.087, 0.811, 0.459, 0.05).map((eye) => ({ ...eye, iris: 'darkSkin', lid: 'shibaCoat' })),
+  }
 }
 
 // ---- Birds ----

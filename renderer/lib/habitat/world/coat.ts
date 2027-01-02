@@ -28,7 +28,7 @@ export function combed(coat: NonNullable<ThemeSkin['coat']>, position: ArrayLike
   const count = position.length / 3, lie = new Float32Array(count * 3), length = new Float32Array(count)
   for (let i = 0; i < count; i++) {
     const p = [position[i * 3], position[i * 3 + 1], position[i * 3 + 2]], n = [normal[i * 3], normal[i * 3 + 1], normal[i * 3 + 2]]
-    let sum = 0.004, long = sum, flat = sum * 0.5
+    let sum = 0.004, long = sum, flat = sum * 0.9
     const way = DOWN.map((v) => v * sum)
     for (const s of strokes) {
       const off = sub(p, s.at), t = Math.min(1, Math.max(0, dot(off, s.run) / s.square))

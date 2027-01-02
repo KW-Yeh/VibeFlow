@@ -115,7 +115,6 @@ attribute vec3 hLie;
 varying vec2 vPlace;
 varying vec3 vHair;
 varying vec3 vEye;
-varying float vLong;
 #endif
 ${LOOK_HEAD}
 ${WIND}
@@ -266,7 +265,6 @@ uniform sampler2D uPicture;
 varying vec2 vPlace;
 varying vec3 vHair;
 varying vec3 vEye;
-varying float vLong;
 #endif
 #define HAB_OPEN vTN.w
 ${LOOK_HEAD}
@@ -344,11 +342,10 @@ if (isScreen) totalEmissiveRadiance = (vA.rgb * 0.35 + mix(vB.rgb, shown.rgb * s
 else totalEmissiveRadiance = diffuseColor.rgb * vFx.y;
 #ifdef HAB_PICTURE
 if (isEye) {
-  // A window and its echo, where they are in every portrait.
+  // A window, where it is in every portrait.
   vec2 at = normal.xy;
-  float glint = 1.0 - smoothstep(0.8, 1.0, length((at - vec2(-0.27, 0.36)) / vec2(0.2, 0.22)));
-  float echo = 1.0 - smoothstep(0.5, 1.0, length((at - vec2(0.3, -0.34)) / vec2(0.12, 0.11)));
-  totalEmissiveRadiance = vec3(1.1, 1.08, 1.04) * max(glint, echo * 0.55) * step(0.0, normal.z);
+  float glint = 1.0 - smoothstep(0.8, 1.0, length((at - vec2(-0.27, 0.36)) / vec2(0.17, 0.19)));
+  totalEmissiveRadiance = vec3(1.1, 1.08, 1.04) * glint * step(0.0, normal.z);
 }
 #endif
 `],
@@ -521,10 +518,8 @@ int s = gl_InstanceID;
 #ifdef HAB_PICTURE
 vShell = (float((s & 1) * 16 + (s & 2) * 4 + (s & 4) + ((s & 8) >> 2) + ((s & 16) >> 4)) + 1.0) / ${FINE_SHELLS}.0;
 if (hFur < 0.0005) vShell = 0.0;
-float lay = length(hLie);
-vLong = smoothstep(0.003, 0.014, hFur);
-// The flatter a hair lies the less it stands off; it bends over from root to tip.
-transformed += (normal * vShell * mix(1.0, 0.42, lay) + hLie * (0.35 * vShell + 0.85 * vShell * vShell)) * hFur;
+// It bends over from root to tip, the way it is combed.
+transformed += (normal * vShell + hLie * vShell * vShell * 0.75) * hFur;
 #else
 vShell = (float((s & 1) * 8 + (s & 2) * 2 + ((s & 4) >> 1) + ((s & 8) >> 3)) + 1.0) / ${FUR_SHELLS}.0;
 if (hFur < 0.0005) vShell = 0.0;
@@ -545,19 +540,14 @@ if (vShell <= 0.0) discard;
   vec2 uv = q.z >= q.x && q.z >= q.y ? vT.xy : q.x >= q.y ? vT.zy : vT.xz;
   vec2 ux = q.z >= q.x && q.z >= q.y ? dx.xy : q.x >= q.y ? dx.zy : dx.xz;
   vec2 uy = q.z >= q.x && q.z >= q.y ? dy.xy : q.x >= q.y ? dy.zy : dy.xz;
-  #ifdef HAB_PICTURE
-  const float FINER = 1.25;
-  uv *= FINER; ux *= FINER; uy *= FINER;
-  // Hairs gather in locks that end in points.
-  float tuft = textureGrad(uMaps, vec3(uv * 0.3 + 0.37, ${STRANDS_LAYER}.0), ux * 0.3, uy * 0.3).r;
-  #endif
   vec4 hair = textureGrad(uMaps, vec3(uv, ${STRANDS_LAYER}.0), ux, uy);
   // Far away a hair is less than a pixel; the coat closes up instead of shimmering.
   float fine = smoothstep(0.09, 0.03, length(ux) + length(uy));
   float grown = mix(0.8, hair.g, fine);
   #ifdef HAB_PICTURE
-  vec4 own = texture2D(uPicture, vPlace);
-  grown *= own.a * mix(1.0, 0.5 + 0.75 * tuft, vLong);
+  // A part beside the body has no place on its picture.
+  vec4 own = vPlace.x < 0.0 ? vec4(sqrt(mix(vA.rgb, vB.rgb, 0.3)), 1.0) : texture2D(uPicture, vPlace);
+  grown *= own.a;
   if (grown < 0.06) discard;
   #endif
   float cut = vShell / max(0.05, grown);
@@ -566,13 +556,10 @@ if (vShell <= 0.0) discard;
   float broad = texture(uMaps, vec3(vW.xz * 0.6 + vW.y * vec2(0.43, 0.31), ${MACRO_LAYER}.0)).r;
   diffuseColor.rgb = mix(vA.rgb, vB.rgb, saturate(hair.b * 0.5 + (hair.a - 0.5) + (broad - 0.5) * 0.8 + 0.1) * amount);
   #ifdef HAB_PICTURE
-  diffuseColor.rgb = own.rgb * own.rgb * (1.0 + 0.28 * (tuft - 0.5) * fine * vLong);
+  diffuseColor.rgb = own.rgb * own.rgb * (1.0 + 0.2 * (hair.b - 0.5) * amount * fine);
   #endif
   // Light goes on bouncing between pale hairs; dark ones swallow it.
   float root = mix(0.42, 0.8, smoothstep(0.05, 0.7, dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1))));
-  #ifdef HAB_PICTURE
-  root = mix(0.94, root, vLong);
-  #endif
   diffuseColor.rgb *= mix(mix(0.85, root, fine), mix(1.06, 1.16, fine), vShell) * (1.0 + 0.24 * (hair.b - 0.5) * fine);
   habDetail = vec4(hair.b, 0.0, fine, 0.0);
 }
