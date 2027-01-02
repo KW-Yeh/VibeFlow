@@ -21,9 +21,8 @@ test('a body of rings is one closed surface, facing out, the same on both sides'
     sides.add(key)
   })
   for (const key of sides) assert.ok(sides.has(key.split('>').reverse().join('>')), `side ${key} has nothing beside it`)
-  // All but the ends of limbs are squares: that is what lets the rings run through.
-  assert.ok(cage.faces.filter((f) => f.length !== 4).length <= 12)
-
+  // Squares only, which is what lets the rings run through; and no ring pulled into a zigzag by what closes it.
+  assert.ok(cage.faces.every((f) => f.length === 4))
   assert.equal(new Set(cage.faces.flat()).size, cage.at.length, 'every point is part of it')
 
   const at = (i) => [...skin.position.slice(i * 3, i * 3 + 3)]

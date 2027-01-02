@@ -202,6 +202,30 @@ export function ringCage(skin: ThemeSkin, pivots: Record<string, Vec3>): Cage & 
     }
     return best
   }
+  /** Closes the end of a limb with squares as well: one many-sided face there would pull its ring into a zigzag. */
+  const cap = (loop: readonly number[], out: Vec3, size: readonly [number, number]) => {
+    const n = loop.length, across = Math.max(2, 2 * Math.round(n / 8)), down = n / 2 - across, rim = (i: number) => loop[(i - across / 2 + 2 * n) % n]
+    const grid = Array.from({ length: down + 1 }, (_, r) => Array.from({ length: across + 1 }, (_, c) => (
+      r === 0 ? rim(c) : c === across ? rim(across + r) : r === down ? rim(2 * across + down - c) : c === 0 ? rim(2 * (across + down) - r) : -1)))
+    for (let r = 1; r < down; r++) for (let c = 1; c < across; c++) {
+      // Spread evenly between the four sides.
+      const u = c / across, v = r / down
+      const mixed: [number, number][] = [
+        [grid[r][0], 1 - u], [grid[r][across], u], [grid[0][c], 1 - v], [grid[down][c], v],
+        [grid[0][0], -(1 - u) * (1 - v)], [grid[0][across], -u * (1 - v)], [grid[down][0], -(1 - u) * v], [grid[down][across], -u * v],
+      ]
+      const p: Vec3 = [0, 0, 0], t = new Float64Array(traits[loop[0]].length)
+      for (const [i, w] of mixed) { for (let k = 0; k < 3; k++) p[k] += at[i][k] * w; for (let k = 0; k < t.length; k++) t[k] += traits[i][k] * w }
+      // Rounded, not cut off.
+      const dome = 2 * (size[0] + size[1]) * u * (1 - u) * v * (1 - v)
+      for (let k = 0; k < 3; k++) p[k] += out[k] * dome
+      grid[r][c] = at.length
+      at.push(p); traits.push(t)
+    }
+    for (let r = 0; r < down; r++) for (let c = 0; c < across; c++) caps.push([grid[r][c], grid[r][c + 1], grid[r + 1][c + 1], grid[r + 1][c]])
+  }
+  /** The other way round, with the same point first. */
+  const turnedBack = (loop: readonly number[]) => [loop[0], ...loop.slice(1).reverse()]
   const band = (a: readonly number[], b: readonly number[]) => a.map((_, i) => { const j = (i + 1) % a.length; return [a[i], a[j], b[j], b[i]] })
 
   limbs.forEach(({ limb, from, to }, n) => {
@@ -216,18 +240,18 @@ export function ringCage(skin: ThemeSkin, pivots: Record<string, Vec3>): Cage & 
     }))
     const rows: number[][][] = []
     let inwards = false
-    if (from === undefined) caps.push([...loops[0]].reverse())
+    if (from === undefined) cap(turnedBack(loops[0]), [-ways[0][0], -ways[0][1], -ways[0][2]], limb.rings[0].size)
     else {
       const loop = openUp(from, limb.open!, limb.rings[0].at)
       // A limb that goes inwards (an eye's socket) has its rings the other way round.
       const [a, b, c] = [at[loop[0]], at[loop[Math.floor(round / 3)]], at[loop[Math.floor((2 * round) / 3)]]]
       inwards = dot(cross(sub(b, a), sub(c, a)), ways[0]) < 0
-      if (inwards) for (const l of loops) l.reverse()
+      if (inwards) for (const l of loops) l.splice(0, round, ...turnedBack(l))
       rows.push(band(match(loop, loops[0], false), loops[0]))
     }
     for (let r = 1; r < loops.length; r++) rows.push(band(loops[r - 1], loops[r]))
     const end = loops[loops.length - 1]
-    if (to === undefined) caps.push(end)
+    if (to === undefined) cap(end, ways[ways.length - 1], limb.rings[limb.rings.length - 1].size)
     else rows.push(band(end, match(openUp(to, limb.open!, limb.rings[limb.rings.length - 1].at), end, true)))
     grids[n] = rows
   })
