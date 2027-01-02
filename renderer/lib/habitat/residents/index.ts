@@ -78,6 +78,9 @@ const BLEND_SECONDS = 0.38
 const clamp = (v: number, lo: number, hi: number) => Math.min(hi, Math.max(lo, v))
 const wrap = (a: number) => a - Math.PI * 2 * Math.round(a / (Math.PI * 2))
 
+/** How far an upper lid comes down, in turns about its eye. */
+const LID_SHUT = 1.5
+
 export function createResidents(scene: THREE.Scene): Residents {
   const flock = createFlock()
   const group = new THREE.Group()
@@ -328,6 +331,8 @@ export function createResidents(scene: THREE.Scene): Residents {
 
     const open = clamp(pose[CH.eyes] * (pose[CH.eyes] > 0.5 ? blink(doll.clock) : 1), 0.05, 1.3)
     rig.eyes.forEach((eye, i) => {
+      const lid = rig.lids[i]
+      if (lid) { lid.rotation.x = LID_SHUT * (1 - open); return }
       eye.scale.y = doll.eyeHeights[i] * open
       // Between lids a shut eye also draws back, or it shows as a disc from above.
       if (body.supple) eye.scale.z = eye.scale.x * (0.45 + 0.55 * Math.min(1, open))

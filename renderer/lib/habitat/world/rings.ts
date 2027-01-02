@@ -24,6 +24,8 @@ export interface RingSkin {
   thin: Float32Array
   /** For each point: 1 in the open, less in a hollow or a crease. */
   open: Float32Array
+  /** Only asked for when the body has a picture of its own (`skin.coat`). */
+  chart?: Chart
 }
 
 type V = readonly [number, number, number]
@@ -55,7 +57,17 @@ export function wholeLimbs(skin: ThemeSkin): { limb: ThemeLimb; from?: number; t
 /** How many points each ring of a limb has: as many as the opening it grows from has round it. */
 export const pointsRound = (limb: ThemeLimb): number => (limb.open ? 2 * (limb.open[0] + limb.open[1]) : limb.around ?? 16)
 
-interface Cage { at: Vec3[]; traits: Float64Array[]; faces: number[][] }
+/** `uv`: for each square the places of its corners on the picture of the body, eight numbers. */
+interface Cage { at: Vec3[]; traits: Float64Array[]; faces: number[][]; uv: number[][] }
+
+/** The body laid out flat. A point where two charts meet is there once for each. */
+export interface Chart {
+  uv: Float32Array
+  /** The point of the body each of these is. */
+  of: Int32Array
+  /** As in RingSkin, in these points. */
+  levels: number[][]
+}
 
 /** The way a limb runs at each of its rings. */
 function directions(limb: ThemeLimb): Vec3[] {
@@ -108,7 +120,7 @@ function ringWeights(limb: ThemeLimb, pivots: Record<string, Vec3>): number[][] 
 }
 
 /** One round of Catmull-Clark. The points there were come first, then one for each face, then one for each edge. */
-function subdivide({ at, traits, faces }: Cage): Cage {
+function subdivide({ at, traits, faces, uv }: Cage): Cage {
   const points: Vec3[] = at.map(() => [0, 0, 0]), marks: Float64Array[] = traits.map((t) => new Float64Array(t.length))
   const mean = (ids: number[]): [Vec3, Float64Array] => {
     const p: Vec3 = [0, 0, 0], t = new Float64Array(traits[0].length)
@@ -144,14 +156,38 @@ function subdivide({ at, traits, faces }: Cage): Cage {
     const next = face[(i + 1) % face.length], last = face[(i + face.length - 1) % face.length]
     return [a, edges.get(keyOf(a, next))!.id, faceAt + f, edges.get(keyOf(last, a))!.id]
   }))
-  return { at: points, traits: marks, faces: squares }
+  const places = uv.flatMap((c) => {
+    const half = (i: number, j: number) => [(c[i * 2] + c[j * 2]) / 2, (c[i * 2 + 1] + c[j * 2 + 1]) / 2]
+    const middle = [(c[0] + c[2] + c[4] + c[6]) / 4, (c[1] + c[3] + c[5] + c[7]) / 4]
+    return [0, 1, 2, 3].map((i) => [c[i * 2], c[i * 2 + 1], ...half(i, (i + 1) % 4), ...middle, ...half((i + 3) % 4, i)])
+  })
+  return { at: points, traits: marks, faces: squares, uv: places }
 }
 
-const triangles = (faces: number[][], at: Vec3[]): number[] => faces.flatMap((f) => {
+/** `named`: what the corners are called, where that is not the points themselves. */
+const triangles = (faces: number[][], at: Vec3[], named = faces): number[] => faces.flatMap((f, i) => {
+  const g = named[i]
   // The shorter way across a square folds less.
-  if (f.length === 4) return apart(at[f[0]], at[f[2]]) <= apart(at[f[1]], at[f[3]]) ? [f[0], f[1], f[2], f[0], f[2], f[3]] : [f[1], f[2], f[3], f[1], f[3], f[0]]
-  return f.slice(2).flatMap((_, i) => [f[0], f[i + 1], f[i + 2]])
+  return apart(at[f[0]], at[f[2]]) <= apart(at[f[1]], at[f[3]]) ? [g[0], g[1], g[2], g[0], g[2], g[3]] : [g[1], g[2], g[3], g[1], g[3], g[0]]
 })
+
+/** Lays rectangles side by side in rows in the smallest square that takes them; gives their corners and its side. */
+function packed(sizes: [number, number][]): { at: [number, number][]; side: number } {
+  const order = sizes.map((_, i) => i).sort((a, b) => sizes[b][1] - sizes[a][1])
+  const lay = (side: number) => {
+    const at: [number, number][] = [], gap = side * 0.012
+    let x = gap, y = gap, tall = 0
+    for (const i of order) {
+      const [w, h] = sizes[i]
+      if (x + w + gap > side) { x = gap; y += tall + gap; tall = 0 }
+      at[i] = [x, y]; x += w + gap; tall = Math.max(tall, h)
+      if (x > side) return null
+    }
+    return y + tall + gap <= side ? at : null
+  }
+  let side = Math.sqrt(sizes.reduce((sum, [w, h]) => sum + w * h, 0))
+  for (;;) { const at = lay(side); if (at) return { at, side }; side *= 1.01 }
+}
 
 /** The squares every limb is made of, before rounding off. Exported for its tests. */
 export function ringCage(skin: ThemeSkin, pivots: Record<string, Vec3>): Cage & { joints: string[]; materials: string[] } {
@@ -162,6 +198,8 @@ export function ringCage(skin: ThemeSkin, pivots: Record<string, Vec3>): Cage & 
   /** For each limb its squares by row and column; null once something grows there. */
   const grids: (number[] | null)[][][] = []
   const caps: number[][] = []
+  /** Every limb and every end is a chart; its squares know their corners on it, from 0 to 1. */
+  const charts: { size: [number, number]; squares: [face: number[], corners: number[]][] }[] = []
 
   /** Takes squares out of a limb where `near` is, and gives the points round the hole, in the order of the squares' own sides. */
   const openUp = (host: number, open: readonly [number, number], near: Vec3): number[] => {
@@ -225,7 +263,13 @@ export function ringCage(skin: ThemeSkin, pivots: Record<string, Vec3>): Cage & 
       grid[r][c] = at.length
       at.push(p); traits.push(t)
     }
-    for (let r = 0; r < down; r++) for (let c = 0; c < across; c++) caps.push([grid[r][c], grid[r][c + 1], grid[r + 1][c + 1], grid[r + 1][c]])
+    const squares: [number[], number[]][] = []
+    for (let r = 0; r < down; r++) for (let c = 0; c < across; c++) {
+      const face = [grid[r][c], grid[r][c + 1], grid[r + 1][c + 1], grid[r + 1][c]], [u, v, s, t] = [c / across, r / down, (c + 1) / across, (r + 1) / down]
+      caps.push(face)
+      squares.push([face, [u, v, s, v, s, t, u, t]])
+    }
+    charts.push({ size: [size[0], size[1]], squares })
   }
   /** The other way round, with the same point first. */
   const turnedBack = (loop: readonly number[]) => [loop[0], ...loop.slice(1).reverse()]
@@ -256,12 +300,23 @@ export function ringCage(skin: ThemeSkin, pivots: Record<string, Vec3>): Cage & 
     const end = loops[loops.length - 1]
     if (to === undefined) cap(end, ways[ways.length - 1], limb.rings[limb.rings.length - 1].size)
     else rows.push(band(end, match(openUp(to, limb.open!, limb.rings[limb.rings.length - 1].at), end, true)))
+    // As wide as its widest ring is round, as tall as the limb is long.
+    const middle = (ids: number[]) => ids.reduce<Vec3>((m, i) => [m[0] + at[i][0] / ids.length, m[1] + at[i][1] / ids.length, m[2] + at[i][2] / ids.length], [0, 0, 0])
+    const tall = [0]
+    for (const row of rows) tall.push(tall[tall.length - 1] + Math.max(0.004, apart(middle(row.map((f) => f[0])), middle(row.map((f) => f[3])))))
+    const long = tall[tall.length - 1]
+    charts.push({
+      size: [Math.max(...limb.rings.map((r) => ((r.size[0] + r.size[1]) * Math.PI) / 2)), long],
+      squares: rows.flatMap((row, r) => row.map((face, i): [number[], number[]] => { const [u, s, v, t] = [i / round, (i + 1) / round, tall[r] / long, tall[r + 1] / long]; return [face, [u, v, s, v, s, t, u, t]] })),
+    })
     grids[n] = rows
   })
   const faces = [...grids.flatMap((rows) => rows.flatMap((row) => row.filter((f) => f !== null))), ...caps]
   // The points in the middle of an opening belong to nothing any more.
   const kept = [...new Set(faces.flat())].sort((a, b) => a - b), renamed = new Map(kept.map((old, i) => [old, i]))
-  return { at: kept.map((i) => at[i]), traits: kept.map((i) => traits[i]), faces: faces.map((f) => f.map((i) => renamed.get(i)!)), joints, materials }
+  const { at: corners, side } = packed(charts.map((c) => c.size)), places = new Map<number[], number[]>()
+  charts.forEach(({ size, squares }, i) => { for (const [face, uv] of squares) places.set(face, uv.map((v, k) => (corners[i][k % 2] + v * size[k % 2]) / side)) })
+  return { uv: faces.map((f) => places.get(f)!), at: kept.map((i) => at[i]), traits: kept.map((i) => traits[i]), faces: faces.map((f) => f.map((i) => renamed.get(i)!)), joints, materials }
 }
 
 /** Lets what a point belongs to run over into its neighbours, so that a shoulder moves a little of the chest. */
@@ -373,6 +428,18 @@ function openness(body: Cage, normals: Vec3[]): Float32Array {
   return open
 }
 
+/** Gives every corner of every square a point that has its place on the picture. */
+function laidOut(levels: Cage[], at: Vec3[]): Chart {
+  const ids = new Map<string, number>(), of: number[] = [], uv: number[] = []
+  const named = levels.map(({ faces, uv: places }) => faces.map((face, f) => face.map((v, i) => {
+    const u = places[f][i * 2], w = places[f][i * 2 + 1], key = `${v},${Math.round(u * 1e5)},${Math.round(w * 1e5)}`
+    let id = ids.get(key)
+    if (id === undefined) { id = of.length; ids.set(key, id); of.push(v); uv.push(u, w) }
+    return id
+  })))
+  return { uv: Float32Array.from(uv), of: Int32Array.from(of), levels: levels.map(({ faces }, i) => triangles(faces, at, named[i])) }
+}
+
 export function ringSkin(skin: ThemeSkin, pivots: Record<string, Vec3>): RingSkin {
   const cage = ringCage(skin, pivots), { joints, materials } = cage
   blendJoints(cage, joints.length, 3)
@@ -383,7 +450,8 @@ export function ringSkin(skin: ThemeSkin, pivots: Record<string, Vec3>): RingSki
   unfold(twice)
   const { at, traits } = twice, count = at.length, normals = facing(twice)
   const shares = new Float32Array(count * materials.length), weights = new Float32Array(count * joints.length)
-  const paint = mirrored(skin.paint)
+  // With a picture of its own the spots are painted there, finer than the points lie.
+  const paint = skin.coat ? [] : mirrored(skin.paint)
   for (let i = 0; i < count; i++) {
     const own = Array.from(traits[i].subarray(joints.length, joints.length + materials.length))
     for (const spot of paint) {
@@ -398,5 +466,6 @@ export function ringSkin(skin: ThemeSkin, pivots: Record<string, Vec3>): RingSki
     position: Float32Array.from(at.flat()), normal: Float32Array.from(normals.flat()),
     levels: [twice, once, cage].map(({ faces }) => triangles(faces, at)), joints, materials, weights, shares,
     thin: Float32Array.from(traits, (t) => t[t.length - 1]), open: openness(twice, normals),
+    ...(skin.coat ? { chart: laidOut([twice, once, cage], at) } : {}),
   }
 }

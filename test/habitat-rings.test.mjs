@@ -8,6 +8,7 @@ import { reachPaw } from '../renderer/lib/habitat/residents/legs.ts'
 import { addPose, CH, jointOffset, POSE_NAMES, POSE_SIZE, share } from '../renderer/lib/habitat/residents/poses.ts'
 import { OFFICE_THEME } from '../packages/core/src/habitat-office.ts'
 import { WASHITSU_THEME } from '../packages/core/src/habitat-washitsu.ts'
+import { combed } from '../renderer/lib/habitat/world/coat.ts'
 import { ringCage, ringSkin } from '../renderer/lib/habitat/world/rings.ts'
 
 const DOG = FARM_THEME.characters.shibaRings
@@ -130,6 +131,14 @@ test('a body of rings that cannot be built is refused with the place', () => {
   assert.deepEqual(refused((l) => { l[0].rings[2].at = l[0].rings[1].at }), ['[0].rings[2].at'])
 })
 
+test('a coat and eyes are refused for what they name or say wrongly', () => {
+  const refused = (change) => { const theme = JSON.parse(JSON.stringify(FARM_THEME)); change(theme.characters.shibaRings); return checkTheme(theme).problems.map((p) => p.path.replace('characters.shibaRings.', '')) }
+  assert.deepEqual(refused((c) => { c.skin.coat.marks[1].material = 'nothing' }), ['skin.coat.marks[1].material'])
+  assert.deepEqual(refused((c) => { c.skin.coat.comb[0].reach = 'far' }), ['skin.coat.comb[0].reach'])
+  assert.deepEqual(refused((c) => { c.eyes[0].iris = 'nothing' }), ['eyes[0].iris'])
+  assert.deepEqual(refused((c) => { c.eyes[0].lid = 'nothing' }), ['eyes[0].lid'])
+})
+
 test('every built-in character has a body of rings beside it, built alike', () => {
   for (const theme of [FARM_THEME, WASHITSU_THEME, OFFICE_THEME]) {
     assert.deepEqual(checkTheme(theme).problems, [])
@@ -161,4 +170,40 @@ test('every built-in character has a body of rings beside it, built alike', () =
       assert.ok(Math.abs(a.hip - b.hip) < 0.09 && Math.abs(a.radius - b.radius) < 0.06 && Math.abs(a.length - b.length) < 0.06, name)
     }
   }
+})
+
+test('a body with a coat is laid out flat without two places sharing a spot', () => {
+  const { skin, joints } = FARM_THEME.characters.shibaRings, at = Object.fromEntries(Object.entries(joints).map(([joint, { pivot }]) => [joint, pivot]))
+  const body = ringSkin(skin, at), { uv, of, levels } = body.chart
+  assert.equal(uv.length, of.length * 2)
+  assert.ok(uv.every((v) => v > 0 && v < 1))
+  levels.forEach((index, l) => assert.deepEqual(index.map((i) => of[i]), body.levels[l], 'the same triangles, by other names'))
+  // Cells whose middle a triangle covers, counted twice, would be painted over by another part of the dog.
+  const N = 512, taken = new Uint8Array(N * N), index = levels[0]
+  let twice = 0, used = 0
+  for (let i = 0; i < index.length; i += 3) {
+    const [a, b, c] = [0, 1, 2].map((k) => [uv[index[i + k] * 2] * N, uv[index[i + k] * 2 + 1] * N])
+    const side = (p, q, x, y) => (q[0] - p[0]) * (y - p[1]) - (q[1] - p[1]) * (x - p[0])
+    const [x0, x1, y0, y1] = [Math.min(a[0], b[0], c[0]), Math.max(a[0], b[0], c[0]), Math.min(a[1], b[1], c[1]), Math.max(a[1], b[1], c[1])].map(Math.floor)
+    for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const s = [side(a, b, x + 0.5, y + 0.5), side(b, c, x + 0.5, y + 0.5), side(c, a, x + 0.5, y + 0.5)]
+      if (!(s.every((v) => v > 1e-6) || s.every((v) => v < -1e-6))) continue
+      used++
+      if (taken[y * N + x]++) twice++
+    }
+  }
+  assert.ok(twice === 0, `${twice} spots belong to two places`)
+  assert.ok(used / (N * N) > 0.5, `only ${Math.round(used / N / N * 100)}% of the picture is used`)
+  // Others keep their colours on their points.
+  const cat = FARM_THEME.characters.catRings
+  assert.equal(ringSkin(cat.skin, Object.fromEntries(Object.entries(cat.joints).map(([joint, { pivot }]) => [joint, pivot]))).chart, undefined)
+})
+
+test('hair lies along the skin the way it is combed', () => {
+  const coat = { comb: [{ at: [0, 0, 0], to: [0, 0, 1], reach: 0.2, length: 2, lay: 1 }, { at: [3, 0, 0], to: [3, 1, 0], reach: 0.2, mirror: true }] }
+  const { lie, length } = combed(coat, [0, 0, 0.5, 3, 0.5, 0, -3, 0.5, 0, 0, 0, 0.5], [0, 1, 0, 1, 0, 0, -1, 0, 0, 0, 0, 1])
+  assert.ok(lie[2] > 0.95 && Math.abs(lie[1]) < 1e-6, 'along the stroke, flat')
+  assert.ok(Math.abs(length[0] - 2) < 0.05)
+  assert.ok(lie[4] > 0.4 && lie[7] > 0.4, 'on both sides')
+  assert.ok(Math.hypot(lie[9], lie[10], lie[11]) < 0.1, 'combed straight out it stands up')
 })

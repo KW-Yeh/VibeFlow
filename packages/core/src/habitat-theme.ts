@@ -209,6 +209,15 @@ export interface ThemeSkin {
   limbs: ThemeLimb[]
   paint?: { at: Vec3; size: Vec3; material: string; mirror?: boolean }[]
   sculpt?: ThemeStroke[]
+  /**
+   * Gives the body a picture of its own and combs its hair. `comb`: hair near the line lies from `at` to `to`, `length`
+   * times as long as its material makes it, `lay` from upright (0) to flat (1). `marks`: thin lines and small spots of
+   * colour; `ragged` 0 is a clean edge, `hair` how much of its hair the skin keeps there.
+   */
+  coat?: {
+    comb?: { at: Vec3; to: Vec3; reach: number; length?: number; lay?: number; mirror?: boolean }[]
+    marks?: { at: Vec3; to?: Vec3; reach: number; material: string; soft?: number; strength?: number; ragged?: number; hair?: number; mirror?: boolean }[]
+  }
 }
 
 export interface ThemeCharacter {
@@ -222,8 +231,8 @@ export interface ThemeCharacter {
   skin?: ThemeSkin
   /** Where each joint turns, from the character's origin at its feet. `body` needs no entry; a parent defaults to `body`. */
   joints: Record<string, { pivot: Vec3; parent?: string }>
-  /** Eyes: small dark glossy spheres that blink. */
-  eyes?: { at: Vec3; size: number; joint?: string }[]
+  /** Eyes: small dark glossy spheres that blink. With the material of its `iris` an eye has an iris and a pupil; with that of its `lid`, lids that close. */
+  eyes?: { at: Vec3; size: number; joint?: string; iris?: string; lid?: string }[]
   /** Metres a second at a walk. */
   speed?: number
   /** Only for who picks it: no agent is given it by itself. */
@@ -476,7 +485,11 @@ const skin = shape({
     rings: list(shape({ at: at3, size: tuple(num(0.002, 10), num(0.002, 10)) }, { material: key }), 24, 2),
   }, { from: whole(0, 23), to: whole(0, 23), open: tuple(whole(1, 8), whole(1, 8)), around: whole(6, 32), mirror: yes }), 24, 1),
 }, { paint: list(shape({ at: at3, size: tuple(num(0.002, 10), num(0.002, 10), num(0.002, 10)), material: key }, { mirror: yes }), 24),
-  sculpt: list(shape({ at: at3, reach: num(0.002, 2), push: num(-0.5, 0.5) }, { to: at3, mirror: yes }), 80) })
+  sculpt: list(shape({ at: at3, reach: num(0.002, 2), push: num(-0.5, 0.5) }, { to: at3, mirror: yes }), 80),
+  coat: shape({}, {
+    comb: list(shape({ at: at3, to: at3, reach: num(0.002, 2) }, { length: num(0, 4), lay: unit, mirror: yes }), 60),
+    marks: list(shape({ at: at3, reach: num(0.001, 2), material: key }, { to: at3, soft: num(0.01, 1), strength: unit, ragged: num(0, 2), hair: unit, mirror: yes }), 60),
+  }) })
 const placement = shape({ object: key }, {
   at: at3, turn, scale: num(0.05, 20), cutaway: turn,
   row: shape({ points: list(tuple(place, place), 16, 2), count: whole(2, 200) }),
@@ -504,7 +517,7 @@ const themeCheck = shape({
   characters: named(shape({
     label: text(20, 1), gait: oneOf(GAITS), height: num(0.1, 10), parts: list(part, L.partsPerObject, 1),
     joints: named(shape({ pivot: at3 }, { parent: key }), 32),
-  }, { eyes: list(shape({ at: at3, size: num(0.002, 1) }, { joint: key }), 8), speed: num(0.05, 5), skin, trial: yes }), L.characters, 1),
+  }, { eyes: list(shape({ at: at3, size: num(0.002, 1) }, { joint: key, iris: key, lid: key }), 8), speed: num(0.05, 5), skin, trial: yes }), L.characters, 1),
   placements: list(placement, L.placements),
   stations: list(shape({ at: at3, pose: oneOf(POSES) }, { turn, seat: num(0, 5), activity: text(20), props: list(placement, 24) }), L.stations, 1),
   roam: list(rect, 12, 1),
@@ -576,7 +589,11 @@ function checkNames(theme: HabitatTheme, out: ThemeProblem[]): void {
       if (limb.around && limb.around % 2) say(out, `${path}.around`, 'must be even')
     })
     item.skin?.paint?.forEach((spot, i) => material(spot.material, `${at}.skin.paint[${i}].material`))
-    item.eyes?.forEach((eye, i) => joint(eye.joint, `${at}.eyes[${i}].joint`))
+    item.skin?.coat?.marks?.forEach((mark, i) => material(mark.material, `${at}.skin.coat.marks[${i}].material`))
+    item.eyes?.forEach((eye, i) => {
+      joint(eye.joint, `${at}.eyes[${i}].joint`)
+      for (const part of ['iris', 'lid'] as const) if (eye[part]) material(eye[part], `${at}.eyes[${i}].${part}`)
+    })
     for (const [own, value] of Object.entries(item.joints)) {
       joint(value.parent, `${at}.joints.${own}.parent`)
       const seen = new Set([own])

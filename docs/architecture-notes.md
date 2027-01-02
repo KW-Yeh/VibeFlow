@@ -176,6 +176,9 @@ conventions"). Each note pins the decisions behind one feature; its spec under
     `docs/features/habitat-rings/`). New joints animate only a body that has all of them (`Body.supple`). `trial: true`
     keeps a character out of `characterFor`, so adding it changes nobody's. The ring twins of the built-in
     characters are worked out from the old ones in `habitat-ring-bodies.ts`, the hand-made dog being the pattern.
+    With `skin.coat` (only that dog) the body is also laid out flat and gets its own picture, painted once by the graphics
+    card when first drawn (`world/coat.ts`), and hair that lies as it is combed. A material added for a character
+    still changes the theme's bake fingerprint.
   - A person's own theme gets its light in the background (`renderer/lib/habitat-bake.ts`, `lib/habitat/bake/worker.ts`):
     a rough version, then the finished one, worked out in web workers, checked and kept by core
     (`habitat/light/<id>.bin`, one a theme) and put on with `engine.setLight`, which never builds the world again.
