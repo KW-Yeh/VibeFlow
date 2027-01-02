@@ -175,8 +175,8 @@ conventions"). Each note pins the decisions behind one feature; its spec under
   - A character's body is melted parts (`world/melt.ts`) or, on trial, rings (`skin`, `world/rings.ts`, spec:
     `docs/features/habitat-rings/`). New joints animate only a body that has all of them (`Body.supple`). `trial: true`
     keeps a character out of `characterFor`, so adding it changes nobody's. The ring twins of the built-in
-    characters are worked out from the old ones in `habitat-ring-bodies.ts`, the hand-made dog being the pattern.
-    With `skin.coat` (only that dog) the body is also laid out flat and gets its own picture, painted once by the graphics
+    characters are worked out from the old ones in `habitat-ring-bodies.ts`, a hand-made dog (`PATTERN`) being the pattern.
+    With `skin.coat` (only the shiba) the body is also laid out flat and gets its own picture, painted once by the graphics
     card when first drawn (`world/coat.ts`), and hair that lies as it is combed. A material added for a character
     still changes the theme's bake fingerprint.
   - A person's own theme gets its light in the background (`renderer/lib/habitat-bake.ts`, `lib/habitat/bake/worker.ts`):

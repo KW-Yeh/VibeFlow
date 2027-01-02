@@ -3,7 +3,7 @@
  * Data only. Agents that design a theme read the JSON this makes, so small
  * helpers may repeat a shape but the result stays plain values.
  */
-import { beastOfRings, henOfRings, duckOfRings, shibaRings } from './habitat-ring-bodies'
+import { beastOfRings, henOfRings, duckOfRings, shibaOfRings } from './habitat-ring-bodies'
 import {
   ball, bloom, box, cone, curtain, cushion, drape, eyes, face, leaves, mesh, pair, pairJoints, part, petal,
   pill, r3, RAD, ring, rod, say, shingles, tip, turned, wire,
@@ -313,6 +313,7 @@ const duck: ThemeCharacter = {
 
 /** The same animals with bodies of rings, on trial beside the ones of melted parts (docs/features/habitat-rings). */
 const onTrial: Record<string, ThemeCharacter> = {
+  shibaRings: shibaOfRings(shiba),
   catRings: beastOfRings(cat, {
     coat: 'greyCoat', paws: 'whiteCoat', skull: [0.33, 0.27, 0.27, 0.63, 0.25], muzzle: [0.13, 0.085, 0.578, 0.412],
     trunk: { from: -0.36, to: 0.3, hind: [0.25, 0.265, 0.35], waist: [0.225, 0.235, 0.35], chest: [0.25, 0.275, 0.35] },
@@ -945,9 +946,6 @@ export const FARM_THEME: HabitatTheme = {
     warmGlass: { color: '#ffcf87', surface: 'glass', roughness: 0.12, glow: 0.7, grain: 1 },
     lampGlow: { color: '#ffc36b', surface: 'plain', roughness: 0.4, glow: 4 },
     shibaCoat: { color: '#d58a45', color2: '#b9692c', surface: 'fur', roughness: 0.88, subsurface: 0.3, grain: 0.14 },
-    shibaDeep: { color: '#a85a24', color2: '#86431a', surface: 'fur', roughness: 0.88, subsurface: 0.25, grain: 0.14 },
-    shibaIris: { color: '#5a2c12', surface: 'plain', roughness: 0.05 },
-    nostril: { color: '#080505', surface: 'plain', roughness: 0.7 },
     creamCoat: { color: '#f7ead2', color2: '#ecd6b2', surface: 'fur', roughness: 0.9, subsurface: 0.35, grain: 0.14 },
     foxCoat: { color: '#d4602a', color2: '#b1431b', surface: 'fur', roughness: 0.86, subsurface: 0.3, grain: 0.14 },
     greyCoat: { color: '#8f949c', color2: '#747982', surface: 'fur', roughness: 0.86, subsurface: 0.25, grain: 0.12 },
@@ -969,7 +967,7 @@ export const FARM_THEME: HabitatTheme = {
     comb: { color: '#d2362f', surface: 'skin', roughness: 0.5, subsurface: 0.9, grain: 0.08 },
   },
   objects,
-  characters: { shiba, cat, cow, sheep, fox, pig, hen, duck, shibaRings, ...onTrial },
+  characters: { shiba, cat, cow, sheep, fox, pig, hen, duck, ...onTrial },
   placements: [
     ...RESTS.map((at) => ({ object: 'strawBed', at })),
     { object: 'barn', at: [-6, 0, -12] },

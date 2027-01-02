@@ -3,24 +3,11 @@
  * animals on four legs are that dog drawn out to their own measures, so its edge loops, joints and muscles come
  * along. Birds and people have rings of their own. Plain data comes out, as from habitat-build.ts.
  */
-import { ball, eyes, pair, pairJoints, r3, RAD, ring } from './habitat-build'
+import { ball, eyes, pair, pairJoints, pill, r3, RAD, ring } from './habitat-build'
 import type { ThemeCharacter, ThemeLimb, ThemePart, ThemeRing, ThemeSkin, ThemeStroke, Vec2, Vec3 } from './habitat-theme'
 
-/**
- * The same dog with a body of rings (docs/features/habitat-rings): on trial beside the one of melted parts. Its back,
- * neck, tail and paws bend as well.
- */
-export const shibaRings: ThemeCharacter = {
-  label: '柴犬（環形試作）', gait: 'quadruped', height: 0.95, speed: 1.1, trial: true,
-  parts: [
-    ring(0.315, 0.05, [0, 0.632, 0.238], 'accent', { joint: 'neck', turn: [24, 0, 0] }),
-    ball([0.05, 0.06, 0.05], [0, 0.545, 0.392], 'brass', { joint: 'neck' }),
-    ball([0.064, 0.042, 0.045], [0, 0.768, 0.578], 'darkSkin', { joint: 'head', blend: 0.02 }),
-    ...pair(ball([0.03, 0.03, 0.034], [0.02, 0.759, 0.577], 'darkSkin', { joint: 'head', blend: 0.02 })),
-    ball([0.022, 0.03, 0.03], [0, 0.75, 0.579], 'darkSkin', { joint: 'head', blend: 0.02 }),
-    ...pair(ball([0.013, 0.01, 0.008], [0.0165, 0.759, 0.5945], 'nostril', { joint: 'head', turn: [0, 20, 25] })),
-    ball([0.052, 0.016, 0.08], [0, 0.694, 0.495], 'pinkSkin', { joint: 'jaw' }),
-  ],
+/** The dog the others on four legs are drawn from: a grown one, with every muscle in its place. */
+const PATTERN: Required<Pick<ThemeCharacter, 'skin' | 'joints'>> = {
   skin: {
     limbs: [
       { joints: ['body', 'spine', 'chest'], material: 'shibaCoat', rings: [
@@ -89,9 +76,9 @@ export const shibaRings: ThemeCharacter = {
         { at: [0.131, 1.08, 0.29], size: [0.014, 0.012] },
       ] },
       { joints: ['jaw'], material: 'creamCoat', from: 1, open: [2, 1], rings: [
-        { at: [0, 0.684, 0.43], size: [0.13, 0.065] },
-        { at: [0, 0.682, 0.475], size: [0.105, 0.048] },
-        { at: [0, 0.685, 0.52], size: [0.06, 0.032] },
+        { at: [0, 0.672, 0.43], size: [0.13, 0.065] },
+        { at: [0, 0.668, 0.475], size: [0.105, 0.048] },
+        { at: [0, 0.672, 0.52], size: [0.06, 0.032] },
       ] },
       // Lids: two rings round the eye and skin behind it, which shows while it is shut.
       { joints: ['head'], material: 'shibaCoat', from: 1, open: [2, 2], mirror: true, rings: [
@@ -111,6 +98,7 @@ export const shibaRings: ThemeCharacter = {
       { at: [0, 0.43, 0.37], size: [0.27, 0.34, 0.24], material: 'creamCoat' },
       { at: [0.11, 0.71, 0.41], size: [0.21, 0.17, 0.24], material: 'creamCoat', mirror: true },
       { at: [0, 0.71, 0.51], size: [0.24, 0.15, 0.22], material: 'creamCoat' },
+      { at: [0.078, 0.882, 0.42], size: [0.1, 0.07, 0.12], material: 'creamCoat', mirror: true },
     ],
     sculpt: [
       // Face: the stop between the eyes, brows, sockets, cheeks, the fold beside the muzzle, lips.
@@ -146,64 +134,6 @@ export const shibaRings: ThemeCharacter = {
         { at: [x, 0.085, -0.195] as Vec3, to: [x, 0.02, -0.155] as Vec3, reach: 0.018, push: -0.013, mirror: true },
       ]),
     ],
-    coat: {
-      comb: [
-        // Face: as short as velvet on the muzzle, longer the further back, a ruff behind the cheeks.
-        { at: [0, 0.775, 0.57], to: [0, 0.81, 0.45], reach: 0.05, length: 0.18, lay: 0.85 },
-        { at: [0.05, 0.735, 0.56], to: [0.115, 0.73, 0.44], reach: 0.05, length: 0.2, lay: 0.8, mirror: true },
-        { at: [0, 0.68, 0.54], to: [0, 0.665, 0.42], reach: 0.05, length: 0.25, lay: 0.7 },
-        { at: [0, 0.83, 0.46], to: [0, 0.945, 0.31], reach: 0.07, length: 0.35, lay: 0.75 },
-        { at: [0.075, 0.855, 0.44], to: [0.11, 0.935, 0.32], reach: 0.06, length: 0.33, lay: 0.75, mirror: true },
-        { at: [0.13, 0.82, 0.43], to: [0.185, 0.83, 0.28], reach: 0.06, length: 0.6, lay: 0.75, mirror: true },
-        { at: [0, 0.955, 0.28], to: [0, 0.85, 0.14], reach: 0.1, length: 0.83, lay: 0.75 },
-        { at: [0.11, 0.755, 0.44], to: [0.185, 0.735, 0.33], reach: 0.07, length: 0.85, lay: 0.6, mirror: true },
-        { at: [0.165, 0.73, 0.35], to: [0.2, 0.67, 0.22], reach: 0.1, length: 2.3, lay: 0.55, mirror: true },
-        { at: [0.108, 0.925, 0.285], to: [0.131, 1.08, 0.29], reach: 0.05, length: 0.28, lay: 0.8, mirror: true },
-        // Trunk: close along the back, full on neck and breast.
-        { at: [0, 0.62, 0.34], to: [0, 0.36, 0.34], reach: 0.12, length: 1.65, lay: 0.6 },
-        { at: [0.11, 0.67, 0.2], to: [0.155, 0.5, 0.13], reach: 0.1, length: 1.35, lay: 0.65, mirror: true },
-        { at: [0, 0.63, 0.14], to: [0, 0.6, -0.33], reach: 0.13, length: 0.93, lay: 0.85 },
-        { at: [0.17, 0.48, 0.12], to: [0.17, 0.41, -0.22], reach: 0.11, length: 0.83, lay: 0.85, mirror: true },
-        { at: [0.165, 0.5, 0.17], to: [0.14, 0.29, 0.13], reach: 0.08, length: 0.68, lay: 0.85, mirror: true },
-        { at: [0, 0.28, 0.16], to: [0, 0.27, -0.2], reach: 0.1, length: 0.83, lay: 0.7 },
-        { at: [0.13, 0.52, -0.27], to: [0.155, 0.28, -0.22], reach: 0.09, length: 0.9, lay: 0.85, mirror: true },
-        { at: [0.08, 0.46, -0.4], to: [0.11, 0.25, -0.32], reach: 0.07, length: 1.58, lay: 0.55, mirror: true },
-        // Legs and paws.
-        { at: [0.1, 0.29, 0.14], to: [0.1, 0.075, 0.165], reach: 0.065, length: 0.3, lay: 0.85, mirror: true },
-        { at: [0.107, 0.22, -0.21], to: [0.1, 0.075, -0.265], reach: 0.06, length: 0.33, lay: 0.85, mirror: true },
-        { at: [0.1, 0.08, 0.18], to: [0.1, 0.035, 0.27], reach: 0.05, length: 0.22, lay: 0.8, mirror: true },
-        { at: [0.1, 0.075, -0.25], to: [0.1, 0.035, -0.17], reach: 0.05, length: 0.22, lay: 0.8, mirror: true },
-        // A brush that follows the curl.
-        { at: [0, 0.55, -0.33], to: [0, 0.7, -0.4], reach: 0.09, length: 1.8, lay: 0.55 },
-        { at: [0, 0.7, -0.4], to: [0, 0.8, -0.32], reach: 0.08, length: 2.25, lay: 0.5 },
-        { at: [0, 0.8, -0.32], to: [0, 0.72, -0.2], reach: 0.08, length: 1.95, lay: 0.5 },
-      ],
-      marks: [
-        { at: [0.07, 0.882, 0.435], to: [0.088, 0.887, 0.42], reach: 0.04, material: 'creamCoat', soft: 0.9, strength: 0.9, ragged: 0.8, mirror: true },
-        // Red deepens along the back, the crown and the tips of the ears, and pales on the inside of the legs.
-        { at: [0, 0.62, 0.12], to: [0, 0.6, -0.32], reach: 0.14, material: 'shibaDeep', soft: 1, strength: 0.5, ragged: 2 },
-        { at: [0, 0.95, 0.3], to: [0, 0.86, 0.15], reach: 0.13, material: 'shibaDeep', soft: 1, strength: 0.35, ragged: 2 },
-        { at: [0, 0.86, 0.45], to: [0, 0.95, 0.32], reach: 0.022, material: 'shibaDeep', soft: 1, strength: 0.4, ragged: 1 },
-        { at: [0, 0.68, -0.44], to: [0, 0.83, -0.36], reach: 0.08, material: 'shibaDeep', soft: 1, strength: 0.5, ragged: 2 },
-        { at: [0.13, 1.08, 0.28], reach: 0.09, material: 'shibaDeep', soft: 1, strength: 0.6, mirror: true },
-        { at: [0.065, 0.28, 0.13], to: [0.06, 0.1, 0.16], reach: 0.045, material: 'creamCoat', soft: 0.8, mirror: true },
-        { at: [0.065, 0.3, -0.2], to: [0.06, 0.1, -0.26], reach: 0.045, material: 'creamCoat', soft: 0.8, mirror: true },
-        { at: [0, 0.4, -0.42], reach: 0.1, material: 'creamCoat', soft: 0.7, ragged: 1.5 },
-        // Ears: bare and pink inside, pale hair at the edge.
-        { at: [0.108, 0.93, 0.345], to: [0.122, 1.005, 0.33], reach: 0.05, material: 'creamCoat', soft: 0.5, ragged: 0.5, mirror: true },
-        { at: [0.11, 0.945, 0.335], to: [0.12, 0.995, 0.325], reach: 0.036, material: 'earSkin', soft: 0.7, ragged: 0.4, hair: 0.3, mirror: true },
-        // Dark skin round the eyes and along the lips.
-        { at: [0.091, 0.816, 0.462], reach: 0.05, material: 'shibaDeep', soft: 0.6, strength: 0.7, ragged: 0.3, mirror: true },
-        { at: [0.0885, 0.816, 0.455], reach: 0.038, material: 'darkSkin', soft: 0.25, ragged: 0, hair: 0, mirror: true },
-        { at: [0, 0.742, 0.59], to: [0, 0.703, 0.58], reach: 0.005, material: 'darkSkin', soft: 0.7, strength: 0.9, ragged: 0, hair: 0.2 },
-        { at: [0, 0.702, 0.58], to: [0.04, 0.694, 0.548], reach: 0.011, material: 'darkSkin', soft: 0.5, ragged: 0, hair: 0.2, mirror: true },
-        { at: [0.04, 0.694, 0.548], to: [0.078, 0.706, 0.48], reach: 0.01, material: 'darkSkin', soft: 0.5, ragged: 0, hair: 0.2, mirror: true },
-        // Whisker roots.
-        ...[[0.05, 0.737, 0.555], [0.06, 0.726, 0.54], [0.063, 0.742, 0.535], [0.07, 0.729, 0.518]].map(([x, y, z]) => ({ at: [x, y, z] as Vec3, reach: 0.0045, material: 'shibaDeep', soft: 0.8, strength: 0.7, ragged: 0, mirror: true })),
-        // Between the toes.
-        ...[0.082, 0.118].flatMap((x) => [0.262, -0.17].map((z) => ({ at: [x, 0.065, z] as Vec3, to: [x, 0.02, z + 0.015] as Vec3, reach: 0.008, material: 'shibaDeep', soft: 1, strength: 0.6, ragged: 0, mirror: true }))),
-      ],
-    },
   },
   joints: pairJoints({
     spine: { pivot: [0, 0.47, -0.09] },
@@ -224,7 +154,6 @@ export const shibaRings: ThemeCharacter = {
     footBL: { pivot: [0.102, 0.135, -0.265], parent: 'shinBL' },
     pawBL: { pivot: [0.1, 0.05, -0.25], parent: 'footBL' },
   }),
-  eyes: eyes(0.091, 0.816, 0.451, 0.063).map((eye) => ({ ...eye, iris: 'shibaIris', lid: 'shibaCoat' })),
 }
 
 
@@ -269,6 +198,8 @@ export interface BeastMeasures {
   /** How strongly muscles show, and brows and cheeks. */
   form?: number
   brow?: number
+  /** Where its eyes are on the pattern's face. */
+  eye?: Vec3
   /** Root to tip: height, place ahead, thickness. */
   tail?: [y: number, z: number, thick: number, material?: string][]
   sculpt?: ThemeStroke[]
@@ -294,9 +225,7 @@ function carry(from: Slice[], to: Slice[]) {
 }
 type Carry = ReturnType<typeof carry>
 
-const DOG = shibaRings.skin!
-/** How much lower the jaw of those whose lips are not drawn hangs. */
-const SLACK = 0.013
+const DOG = PATTERN.skin
 const [DOG_TRUNK, DOG_HEAD, DOG_NECK, DOG_FORE, DOG_HIND, , , DOG_JAW, DOG_EYE, DOG_MOUTH] = DOG.limbs
 const moved = ({ at, scale }: Carry, rings: ThemeRing[], of = 1): ThemeRing[] => rings.map((r) => { const [w, h] = scale(r.at); return { ...r, at: at(r.at), size: two(r.size[0] * w * of, r.size[1] * h * of) } })
 const stroked = ({ at, scale }: Carry, s: ThemeStroke, form: number): ThemeStroke => {
@@ -374,7 +303,7 @@ export function beastOfRings(old: ThemeCharacter, m: BeastMeasures): ThemeCharac
 
   const jawAt = old.parts.find((p) => p.joint === 'jaw')!.material
   const ear = old.parts.find((p) => p.joint === 'earL')!, eye = old.eyes![0].size
-  const eyeAt = onHead.at([0.091, 0.816, 0.447]).map((v, i) => r3(v + (i === 2 ? 0.014 * (m.skull[2] / 0.33) : 0))) as Vec3, k = eye / 0.05
+  const eyeAt = onHead.at(m.eye ?? [0.091, 0.816, 0.447]).map((v, i) => r3(v + (i === 2 ? 0.014 * (m.skull[2] / 0.33) : 0))) as Vec3, k = eye / 0.05
   const tail = m.tail?.map(([y, z, s, material]): ThemeRing => ({ at: [0, y, z], size: [s, s], ...(material ? { material } : {}) }))
   const limbs: ThemeLimb[] = [
     { ...DOG_TRUNK, material: coat, rings: as(trunk) },
@@ -383,7 +312,7 @@ export function beastOfRings(old: ThemeCharacter, m: BeastMeasures): ThemeCharac
     { ...DOG_FORE, material: coat, rings: fore.rings },
     { ...DOG_HIND, material: coat, rings: hind.rings },
     { joints: ['earL'], material: ear.material, from: 1, open: [2, 1], mirror: true, rings: earOf(ear, m.earTip) },
-    { ...DOG_JAW, material: jawAt, rings: moved(onHead, DOG_JAW.rings.map((r) => ({ ...r, at: at3([r.at[0], r.at[1] - SLACK, r.at[2]]) }))).map((r) => ({ ...r, at: at3([r.at[0], r.at[1] + (m.jaw ?? 0), r.at[2]]) })) },
+    { ...DOG_JAW, material: jawAt, rings: moved(onHead, DOG_JAW.rings).map((r) => ({ ...r, at: at3([r.at[0], r.at[1] + (m.jaw ?? 0), r.at[2]]) })) },
     { ...DOG_EYE, material: face, rings: DOG_EYE.rings.map((r) => ({ at: at3([eyeAt[0] + (r.at[0] - 0.091) * k, eyeAt[1], eyeAt[2] + (r.at[2] - 0.462) * k]), size: two(r.size[0] * k, r.size[1] * k) })) },
     { ...DOG_MOUTH, material: m.muzzled ?? face, rings: bare(moved(onHead, DOG_MOUTH.rings)).map((r) => ({ ...r, material: m.mouth ?? 'darkSkin' })) },
     ...(tail ? [{ joints: ['tail', 'tail2', 'tail3'], material: coat, from: 0, open: [2, 2] as Vec2, rings: tail }] : []),
@@ -397,7 +326,7 @@ export function beastOfRings(old: ThemeCharacter, m: BeastMeasures): ThemeCharac
     return [{ ...s, at: at(s.at), ...(s.to ? { to: at(s.to) } : {}), reach: r3(s.reach * thick), push: Math.round(s.push * thick * form * 1e4) / 1e4 }]
   })
   const tailAt = (t: number): Vec3 => { const s = t * (tail!.length - 1), i = Math.min(tail!.length - 2, Math.floor(s)); return at3([0, 1, 2].map((n) => mix(tail![i].at[n], tail![i + 1].at[n], s - i))) }
-  const dog = shibaRings.joints
+  const dog = PATTERN.joints
 
   return {
     ...trial(old),
@@ -438,6 +367,82 @@ export function beastOfRings(old: ThemeCharacter, m: BeastMeasures): ThemeCharac
     }),
     eyes: eyes(eyeAt[0], eyeAt[1], eyeAt[2], eye),
   }
+}
+
+/**
+ * The shiba as a toy of itself: a big round head with a short muzzle, eyes low and wide apart, short thick legs. What
+ * is fine about it is in the eyes, the hair and the edges of its patches; its shape stays simple.
+ */
+export function shibaOfRings(old: ThemeCharacter): ThemeCharacter {
+  const made = beastOfRings({
+    ...old,
+    parts: [
+      ring(0.33, 0.055, [0, 0.55, 0.225], 'accent', { turn: [22, 0, 0] }),
+      ball([0.062, 0.066, 0.06], [0, 0.475, 0.4], 'brass'),
+      ball([0.17, 0.16, 0.5], [0, 0.235, 0], 'creamCoat', { blend: 0.05 }),
+      ball([0.25, 0.25, 0.17], [0, 0.385, 0.305], 'creamCoat', { blend: 0.05 }),
+      ...pair(ball([0.21, 0.19, 0.21], [0.125, 0.645, 0.4], 'creamCoat', { joint: 'head', blend: 0.05 })),
+      ball([0.19, 0.13, 0.15], [0, 0.665, 0.5], 'creamCoat', { joint: 'head', blend: 0.04 }),
+      ball([0.066, 0.046, 0.044], [0, 0.716, 0.548], 'darkSkin', { joint: 'head' }),
+      ball([0.1, 0.045, 0.1], [0, 0.63, 0.48], 'creamCoat', { joint: 'jaw' }),
+      ...pair(pill([0.17, 0.17, 0.1], [0.142, 0.95, 0.285], 'shibaCoat', { joint: 'earL', turn: [0, 0, -16] })),
+    ],
+    joints: { ...old.joints, earL: { ...old.joints.earL, pivot: [0.125, 0.885, 0.285] }, earR: { ...old.joints.earR, pivot: [-0.125, 0.885, 0.285] } },
+    eyes: eyes(0, 0, 0, 0.078),
+  }, {
+    coat: 'shibaCoat', paws: 'creamCoat', skull: [0.47, 0.41, 0.4, 0.745, 0.29], muzzle: [0.155, 0.115, 0.675, 0.545],
+    trunk: { from: -0.34, to: 0.32, hind: [0.36, 0.36, 0.37], waist: [0.35, 0.35, 0.37], chest: [0.36, 0.37, 0.375] },
+    legs: [0.105, 0.165, 0.11, -0.2, 1.3], form: 0.3, brow: 0, jaw: 0.026, eye: [0.094, 0.778, 0.447],
+    tail: [[0.49, -0.3, 0.14], [0.545, -0.35, 0.16], [0.62, -0.375, 0.18], [0.69, -0.35, 0.185], [0.72, -0.285, 0.175], [0.695, -0.225, 0.15, 'creamCoat'], [0.65, -0.2, 0.095, 'creamCoat']],
+    // Cheeks like dumplings.
+    sculpt: [{ at: [0.175, 0.66, 0.36], reach: 0.13, push: 0.03, mirror: true }, { at: [0.15, 0.33, -0.16], reach: 0.11, push: 0.018, mirror: true }],
+  })
+  const comb: NonNullable<ThemeSkin['coat']>['comb'] = [
+    // Face: short round the nose, out and down over the cheeks, back over the crown.
+    { at: [0.03, 0.69, 0.54], to: [0.1, 0.66, 0.47], reach: 0.05, length: 0.4, lay: 0.5, mirror: true },
+    { at: [0, 0.73, 0.5], to: [0, 0.82, 0.46], reach: 0.05, length: 0.4, lay: 0.55 },
+    { at: [0.12, 0.72, 0.46], to: [0.17, 0.74, 0.42], reach: 0.05, length: 0.45, lay: 0.6, mirror: true },
+    { at: [0, 0.86, 0.43], to: [0, 0.95, 0.27], reach: 0.11, length: 0.8, lay: 0.55 },
+    { at: [0.11, 0.84, 0.43], to: [0.16, 0.9, 0.3], reach: 0.07, length: 0.75, lay: 0.5, mirror: true },
+    { at: [0.13, 0.65, 0.43], to: [0.235, 0.62, 0.32], reach: 0.1, length: 1.45, lay: 0.4, mirror: true },
+    { at: [0.2, 0.76, 0.3], to: [0.2, 0.66, 0.18], reach: 0.1, length: 1.35, lay: 0.5, mirror: true },
+    { at: [0, 0.9, 0.16], to: [0, 0.7, 0.09], reach: 0.12, length: 1.1, lay: 0.5 },
+    { at: [0.13, 0.9, 0.285], to: [0.16, 1.02, 0.28], reach: 0.06, length: 0.5, lay: 0.6, mirror: true },
+    // Trunk: full in front, a little closer along the back.
+    { at: [0, 0.52, 0.33], to: [0, 0.3, 0.33], reach: 0.13, length: 1.6, lay: 0.45 },
+    { at: [0, 0.55, 0.12], to: [0, 0.54, -0.3], reach: 0.14, length: 1.1, lay: 0.6 },
+    { at: [0.17, 0.42, 0.16], to: [0.18, 0.34, -0.24], reach: 0.14, length: 1.15, lay: 0.55, mirror: true },
+    { at: [0, 0.2, 0.16], to: [0, 0.2, -0.2], reach: 0.1, length: 0.9, lay: 0.5 },
+    { at: [0.1, 0.42, -0.34], to: [0.13, 0.24, -0.28], reach: 0.09, length: 1.5, lay: 0.45, mirror: true },
+    // Legs and paws.
+    { at: [0.11, 0.24, 0.18], to: [0.105, 0.1, 0.19], reach: 0.08, length: 0.85, lay: 0.5, mirror: true },
+    { at: [0.12, 0.24, -0.2], to: [0.11, 0.1, -0.25], reach: 0.08, length: 0.85, lay: 0.5, mirror: true },
+    { at: [0.105, 0.09, 0.22], to: [0.105, 0.04, 0.32], reach: 0.07, length: 0.6, lay: 0.45, mirror: true },
+    { at: [0.11, 0.09, -0.22], to: [0.11, 0.04, -0.12], reach: 0.07, length: 0.6, lay: 0.45, mirror: true },
+    // A brush that follows the curl.
+    { at: [0, 0.5, -0.32], to: [0, 0.64, -0.4], reach: 0.1, length: 1.7, lay: 0.45 },
+    { at: [0, 0.64, -0.4], to: [0, 0.74, -0.3], reach: 0.1, length: 1.9, lay: 0.45 },
+    { at: [0, 0.74, -0.3], to: [0, 0.64, -0.17], reach: 0.09, length: 1.7, lay: 0.45 },
+  ]
+  const marks: NonNullable<ThemeSkin['coat']>['marks'] = [
+    { at: [0, 0.56, 0.1], to: [0, 0.54, -0.3], reach: 0.14, material: 'henFeather', soft: 1, strength: 0.3, ragged: 2 },
+    { at: [0, 0.94, 0.3], to: [0, 0.88, 0.14], reach: 0.14, material: 'henFeather', soft: 1, strength: 0.25, ragged: 2 },
+    // Round spots for brows, and ears pink inside.
+    { at: [0.088, 0.845, 0.49], reach: 0.045, material: 'creamCoat', soft: 0.5, ragged: 0.5, mirror: true },
+    { at: [0.136, 0.92, 0.33], to: [0.148, 0.965, 0.32], reach: 0.042, material: 'earSkin', soft: 0.45, ragged: 0.4, hair: 0.35, mirror: true },
+    { at: [0.12, 0.745, 0.46], reach: 0.062, material: 'shibaCoat', soft: 0.5, ragged: 0.8, mirror: true },
+    // A blush, and the smallest of smiles under the nose.
+    { at: [0.185, 0.665, 0.42], reach: 0.05, material: 'earSkin', soft: 1, strength: 0.45, ragged: 0.6, mirror: true },
+    { at: [0, 0.7, 0.558], to: [0, 0.682, 0.562], reach: 0.006, material: 'darkSkin', soft: 0.5, ragged: 0, hair: 0.15 },
+    ...[[0, 0.682, 0.562], [0.006, 0.674, 0.563], [0.017, 0.67, 0.562], [0.029, 0.673, 0.56], [0.036, 0.682, 0.556]].flatMap((at, i, all) => (i ? [{ at: all[i - 1] as Vec3, to: at as Vec3, reach: 0.0065, material: 'darkSkin', soft: 0.5, ragged: 0, hair: 0.15, mirror: true }] : [])),
+  ]
+  // Ears that are triangles still, with soft sides and a round tip.
+  const ear: ThemeRing[] = [
+    { at: [0.123, 0.885, 0.285], size: [0.2, 0.11] }, { at: [0.139, 0.945, 0.285], size: [0.152, 0.085] },
+    { at: [0.154, 1.01, 0.284], size: [0.088, 0.055] }, { at: [0.163, 1.05, 0.283], size: [0.032, 0.022] },
+  ]
+  const limbs = made.skin!.limbs.map((limb) => (limb.joints[0] === 'earL' ? { ...limb, rings: ear } : limb))
+  return { ...made, skin: { ...made.skin!, limbs, coat: { comb, marks } }, eyes: made.eyes!.map((eye) => ({ ...eye, at: at3([eye.at[0], eye.at[1], eye.at[2] - 0.016]), iris: 'darkWood', lid: 'shibaCoat' })) }
 }
 
 // ---- Birds ----

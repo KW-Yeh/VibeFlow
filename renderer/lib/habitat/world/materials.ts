@@ -346,9 +346,9 @@ else totalEmissiveRadiance = diffuseColor.rgb * vFx.y;
 if (isEye) {
   // A window and its echo, where they are in every portrait.
   vec2 at = normal.xy;
-  float glint = 1.0 - smoothstep(0.8, 1.0, length((at - vec2(-0.26, 0.34)) / vec2(0.15, 0.17)));
-  float echo = 1.0 - smoothstep(0.5, 1.0, length((at - vec2(0.3, -0.34)) / vec2(0.1, 0.08)));
-  totalEmissiveRadiance = vec3(1.1, 1.08, 1.04) * max(glint, echo * 0.4) * step(0.0, normal.z);
+  float glint = 1.0 - smoothstep(0.8, 1.0, length((at - vec2(-0.27, 0.36)) / vec2(0.2, 0.22)));
+  float echo = 1.0 - smoothstep(0.5, 1.0, length((at - vec2(0.3, -0.34)) / vec2(0.12, 0.11)));
+  totalEmissiveRadiance = vec3(1.1, 1.08, 1.04) * max(glint, echo * 0.55) * step(0.0, normal.z);
 }
 #endif
 `],

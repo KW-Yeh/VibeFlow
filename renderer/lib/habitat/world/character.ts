@@ -35,7 +35,7 @@ const EYE: Stuff = { surface: 'plain', layer: 0, a: [20, 14, 12, 12], b: [20, 14
 const GLINT: Stuff = { ...EYE, a: [255, 255, 255, 60], b: [255, 255, 255, 0], glow: 0.9 }
 
 /** How high the edges of open lids lie, and how far their corners are turned back along the head; radians about the eye. */
-const LID_OPEN = 0.84, LID_LOW = -0.8, LID_TURN = 0.42
+const LID_OPEN = 1.12, LID_LOW = -1.08, LID_TURN = 0.3
 
 export interface CharacterMaker {
   build(key: string, accent: string): CharacterRig
@@ -216,7 +216,7 @@ export function characterMaker(theme: HabitatTheme, kit: MaterialKit, stuffOf: (
       // Half a shell each, from its edge back over the ball; both run together in the corners of the eye.
       for (const [edge, up, bone] of [[LID_OPEN, 1, names.length + eyes.length + i], [LID_LOW, -1, names.length + i]]) sheet(11, 24, bone, (row) => (row < 3 ? rim : skinned), (u, v) => {
         const over = Math.max(0, v - 0.12) / 0.88, lift = edge + up * over ** 1.7 * 2.5, along = (u - 0.5) * Math.PI * up, x = Math.sin(along), z = Math.cos(along) * Math.cos(lift), c = Math.cos(LID_TURN), d = Math.sin(LID_TURN) * side
-        return { way: [c * x + d * z, Math.cos(along) * Math.sin(lift), c * z - d * x], far: r * (v < 0.12 ? 0.95 + (v / 0.12) * 0.13 : 1.09 + 0.03 * Math.sin(Math.min(1, over * 5) * Math.PI)) }
+        return { way: [c * x + d * z, Math.cos(along) * Math.sin(lift), c * z - d * x], far: r * (v < 0.12 ? 0.95 + (v / 0.12) * 0.13 : 1.06 + 0.03 * Math.sin(Math.min(1, over * 5) * Math.PI)) }
       }, false)
     }
     eyes.forEach((eye, i) => {
@@ -280,6 +280,7 @@ export function characterMaker(theme: HabitatTheme, kit: MaterialKit, stuffOf: (
         const bone = new THREE.Bone()
         bone.position.copy(eyes[i].position)
         bone.rotation.order = 'YXZ'
+        bone.userData = { open: bone.position.z, shut: bone.position.z - spec.size * 0.3 }
         bone.rotation.y = LID_TURN * Math.sign(spec.at[0])
         eyes[i].parent!.add(bone)
         return bone
