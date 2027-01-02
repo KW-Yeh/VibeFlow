@@ -10,6 +10,7 @@ import {
   ball, bloom, box, cone, cushion, drape, eyes, leaves, mesh, pair, pairJoints, petal, pill, r3, RAD, ring,
   rod, say, times, tip, turned, wire,
 } from './habitat-build'
+import { beastOfRings, type BeastMeasures } from './habitat-ring-bodies'
 import type { HabitatTheme, ThemeCharacter, ThemePart, ThemePlacement, ThemeStation, Vec3 } from './habitat-theme'
 
 // ---- Animals: feet at the origin, facing +z, their left at +x; large heads and short legs ----
@@ -113,27 +114,48 @@ function animal({ label, coat, pale, paws = coat, nose = 'noseDark', ears, tail,
 
 const patch = (size: Vec3, at: Vec3, material: string, joint?: string) => ball(size, at, material, { blend: 0.02, ...(joint ? { joint } : {}) })
 
-const characters: HabitatTheme['characters'] = {
-  calico: animal({
+const coats: Record<string, Coat> = {
+  calico: {
     label: '三花貓', coat: 'creamFur', pale: 'whiteFur', ears: 'cat', tail: 'thin', tailTip: 'gingerFur', nose: 'nosePink',
     marks: [
       patch([0.19, 0.17, 0.2], [0.1, 0.7, 0.14], 'gingerFur', 'head'), patch([0.18, 0.16, 0.2], [-0.11, 0.7, 0.13], 'inkFur', 'head'),
       patch([0.19, 0.17, 0.2], [0.09, 0.37, -0.12], 'gingerFur'), patch([0.17, 0.15, 0.17], [-0.09, 0.37, 0], 'inkFur'),
     ],
-  }),
-  shiba: animal({ label: '柴犬', coat: 'gingerFur', pale: 'creamFur', paws: 'creamFur', ears: 'dog', tail: 'curl', tailTip: 'creamFur', marks: pair(patch([0.05, 0.034, 0.034], [0.085, 0.69, 0.3], 'creamFur', 'head')) }),
-  tanuki: animal({
+  },
+  shiba: { label: '柴犬', coat: 'gingerFur', pale: 'creamFur', paws: 'creamFur', ears: 'dog', tail: 'curl', tailTip: 'creamFur', marks: pair(patch([0.05, 0.034, 0.034], [0.085, 0.69, 0.3], 'creamFur', 'head')) },
+  tanuki: {
     label: '狸貓', coat: 'tanukiFur', pale: 'oatFur', paws: 'inkFur', ears: 'round', earTip: 'inkFur', tail: 'brush', tailTip: 'inkFur', stout: 1.12, speed: 0.8,
     marks: [...pair(ball([0.14, 0.095, 0.08], [0.095, 0.61, 0.285], 'inkFur', { joint: 'head', blend: 0.025, turn: [0, 20, -22] })), ...pair(patch([0.12, 0.06, 0.06], [0.07, 0.695, 0.28], 'oatFur', 'head'))],
-  }),
-  fox: animal({ label: '狐狸', coat: 'foxFur', pale: 'whiteFur', paws: 'inkFur', ears: 'fox', tail: 'brush', speed: 1.05 }),
-  rabbit: animal({ label: '兔子', coat: 'snowFur', pale: 'whiteFur', nose: 'nosePink', ears: 'long', tail: 'puff', speed: 1 }),
-  blackCat: animal({ label: '黑貓', coat: 'inkFur', pale: 'inkFur', ears: 'cat', tail: 'thin' }),
-  mameshiba: animal({ label: '黑柴', coat: 'inkFur', pale: 'creamFur', paws: 'gingerFur', ears: 'dog', tail: 'curl', tailTip: 'creamFur', marks: pair(patch([0.055, 0.038, 0.036], [0.085, 0.69, 0.3], 'gingerFur', 'head')) }),
-  greyCat: animal({
+  },
+  fox: { label: '狐狸', coat: 'foxFur', pale: 'whiteFur', paws: 'inkFur', ears: 'fox', tail: 'brush', speed: 1.05 },
+  rabbit: { label: '兔子', coat: 'snowFur', pale: 'whiteFur', nose: 'nosePink', ears: 'long', tail: 'puff', speed: 1 },
+  blackCat: { label: '黑貓', coat: 'inkFur', pale: 'inkFur', ears: 'cat', tail: 'thin' },
+  mameshiba: { label: '黑柴', coat: 'inkFur', pale: 'creamFur', paws: 'gingerFur', ears: 'dog', tail: 'curl', tailTip: 'creamFur', marks: pair(patch([0.055, 0.038, 0.036], [0.085, 0.69, 0.3], 'gingerFur', 'head')) },
+  greyCat: {
     label: '虎斑貓', coat: 'greyFur', pale: 'whiteFur', paws: 'whiteFur', ears: 'cat', tail: 'thin', tailTip: 'charcoalFur', nose: 'nosePink',
     marks: [...[0.045, 0, -0.045].map((x) => patch([0.026, 0.024, 0.13], [x, 0.765, 0.18], 'charcoalFur', 'head')), ...[0.05, -0.05, -0.15].map((z) => patch([0.25, 0.09, 0.05], [0, 0.4, z], 'charcoalFur'))],
-  }),
+  },
+}
+
+/** The same animal with a body of rings, on trial beside the melted one (docs/features/habitat-rings). */
+function animalOfRings(c: Coat): ThemeCharacter {
+  const w = c.stout ?? 1, short = c.ears === 'cat' || c.ears === 'long', tip = c.tailTip ?? c.coat
+  const tails: Record<Coat['tail'], BeastMeasures['tail']> = {
+    thin: [[0.31, -0.25, 0.085], [0.37, -0.33, 0.075], [0.46, -0.385, 0.07, tip], [0.55, -0.385, 0.068, tip], [0.62, -0.37, 0.046, tip]],
+    curl: [[0.35, -0.25, 0.1], [0.41, -0.29, 0.115], [0.48, -0.295, 0.125], [0.535, -0.255, 0.125, tip], [0.53, -0.195, 0.115, tip], [0.5, -0.165, 0.07, tip]],
+    brush: [[0.3, -0.25, 0.09], [0.305, -0.32, 0.14], [0.335, -0.41, 0.175], [0.385, -0.49, 0.18], [0.44, -0.555, 0.14, c.tailTip ?? c.pale], [0.49, -0.605, 0.07, c.tailTip ?? c.pale]],
+    puff: undefined,
+  }
+  return beastOfRings(animal(c), {
+    coat: c.coat, paws: c.paws, mouth: 'noseDark', muzzled: c.pale, skull: [0.4, 0.335, 0.33, 0.61, 0.165], muzzle: [c.ears === 'fox' ? 0.145 : 0.19, 0.115, 0.56, c.ears === 'fox' ? 0.402 : short ? 0.36 : 0.378],
+    trunk: { from: -0.285, to: 0.235, hind: [0.31 * w, 0.3 * w, 0.285], waist: [0.3 * w, 0.29 * w, 0.285], chest: [0.3 * w, 0.29 * w, 0.29] },
+    legs: [0.09, 0.12, 0.095, -0.14, 0.98], form: 0.5, brow: 0.3, earTip: c.ears === 'round' ? undefined : c.earTip, tail: tails[c.tail],
+  })
+}
+
+const characters: HabitatTheme['characters'] = {
+  ...Object.fromEntries(Object.entries(coats).map(([name, c]) => [name, animal(c)])),
+  ...Object.fromEntries(Object.entries(coats).map(([name, c]) => [`${name}Rings`, animalOfRings(c)])),
 }
 
 // ---- The room: 9 by 7 metres round the origin; walls 2.8 high ----

@@ -70,8 +70,10 @@ export function measureBody(character: ThemeCharacter): Body {
   const ownerOf = (chain: string[], at: readonly number[]) => {
     if (chain[0] === 'body') return 'body'
     let best = chain[0], near = Infinity
-    for (const name of chain) {
-      const p = pivot(name)
+    for (const [i, name] of chain.entries()) {
+      // The trunk of a column lies between the joints below and above it.
+      const low = pivot(chain[i - 1]), high = pivot(chain[i + 1])
+      const p = name === 'body' && low && high ? low.map((v, k) => (v + high[k]) / 2) : pivot(name)
       const d = p ? Math.hypot(at[0] - p[0], at[1] - p[1], at[2] - p[2]) : Infinity
       if (d < near) { near = d; best = name }
     }
@@ -84,12 +86,12 @@ export function measureBody(character: ThemeCharacter): Body {
       const edge = sign * (part.at?.[axis] ?? 0) + part.size[axis] / 2
       if (best === null || edge > best) best = edge
     }
-    for (const limb of character.skin?.limbs ?? []) for (const ring of limb.rings) for (const s of limb.mirror ? [1, -1] : [1]) {
+    for (const limb of character.skin?.limbs ?? []) { const along = limb.joints.indexOf('body') > 0 ? 1 : 2; for (const ring of limb.rings) for (const s of limb.mirror ? [1, -1] : [1]) {
       if (ownerOf(limb.joints, ring.at) !== joint) continue
-      // A ring is no thicker than it is wide; along the limb that is more than there is.
-      const edge = sign * ring.at[axis] * (axis === 0 ? s : 1) + (axis === 2 ? 0 : ring.size[axis] / 2)
+      // Along the limb a ring has no thickness; the trunk of a column runs up, every other limb counts as running ahead.
+      const edge = sign * ring.at[axis] * (axis === 0 ? s : 1) + (axis === along ? 0 : ring.size[axis === 0 ? 0 : 1] / 2)
       if (best === null || edge > best) best = edge
-    }
+    } }
     return best
   }
 

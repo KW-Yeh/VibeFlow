@@ -84,8 +84,9 @@ function ringWeights(limb: ThemeLimb, pivots: Record<string, Vec3>): number[][] 
   const { rings, joints } = limb
   const along = [0]
   for (let i = 1; i < rings.length; i++) along.push(along[i - 1] + apart(rings[i].at, rings[i - 1].at))
-  const turns = joints.slice(1).map((name) => {
-    const pivot = pivots[name] ?? [0, 0, 0]
+  const turns = joints.slice(1).map((name, n) => {
+    // Going up to the body, it turns where the joint below it does.
+    const pivot = pivots[name] ?? pivots[joints[n]] ?? [0, 0, 0]
     let best = 0, near = Infinity, wide = 0
     for (let i = 1; i < rings.length; i++) {
       const a = rings[i - 1], b = rings[i], ab = sub(b.at, a.at), t = clamp(dot(sub(pivot, a.at), ab) / (dot(ab, ab) || 1), 0, 1)
@@ -362,11 +363,12 @@ function unfold(body: Cage): void {
 /** How open each point lies: it is in a hollow where the surface round it stands higher. */
 function openness(body: Cage, normals: Vec3[]): Float32Array {
   const { at } = body, near = neighbours(body), open = new Float32Array(at.length).fill(1)
+  const heights = at.map((p) => p[1]), tall = heights.reduce((a, b) => Math.max(a, b)) - heights.reduce((a, b) => Math.min(a, b))
   let wide = at
-  // Creases first, then the hollows between whole forms.
+  // Creases first, then the hollows between whole forms: as deep for its size on a cow as on a dog, which is a metre tall.
   for (const [rounds, depth] of [[6, 0.006], [26, 0.022]]) {
     for (let n = 0; n < rounds; n++) { const from = wide; wide = from.map((_, i) => eased(from, near, i)) }
-    for (let i = 0; i < at.length; i++) open[i] *= 1 - 0.55 * smooth(dot(sub(wide[i], at[i]), normals[i]) / depth)
+    for (let i = 0; i < at.length; i++) open[i] *= 1 - 0.55 * smooth(dot(sub(wide[i], at[i]), normals[i]) / (depth * tall))
   }
   return open
 }

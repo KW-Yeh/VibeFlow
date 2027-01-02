@@ -375,7 +375,7 @@ export interface HabitatTheme {
 
 /** What keeps a theme drawable on an ordinary laptop. */
 export const THEME_LIMITS = {
-  bytes: 512_000, materials: 96, repeats: 600, objects: 80, partsPerObject: 120, characters: 16, placements: 400, copies: 6000,
+  bytes: 512_000, materials: 96, repeats: 600, objects: 80, partsPerObject: 120, characters: 24, placements: 400, copies: 6000,
   stations: 24, mirrors: 3, lamps: 8, particleSets: 6, particles: 4000, ground: 200,
 } as const
 

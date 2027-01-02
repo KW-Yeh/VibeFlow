@@ -137,7 +137,7 @@ function alive(p: Pen, c: PoseInput, wag: number, breath = 1): void {
 
 /** A turn of the head is for the most part one of the neck; poses only speak of the head. */
 export function share(out: PoseBuffer, body: Body): void {
-  if (!body.supple || !body.joints.has('neck')) return
+  if (!body.joints.has('neck')) return
   const head = JOINT_AT.head, neck = JOINT_AT.neck
   for (let i = 0; i < 3; i++) {
     const part = out[head + i] * (i === 2 ? 0.3 : 0.5)

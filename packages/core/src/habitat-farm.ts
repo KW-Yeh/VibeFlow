@@ -3,6 +3,7 @@
  * Data only. Agents that design a theme read the JSON this makes, so small
  * helpers may repeat a shape but the result stays plain values.
  */
+import { beastOfRings, henOfRings, duckOfRings, shibaRings } from './habitat-ring-bodies'
 import {
   ball, bloom, box, cone, curtain, cushion, drape, eyes, face, leaves, mesh, pair, pairJoints, part, petal,
   pill, r3, RAD, ring, rod, say, shingles, tip, turned, wire,
@@ -48,168 +49,6 @@ const shiba: ThemeCharacter = {
     legBL: { pivot: [0.105, 0.4, -0.21] },
   }),
   eyes: eyes(0.088, 0.815, 0.455, 0.048),
-}
-
-/**
- * The same dog with a body of rings (docs/features/habitat-rings): on trial beside the one of melted parts. Its back,
- * neck, tail and paws bend as well.
- */
-const shibaRings: ThemeCharacter = {
-  label: '柴犬（環形試作）', gait: 'quadruped', height: 0.95, speed: 1.1, trial: true,
-  parts: [
-    ring(0.315, 0.05, [0, 0.632, 0.238], 'accent', { joint: 'neck', turn: [24, 0, 0] }),
-    ball([0.05, 0.06, 0.05], [0, 0.545, 0.392], 'brass', { joint: 'neck' }),
-    ball([0.062, 0.046, 0.045], [0, 0.765, 0.578], 'darkSkin', { joint: 'head' }),
-    ball([0.052, 0.016, 0.08], [0, 0.694, 0.495], 'pinkSkin', { joint: 'jaw' }),
-    ...pair(cone([0.085, 0.14, 0.04], [0.117, 0.983, 0.321], 'earSkin', { joint: 'earL', turn: [0, 0, -9] })),
-  ],
-  skin: {
-    limbs: [
-      { joints: ['body', 'spine', 'chest'], material: 'shibaCoat', rings: [
-        { at: [0, 0.45, -0.38], size: [0.15, 0.16] },
-        { at: [0, 0.445, -0.345], size: [0.26, 0.265] },
-        { at: [0, 0.44, -0.275], size: [0.33, 0.34] },
-        { at: [0, 0.44, -0.19], size: [0.34, 0.35] },
-        { at: [0, 0.445, -0.105], size: [0.315, 0.325] },
-        { at: [0, 0.445, -0.025], size: [0.31, 0.325] },
-        { at: [0, 0.44, 0.055], size: [0.33, 0.35] },
-        { at: [0, 0.44, 0.135], size: [0.35, 0.37] },
-        { at: [0, 0.445, 0.215], size: [0.34, 0.365] },
-        { at: [0, 0.455, 0.295], size: [0.28, 0.31] },
-        { at: [0, 0.465, 0.345], size: [0.16, 0.18] },
-      ] },
-      { joints: ['head'], material: 'shibaCoat', rings: [
-        { at: [0, 0.795, 0.15], size: [0.18, 0.16] },
-        { at: [0, 0.795, 0.18], size: [0.29, 0.26] },
-        { at: [0, 0.795, 0.245], size: [0.365, 0.325] },
-        { at: [0, 0.79, 0.32], size: [0.385, 0.335] },
-        { at: [0, 0.785, 0.395], size: [0.36, 0.3] },
-        { at: [0, 0.772, 0.447], size: [0.28, 0.235] },
-        { at: [0, 0.738, 0.478], size: [0.18, 0.145] },
-        { at: [0, 0.732, 0.53], size: [0.155, 0.12] },
-        { at: [0, 0.735, 0.57], size: [0.105, 0.08] },
-      ] },
-      { joints: ['neck', 'head'], material: 'shibaCoat', from: 0, to: 1, open: [4, 3], rings: [
-        { at: [0, 0.575, 0.222], size: [0.275, 0.25] },
-        { at: [0, 0.622, 0.247], size: [0.25, 0.215] },
-      ] },
-      { joints: ['legFL', 'shinFL', 'footFL', 'pawFL'], material: 'shibaCoat', from: 0, open: [2, 2], mirror: true, rings: [
-        { at: [0.11, 0.315, 0.145], size: [0.13, 0.17] },
-        { at: [0.105, 0.265, 0.128], size: [0.115, 0.14] },
-        { at: [0.101, 0.22, 0.13], size: [0.1, 0.115] },
-        { at: [0.1, 0.165, 0.147], size: [0.09, 0.1] },
-        { at: [0.1, 0.12, 0.161], size: [0.085, 0.09] },
-        { at: [0.1, 0.085, 0.167], size: [0.088, 0.088], material: 'creamCoat' },
-        { at: [0.1, 0.05, 0.187], size: [0.105, 0.09], material: 'creamCoat' },
-        { at: [0.1, 0.04, 0.228], size: [0.108, 0.078], material: 'creamCoat' },
-        { at: [0.1, 0.034, 0.256], size: [0.075, 0.052], material: 'creamCoat' },
-      ] },
-      { joints: ['legBL', 'shinBL', 'footBL', 'pawBL'], material: 'shibaCoat', from: 0, open: [2, 3], mirror: true, rings: [
-        { at: [0.116, 0.345, -0.21], size: [0.128, 0.2] },
-        { at: [0.114, 0.285, -0.185], size: [0.12, 0.18] },
-        { at: [0.113, 0.235, -0.188], size: [0.112, 0.155] },
-        { at: [0.107, 0.185, -0.226], size: [0.092, 0.112] },
-        { at: [0.103, 0.14, -0.26], size: [0.078, 0.088] },
-        { at: [0.1, 0.095, -0.268], size: [0.08, 0.082] },
-        { at: [0.1, 0.053, -0.246], size: [0.1, 0.088], material: 'creamCoat' },
-        { at: [0.1, 0.04, -0.205], size: [0.105, 0.078], material: 'creamCoat' },
-        { at: [0.1, 0.034, -0.177], size: [0.074, 0.052], material: 'creamCoat' },
-      ] },
-      { joints: ['tail', 'tail2', 'tail3'], material: 'shibaCoat', from: 0, open: [2, 2], rings: [
-        { at: [0, 0.575, -0.335], size: [0.12, 0.125] },
-        { at: [0, 0.63, -0.378], size: [0.135, 0.14] },
-        { at: [0, 0.7, -0.395], size: [0.148, 0.15] },
-        { at: [0, 0.765, -0.365], size: [0.15, 0.15] },
-        { at: [0, 0.795, -0.3], size: [0.145, 0.14] },
-        { at: [0, 0.775, -0.24], size: [0.125, 0.12], material: 'creamCoat' },
-        { at: [0, 0.73, -0.212], size: [0.08, 0.075], material: 'creamCoat' },
-      ] },
-      { joints: ['earL'], material: 'shibaCoat', from: 1, open: [2, 1], mirror: true, rings: [
-        { at: [0.108, 0.925, 0.285], size: [0.165, 0.085] },
-        { at: [0.118, 0.985, 0.287], size: [0.13, 0.062] },
-        { at: [0.127, 1.045, 0.289], size: [0.07, 0.036] },
-        { at: [0.131, 1.08, 0.29], size: [0.014, 0.012] },
-      ] },
-      { joints: ['jaw'], material: 'creamCoat', from: 1, open: [2, 1], rings: [
-        { at: [0, 0.672, 0.43], size: [0.13, 0.065] },
-        { at: [0, 0.668, 0.475], size: [0.105, 0.048] },
-        { at: [0, 0.672, 0.52], size: [0.06, 0.032] },
-      ] },
-      // Lids: two rings round the eye and skin behind it, which shows while it is shut.
-      { joints: ['head'], material: 'shibaCoat', from: 1, open: [2, 2], mirror: true, rings: [
-        { at: [0.094, 0.816, 0.462], size: [0.078, 0.066] },
-        { at: [0.091, 0.816, 0.457], size: [0.054, 0.043] },
-        { at: [0.0885, 0.816, 0.45], size: [0.036, 0.028] },
-      ] },
-      // Lips and the inside of the mouth; the jaw closes it from below.
-      { joints: ['head'], material: 'creamCoat', from: 1, open: [4, 2], rings: [
-        { at: [0, 0.682, 0.528], size: [0.1, 0.075], material: 'darkSkin' },
-        { at: [0, 0.694, 0.526], size: [0.08, 0.058], material: 'darkSkin' },
-        { at: [0, 0.708, 0.522], size: [0.055, 0.04], material: 'darkSkin' },
-      ] },
-    ],
-    paint: [
-      { at: [0, 0.29, 0.02], size: [0.24, 0.17, 0.62], material: 'creamCoat' },
-      { at: [0, 0.43, 0.37], size: [0.27, 0.34, 0.24], material: 'creamCoat' },
-      { at: [0.11, 0.71, 0.41], size: [0.21, 0.17, 0.24], material: 'creamCoat', mirror: true },
-      { at: [0, 0.71, 0.51], size: [0.24, 0.15, 0.22], material: 'creamCoat' },
-      { at: [0.078, 0.882, 0.42], size: [0.1, 0.07, 0.12], material: 'creamCoat', mirror: true },
-    ],
-    sculpt: [
-      // Face: the stop between the eyes, brows, sockets, cheeks, the fold beside the muzzle, lips.
-      { at: [0, 0.835, 0.46], reach: 0.055, push: -0.014 },
-      { at: [0, 0.95, 0.33], to: [0, 0.87, 0.43], reach: 0.03, push: -0.008 },
-      { at: [0.045, 0.868, 0.435], to: [0.12, 0.862, 0.4], reach: 0.045, push: 0.017, mirror: true },
-      { at: [0.09, 0.812, 0.455], reach: 0.055, push: -0.009, mirror: true },
-      { at: [0.165, 0.745, 0.345], reach: 0.1, push: 0.026, mirror: true },
-      { at: [0.07, 0.79, 0.485], to: [0.125, 0.7, 0.435], reach: 0.05, push: -0.008, mirror: true },
-      { at: [0.045, 0.718, 0.55], reach: 0.045, push: 0.011, mirror: true },
-      { at: [0, 0.745, 0.585], to: [0, 0.69, 0.57], reach: 0.016, push: -0.008 },
-      { at: [0.118, 0.985, 0.315], to: [0.114, 0.935, 0.33], reach: 0.045, push: -0.014, mirror: true },
-      // Trunk: shoulder blade, the hollow behind it, ribs, flank, thigh, back, breast.
-      { at: [0.13, 0.53, 0.14], to: [0.165, 0.4, 0.19], reach: 0.12, push: 0.013, mirror: true },
-      { at: [0.14, 0.56, 0.055], to: [0.155, 0.36, 0.05], reach: 0.11, push: -0.011, mirror: true },
-      { at: [0.16, 0.42, -0.02], reach: 0.12, push: 0.006, mirror: true },
-      { at: [0.15, 0.47, -0.115], to: [0.145, 0.38, -0.1], reach: 0.12, push: -0.013, mirror: true },
-      { at: [0.17, 0.4, -0.23], to: [0.17, 0.34, -0.2], reach: 0.13, push: 0.01, mirror: true },
-      { at: [0, 0.62, 0.05], to: [0, 0.61, -0.26], reach: 0.035, push: -0.008 },
-      { at: [0, 0.5, 0.35], to: [0, 0.4, 0.34], reach: 0.085, push: 0.022 },
-      { at: [0.1, 0.5, 0.3], to: [0.085, 0.36, 0.27], reach: 0.08, push: -0.009, mirror: true },
-      // Legs: elbow, forearm, wrist, knee, hock and the hollow before its tendon.
-      { at: [0.1, 0.25, 0.06], reach: 0.045, push: 0.016, mirror: true },
-      { at: [0.145, 0.225, 0.14], reach: 0.05, push: 0.008, mirror: true },
-      { at: [0.1, 0.115, 0.21], reach: 0.035, push: 0.006, mirror: true },
-      { at: [0.125, 0.225, -0.125], reach: 0.042, push: 0.009, mirror: true },
-      { at: [0.1, 0.15, -0.31], reach: 0.035, push: 0.014, mirror: true },
-      { at: [0.15, 0.215, -0.245], to: [0.14, 0.165, -0.275], reach: 0.028, push: -0.01, mirror: true },
-      { at: [0.06, 0.215, -0.245], to: [0.065, 0.165, -0.275], reach: 0.028, push: -0.01, mirror: true },
-      // Toes.
-      ...[0.082, 0.118].flatMap((x) => [
-        { at: [x, 0.085, 0.235] as Vec3, to: [x, 0.02, 0.28] as Vec3, reach: 0.018, push: -0.013, mirror: true },
-        { at: [x, 0.085, -0.195] as Vec3, to: [x, 0.02, -0.155] as Vec3, reach: 0.018, push: -0.013, mirror: true },
-      ]),
-    ],
-  },
-  joints: pairJoints({
-    spine: { pivot: [0, 0.47, -0.09] },
-    chest: { pivot: [0, 0.47, 0.05], parent: 'spine' },
-    neck: { pivot: [0, 0.54, 0.19], parent: 'chest' },
-    head: { pivot: [0, 0.7, 0.26], parent: 'neck' },
-    jaw: { pivot: [0, 0.69, 0.41], parent: 'head' },
-    earL: { pivot: [0.1, 0.915, 0.285], parent: 'head' },
-    tail: { pivot: [0, 0.54, -0.32] },
-    tail2: { pivot: [0, 0.68, -0.395], parent: 'tail' },
-    tail3: { pivot: [0, 0.785, -0.34], parent: 'tail2' },
-    legFL: { pivot: [0.1, 0.4, 0.145], parent: 'chest' },
-    shinFL: { pivot: [0.102, 0.245, 0.12], parent: 'legFL' },
-    footFL: { pivot: [0.1, 0.1, 0.165], parent: 'shinFL' },
-    pawFL: { pivot: [0.1, 0.05, 0.178], parent: 'footFL' },
-    legBL: { pivot: [0.105, 0.4, -0.215] },
-    shinBL: { pivot: [0.115, 0.265, -0.15], parent: 'legBL' },
-    footBL: { pivot: [0.102, 0.135, -0.265], parent: 'shinBL' },
-    pawBL: { pivot: [0.1, 0.05, -0.25], parent: 'footBL' },
-  }),
-  eyes: eyes(0.091, 0.816, 0.462, 0.05),
 }
 
 const cat: ThemeCharacter = {
@@ -470,6 +309,45 @@ const duck: ThemeCharacter = {
     legL: { pivot: [0.09, 0.2, 0] },
   }),
   eyes: eyes(0.083, 0.725, 0.287, 0.036),
+}
+
+/** The same animals with bodies of rings, on trial beside the ones of melted parts (docs/features/habitat-rings). */
+const onTrial: Record<string, ThemeCharacter> = {
+  catRings: beastOfRings(cat, {
+    coat: 'greyCoat', paws: 'whiteCoat', skull: [0.33, 0.27, 0.27, 0.63, 0.25], muzzle: [0.13, 0.085, 0.578, 0.412],
+    trunk: { from: -0.36, to: 0.3, hind: [0.25, 0.265, 0.35], waist: [0.225, 0.235, 0.35], chest: [0.25, 0.275, 0.35] },
+    legs: [0.07, 0.15, 0.08, -0.2, 0.84],
+    tail: [[0.43, -0.32, 0.085], [0.5, -0.4, 0.078], [0.62, -0.445, 0.074], [0.73, -0.44, 0.074, 'charcoalCoat'], [0.82, -0.405, 0.074, 'charcoalCoat'], [0.88, -0.375, 0.05, 'whiteCoat']],
+  }),
+  cowRings: beastOfRings(cow, {
+    coat: 'whiteCoat', hoof: 'hoof', skull: [0.44, 0.46, 0.46, 1.43, 1.0], muzzle: [0.35, 0.27, 1.285, 1.385], jaw: 0.045, muzzled: 'pinkSkin', mouth: 'pinkSkin',
+    trunk: { from: -0.83, to: 0.76, hind: [0.7, 0.74, 1.0], waist: [0.78, 0.8, 0.96], chest: [0.68, 0.8, 0.97] },
+    legs: [0.2, 0.42, 0.2, -0.5, 1.9], form: 0.8,
+    tail: [[1.18, -0.76, 0.1], [1.14, -0.88, 0.08], [0.98, -0.9, 0.066], [0.8, -0.895, 0.062], [0.68, -0.895, 0.085, 'blackCoat'], [0.57, -0.9, 0.125, 'blackCoat'], [0.48, -0.9, 0.07, 'blackCoat']],
+    sculpt: [{ at: [0, 0.6, -0.36], reach: 0.2, push: 0.07 }],
+  }),
+  sheepRings: beastOfRings(sheep, {
+    coat: 'wool', face: 'charcoalCoat', shank: 'charcoalCoat', hoof: 'hoof', skull: [0.27, 0.28, 0.32, 0.985, 0.55], muzzle: [0.16, 0.15, 0.905, 0.76],
+    trunk: { from: -0.62, to: 0.5, hind: [0.62, 0.58, 0.66], waist: [0.68, 0.64, 0.65], chest: [0.58, 0.58, 0.66] },
+    legs: [0.15, 0.2, 0.15, -0.32, 0.9], form: 0.2, top: 'wool',
+    tail: [[0.7, -0.56, 0.16], [0.66, -0.64, 0.17], [0.58, -0.68, 0.16], [0.51, -0.68, 0.09]],
+    // Lumps are what make it read as wool from across the yard.
+    sculpt: ([[0.14, 0.9, 0.2], [0.17, 0.88, 0], [0.16, 0.9, -0.2], [0.14, 0.88, -0.42], [0.28, 0.72, 0.28], [0.32, 0.7, 0.1], [0.33, 0.72, -0.1], [0.32, 0.7, -0.3], [0.26, 0.72, -0.48], [0.26, 0.53, 0.2], [0.3, 0.52, 0], [0.3, 0.52, -0.2], [0.24, 0.53, -0.42]] as Vec3[])
+      .map((at) => ({ at, reach: 0.115, push: 0.05, mirror: true })).concat([{ at: [0, 1.11, 0.5], reach: 0.14, push: 0.05, mirror: false }]),
+  }),
+  foxRings: beastOfRings(fox, {
+    coat: 'foxCoat', shank: 'charcoalCoat', paws: 'charcoalCoat', skull: [0.32, 0.275, 0.29, 0.76, 0.3], muzzle: [0.115, 0.095, 0.715, 0.58],
+    trunk: { from: -0.4, to: 0.34, hind: [0.25, 0.275, 0.45], waist: [0.23, 0.245, 0.45], chest: [0.265, 0.3, 0.45] },
+    legs: [0.075, 0.17, 0.085, -0.24, 0.84], earTip: 'charcoalCoat',
+    tail: [[0.5, -0.35, 0.1], [0.475, -0.43, 0.125], [0.43, -0.53, 0.19], [0.395, -0.64, 0.225], [0.375, -0.75, 0.21], [0.375, -0.84, 0.165, 'whiteCoat'], [0.385, -0.93, 0.09, 'whiteCoat']],
+  }),
+  pigRings: beastOfRings(pig, {
+    coat: 'pigSkin', hoof: 'hoof', skull: [0.42, 0.4, 0.38, 0.71, 0.48], muzzle: [0.21, 0.16, 0.69, 0.72], muzzled: 'pinkSkin', mouth: 'pinkSkin',
+    trunk: { from: -0.47, to: 0.44, hind: [0.52, 0.5, 0.485], waist: [0.55, 0.53, 0.475], chest: [0.5, 0.5, 0.5] },
+    legs: [0.14, 0.2, 0.14, -0.28, 1.2], form: 0.45, brow: 0.15,
+  }),
+  henRings: henOfRings(hen),
+  duckRings: duckOfRings(duck),
 }
 
 // ---- Things ----
@@ -1088,7 +966,7 @@ export const FARM_THEME: HabitatTheme = {
     comb: { color: '#d2362f', surface: 'skin', roughness: 0.5, subsurface: 0.9, grain: 0.08 },
   },
   objects,
-  characters: { shiba, cat, cow, sheep, fox, pig, hen, duck, shibaRings },
+  characters: { shiba, cat, cow, sheep, fox, pig, hen, duck, shibaRings, ...onTrial },
   placements: [
     ...RESTS.map((at) => ({ object: 'strawBed', at })),
     { object: 'barn', at: [-6, 0, -12] },

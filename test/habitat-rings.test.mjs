@@ -6,6 +6,8 @@ import { checkTheme } from '../packages/core/src/habitat-theme.ts'
 import { measureBody } from '../renderer/lib/habitat/residents/body.ts'
 import { reachPaw } from '../renderer/lib/habitat/residents/legs.ts'
 import { addPose, CH, jointOffset, POSE_NAMES, POSE_SIZE, share } from '../renderer/lib/habitat/residents/poses.ts'
+import { OFFICE_THEME } from '../packages/core/src/habitat-office.ts'
+import { WASHITSU_THEME } from '../packages/core/src/habitat-washitsu.ts'
 import { ringCage, ringSkin } from '../renderer/lib/habitat/world/rings.ts'
 
 const DOG = FARM_THEME.characters.shibaRings
@@ -119,11 +121,44 @@ test('a character on trial is only given to who picks it', () => {
 })
 
 test('a body of rings that cannot be built is refused with the place', () => {
-  const refused = (change) => { const theme = structuredClone(FARM_THEME); change(theme.characters.shibaRings.skin.limbs); return checkTheme(theme).problems.map((p) => p.path.replace('characters.shibaRings.skin.limbs', '')) }
+  const refused = (change) => { const theme = JSON.parse(JSON.stringify(FARM_THEME)); change(theme.characters.shibaRings.skin.limbs); return checkTheme(theme).problems.map((p) => p.path.replace('characters.shibaRings.skin.limbs', '')) }
   assert.deepEqual(refused(() => {}), [])
   assert.deepEqual(refused((l) => { l[2].from = 5 }), ['[2].from'])
   assert.deepEqual(refused((l) => { l[5].from = 3 }), ['[5].from'])
   assert.deepEqual(refused((l) => { delete l[3].open }), ['[3].open'])
   assert.deepEqual(refused((l) => { l[0].joints[1] = 'nowhere' }), ['[0].joints[1]'])
   assert.deepEqual(refused((l) => { l[0].rings[2].at = l[0].rings[1].at }), ['[0].rings[2].at'])
+})
+
+test('every built-in character has a body of rings beside it, built alike', () => {
+  for (const theme of [FARM_THEME, WASHITSU_THEME, OFFICE_THEME]) {
+    assert.deepEqual(checkTheme(theme).problems, [])
+    const names = Object.keys(theme.characters), old = names.filter((name) => !theme.characters[name].trial)
+    assert.deepEqual(names.filter((name) => theme.characters[name].trial).sort(), old.map((name) => `${name}Rings`).sort())
+    for (const name of old) {
+      const was = theme.characters[name], is = theme.characters[`${name}Rings`]
+      assert.ok(is.label.startsWith(was.label) && is.height === was.height && is.speed === was.speed && is.gait === was.gait, name)
+      // The animals of one generator are the same body in other colours; one of each build is enough.
+      if (['mameshiba', 'greyCat', 'blackCat', 'designer', 'analyst', 'support', 'manager'].includes(name)) continue
+      const at = Object.fromEntries(Object.entries(is.joints).map(([joint, { pivot }]) => [joint, pivot]))
+      const cage = ringCage(is.skin, at)
+      assert.ok(cage.faces.every((f) => f.length === 4), `${name} is squares only`)
+      const body = ringSkin(is.skin, at), index = body.levels[0], p = (i, k) => body.position[i * 3 + k]
+      let volume = 0, folded = 0, low = Infinity
+      for (let i = 0; i < index.length; i += 3) {
+        const [a, b, c] = [index[i], index[i + 1], index[i + 2]], u = [0, 1, 2].map((k) => p(b, k) - p(a, k)), w = [0, 1, 2].map((k) => p(c, k) - p(a, k))
+        const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]
+        volume += n.reduce((sum, v, k) => sum + v * p(a, k), 0) / 6
+        if (n.reduce((sum, v, k) => sum + v * body.normal[a * 3 + k], 0) < 0) folded++
+      }
+      for (let i = 1; i < body.position.length; i += 3) low = Math.min(low, body.position[i])
+      assert.ok(volume > 0.01, `${name} faces out`)
+      assert.ok(folded * 3 < index.length / 600, `${name}: ${folded} folded triangles`)
+      assert.ok(low > -0.005 && low < 0.03, `${name} stands on the ground: ${low}`)
+      // Poses made for the old body have to fit the new one.
+      const a = measureBody(was), b = measureBody(is)
+      assert.equal(b.supple, was.gait === 'quadruped')
+      assert.ok(Math.abs(a.hip - b.hip) < 0.09 && Math.abs(a.radius - b.radius) < 0.06 && Math.abs(a.length - b.length) < 0.06, name)
+    }
+  }
 })
