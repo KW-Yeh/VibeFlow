@@ -1,12 +1,11 @@
 /*
- * Bodies of rings for the built-in themes (docs/features/habitat-rings). The shiba was made by hand; the other
- * animals on four legs are that dog drawn out to their own measures, so its edge loops, joints and muscles come
- * along. Birds and people have rings of their own. Plain data comes out, as from habitat-build.ts.
+ * A shiba whose body of rings, coat and eyes were written by hand (`skin`), which no theme ships: what the tests try
+ * that format on. Its materials are the farm's.
  */
-import { eyes, pairJoints, r3, RAD } from './habitat-build'
-import type { ThemeCharacter, ThemeLimb, ThemePart, ThemeRing, ThemeSkin, ThemeStroke, Vec2, Vec3 } from './habitat-theme'
+import { eyes, pairJoints, r3, RAD } from '../../packages/core/src/habitat-build.ts'
+import type { ThemeCharacter, ThemeLimb, ThemePart, ThemeRing, ThemeSkin, ThemeStroke, Vec2, Vec3 } from '../../packages/core/src/habitat-theme.ts'
 
-/** The dog the others on four legs are drawn from: a grown one, with every muscle in its place. */
+/** The dog it is drawn from: a grown one, with every muscle in its place. */
 const PATTERN: Required<Pick<ThemeCharacter, 'skin' | 'joints'>> = {
   skin: {
     limbs: [

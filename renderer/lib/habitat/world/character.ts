@@ -4,6 +4,7 @@ import type { HabitatTheme, ThemePart } from '../../../../packages/core/src/habi
 import type { CharacterRig } from '../contract'
 import { MeshBuffer, type Stuff } from './buffer'
 import { combed, pictureOf, type Picture } from './coat'
+import { cutter } from './cut'
 import { apparent, centreOf, drawLevels, type Level } from './levels'
 import { FINE_SHELLS, FUR_SHELLS, type MaterialKit } from './materials'
 import { melt, meltArea, partField } from './melt'
@@ -84,29 +85,38 @@ export function characterMaker(theme: HabitatTheme, kit: MaterialKit, stuffOf: (
       const { chart } = skin, comb = character.skin.coat ? combed(character.skin.coat, skin.position, skin.normal) : null
       const { grain } = stuffs[skin.materials.indexOf(character.skin.limbs[0].material)]
       const own = bones.map((bone, j) => ({ bone, weight: 0, j }))
-      for (let i = 0; i < (chart?.of ?? skin.thin).length; i++) {
-        const v = chart ? chart.of[i] : i
-        const p = [0, 1, 2].map((k) => skin.position[v * 3 + k]), n = [0, 1, 2].map((k) => skin.normal[v * 3 + k])
+      // Fur fades into fur, but a shirt ends where the trousers begin.
+      const kinds = stuffs.map((s, i) => (soft(s) ? s.surface : skin.materials[i])), groups = [...new Set(kinds)], sides = kinds.map((k) => groups.indexOf(k))
+      // Each has its own weave; what fades into another has to share one.
+      const grains = groups.map((g) => (better && g !== kinds[skin.materials.indexOf(character.skin!.limbs[0].material)] ? stuffs[kinds.indexOf(g)].grain : grain))
+      const parted = (v: number) => { const sum = groups.map(() => 0); sides.forEach((g, i) => { sum[g] += skin.shares[v * stuffs.length + i] }); return sum }
+      /** The point `v`, or the spot `t` of the way from it to `b`, made of what `of` is. */
+      const put = (v: number, b = v, t = 0, of = v, at = -1) => {
+        const between = (list: ArrayLike<number>, wide: number, k: number) => list[v * wide + k] * (1 - t) + list[b * wide + k] * t
+        const p = [0, 1, 2].map((k) => between(skin.position, 3, k)), n = [0, 1, 2].map((k) => between(skin.normal, 3, k)), long = Math.hypot(n[0], n[1], n[2]) || 1
         const mixed: Stuff = { ...stuffs[0], a: [0, 0, 0, 0], b: [0, 0, 0, 0], subsurface: 0, glow: 0, accent: 0 }
+        const sums = parted(of), side = better ? sums.indexOf(Math.max(...sums)) : -1, whole = side < 0 ? 1 : sums[side]
         let most = 0, coat = 0
         stuffs.forEach((s, i) => {
-          const w = skin.shares[v * stuffs.length + i]
+          if (side >= 0 && sides[i] !== side) return
+          const w = skin.shares[of * stuffs.length + i] / whole
           if (w > most) { most = w; mixed.layer = s.layer }
           for (let k = 0; k < 4; k++) { mixed.a[k] += s.a[k] * w; mixed.b[k] += s.b[k] * w }
           mixed.subsurface += s.subsurface * w; mixed.glow += s.glow * w; mixed.accent += s.accent * w
-          if (s.surface === 'fur') coat += Math.min(s.grain * 0.2, skin.thin[v] * 0.22) * w
+          if (s.surface === 'fur') coat += Math.min(s.grain * 0.2, between(skin.thin, 1, 0) * 0.22) * w
         })
         // Hollows are darker and their hair shorter, or the coat would fill them up again.
-        const open = skin.open[v], shade = better ? 0.85 + 0.15 * open : 0.6 + 0.4 * open
+        const open = between(skin.open, 1, 0), shade = better ? 0.85 + 0.15 * open : 0.6 + 0.4 * open
         if (!chart) for (let k = 0; k < 3; k++) { mixed.a[k] *= shade; mixed.b[k] *= shade }
-        solid.vertex(p, n, p.map((c) => c / grain), n, mixed, open)
+        solid.vertex(p, n.map((c) => c / long), p.map((c) => c / (grains[side] ?? grain)), n, mixed, open)
         // The graphics card takes four joints for each point; the four that matter most.
-        for (const one of own) one.weight = skin.weights[v * own.length + one.j]
+        for (const one of own) one.weight = between(skin.weights, own.length, one.j)
         const four = [...own].sort((a, b) => b.weight - a.weight).slice(0, 4), sum = four.reduce((s, one) => s + one.weight, 0) || 1
         for (let k = 0; k < 4; k++) { solid.bones.push(four[k]?.bone ?? 0); solid.weights.push((four[k]?.weight ?? 0) / sum) }
         solid.fur.push(coat * bare(p[0], p[1], p[2]) * (0.25 + 0.75 * open) * (comb?.length[v] ?? 1) * (coat > 0 && hard.length ? Math.max(0.3, clear(p, coat)) : 1))
-        if (chart && comb) { solid.place.push(chart.uv[i * 2], chart.uv[i * 2 + 1]); solid.lie.push(comb.lie[v * 3], comb.lie[v * 3 + 1], comb.lie[v * 3 + 2]) }
+        if (chart && comb) { solid.place.push(chart.uv[at * 2], chart.uv[at * 2 + 1]); solid.lie.push(comb.lie[v * 3], comb.lie[v * 3 + 1], comb.lie[v * 3 + 2]) }
       }
+      for (let i = 0; i < (chart?.of ?? skin.thin).length; i++) { const v = chart ? chart.of[i] : i; put(v, v, 0, v, i) }
       if (chart && comb) {
         const of = (wide: number, get: (v: number, k: number, i: number) => number) => Float32Array.from({ length: chart.of.length * wide }, (_, j) => get(chart.of[Math.floor(j / wide)], j % wide, Math.floor(j / wide)))
         picture = pictureOf(character.skin, {
@@ -115,16 +125,16 @@ export function characterMaker(theme: HabitatTheme, kit: MaterialKit, stuffOf: (
         }, stuff)
       }
       const index = chart?.levels ?? skin.levels
-      for (const v of index[0]) nearSkin.push(start + v)
+      const cut = better ? cutter(parted, groups.length, (a, b, t, of) => { put(a, b, t, of); return solid.count - 1 - start }) : (list: readonly number[]) => list
+      for (const v of cut(index[0])) nearSkin.push(start + v)
       // Where a small patch would fall between its points the coat is as fine as the skin.
       const tone = (v: number, k: number) => solid.a[(start + v) * 4 + k]
       for (let f = 0; f < index[1].length; f += 6) {
         const few = index[1].slice(f, f + 6), many = index[0].slice(f * 4, f * 4 + 24)
         const spread = better ? Math.max(...[0, 2].map((k) => { const all = many.map((v) => tone(v, k)); return Math.max(...all) - Math.min(...all) })) : 0
         for (const v of spread > 28 ? many : few) nearCoat.push(start + v)
-        for (const v of few) levels[1].push(start + v)
       }
-      for (const v of index[2]) levels[2].push(start + v)
+      for (const k of [1, 2]) for (const v of cut(index[k])) levels[k].push(start + v)
     }
 
     const groups = new Map<number, { melted: ThemePart[]; plain: ThemePart[] }>()

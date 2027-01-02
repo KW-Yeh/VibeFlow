@@ -3,7 +3,6 @@
  * Data only. Agents that design a theme read the JSON this makes, so small
  * helpers may repeat a shape but the result stays plain values.
  */
-import { shibaOfRings } from './habitat-ring-bodies'
 import {
   ball, bloom, box, cone, curtain, cushion, drape, eyes, face, inRings, leaves, mesh, pair, pairJoints, part, petal,
   pill, r3, RAD, ring, rod, say, shingles, tip, turned, wire,
@@ -309,12 +308,6 @@ const duck: ThemeCharacter = {
     legL: { pivot: [0.09, 0.2, 0] },
   }),
   eyes: eyes(0.083, 0.725, 0.287, 0.036),
-}
-
-/** The same animals with bodies of rings, on trial beside the ones of melted parts (docs/features/habitat-rings). The shiba's was made by hand. */
-const onTrial: Record<string, ThemeCharacter> = {
-  shibaRings: shibaOfRings(shiba),
-  ...Object.fromEntries(Object.entries({ cat, cow, sheep, fox, pig, hen, duck }).map(([name, animal]) => [`${name}Rings`, inRings(animal)])),
 }
 
 // ---- Things ----
@@ -933,7 +926,7 @@ export const FARM_THEME: HabitatTheme = {
     comb: { color: '#d2362f', surface: 'skin', roughness: 0.5, subsurface: 0.9, grain: 0.08 },
   },
   objects,
-  characters: { shiba, cat, cow, sheep, fox, pig, hen, duck, ...onTrial },
+  characters: inRings({ shiba, cat, cow, sheep, fox, pig, hen, duck }),
   placements: [
     ...RESTS.map((at) => ({ object: 'strawBed', at })),
     { object: 'barn', at: [-6, 0, -12] },

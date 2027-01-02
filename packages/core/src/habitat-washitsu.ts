@@ -136,10 +136,7 @@ const coats: Record<string, Coat> = {
   },
 }
 
-const characters: HabitatTheme['characters'] = {
-  ...Object.fromEntries(Object.entries(coats).map(([name, c]) => [name, animal(c)])),
-  ...Object.fromEntries(Object.entries(coats).map(([name, c]) => [`${name}Rings`, inRings(animal(c))])),
-}
+const characters = inRings(Object.fromEntries(Object.entries(coats).map(([name, c]) => [name, animal(c)])))
 
 // ---- The room: 9 by 7 metres round the origin; walls 2.8 high ----
 

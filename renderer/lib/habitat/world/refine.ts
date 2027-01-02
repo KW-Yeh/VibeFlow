@@ -33,10 +33,11 @@ function massOf(parts: ThemePart[], cell: number): Mass {
   const fields = parts.map((p) => partField(p.blend ? p : { ...p, blend: Math.min(...p.size) * 0.15 }, cell))
   const at: Distance = (x, y, z) => {
     let d = 1e9, k = 0
-    for (const f of fields) {
+    for (let i = 0; i < fields.length; i++) {
+      const f = fields[i]
       const own = f.distance(x, y, z)
       if (d > 1e8) { d = own; k = f.seam; continue }
-      const seam = (k + f.seam) / 2
+      const seam = parts[i].blend ? (k + f.seam) / 2 : f.seam
       if (own < d) k = f.seam
       d = join(d, own, seam)
     }
@@ -49,9 +50,11 @@ const axesOf = (part: ThemePart): Vec3[] => { const e = partMatrix(part).element
 /** The two ends of a long part, or its middle twice. */
 function ends(part: ThemePart): [Vec3, Vec3] {
   const at = part.at ?? [0, 0, 0], { size } = part, axes = axesOf(part)
+  // A point goes one way, however short and wide the cone is.
+  if (part.shape === 'cone') return [add(at, axes[1], -size[1] / 2), add(at, axes[1], size[1] / 2)]
   const order = [0, 1, 2].sort((a, b) => size[b] - size[a]), most = order[0], next = size[order[1]]
   if (size[most] < next * 1.3) return [at, at]
-  const half = size[most] / 2 - (part.shape === 'cone' || part.shape === 'cylinder' ? 0 : next * 0.3)
+  const half = size[most] / 2 - (part.shape === 'cylinder' ? 0 : next * 0.3)
   return [add(at, axes[most], -half), add(at, axes[most], half)]
 }
 
@@ -122,7 +125,7 @@ function attempt(old: ThemeCharacter, surfaceOf: (material: string) => string, l
   const main = biggest(trunkParts), skull = biggest(headParts)
   const neckPart = up ? undefined : trunkParts.find((p) => (p.shape === 'capsule' || p.shape === 'cylinder') && p.at![1] > main.at![1] + main.size[1] * 0.2)
   const trunk = massOf(trunkParts, cell), low = massOf(trunkParts.filter((p) => p !== neckPart), cell), head = massOf(headParts, cell)
-  const both: Distance = (x, y, z) => join(trunk.at(x, y, z), head.at(x, y, z), 0.02 * tall)
+  const both: Distance = (x, y, z) => join(trunk.at(x, y, z), head.at(x, y, z), (up ? 0.006 : 0.02) * tall)
 
   // ---- Measuring ----
 
@@ -269,6 +272,8 @@ function attempt(old: ThemeCharacter, surfaceOf: (material: string) => string, l
     let start = 0
     while (!alone && start < all * 0.6 && body(...spot(start)) < -0.012 * tall) start += all * 0.02
     let points = Array.from({ length: count }, (_, i) => spot(start + (all - start) * (i / (count - 1)) * 0.965))
+    // Rounding off would blunt a point: it starts out longer, and is laid back onto its tip.
+    const pointed = biggest(parts).shape === 'cone'
     for (let k = 0; k < 2; k++) points = points.map((p, i) => (i && i < count - 1 ? mix(p, mix(points[i - 1], points[i + 1], 0.5), 0.5) : p))
     const rings = points.map((p, i): ThemeRing => {
       const way = unit(sub(points[Math.min(count - 1, i + 1)], points[Math.max(0, i - 1)])), [side, rise] = ringFrame(way)
@@ -282,11 +287,24 @@ function attempt(old: ThemeCharacter, surfaceOf: (material: string) => string, l
       }
       return { at, size: [Math.max(w, 0.014 * tall), Math.max(h, 0.014 * tall)] }
     })
+    if (pointed) { const end = rings[count - 1]; end.at = add(end.at, last, 0.2 * long(sub(end.at, rings[0].at))) }
     // One that hangs down beside the body still begins facing it.
     const e = 0.01 * tall, [x, y, z] = rings[0].at, out = unit([body(x + e, y, z) - body(x - e, y, z), body(x, y + e, z) - body(x, y - e, z), body(x, y, z + e) - body(x, y, z - e)])
     const aside = 1 - clamp(dot(out, unit(sub(rings[1].at, rings[0].at))), 0, 1)
     if (!alone) rings[0].at = add(rings[0].at, out, -0.35 * aside * Math.min(...rings[0].size))
     return rings
+  }
+  /** Small parts that stand out of a hand get rings of their own, stacked the way they stand out. */
+  const thumbs = (parts: ThemePart[], from: number, arm: ThemeRing[]) => {
+    for (const p of parts) {
+      const rest = massOf(parts.filter((q) => q !== p), cell), at = p.at ?? [0, 0, 0]
+      if (size2(p) > 0.25 * size2(biggest(parts)) || Math.max(...shell(p).map((q) => rest.at(...q))) < 0.005 * tall) continue
+      const near = arm.reduce((a, b) => (long(sub(b.at, at)) < long(sub(a.at, at)) ? b : a)), way = unit([at[0] - near.at[0], 0, at[2] - near.at[2]]), axes = axesOf(p)
+      const across = (d: V) => Math.hypot(...axes.map((axis, k) => dot(axis, d) * p.size[k]))
+      const [side, rise] = ringFrame(way), w = across(side), h = across(rise), deep = across(way) / 2
+      const ring = (t: number, k: number): ThemeRing => ({ at: add(at, way, deep * t), size: [w * k, h * k] })
+      limbs.push({ joints: [jointOf(p)], material: p.material, from, open: [2, 1], mirror: true, rings: [ring(-0.2, 1), ring(0.3, 0.95), ring(0.75, 0.65)] })
+    }
   }
   const pairs = (kind: keyof typeof STEMS, end = 'L') => { const names = chain(kind, end), parts = on(names); return names.length && old.joints[right(names[0])] && parts.length ? { names, parts } : null }
 
@@ -317,6 +335,7 @@ function attempt(old: ThemeCharacter, surfaceOf: (material: string) => string, l
       }
     }
     grow(all, parts, { from: 0, open, mirror: true, rings: column })
+    if (up) for (const { root } of masses.slice(-2)) if (root) root.near *= 0.9
     return true
   }
 
@@ -331,7 +350,20 @@ function attempt(old: ThemeCharacter, surfaceOf: (material: string) => string, l
     if (thigh) grow(thigh.names, thigh.parts, { from: 0, open: [2, 2], mirror: true, rings: along(thigh.names, thigh.parts, host, 4) })
   }
   const arm = pairs('arm'), wing = pairs('wing'), ear = pairs('ear'), tail = { names: chain('tail', ''), parts: on(chain('tail', '')) }
-  if (arm) grow(arm.names, arm.parts, { from: 0, open: [2, 2], mirror: true, rings: along(arm.names, arm.parts, host, 11) })
+  if (arm) {
+    const rings = along(arm.names, arm.parts, host, 11)
+    // An arm that hangs leaves the body slantwise through a tall opening: armpit low, shoulder high.
+    const hangs = up && !loose.has(arm.names[0]) && unit(sub(rings[3].at, rings[1].at))[1] < -0.8
+    if (hangs) {
+      // First outwards, then over the shoulder and down: a ring that lay level would meet the opening upside down.
+      const [, top, z] = rings[0].at, [w, h] = rings[1].size, x = reach(host, [0, top - w * 0.35, z], [1, 0, 0], tall), rest = rings.filter((r) => r.at[1] < top - w * 0.9), down = rest[0].at[0]
+      rings.splice(0, rings.length, { at: [Math.min(x, down - w * 0.2), top - w * 0.35, z], size: [w * 1.25, h * 0.92] }, { at: [down + w * 0.12, top - w * 0.38, z], size: [w * 1.3, h] }, ...rest)
+    }
+    grow(arm.names, arm.parts, { from: 0, open: hangs ? [2, 3] : [2, 2], mirror: true, rings })
+    // One with the body as far down as the armpit, no further.
+    if (hangs) for (const { root } of masses.slice(-2)) root!.near = 0.6 * Math.min(...rings[2].size)
+    if (up) thumbs(arm.parts, limbs.length - 1, rings)
+  }
   if (wing) grow(wing.names, wing.parts, { from: 0, open: [2, 2], mirror: true, rings: along(wing.names, wing.parts, host, 7) })
   // Ears left to the body would be torn off the head, now that they are one skin with it.
   if (ear) for (const name of [ear.names[0], right(ear.names[0])]) if ((joints[name].parent ?? 'body') === 'body') joints[name].parent = 'head'
@@ -351,7 +383,7 @@ function attempt(old: ThemeCharacter, surfaceOf: (material: string) => string, l
 
   const materials = [...new Set(masses.flatMap((m) => m.parts.map((p) => p.material)))]
   const sharpness = new Map(materials.map((m) => [m, surfaceOf(m)]))
-  const wrap = wrapOnto(masses, massFor, materials, (a, b) => ['fur', 'feather', 'skin'].includes(a) && a === b, sharpness, tall)
+  const wrap = wrapOnto(masses, massFor, materials, (a, b) => ['fur', 'feather', 'skin'].includes(a) && a === b, sharpness, tall, up)
   wrap.draft = draft
   const skinned = { limbs }
   const skin = ringSkin(skinned, Object.fromEntries(Object.entries(joints).map(([name, j]) => [name, j.pivot])), wrap)
@@ -387,12 +419,19 @@ function attempt(old: ThemeCharacter, surfaceOf: (material: string) => string, l
     const at = p.at ?? [0, 0, 0], run = sub(neckLine[1], neckLine[0]), t = clamp(dot(sub(at, neckLine[0]), run) / (dot(run, run) || 1), 0, 1)
     return long(sub(at, add(neckLine[0], run, t))) < limbs[2].rings[0].size[0] * 0.95 ? 'neck' : at[2] > joints.chest.pivot[2] ? 'chest' : p.joint
   }
+  /** What is laid flat on the face keeps its edge above the skin, which lies closer to the true surface than a melted one. */
+  const raised = (p: ThemePart): ThemePart => {
+    const at = p.at ?? [0, 0, 0], e = 0.003 * tall
+    if (jointOf(p) !== 'head' || Math.min(...p.size) > 0.02 * tall || Math.abs(head.at(...at)) > 0.015 * tall) return p
+    const way = unit([0, 1, 2].map((k) => { const d: Vec3 = [0, 0, 0]; d[k] = e; return head.at(...add(at, d)) - head.at(...sub(at, d)) }) as Vec3)
+    return { ...p, at: add(at, way, 0.0012 * tall) }
+  }
   const eyes = old.eyes?.map((eye) => {
     const m = head.parts.length && (eye.joint ?? 'body') === 'head' ? materialAt(head, eye.at) : null
     return m && !eye.lid ? { ...eye, lid: m } : eye
   })
   return {
-    character: { ...old, parts: old.parts.filter((p) => !used.has(p)).map((p) => ({ ...p, joint: carrier(p) })), skin: skinned, joints, ...(eyes ? { eyes } : {}) },
+    character: { ...old, parts: old.parts.filter((p) => !used.has(p)).map((p) => ({ ...raised(p), joint: carrier(p) })), skin: skinned, joints, ...(eyes ? { eyes } : {}) },
     skin, off, missed, stems, good: !why, why,
   }
 }
@@ -443,7 +482,8 @@ function stretch(skin: RingSkin): number {
   return most
 }
 
-function wrapOnto(masses: Mass[], massFor: Map<string, number>, materials: string[], run: (a: string, b: string) => boolean, surfaces: Map<string, string>, tall: number): Wrap {
+function wrapOnto(masses: Mass[], massFor: Map<string, number>, materials: string[], run: (a: string, b: string) => boolean, surfaces: Map<string, string>, tall: number, column: boolean): Wrap {
+  // `column`: somebody upright has a neck that ends where the chin begins.
   const few: number[] = [], lift: number[] = []
   /** Each point keeps to the limbs that move it: an arm does not stick to the side it hangs against. */
   const choose = (weights: ArrayLike<number>, joints: string[], p: V) => {
@@ -463,7 +503,7 @@ function wrapOnto(masses: Mass[], massFor: Map<string, number>, materials: strin
     let d = 1e9
     for (let i = 0; i < few.length; i++) {
       const own = masses[few[i]].at(x, y, z) + lift[i]
-      d = d > 1e8 ? own : join(d, own, Math.min(0.05 * tall, Math.max(0.02 * tall, masses[few[i]].seam)))
+      d = d > 1e8 ? own : join(d, own, column && few[0] === 0 && few[i] === 1 ? 0.006 * tall : Math.min(0.05 * tall, Math.max(0.02 * tall, masses[few[i]].seam)))
     }
     return d
   }
@@ -498,8 +538,8 @@ function wrapOnto(masses: Mass[], massFor: Map<string, number>, materials: strin
       const out = materials.map(() => 0), all: { m: number; d: number; seam: number; surface: string }[] = []
       few.forEach((k, i) => masses[k].fields.forEach((f, j) => { const { material } = masses[k].parts[j]; all.push({ m: materials.indexOf(material), d: f.distance(...p as Vec3) + lift[i], seam: f.seam, surface: surfaces.get(material)! }) }))
       const first = all.reduce((a, b) => (b.d < a.d ? b : a))
-      // Fur fades into fur; a shirt ends where the trousers begin.
-      for (const one of all) out[one.m] += Math.exp((-9 * (one.d - first.d)) / Math.max(one.seam, 0.006 * tall)) ** (one.m === first.m || run(one.surface, first.surface) ? 1 : 8)
+      // Fur fades into fur; a shirt ends where the trousers begin, which is where `cutter` cuts.
+      for (const one of all) out[one.m] += Math.exp((-9 * (one.d - first.d)) / Math.max(one.seam, 0.006 * tall)) ** (one.m === first.m || run(one.surface, first.surface) ? 1 : 2)
       const sum = out.reduce((a, b) => a + b, 0)
       return out.map((v) => v / sum)
     },

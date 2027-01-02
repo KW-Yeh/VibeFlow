@@ -5,7 +5,9 @@ import { OFFICE_THEME } from '../packages/core/src/habitat-office.ts'
 import { checkTheme } from '../packages/core/src/habitat-theme.ts'
 import { WASHITSU_THEME } from '../packages/core/src/habitat-washitsu.ts'
 import { measureBody } from '../renderer/lib/habitat/residents/body.ts'
+import { cutter } from '../renderer/lib/habitat/world/cut.ts'
 import { refine, refined } from '../renderer/lib/habitat/world/refine.ts'
+import { wholeLimbs } from '../renderer/lib/habitat/world/rings.ts'
 import { STRANGERS } from './support/habitat-strangers.mjs'
 
 const make = (theme, character) => refine(character, (name) => theme.materials[name]?.surface ?? 'plain')
@@ -68,9 +70,50 @@ test('what stays a part goes with the joint that carries it now', () => {
 })
 
 test('only a character that asks for rings gets them, and one body is made once', () => {
-  const plain = FARM_THEME.characters.duck, asks = { ...plain, rings: true }
+  const asks = FARM_THEME.characters.duck, plain = { ...asks, rings: undefined }
   assert.equal(refined(FARM_THEME, plain), null)
   const first = refined(FARM_THEME, asks)
   assert.ok(first)
   assert.equal(refined(FARM_THEME, structuredClone(asks)), first)
+})
+
+test('a hand keeps its thumb, which grows from the hand on its own side', () => {
+  const { skin } = make(OFFICE_THEME, OFFICE_THEME.characters.support).character, arm = skin.limbs.findIndex((l) => l.joints[0] === 'armL'), thumb = skin.limbs.findIndex((l) => l.from === arm)
+  assert.ok(thumb > arm && skin.limbs[thumb].joints[0] === 'foreL')
+  const all = wholeLimbs(skin), [left, right] = all.filter(({ limb }) => limb.joints.length === 1 && limb.joints[0].startsWith('fore'))
+  assert.equal(all[left.from].limb.joints[0], 'armL')
+  assert.equal(all[right.from].limb.joints[0], 'armR')
+})
+
+test('cloth ends in a clean line: triangles are cut where one stuff meets another', () => {
+  // A square of four points; the first two are mostly of one stuff, the last two mostly of the other.
+  const at = [[0, 0], [1, 0], [1, 1], [0, 1]], of = [[0.9, 0.1], [0.9, 0.1], [0.1, 0.9], [0.1, 0.9]], side = [0, 0, 1, 1], made = []
+  const cut = cutter((v) => of[v], 2, (a, b, t, from) => { made.push([a, b]); side.push(side[from]); return at.push([0, 1].map((k) => at[a][k] * (1 - t) + at[b][k] * t)) - 1 })
+  const index = cut([0, 1, 2, 0, 2, 3])
+  let area = 0
+  for (let i = 0; i < index.length; i += 3) {
+    const [a, b, c] = index.slice(i, i + 3)
+    assert.ok(side[a] === side[b] && side[b] === side[c], 'no triangle is of two stuffs')
+    const two = (at[b][0] - at[a][0]) * (at[c][1] - at[a][1]) - (at[b][1] - at[a][1]) * (at[c][0] - at[a][0])
+    assert.ok(two > 0, 'none is turned over')
+    area += two / 2
+  }
+  assert.ok(Math.abs(area - 1) < 1e-9, 'nothing is lost')
+  assert.ok(at.slice(4).every((p) => Math.abs(p[1] - 0.5) < 1e-9), 'along the middle')
+  assert.equal(made.length, 6, 'one point for each side of the line on each of three edges')
+  assert.deepEqual(cut([0, 1, 1]), [0, 1, 1])
+  // Where three stuffs meet.
+  const three = cutter((v) => [0, 1, 2].map((g) => (g === v ? 0.8 : 0.1)), 3, (a, b, t, from) => 10 + from)([0, 1, 2])
+  for (let i = 0; i < three.length; i += 3) assert.equal(new Set(three.slice(i, i + 3).map((v) => v % 10)).size, 1)
+})
+
+test('pointed ears stay as high as they were', () => {
+  for (const [theme, name] of [[FARM_THEME, 'pig'], [WASHITSU_THEME, 'calico'], [WASHITSU_THEME, 'mameshiba']]) {
+    const was = theme.characters[name], { skin } = make(theme, was), cone = was.parts.find((p) => p.joint === 'earL')
+    const ear = skin.joints.indexOf('earL'), wide = skin.joints.length
+    let top = 0
+    for (let i = 0; i < skin.position.length / 3; i++) if (skin.weights[i * wide + ear] > 0.3) top = Math.max(top, skin.position[i * 3 + 1])
+    const tip = cone.at[1] + (cone.size[1] / 2) * Math.cos(Math.hypot(...(cone.turn ?? [0, 0, 0])) * Math.PI / 180)
+    assert.ok(top > tip - 0.02, `${name}: ${top} of ${tip}`)
+  }
 })

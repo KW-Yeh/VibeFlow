@@ -222,7 +222,7 @@ const outfits: Record<string, Outfit> = {
 const people = Object.fromEntries(Object.entries(outfits).map(([name, outfit]) => [name, person(outfit)]))
 people.ops.joints.hat = { ...people.ops.joints.hair }
 
-const characters: HabitatTheme['characters'] = { ...people, ...Object.fromEntries(Object.entries(people).map(([name, someone]) => [`${name}Rings`, inRings(someone)])) }
+const characters = inRings(people)
 
 // ---- Things ----
 

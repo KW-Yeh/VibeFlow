@@ -58,7 +58,9 @@ export function wholeLimbs(skin: ThemeSkin): { limb: ThemeLimb; from?: number; t
     const from = limb.from === undefined ? undefined : place[limb.from], to = limb.to === undefined ? undefined : place[limb.to]
     place.push(out.length)
     out.push({ limb, from, to })
-    if (limb.mirror) out.push({ limb: { ...limb, joints: limb.joints.map(right), rings: limb.rings.map((r) => ({ ...r, at: flip(r.at) })) }, from, to })
+    // What grows from a mirrored limb grows from its right side too.
+    const twin = (n?: number, host?: number) => (n !== undefined && skin.limbs[host!].mirror ? n + 1 : n)
+    if (limb.mirror) out.push({ limb: { ...limb, joints: limb.joints.map(right), rings: limb.rings.map((r) => ({ ...r, at: flip(r.at) })) }, from: twin(from, limb.from), to: twin(to, limb.to) })
   }
   return out
 }

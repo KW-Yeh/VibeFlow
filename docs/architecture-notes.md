@@ -176,9 +176,8 @@ conventions"). Each note pins the decisions behind one feature; its spec under
     in workers before the theme is built; a body that fails its checks stays melted) or rings written by hand (`skin`,
     `world/rings.ts`, spec: `docs/features/habitat-rings/`). Ask `refined(theme, character)` for the
     joints it really has. New joints animate only a body that has all of them (`Body.supple`). `trial: true` keeps a
-    character out of `characterFor`, so adding it changes nobody's. The ring twins of the built-in characters are
-    `inRings(old)`; only the shiba's is written by hand (`habitat-ring-bodies.ts`).
-    With `skin.coat` (only the shiba) the body is also laid out flat and gets its own picture, painted once by the graphics
+    character out of `characterFor`, so adding it changes nobody's. All built-in characters
+    ask for rings (`inRings`). With `skin.coat` (no built-in one) the body is also laid out flat and gets its own picture, painted once by the graphics
     card when first drawn (`world/coat.ts`), and hair that lies as it is combed. A material added for a character
     still changes the theme's bake fingerprint.
   - A person's own theme gets its light in the background (`renderer/lib/habitat-bake.ts`, `lib/habitat/bake/worker.ts`):

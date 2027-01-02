@@ -1,6 +1,6 @@
 import test from 'node:test'
 import assert from 'node:assert/strict'
-import { FARM_THEME } from '../packages/core/src/habitat-farm.ts'
+import { FARM_THEME as FARM } from '../packages/core/src/habitat-farm.ts'
 import { characterFor } from '../packages/core/src/habitat.ts'
 import { checkTheme } from '../packages/core/src/habitat-theme.ts'
 import { measureBody } from '../renderer/lib/habitat/residents/body.ts'
@@ -9,8 +9,10 @@ import { addPose, CH, jointOffset, POSE_NAMES, POSE_SIZE, share } from '../rende
 import { OFFICE_THEME } from '../packages/core/src/habitat-office.ts'
 import { WASHITSU_THEME } from '../packages/core/src/habitat-washitsu.ts'
 import { combed } from '../renderer/lib/habitat/world/coat.ts'
+import { shibaOfRings } from './support/habitat-ring-dog.ts'
 import { ringCage, ringSkin } from '../renderer/lib/habitat/world/rings.ts'
 
+const FARM_THEME = { ...FARM, characters: { ...FARM.characters, shibaRings: shibaOfRings(FARM.characters.shiba) } }
 const DOG = FARM_THEME.characters.shibaRings
 const pivots = Object.fromEntries(Object.entries(DOG.joints).map(([name, joint]) => [name, joint.pivot]))
 const skin = ringSkin(DOG.skin, pivots)
@@ -139,16 +141,10 @@ test('a coat and eyes are refused for what they name or say wrongly', () => {
   assert.deepEqual(refused((c) => { c.eyes[0].lid = 'nothing' }), ['eyes[0].lid'])
 })
 
-test('every built-in character has a body of rings beside it, built alike', () => {
-  for (const theme of [FARM_THEME, WASHITSU_THEME, OFFICE_THEME]) {
+test('every built-in character asks for a body of rings, and none is on trial', () => {
+  for (const theme of [FARM, WASHITSU_THEME, OFFICE_THEME]) {
     assert.deepEqual(checkTheme(theme).problems, [])
-    const names = Object.keys(theme.characters), old = names.filter((name) => !theme.characters[name].trial)
-    assert.deepEqual(names.filter((name) => theme.characters[name].trial).sort(), old.map((name) => `${name}Rings`).sort())
-    for (const name of old) {
-      const was = theme.characters[name], is = theme.characters[`${name}Rings`]
-      assert.ok(is.label.startsWith(was.label) && is.height === was.height && is.speed === was.speed && is.gait === was.gait, name)
-      assert.ok(is.skin || is.rings, name)
-    }
+    for (const [name, one] of Object.entries(theme.characters)) assert.ok(one.rings && !one.trial && !one.skin, name)
   }
 })
 
