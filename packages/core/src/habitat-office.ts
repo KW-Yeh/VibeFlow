@@ -7,7 +7,7 @@
  * stand at +x, where the morning sun is.
  */
 import {
-  ball, box, curtain, cushion, drape, leaves, mesh, pair, part, petal, pill, r3, ring, rod, say, times, tip,
+  ball, box, curtain, cushion, drape, inRings, leaves, mesh, pair, part, petal, pill, r3, ring, rod, say, times, tip,
   turned, wire,
   type Extra,
 } from './habitat-build'
@@ -97,8 +97,8 @@ const glasses = (across: number, material: string) => [
 const shirtFront = (material: string, long = 0.36) =>
   part('cone', [0.12 + long * 0.14, long, 0.05], [0, 1.395 - long / 2, 0.117], material, { turn: [170, 0, 0] })
 
-const characters: HabitatTheme['characters'] = {
-  engineer: person({
+const outfits: Record<string, Outfit> = {
+  engineer: {
     label: '工程師', skin: 'skinLight', top: 'accent', bottom: 'denim', shoes: 'whiteLeather',
     extras: [
       ...brows('blackHair'),
@@ -115,8 +115,8 @@ const characters: HabitatTheme['characters'] = {
       ring(0.245, 0.024, [0, 1.435, 0.012], 'blackPlastic', { turn: [18, 0, 0] }),
       ...pair(rod([0.075, 0.035, 0.075], [0.1, 1.405, 0.085], 'blackPlastic', { turn: [70, 0, -30] })),
     ],
-  }),
-  designer: person({
+  },
+  designer: {
     label: '設計師', tall: 0.97, wide: 0.92, skin: 'skinFair', top: 'charcoalKnit', bottom: 'creamTrousers', shoes: 'blackPlastic',
     extras: [
       ...brows('redHair'),
@@ -131,8 +131,8 @@ const characters: HabitatTheme['characters'] = {
       // Wide trouser legs.
       ...pair(rod([0.185, 0.36, 0.195], [0.078, 0.27, 0], 'creamTrousers', { joint: 'shinL', taper: 0.85, blend: 0.05 })),
     ],
-  }),
-  manager: person({
+  },
+  manager: {
     label: '專案經理', tall: 1.04, wide: 1.08, skin: 'skinTan', top: 'navyWool', bottom: 'greyWool', shoes: 'brownLeather',
     extras: [
       ...brows('greyHair'),
@@ -148,8 +148,8 @@ const characters: HabitatTheme['characters'] = {
       box([0.045, 0.3, 0.02], [0, 1.215, 0.148], 'accent', { round: 0.4, turn: [-7, 0, 0] }),
       box([0.05, 0.045, 0.03], [0, 1.365, 0.112], 'accent', { round: 0.6 }),
     ],
-  }),
-  analyst: person({
+  },
+  analyst: {
     label: '分析師', tall: 0.95, wide: 0.93, skin: 'skinBrown', top: 'accent', bottom: 'charcoalKnit', shoes: 'brownLeather',
     extras: [
       ...brows('blackHair'),
@@ -161,8 +161,8 @@ const characters: HabitatTheme['characters'] = {
       shirtFront('whiteCotton'),
       ...[1.13, 1.05, 0.97].map((y) => ball([0.018, 0.018, 0.012], [0.078, y, 0.112], 'brass')),
     ],
-  }),
-  senior: person({
+  },
+  senior: {
     label: '資深顧問', tall: 0.98, wide: 1.06, belly: 0.09, skin: 'skinFair', top: 'accent', sleeves: 'whiteCotton', bottom: 'brownTrousers', shoes: 'brownLeather', speed: 0.85,
     extras: [
       ...brows('whiteHair'),
@@ -173,8 +173,8 @@ const characters: HabitatTheme['characters'] = {
       ...pair(box([0.08, 0.032, 0.055], [0.042, 1.39, 0.055], 'whiteCotton', { turn: [30, 24, -28], round: 0.4 })),
       ...pair(box([0.05, 0.035, 0.03], [0.028, 1.363, 0.108], 'charcoalKnit', { turn: [0, 0, 18], round: 0.5 })),
     ],
-  }),
-  ops: person({
+  },
+  ops: {
     label: '維運', tall: 1.02, wide: 1.2, belly: 0.05, skin: 'skinLight', top: 'plaidFlannel', bottom: 'denim', shoes: 'brownLeather',
     extras: [
       ...brows('brownHair'),
@@ -186,8 +186,8 @@ const characters: HabitatTheme['characters'] = {
       ball([0.3, 0.25, 0.305], [0, 1.72, -0.012], 'accent', { joint: 'hat', blend: 0.03 }),
       part('torus', [0.31, 0.07, 0.315], [0, 1.685, -0.008], 'accent', { joint: 'hat', tube: 0.26, turn: [-5, 0, 0], blend: 0.015 }),
     ],
-  }),
-  intern: person({
+  },
+  intern: {
     label: '實習生', tall: 1.05, wide: 0.92, skin: 'skinDeep', top: 'accent', bottom: 'denim', shoes: 'redCanvas', speed: 1.3,
     extras: [
       ...brows('blackHair'),
@@ -201,8 +201,8 @@ const characters: HabitatTheme['characters'] = {
       box([0.062, 0.085, 0.008], [0, 1.09, 0.158], 'paper', { round: 0.2 }),
       ...pair(rod([0.008, 0.22, 0.008], [0.024, 1.235, 0.148], 'blackPlastic', { turn: [-8, 0, -12] })),
     ],
-  }),
-  support: person({
+  },
+  support: {
     label: '客服', tall: 0.96, wide: 0.95, skin: 'skinTan', top: 'accent', cuffs: 'skinTan', bottom: 'greyWool', shoes: 'whiteLeather',
     extras: [
       ...brows('blondeHair'),
@@ -217,9 +217,12 @@ const characters: HabitatTheme['characters'] = {
       ball([0.024, 0.024, 0.024], [0.068, 1.531, 0.138], 'blackPlastic', { joint: 'head' }),
       ...pair(box([0.075, 0.03, 0.05], [0.04, 1.385, 0.055], 'whiteCotton', { turn: [30, 24, -28], round: 0.4 })),
     ],
-  }),
+  },
 }
-characters.ops.joints.hat = { ...characters.ops.joints.hair }
+const people = Object.fromEntries(Object.entries(outfits).map(([name, outfit]) => [name, person(outfit)]))
+people.ops.joints.hat = { ...people.ops.joints.hair }
+
+const characters = inRings(people)
 
 // ---- Things ----
 

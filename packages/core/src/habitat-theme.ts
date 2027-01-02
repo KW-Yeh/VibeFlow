@@ -157,7 +157,68 @@ export type Gait = (typeof GAITS)[number]
 export const JOINTS = [
   'body', 'head', 'jaw', 'earL', 'earR', 'tail', 'armL', 'armR', 'foreL', 'foreR',
   'legL', 'legR', 'shinL', 'shinR', 'legFL', 'legFR', 'legBL', 'legBR', 'wingL', 'wingR',
+  // A four-legged body that bends: its back, its neck, its tail, and every leg down to the paw.
+  'spine', 'chest', 'neck', 'tail2', 'tail3',
+  'shinFL', 'shinFR', 'shinBL', 'shinBR', 'footFL', 'footFR', 'footBL', 'footBR', 'pawFL', 'pawFR', 'pawBL', 'pawBR',
 ] as const
+
+/** One ring of points round a limb, square to the way the limb runs. */
+export interface ThemeRing {
+  at: Vec3
+  /** Metres across (along x), and through: height for a limb that lies, depth for one that hangs. */
+  size: Vec2
+  /** Another than the limb's own. */
+  material?: string
+}
+
+/** One stroke on a finished body: presses it out (a cheek, a muscle) or in (a crease), along `to` if it has one. */
+export interface ThemeStroke {
+  at: Vec3
+  to?: Vec3
+  /** Metres from there to where it has faded out. */
+  reach: number
+  /** Metres outwards; below 0 inwards. */
+  push: number
+  mirror?: boolean
+}
+
+/** A tube of rings. It grows out of another limb, or stands by itself (the trunk, the head). */
+export interface ThemeLimb {
+  /** The joints along it, from its root to its tip; each takes over from the one before around its pivot. */
+  joints: string[]
+  material: string
+  rings: ThemeRing[]
+  /** Place in the list of the limb it grows out of; one further up, and not a mirrored one. */
+  from?: number
+  /** Place in the list of the limb its other end grows into: a neck into a head. */
+  to?: number
+  /** How many squares of the other limb make room for it, round that limb and along it. Its own rings have as many points as that hole. */
+  open?: Vec2
+  /** Points in each ring, for a limb by itself; even. Default 16. */
+  around?: number
+  /** Also made on the other side; its joints end in `L` and get an `R` there. */
+  mirror?: boolean
+}
+
+/**
+ * A body as one surface of rings, made by limbs: the other way to build a character, beside melted parts. Rings run
+ * round every joint, which lets it bend without losing its thickness. `paint` colours what lies in an ellipsoid,
+ * `sculpt` gives it the forms that rings are too coarse for.
+ */
+export interface ThemeSkin {
+  limbs: ThemeLimb[]
+  paint?: { at: Vec3; size: Vec3; material: string; mirror?: boolean }[]
+  sculpt?: ThemeStroke[]
+  /**
+   * Gives the body a picture of its own and combs its hair. `comb`: hair near the line lies from `at` to `to`, `length`
+   * times as long as its material makes it, `lay` from upright (0) to flat (1). `marks`: thin lines and small spots of
+   * colour; `ragged` 0 is a clean edge, `hair` how much of its hair the skin keeps there.
+   */
+  coat?: {
+    comb?: { at: Vec3; to: Vec3; reach: number; length?: number; lay?: number; mirror?: boolean }[]
+    marks?: { at: Vec3; to?: Vec3; reach: number; material: string; soft?: number; strength?: number; ragged?: number; hair?: number; mirror?: boolean }[]
+  }
+}
 
 export interface ThemeCharacter {
   /** Shown in the character picker: 「柴犬」、「資深工程師」. */
@@ -165,13 +226,19 @@ export interface ThemeCharacter {
   gait: Gait
   /** Metres, for the name label. */
   height: number
+  /** With a `skin`, only what is not one with the body: a collar, a nose. */
   parts: ThemePart[]
+  skin?: ThemeSkin
+  /** Draws the melted body as one skin of rings, which bends better and has eyes that close. Left as it is where that does not come out well. */
+  rings?: boolean
   /** Where each joint turns, from the character's origin at its feet. `body` needs no entry; a parent defaults to `body`. */
   joints: Record<string, { pivot: Vec3; parent?: string }>
-  /** Eyes: small dark glossy spheres that blink. */
-  eyes?: { at: Vec3; size: number; joint?: string }[]
+  /** Eyes: small dark glossy spheres that blink. With the material of its `iris` an eye has an iris and a pupil; with that of its `lid`, lids that close. */
+  eyes?: { at: Vec3; size: number; joint?: string; iris?: string; lid?: string }[]
   /** Metres a second at a walk. */
   speed?: number
+  /** Only for who picks it: no agent is given it by itself. */
+  trial?: boolean
 }
 
 export const POSES = ['stand', 'sit', 'type', 'graze', 'perch'] as const
@@ -319,7 +386,7 @@ export interface HabitatTheme {
 
 /** What keeps a theme drawable on an ordinary laptop. */
 export const THEME_LIMITS = {
-  bytes: 512_000, materials: 96, repeats: 600, objects: 80, partsPerObject: 120, characters: 16, placements: 400, copies: 6000,
+  bytes: 512_000, materials: 96, repeats: 600, objects: 80, partsPerObject: 120, characters: 24, placements: 400, copies: 6000,
   stations: 24, mirrors: 3, lamps: 8, particleSets: 6, particles: 4000, ground: 200,
 } as const
 
@@ -413,6 +480,18 @@ const part = shape(
     path: list(tuple(half, half, half), 16, 2), thick: num(0.002, 10), folds: whole(1, 40), text: text(12, 1), mesh: key, tone: num(-1, 1), vary: unit,
     repeat: list(shape({ count: whole(1, 200) }, { step: at3, spin: turn, stagger: num(-1, 1) }), 3, 1) }
 )
+const yes: Check = (value, path, out) => { if (typeof value !== 'boolean') say(out, path, 'must be true or false') }
+const skin = shape({
+  limbs: list(shape({
+    joints: list(key, 8, 1), material: key,
+    rings: list(shape({ at: at3, size: tuple(num(0.002, 10), num(0.002, 10)) }, { material: key }), 24, 2),
+  }, { from: whole(0, 23), to: whole(0, 23), open: tuple(whole(1, 8), whole(1, 8)), around: whole(6, 32), mirror: yes }), 24, 1),
+}, { paint: list(shape({ at: at3, size: tuple(num(0.002, 10), num(0.002, 10), num(0.002, 10)), material: key }, { mirror: yes }), 24),
+  sculpt: list(shape({ at: at3, reach: num(0.002, 2), push: num(-0.5, 0.5) }, { to: at3, mirror: yes }), 80),
+  coat: shape({}, {
+    comb: list(shape({ at: at3, to: at3, reach: num(0.002, 2) }, { length: num(0, 4), lay: unit, mirror: yes }), 60),
+    marks: list(shape({ at: at3, reach: num(0.001, 2), material: key }, { to: at3, soft: num(0.01, 1), strength: unit, ragged: num(0, 2), hair: unit, mirror: yes }), 60),
+  }) })
 const placement = shape({ object: key }, {
   at: at3, turn, scale: num(0.05, 20), cutaway: turn,
   row: shape({ points: list(tuple(place, place), 16, 2), count: whole(2, 200) }),
@@ -440,7 +519,7 @@ const themeCheck = shape({
   characters: named(shape({
     label: text(20, 1), gait: oneOf(GAITS), height: num(0.1, 10), parts: list(part, L.partsPerObject, 1),
     joints: named(shape({ pivot: at3 }, { parent: key }), 32),
-  }, { eyes: list(shape({ at: at3, size: num(0.002, 1) }, { joint: key }), 8), speed: num(0.05, 5) }), L.characters, 1),
+  }, { eyes: list(shape({ at: at3, size: num(0.002, 1) }, { joint: key, iris: key, lid: key }), 8), speed: num(0.05, 5), skin, rings: yes, trial: yes }), L.characters, 1),
   placements: list(placement, L.placements),
   stations: list(shape({ at: at3, pose: oneOf(POSES) }, { turn, seat: num(0, 5), activity: text(20), props: list(placement, 24) }), L.stations, 1),
   roam: list(rect, 12, 1),
@@ -491,7 +570,32 @@ function checkNames(theme: HabitatTheme, out: ThemeProblem[]): void {
       joint(p.joint, `${at}.parts[${i}].joint`)
       if (p.shape === 'text') say(out, `${at}.parts[${i}].shape`, 'text belongs on objects, not on characters')
     })
-    item.eyes?.forEach((eye, i) => joint(eye.joint, `${at}.eyes[${i}].joint`))
+    item.skin?.limbs.forEach((limb, i, limbs) => {
+      const path = `${at}.skin.limbs[${i}]`
+      material(limb.material, `${path}.material`)
+      limb.rings.forEach((ring, j) => {
+        if (ring.material) material(ring.material, `${path}.rings[${j}].material`)
+        if (j && ring.at.every((v, k) => v === limb.rings[j - 1].at[k])) say(out, `${path}.rings[${j}].at`, 'is where the ring before it is')
+      })
+      limb.joints.forEach((name, j) => {
+        joint(name, `${path}.joints[${j}]`)
+        if (limb.mirror && name.endsWith('L')) joint(name.replace(/L$/, 'R'), `${path}.joints[${j}]`)
+      })
+      for (const end of ['from', 'to'] as const) {
+        const host = limb[end]
+        if (host === undefined) continue
+        if (host >= i || limbs[host].mirror) say(out, `${path}.${end}`, 'must be a limb further up that is not mirrored')
+      }
+      if ((limb.from === undefined) !== (limb.open === undefined)) say(out, `${path}.open`, 'belongs with from: both or neither')
+      if (limb.to !== undefined && limb.from === undefined) say(out, `${path}.to`, 'needs from as well')
+      if (limb.around && limb.around % 2) say(out, `${path}.around`, 'must be even')
+    })
+    item.skin?.paint?.forEach((spot, i) => material(spot.material, `${at}.skin.paint[${i}].material`))
+    item.skin?.coat?.marks?.forEach((mark, i) => material(mark.material, `${at}.skin.coat.marks[${i}].material`))
+    item.eyes?.forEach((eye, i) => {
+      joint(eye.joint, `${at}.eyes[${i}].joint`)
+      for (const part of ['iris', 'lid'] as const) if (eye[part]) material(eye[part], `${at}.eyes[${i}].${part}`)
+    })
     for (const [own, value] of Object.entries(item.joints)) {
       joint(value.parent, `${at}.joints.${own}.parent`)
       const seen = new Set([own])

@@ -145,6 +145,9 @@ export const isHabitatKey = (key: string): boolean => key === HABITAT_MAKER_KEY 
 export function characterFor(agentId: string, own: string | undefined, theme: Pick<HabitatTheme, 'characters'>): string {
   const names = Object.keys(theme.characters)
   if (own && names.includes(own)) return own
+  // One on trial is only for who picks it, and does not change what the others were given.
+  const given = names.filter((name) => !theme.characters[name].trial)
+  if (given.length) names.splice(0, names.length, ...given)
   let sum = 0
   for (const char of agentId) sum = (sum * 31 + char.charCodeAt(0)) >>> 0
   return names[sum % names.length]

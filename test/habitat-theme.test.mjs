@@ -25,7 +25,7 @@ test('a theme that is whole passes, the built-in ones included', () => {
     assert.deepEqual(checkTheme(theme).problems, [], theme.name)
     // A designer starts from a copy of it, written out with line breaks.
     assert.deepEqual(parseThemeText(formatJson(theme)).problems, [], theme.name)
-    for (const [name, one] of Object.entries(theme.characters)) assert.ok(one.parts.some((p) => p.material === 'accent'), `${theme.name}: ${name} shows its agent's colour`)
+    for (const [name, one] of Object.entries(theme.characters)) assert.ok([...one.parts, ...(one.skin?.limbs ?? [])].some((p) => p.material === 'accent'), `${theme.name}: ${name} shows its agent's colour`)
   }
 })
 

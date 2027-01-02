@@ -40,8 +40,11 @@ export const CH = {
   look: EXTRA + 14,
   /** Height of the name label over the character's height. */
   top: EXTRA + 15,
+  /** Legs with a heel: planted paws moved ahead or outwards, and how far the bone above the paw leans (minus: its paw ahead). */
+  frontZ: EXTRA + 16, frontTilt: EXTRA + 17,
+  hindZ: EXTRA + 18, hindX: EXTRA + 19, hindTilt: EXTRA + 20,
 } as const
-export const POSE_SIZE = EXTRA + 16
+export const POSE_SIZE = EXTRA + 21
 
 export type PoseBuffer = Float32Array
 
@@ -118,11 +121,28 @@ function alive(p: Pen, c: PoseInput, wag: number, breath = 1): void {
   p.pair('arm', body, 0, 0.012 * breathe * breath)
   p.pair('wing', body, 0, 0.03 * breathe * breath)
   if (!motion) return
-  const swish = 0.35 + 0.65 * burst(t, 5, 3, 1)
-  p.turn('tail', 0.08 * drift(t, 0.7, 3), Math.sin(t * (3 + 9 * wag)) * (0.12 + 0.55 * wag) * swish)
+  const swish = 0.35 + 0.65 * burst(t, 5, 3, 1), beat = t * (3 + 9 * wag), wide = (0.12 + 0.55 * wag) * swish
+  p.turn('tail', 0.08 * drift(t, 0.7, 3), Math.sin(beat) * wide)
+  if (body.supple) {
+    // Each length of the tail follows the one before; the chest fills.
+    p.turn('tail2', 0.05 * drift(t, 0.6, 13), Math.sin(beat - 0.7) * wide * 0.55)
+    p.turn('tail3', 0.05 * drift(t, 0.8, 14), Math.sin(beat - 1.4) * wide * 0.5)
+    p.turn('chest', -0.01 * breathe * breath)
+  }
   for (const [ear, seed] of [['earL', 5], ['earR', 6]] as const) {
     const twitch = burst(t, 3.7, 0.35, seed)
     p.one(ear, body, -0.25 * twitch * Math.abs(Math.sin(t * 24)) + 0.06 * drift(t, 0.5, seed), 0.22 * twitch)
+  }
+}
+
+/** A turn of the head is for the most part one of the neck; poses only speak of the head. */
+export function share(out: PoseBuffer, body: Body): void {
+  if (!body.joints.has('neck')) return
+  const head = JOINT_AT.head, neck = JOINT_AT.neck
+  for (let i = 0; i < 3; i++) {
+    const part = out[head + i] * (i === 2 ? 0.3 : 0.5)
+    out[neck + i] += part
+    out[head + i] -= part
   }
 }
 
@@ -169,6 +189,21 @@ const stand: Pose = (p, c) => {
     p.turn('head', 0.07 * walk * Math.sin(step * 2 + 0.8) + 0.04 * walk, -0.03 * walk * Math.sin(step))
     p.add(CH.bodyY, body.hip * walk * (0.03 * Math.sin(step * 2) - 0.02))
     p.turn('tail', -0.15 * walk, 0.2 * walk * Math.sin(step))
+    if (body.supple) {
+      // Hips and shoulders swing against each other, and the back gives between them; the faster, the more it also arches.
+      const fast = smooth(pace - 0.9)
+      p.turn('body', 0, 0.05 * walk * Math.sin(step), 0.03 * walk * Math.cos(step))
+      p.turn('spine', 0.05 * fast * Math.sin(step * 2), -0.07 * walk * Math.sin(step), -0.05 * walk * Math.cos(step))
+      p.turn('chest', -0.03 * walk * Math.sin(step * 2 + 0.6) - 0.05 * fast * Math.sin(step * 2), -0.08 * walk * Math.sin(step + 0.4), -0.05 * walk * Math.cos(step + 0.4))
+      p.turn('head', 0.03 * fast, 0.08 * walk * Math.sin(step + 0.2), 0.03 * walk * Math.cos(step))
+      p.turn('tail2', 0, 0.16 * walk * Math.sin(step - 0.8))
+      p.turn('tail3', 0, 0.16 * walk * Math.sin(step - 1.5))
+      p.add(CH.bodyY, -body.hip * 0.035 * fast)
+      // Waiting, the weight goes from one side to the other.
+      const lean = still * motion * drift(t, 0.14, 4)
+      p.add(CH.bodyX, lean * body.hip * 0.05)
+      p.turn('chest', 0, 0.06 * lean, 0.03 * lean)
+    }
   } else if (body.gait === 'bird') {
     const walk = Math.min(1, pace)
     // The head stays over the ground and then darts ahead, once a step.
@@ -217,9 +252,31 @@ const seated = (p: Pen, c: PoseInput, otherwise: number) => {
   }
 }
 
+/** Hind legs under the body, heels on the ground. */
+const folded = (p: Pen, hip: number) => {
+  p.set(CH.hindZ, hip * 0.42)
+  p.set(CH.hindX, hip * 0.1)
+  p.set(CH.hindTilt, -1.15)
+}
+
 /** A sitting dog: rear down, front legs straight. */
 const haunches = (p: Pen, c: PoseInput) => {
   const { body } = c
+  if (body.supple) {
+    const { hip } = body
+    p.set(CH.lift, c.seat ?? 0)
+    p.add(CH.bodyY, -hip * 0.56)
+    // The rump tucked under, the back rounding up to an upright chest.
+    p.turn('body', -0.8)
+    p.turn('spine', 0.14)
+    p.turn('chest', 0.16)
+    p.turn('head', 0.5)
+    folded(p, hip)
+    p.set(CH.frontZ, -hip * 0.3)
+    p.turn('tail', 0.75)
+    p.set(CH.top, 1.02)
+    return
+  }
   const drop = body.hip * 0.62
   const pitch = body.length > 0 ? Math.min(0.72, Math.asin(Math.min(0.95, drop / body.length))) : 0.5
   p.set(CH.lift, c.seat ?? 0)
@@ -424,6 +481,11 @@ const ask: Pose = (p, c) => {
     p.turn('head', rear * 0.4 - 0.12, 0, 0.24 * motion * glance(t, 1.5, 1))
     p.set(CH.plantFront, 1 - 0.95 * hop)
     p.one('legFL', body, -0.9 * hop); p.one('legFR', body, -0.55 * hop)
+    if (body.supple) {
+      for (const [side, k] of [['L', 1], ['R', 0.7]] as const) { p.turn(`shinF${side}`, -0.6 * k * hop); p.turn(`footF${side}`, 1.3 * k * hop) }
+      p.turn('chest', -0.1 * hop)
+      p.turn('spine', -0.08 * hop)
+    }
     p.pair('ear', body, -0.12)
     p.turn('jaw', 0.28 * motion * Math.max(0, Math.sin(t * 6)) * burst(t, 1.8, 0.9, 2) + 0.06)
     p.set(CH.top, 1.05)
@@ -464,6 +526,24 @@ const sleep: Pose = (p, c) => {
     p.one('legL', body, -0.32, 0.05); p.one('shinL', body, 0.62)
     p.one('legR', body, -0.03, 0.08); p.one('shinR', body, 0.06)
     p.set(CH.top, clamp((body.thick * 2.4) / body.height, 0.2, 0.5))
+  } else if (body.supple) {
+    // Lying on folded legs, curled a little to one side, chin on the forelegs.
+    const { hip } = body, drop = body.belly * 0.94
+    p.set(CH.plant, 1)
+    p.set(CH.plantFront, 1)
+    p.add(CH.lift, c.seat ?? 0)
+    p.set(CH.bodyY, -drop + breathe * body.height * 0.005)
+    p.turn('spine', 0.02, 0.14)
+    p.turn('chest', 0.1 - 0.015 * breathe, 0.16)
+    p.turn('head', 0.5, 0.3, 0.1)
+    folded(p, hip)
+    p.set(CH.frontZ, hip * 0.62)
+    p.set(CH.frontTilt, -1.25)
+    p.turn('tail', -0.3, 0, -0.7)
+    p.turn('tail2', 0.2, 0, -0.2)
+    p.turn('tail3', 0.25)
+    p.pair('ear', body, 0.12, 0.2)
+    p.set(CH.top, clamp((body.height - drop) / body.height, 0.3, 1))
   } else if (body.gait === 'quadruped') {
     const drop = body.belly * 0.97
     const left = (body.hip - drop) / body.hip
@@ -550,6 +630,13 @@ const stretch: Pose = (p, c) => {
     p.turn('head', -pitch * 0.9 * k)
     p.turn('tail', -0.5 * k)
     p.turn('jaw', 0.4 * k * smooth((c.since - 1) / 0.5))
+    if (body.supple) {
+      p.turn('spine', -0.12 * k)
+      p.turn('chest', -0.1 * k)
+      p.add(CH.frontZ, body.hip * 0.5 * k)
+      p.add(CH.frontTilt, -1.1 * k)
+      p.turn('tail2', -0.25 * k)
+    }
     p.set(CH.eyes, 1 - 0.8 * k)
   } else {
     p.one('wingL', body, 0.2 * k, 1.5 * k)
@@ -568,6 +655,13 @@ const shake: Pose = (p, c) => {
   p.turn('body', 0, 0, roll * big)
   p.turn('head', 0, 0, -roll * big * 2.4)
   p.turn('tail', 0, roll * 0.6)
+  if (body.supple) {
+    // It runs along the body, from the nose back.
+    const at = (late: number) => Math.sin(c.since * 34 - late) * k
+    p.turn('chest', 0, 0, at(0.7) * 0.2)
+    p.turn('spine', 0, 0, at(1.4) * -0.16)
+    p.turn('tail2', 0, at(2.4) * 0.4)
+  }
   p.pair('ear', body, 0, 0.5 * Math.abs(roll))
   p.pair('arm', body, 0.12 * roll, 0.08 * k)
   p.pair('wing', body, 0, 0.6 * k + 0.3 * roll)

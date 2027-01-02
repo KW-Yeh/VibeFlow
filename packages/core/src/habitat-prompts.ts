@@ -239,14 +239,28 @@ export function themeGuide(): string {
 - \`height\`：身高（公尺），名牌放在上面。\`speed\`（可省略）：走路速度，公尺／秒，0.05 到 5。
 - \`parts\`：和物件的部件一樣，座標從腳底的原點算起，臉朝 +z。每個部件用 \`joint\` 說明跟著哪個關節動，省略就是 \`body\`。
 - \`joints\`：\`{ 關節名稱: { "pivot": [x, y, z], "parent"?: 關節名稱 } }\`，最多 32 個。\`pivot\` 是轉動的點，也從腳底的原點算起；\`parent\` 省略就是 \`body\`。\`body\` 不用寫。不能互為父子。
+- \`rings\`（可省略）：\`true\` 時做成精緻的身體，見下面的說明。
 - \`eyes\`（可省略，最多 8 個）：\`{ "at", "size", "joint"? }\`，會眨眼的深色亮球；放在頭上時 \`joint\` 寫 \`head\`。
 
 有 \`blend\` 的部件也會和父關節的表面融在一起；想保留清楚的邊界（頭髮、項圈、腰帶），就在中間加一個沒有部件的關節。
 
 會動的關節只有這些名稱，其他名稱只會跟著父關節：${code(JOINTS)}。
 biped 用 legL／legR、armL／armR；quadruped 用 legFL／legFR／legBL／legBR、tail、earL／earR；bird 用 legL／legR、wingL／wingR。
+quadruped 也可以做得更靈活：spine、chest（父關節 spine）、neck（父關節 chest）、head（父關節 neck），尾巴接 tail2、tail3，每條腿依序是 leg、shin、foot、paw（例如 legFL → shinFL → footFL → pawFL）。四條腿都要齊全才有作用。
 
 每個角色至少有一個 \`accent\` 部件（圍巾、項圈、背心），使用者才能分辨是哪個 agent。角色種類多一點，每個 agent 才不會長得一樣。
+
+### 精緻的身體 \`rings\`
+
+動物和人一律寫 \`"rings": true\`。你照樣用簡單的部件捏出造型，VibeFlow 會自動把它包成一張布線完整的皮膚：外形和顏色照你捏的，四足動物會自動多出膝蓋、腳踝與脊椎，眼睛會有眼皮。太特殊而包不好的角色會自動維持原本的融合部件，不會出錯。要包得好：
+
+- 有頭有身體。四足動物要有 legFL／legFR／legBL／legBR，人要有 legL／legR，鳥是 bird；hover 不會包。
+- 身體、頭、每條腿、手臂、尾巴都用有 \`blend\` 的 sphere 或 capsule，同一段彼此重疊，不要留縫。左右成對的部件位置要對稱，關節用 L／R 結尾。
+- 四足動物的脖子用一個斜的 capsule，\`joint\` 是 \`body\`，從胸口伸進頭裡。腳掌是一顆比腿長的 sphere，貼著地面。
+- 耳朵用一個 cone、capsule 或扁的 sphere，厚度至少是身高的 5%。花紋用半埋進身體的小 sphere。
+- 鼻子、項圈、鈴鐺、眼鏡、蹄、鳥喙不要寫 \`blend\`，它們會留在皮膚外面，毛也會避開。
+
+可愛靠比例和簡化，不靠加細節：頭大、身體圓、腿短，眼睛是小小的黑豆、位置低而且分得開，臉頰與口鼻是鼓鼓的淺色毛球。不要畫嘴巴、牙齒或肌肉。
 
 ## 位子 \`stations\`
 

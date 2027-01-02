@@ -128,6 +128,8 @@ export interface CharacterRig {
   joints: Record<string, THREE.Object3D>
   /** Scaled flat in y to blink. */
   eyes: THREE.Object3D[]
+  /** The upper lid of each eye that has one; it turns about x to close, and such an eye is not scaled. */
+  lids: (THREE.Object3D | null)[]
   dispose(): void
 }
 

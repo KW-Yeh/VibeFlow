@@ -56,6 +56,9 @@ export class MeshBuffer {
   bones: number[] = []
   weights: number[] = []
   fur: number[] = []
+  /** Only for a body with a picture of its own: the place on it (an eye has -2, all else -1) and the way the hair lies. */
+  place: number[] = []
+  lie: number[] = []
 
   get count(): number { return this.position.length / 3 }
 
@@ -82,6 +85,10 @@ export class MeshBuffer {
       g.setAttribute('skinIndex', new THREE.BufferAttribute(new Uint8Array(this.bones), 4))
       g.setAttribute('skinWeight', new THREE.BufferAttribute(new Float32Array(this.weights), 4))
       g.setAttribute('hFur', new THREE.BufferAttribute(new Float32Array(this.fur), 1))
+    }
+    if (this.place.length) {
+      g.setAttribute('hPlace', new THREE.BufferAttribute(new Float32Array(this.place), 2))
+      g.setAttribute('hLie', new THREE.BufferAttribute(new Float32Array(this.lie), 3))
     }
     g.setIndex(this.count > 65535 ? new THREE.BufferAttribute(new Uint32Array(this.index), 1) : new THREE.BufferAttribute(new Uint16Array(this.index), 1))
     return g

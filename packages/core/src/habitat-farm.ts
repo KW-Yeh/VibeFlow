@@ -4,7 +4,7 @@
  * helpers may repeat a shape but the result stays plain values.
  */
 import {
-  ball, bloom, box, cone, curtain, cushion, drape, eyes, face, leaves, mesh, pair, pairJoints, part, petal,
+  ball, bloom, box, cone, curtain, cushion, drape, eyes, face, inRings, leaves, mesh, pair, pairJoints, part, petal,
   pill, r3, RAD, ring, rod, say, shingles, tip, turned, wire,
 } from './habitat-build'
 import type { HabitatTheme, ThemeCharacter, ThemePart, ThemePlacement, Vec2, Vec3 } from './habitat-theme'
@@ -926,7 +926,7 @@ export const FARM_THEME: HabitatTheme = {
     comb: { color: '#d2362f', surface: 'skin', roughness: 0.5, subsurface: 0.9, grain: 0.08 },
   },
   objects,
-  characters: { shiba, cat, cow, sheep, fox, pig, hen, duck },
+  characters: inRings({ shiba, cat, cow, sheep, fox, pig, hen, duck }),
   placements: [
     ...RESTS.map((at) => ({ object: 'strawBed', at })),
     { object: 'barn', at: [-6, 0, -12] },

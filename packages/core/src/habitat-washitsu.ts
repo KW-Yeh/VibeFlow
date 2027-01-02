@@ -7,7 +7,7 @@
  * with a scarf in its agent's colour.
  */
 import {
-  ball, bloom, box, cone, cushion, drape, eyes, leaves, mesh, pair, pairJoints, petal, pill, r3, RAD, ring,
+  ball, bloom, box, cone, cushion, drape, eyes, inRings, leaves, mesh, pair, pairJoints, petal, pill, r3, RAD, ring,
   rod, say, times, tip, turned, wire,
 } from './habitat-build'
 import type { HabitatTheme, ThemeCharacter, ThemePart, ThemePlacement, ThemeStation, Vec3 } from './habitat-theme'
@@ -113,28 +113,30 @@ function animal({ label, coat, pale, paws = coat, nose = 'noseDark', ears, tail,
 
 const patch = (size: Vec3, at: Vec3, material: string, joint?: string) => ball(size, at, material, { blend: 0.02, ...(joint ? { joint } : {}) })
 
-const characters: HabitatTheme['characters'] = {
-  calico: animal({
+const coats: Record<string, Coat> = {
+  calico: {
     label: '三花貓', coat: 'creamFur', pale: 'whiteFur', ears: 'cat', tail: 'thin', tailTip: 'gingerFur', nose: 'nosePink',
     marks: [
       patch([0.19, 0.17, 0.2], [0.1, 0.7, 0.14], 'gingerFur', 'head'), patch([0.18, 0.16, 0.2], [-0.11, 0.7, 0.13], 'inkFur', 'head'),
       patch([0.19, 0.17, 0.2], [0.09, 0.37, -0.12], 'gingerFur'), patch([0.17, 0.15, 0.17], [-0.09, 0.37, 0], 'inkFur'),
     ],
-  }),
-  shiba: animal({ label: '柴犬', coat: 'gingerFur', pale: 'creamFur', paws: 'creamFur', ears: 'dog', tail: 'curl', tailTip: 'creamFur', marks: pair(patch([0.05, 0.034, 0.034], [0.085, 0.69, 0.3], 'creamFur', 'head')) }),
-  tanuki: animal({
+  },
+  shiba: { label: '柴犬', coat: 'gingerFur', pale: 'creamFur', paws: 'creamFur', ears: 'dog', tail: 'curl', tailTip: 'creamFur', marks: pair(patch([0.05, 0.034, 0.034], [0.085, 0.69, 0.3], 'creamFur', 'head')) },
+  tanuki: {
     label: '狸貓', coat: 'tanukiFur', pale: 'oatFur', paws: 'inkFur', ears: 'round', earTip: 'inkFur', tail: 'brush', tailTip: 'inkFur', stout: 1.12, speed: 0.8,
     marks: [...pair(ball([0.14, 0.095, 0.08], [0.095, 0.61, 0.285], 'inkFur', { joint: 'head', blend: 0.025, turn: [0, 20, -22] })), ...pair(patch([0.12, 0.06, 0.06], [0.07, 0.695, 0.28], 'oatFur', 'head'))],
-  }),
-  fox: animal({ label: '狐狸', coat: 'foxFur', pale: 'whiteFur', paws: 'inkFur', ears: 'fox', tail: 'brush', speed: 1.05 }),
-  rabbit: animal({ label: '兔子', coat: 'snowFur', pale: 'whiteFur', nose: 'nosePink', ears: 'long', tail: 'puff', speed: 1 }),
-  blackCat: animal({ label: '黑貓', coat: 'inkFur', pale: 'inkFur', ears: 'cat', tail: 'thin' }),
-  mameshiba: animal({ label: '黑柴', coat: 'inkFur', pale: 'creamFur', paws: 'gingerFur', ears: 'dog', tail: 'curl', tailTip: 'creamFur', marks: pair(patch([0.055, 0.038, 0.036], [0.085, 0.69, 0.3], 'gingerFur', 'head')) }),
-  greyCat: animal({
+  },
+  fox: { label: '狐狸', coat: 'foxFur', pale: 'whiteFur', paws: 'inkFur', ears: 'fox', tail: 'brush', speed: 1.05 },
+  rabbit: { label: '兔子', coat: 'snowFur', pale: 'whiteFur', nose: 'nosePink', ears: 'long', tail: 'puff', speed: 1 },
+  blackCat: { label: '黑貓', coat: 'inkFur', pale: 'inkFur', ears: 'cat', tail: 'thin' },
+  mameshiba: { label: '黑柴', coat: 'inkFur', pale: 'creamFur', paws: 'gingerFur', ears: 'dog', tail: 'curl', tailTip: 'creamFur', marks: pair(patch([0.055, 0.038, 0.036], [0.085, 0.69, 0.3], 'gingerFur', 'head')) },
+  greyCat: {
     label: '虎斑貓', coat: 'greyFur', pale: 'whiteFur', paws: 'whiteFur', ears: 'cat', tail: 'thin', tailTip: 'charcoalFur', nose: 'nosePink',
     marks: [...[0.045, 0, -0.045].map((x) => patch([0.026, 0.024, 0.13], [x, 0.765, 0.18], 'charcoalFur', 'head')), ...[0.05, -0.05, -0.15].map((z) => patch([0.25, 0.09, 0.05], [0, 0.4, z], 'charcoalFur'))],
-  }),
+  },
 }
+
+const characters = inRings(Object.fromEntries(Object.entries(coats).map(([name, c]) => [name, animal(c)])))
 
 // ---- The room: 9 by 7 metres round the origin; walls 2.8 high ----
 

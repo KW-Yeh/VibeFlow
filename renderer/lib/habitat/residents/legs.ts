@@ -1,4 +1,4 @@
-import type { Body, LegShape } from './body'
+import type { Body, LegChain, LegShape } from './body'
 
 /*
  * Steps. A foot on the ground is held where it landed while the body moves over
@@ -122,6 +122,43 @@ export function reachLeg(leg: LegShape, x: number, y: number, z: number, back: b
   const lead = Math.acos(clamp((u * u + d * d - l * l) / (2 * u * d), -1, 1))
   out.hipX += back ? lead : -lead
   out.knee = back ? -bend : bend
+  out.stretch = far - d
+  return out
+}
+
+export interface ChainPose {
+  /** Sideways turn of the hip about z, taken after its turn about x. */
+  out: number
+  /** Turns about x of hip, knee, heel and paw. */
+  hip: number
+  knee: number
+  heel: number
+  paw: number
+  stretch: number
+}
+
+/**
+ * The same for a leg with a heel and a paw. The point is the paw's joint, from the hip, and `tilt` how far the bone
+ * above the paw leans from how it rests (plus: its lower end goes back). `level` is the turn that keeps the paw flat.
+ * Knee and heel bend the way they do at rest.
+ */
+export function reachPaw(chain: LegChain, x: number, y: number, z: number, tilt: number, level: number, out: ChainPose): ChainPose {
+  const { thigh, shin, foot, joints } = chain
+  const angle = (up: number, ahead: number) => Math.atan2(-ahead, -up)
+  const wrap = (a: number) => a - Math.PI * 2 * Math.round(a / (Math.PI * 2))
+  out.out = Math.atan2(x, Math.max(1e-3, -y))
+  const u = Math.hypot(...thigh), l = Math.hypot(...shin), cos = Math.cos(tilt), sin = Math.sin(tilt)
+  // From the paw back up to the heel, then knee and hip as in any leg.
+  const hy = -Math.hypot(x, y) - (foot[0] * cos - foot[1] * sin), hz = z - (foot[0] * sin + foot[1] * cos)
+  const far = Math.max(1e-4, Math.hypot(hy, hz)), d = clamp(far, Math.abs(u - l) + 0.05 * (u + l), (u + l) * 0.998)
+  const lead = Math.acos(clamp((u * u + d * d - l * l) / (2 * u * d), -1, 1))
+  const bend = Math.PI - Math.acos(clamp((u * u + l * l - d * d) / (2 * u * l), -1, 1))
+  const way = Math.sign(wrap(angle(...shin) - angle(...thigh))) || (joints[0].includes('B') ? 1 : -1)
+  const upper = angle(hy, hz) - way * lead
+  out.hip = wrap(upper - angle(...thigh))
+  out.knee = wrap(upper + way * bend - angle(...shin) - out.hip)
+  out.heel = wrap(tilt - out.hip - out.knee)
+  out.paw = wrap(level - tilt)
   out.stretch = far - d
   return out
 }

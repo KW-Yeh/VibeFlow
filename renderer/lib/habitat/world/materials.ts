@@ -27,6 +27,8 @@ export interface Kind {
   skinned?: boolean
   /** 0 to 1: how far a wall that steps aside is gone. Its shadow stays. */
   cut?: { value: number }
+  /** The body's own picture (world/coat.ts). */
+  picture?: THREE.Texture
 }
 
 export type Uniforms = Record<string, { value: unknown }>
@@ -107,6 +109,13 @@ varying vec4 vB;
 varying vec2 vFx;
 varying vec3 vW;
 flat varying float vLayer;
+#ifdef HAB_PICTURE
+attribute vec2 hPlace;
+attribute vec3 hLie;
+varying vec2 vPlace;
+varying vec3 vHair;
+varying vec3 vEye;
+#endif
 ${LOOK_HEAD}
 ${WIND}
 `
@@ -128,6 +137,17 @@ vec3 tone = 1.0 + (vec3(each, fract(each * 7.31), fract(each * 3.77)) - 0.5) * v
 vA.rgb *= tone; vB.rgb *= tone;
 #else
 vW = position * 2.0;
+#endif
+#ifdef HAB_PICTURE
+vPlace = hPlace;
+{
+  mat3 turned = mat3(modelViewMatrix) * mat3(skinMatrix);
+  vHair = turned * hLie;
+  // Towards the camera, as the eye itself sees it. An eye's hFx.z is how far it is turned outwards.
+  vec3 v = -transpose(turned) * (modelViewMatrix * skinMatrix * vec4(position, 1.0)).xyz;
+  float c = cos(hFx.z), s = sin(hFx.z);
+  vEye = vec3(c * v.x - s * v.z, v.y, s * v.x + c * v.z);
+}
 #endif
 ${own}
 `]]
@@ -161,6 +181,16 @@ void RE_Direct_Habitat(const in IncidentLight light, const in vec3 geometryPosit
     vec3 at = transpose(mat3(viewMatrix)) * geometryPosition + cameraPosition;
     directLight.color *= mix(1.0, 0.35 + 2.4 * habNet(at.xz - uSunDir.xz * at.y / max(uSunDir.y, 0.2)), uCaustic);
   }
+  #ifdef HAB_COMBED
+  {
+    // Hair shines in bands across it: once off its surface, once tinted from within.
+    vec3 h = normalize(directLight.direction + geometryViewDir), t = normalize(vHair + geometryNormal * (0.25 + 0.5 * (habDetail.x - 0.5)) + 1e-5), u = normalize(vHair + geometryNormal * (-0.05 + 0.5 * (habDetail.x - 0.5)) + 1e-5);
+    float a = dot(t, h), b = dot(u, h);
+    float one = pow(max(0.0, 1.0 - a * a), 70.0), two = pow(max(0.0, 1.0 - b * b), 18.0);
+    float lit = saturate(dot(geometryNormal, directLight.direction) * 0.8 + 0.2) * length(vHair);
+    reflectedLight.directDiffuse += directLight.color * lit * (vec3(0.035) * one + material.diffuseColor * two * 0.1);
+  }
+  #endif
   RE_Direct_Physical(directLight, geometryPosition, geometryNormal, geometryViewDir, geometryClearcoatNormal, material, reflectedLight);
   if (habSub > 0.002) {
     float nl = dot(geometryNormal, directLight.direction);
@@ -230,6 +260,12 @@ varying vec2 vFx;
 varying vec3 vW;
 flat varying float vLayer;
 uniform float uScreen;
+#ifdef HAB_PICTURE
+uniform sampler2D uPicture;
+varying vec2 vPlace;
+varying vec3 vHair;
+varying vec3 vEye;
+#endif
 #define HAB_OPEN vTN.w
 ${LOOK_HEAD}
 ${LIGHT_HEAD}
@@ -269,6 +305,25 @@ else habSurface(vT, normalize(vTN.xyz + 1e-5), vLayer, -vViewPosition);
   diffuseColor.rgb = mix(vA.rgb, vB.rgb, saturate(habDetail.y + (broad.r - 0.5) * 0.5) * amount);
   diffuseColor.rgb *= 1.0 + (broad.g - 0.5) * 0.45 * amount;
 }
+#ifdef HAB_PICTURE
+bool isEye = vPlace.x < -1.5;
+if (vPlace.x >= 0.0) { vec3 own = texture2D(uPicture, vPlace).rgb; diffuseColor.rgb = own * own; }
+else if (isEye) {
+  // The iris lies behind a bulging cornea: the look is bent on its way in, so it turns with the eye.
+  vec3 p = normalize(vT), into = refract(-normalize(vEye), p, 0.75);
+  vec2 q = p.xy + into.xy * ((0.66 - p.z) / min(into.z, -0.15));
+  float r = length(q) / 0.93, turn = atan(q.y, q.x);
+  float threads = sin(turn * 37.0 + sin(turn * 11.0) * 2.0) * 0.5 + sin(turn * 83.0) * 0.3;
+  // Light falls in from above and gathers in the lower half.
+  vec3 iris = vA.rgb * (0.55 + 1.5 * smoothstep(0.25, -0.75, q.y)) * (1.0 + 0.2 * threads * smoothstep(0.45, 0.7, r));
+  iris = mix(iris, vB.rgb, smoothstep(0.72, 1.0, r));
+  iris = mix(vB.rgb, iris, smoothstep(0.52, 0.64, r));
+  diffuseColor.rgb = mix(iris, vec3(0.035, 0.022, 0.018), smoothstep(1.06, 1.16, r));
+  // The upper lid's shadow.
+  diffuseColor.rgb *= mix(1.0, 0.35, smoothstep(0.1, 0.62, p.y));
+  habDH = vec2(0.0);
+}
+#endif
 ${SUB('vFx.x')}
 `],
   ['roughnessmap_fragment', 'float roughnessFactor = clamp(vA.a + (habDetail.x - 0.5) * 1.1 * uRough * smoothstep(0.0, 0.25, vA.a + 0.1), 0.03, 1.0);'],
@@ -285,6 +340,14 @@ normal = habBump(-vViewPosition, normal, habDH, habRelief());
   ['emissivemap_fragment', /* glsl */ `
 if (isScreen) totalEmissiveRadiance = (vA.rgb * 0.35 + mix(vB.rgb, shown.rgb * shown.rgb, 0.75) * shown.a) * vFx.y;
 else totalEmissiveRadiance = diffuseColor.rgb * vFx.y;
+#ifdef HAB_PICTURE
+if (isEye) {
+  // A window, where it is in every portrait.
+  vec2 at = normal.xy;
+  float glint = 1.0 - smoothstep(0.8, 1.0, length((at - vec2(-0.27, 0.36)) / vec2(0.17, 0.19)));
+  totalEmissiveRadiance = vec3(1.1, 1.08, 1.04) * glint * step(0.0, normal.z);
+}
+#endif
 `],
   ['aomap_fragment', 'reflectedLight.indirectDiffuse *= vTN.w; reflectedLight.indirectSpecular *= vTN.w;'],
   ...LIGHT,
@@ -296,7 +359,7 @@ export interface MaterialKit {
   glass(accent: THREE.Color, kind?: Kind): THREE.MeshStandardMaterial
   /** Words cut out by `writing` (world/writing.ts). */
   text(accent: THREE.Color, writing: THREE.Texture | null, kind?: Kind): THREE.MeshStandardMaterial
-  fur(accent: THREE.Color): THREE.MeshStandardMaterial
+  fur(accent: THREE.Color, picture?: THREE.Texture): THREE.MeshStandardMaterial
   /** A model of the library: its own pictures, under the scene's light. */
   model(own: THREE.MeshStandardMaterialParameters, kind?: Kind): THREE.MeshStandardMaterial
   ground(own: Uniforms): THREE.MeshStandardMaterial
@@ -310,6 +373,8 @@ export interface MaterialKit {
 }
 
 export const FUR_SHELLS = 16
+/** Of a combed coat, whose hairs are finer. */
+export const FINE_SHELLS = 32
 /** Metres within which every blade of grass is drawn. */
 export const GRASS_NEAR = 6
 
@@ -348,11 +413,11 @@ export function createMaterials(shared: SharedUniforms, look: LookUniforms, maps
 
   return {
     solid: (accent, kind) => keep(lit(new THREE.MeshStandardMaterial(), {
-      key: `solid-${name(kind)}`,
-      uniforms: surface(accent, kind),
-      vertexHead: SURFACE_VERTEX_HEAD,
+      key: `solid-${name(kind)}${kind?.picture ? '-picture' : ''}`,
+      uniforms: { ...surface(accent, kind), ...(kind?.picture ? { uPicture: { value: kind.picture } } : {}) },
+      vertexHead: `${kind?.picture ? '#define HAB_PICTURE\n' : ''}${SURFACE_VERTEX_HEAD}`,
       vertex: SURFACE_VERTEX(sway(kind)),
-      fragmentHead: head(kind),
+      fragmentHead: `${kind?.picture ? '#define HAB_PICTURE\n' : ''}${head(kind)}`,
       fragment: cut(kind, SURFACE_FRAGMENT),
     })),
 
@@ -441,23 +506,30 @@ nonPerturbedNormal = normal;
 
     // Hairs cut out of FUR_SHELLS copies of the skin, each further out. The order of
     // the copies spreads evenly for any count, so distance can drop the last ones.
-    fur: (accent) => keep(lit(new THREE.MeshStandardMaterial(), {
-      key: 'fur',
-      uniforms: surface(accent),
-      vertexHead: `${SURFACE_VERTEX_HEAD}
+    fur: (accent, picture) => keep(lit(new THREE.MeshStandardMaterial(), {
+      key: `fur${picture ? '-picture' : ''}`,
+      uniforms: { ...surface(accent), ...(picture ? { uPicture: { value: picture } } : {}) },
+      vertexHead: `${picture ? '#define HAB_PICTURE\n' : ''}${SURFACE_VERTEX_HEAD}
 attribute float hFur;
 varying float vShell;
 `,
       vertex: SURFACE_VERTEX(/* glsl */ `
 int s = gl_InstanceID;
+#ifdef HAB_PICTURE
+vShell = (float((s & 1) * 16 + (s & 2) * 4 + (s & 4) + ((s & 8) >> 2) + ((s & 16) >> 4)) + 1.0) / ${FINE_SHELLS}.0;
+if (hFur < 0.0005) vShell = 0.0;
+// It bends over from root to tip, the way it is combed.
+transformed += (normal * vShell + hLie * vShell * vShell * 0.75) * hFur;
+#else
 vShell = (float((s & 1) * 8 + (s & 2) * 2 + ((s & 4) >> 1) + ((s & 8) >> 3)) + 1.0) / ${FUR_SHELLS}.0;
 if (hFur < 0.0005) vShell = 0.0;
 // Hair lies back and down, more so towards its tip.
 vec3 lie = vec3(0.0, -0.75, -0.55);
 lie -= normal * min(0.0, dot(lie, normal));
 transformed += (normal * vShell + lie * vShell * vShell * 0.75) * hFur;
+#endif
 `),
-      fragmentHead: `${head({ skinned: true })}\nvarying float vShell;\n`,
+      fragmentHead: `${picture ? '#define HAB_PICTURE\n#define HAB_COMBED\n' : ''}${head({ skinned: true })}\nvarying float vShell;\n`,
       fragment: [
         ['map_fragment', /* glsl */ `
 if (vShell <= 0.0) discard;
@@ -471,11 +543,21 @@ if (vShell <= 0.0) discard;
   vec4 hair = textureGrad(uMaps, vec3(uv, ${STRANDS_LAYER}.0), ux, uy);
   // Far away a hair is less than a pixel; the coat closes up instead of shimmering.
   float fine = smoothstep(0.09, 0.03, length(ux) + length(uy));
-  float cut = vShell / max(0.05, mix(0.8, hair.g, fine));
+  float grown = mix(0.8, hair.g, fine);
+  #ifdef HAB_PICTURE
+  // A part beside the body has no place on its picture.
+  vec4 own = vPlace.x < 0.0 ? vec4(sqrt(mix(vA.rgb, vB.rgb, 0.3)), 1.0) : texture2D(uPicture, vPlace);
+  grown *= own.a;
+  if (grown < 0.06) discard;
+  #endif
+  float cut = vShell / max(0.05, grown);
   if (mix(0.55, hair.r * 1.35, fine) < cut * 0.95) discard;
   float amount = habAmount();
   float broad = texture(uMaps, vec3(vW.xz * 0.6 + vW.y * vec2(0.43, 0.31), ${MACRO_LAYER}.0)).r;
   diffuseColor.rgb = mix(vA.rgb, vB.rgb, saturate(hair.b * 0.5 + (hair.a - 0.5) + (broad - 0.5) * 0.8 + 0.1) * amount);
+  #ifdef HAB_PICTURE
+  diffuseColor.rgb = own.rgb * own.rgb * (1.0 + 0.2 * (hair.b - 0.5) * amount * fine);
+  #endif
   // Light goes on bouncing between pale hairs; dark ones swallow it.
   float root = mix(0.42, 0.8, smoothstep(0.05, 0.7, dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1))));
   diffuseColor.rgb *= mix(mix(0.85, root, fine), mix(1.06, 1.16, fine), vShell) * (1.0 + 0.24 * (hair.b - 0.5) * fine);
