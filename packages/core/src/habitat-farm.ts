@@ -60,6 +60,7 @@ const shibaRings: ThemeCharacter = {
     ring(0.315, 0.05, [0, 0.632, 0.238], 'accent', { joint: 'neck', turn: [24, 0, 0] }),
     ball([0.05, 0.06, 0.05], [0, 0.545, 0.392], 'brass', { joint: 'neck' }),
     ball([0.062, 0.046, 0.045], [0, 0.765, 0.578], 'darkSkin', { joint: 'head' }),
+    ball([0.052, 0.016, 0.08], [0, 0.694, 0.495], 'pinkSkin', { joint: 'jaw' }),
     ...pair(cone([0.085, 0.14, 0.04], [0.117, 0.983, 0.321], 'earSkin', { joint: 'earL', turn: [0, 0, -9] })),
   ],
   skin: {
@@ -104,8 +105,8 @@ const shibaRings: ThemeCharacter = {
         { at: [0.1, 0.034, 0.256], size: [0.075, 0.052], material: 'creamCoat' },
       ] },
       { joints: ['legBL', 'shinBL', 'footBL', 'pawBL'], material: 'shibaCoat', from: 0, open: [2, 3], mirror: true, rings: [
-        { at: [0.122, 0.345, -0.195], size: [0.145, 0.245] },
-        { at: [0.12, 0.285, -0.175], size: [0.13, 0.205] },
+        { at: [0.122, 0.345, -0.21], size: [0.14, 0.2] },
+        { at: [0.12, 0.285, -0.183], size: [0.13, 0.185] },
         { at: [0.113, 0.235, -0.188], size: [0.112, 0.155] },
         { at: [0.107, 0.185, -0.226], size: [0.092, 0.112] },
         { at: [0.103, 0.14, -0.26], size: [0.078, 0.088] },
@@ -134,6 +135,18 @@ const shibaRings: ThemeCharacter = {
         { at: [0, 0.668, 0.475], size: [0.105, 0.048] },
         { at: [0, 0.672, 0.52], size: [0.06, 0.032] },
       ] },
+      // Lids: two rings round the eye and skin behind it, which shows while it is shut.
+      { joints: ['head'], material: 'shibaCoat', from: 1, open: [2, 2], mirror: true, rings: [
+        { at: [0.094, 0.816, 0.462], size: [0.078, 0.066] },
+        { at: [0.091, 0.816, 0.457], size: [0.054, 0.043] },
+        { at: [0.0885, 0.816, 0.45], size: [0.036, 0.028] },
+      ] },
+      // Lips and the inside of the mouth; the jaw closes it from below.
+      { joints: ['head'], material: 'creamCoat', from: 1, open: [4, 2], rings: [
+        { at: [0, 0.682, 0.528], size: [0.1, 0.075], material: 'darkSkin' },
+        { at: [0, 0.694, 0.526], size: [0.08, 0.058], material: 'darkSkin' },
+        { at: [0, 0.708, 0.522], size: [0.055, 0.04], material: 'darkSkin' },
+      ] },
     ],
     paint: [
       { at: [0, 0.29, 0.02], size: [0.24, 0.17, 0.62], material: 'creamCoat' },
@@ -141,6 +154,40 @@ const shibaRings: ThemeCharacter = {
       { at: [0.11, 0.71, 0.41], size: [0.21, 0.17, 0.24], material: 'creamCoat', mirror: true },
       { at: [0, 0.71, 0.51], size: [0.24, 0.15, 0.22], material: 'creamCoat' },
       { at: [0.078, 0.882, 0.42], size: [0.1, 0.07, 0.12], material: 'creamCoat', mirror: true },
+    ],
+    sculpt: [
+      // Face: the stop between the eyes, brows, sockets, cheeks, the fold beside the muzzle, lips.
+      { at: [0, 0.835, 0.46], reach: 0.055, push: -0.014 },
+      { at: [0, 0.95, 0.33], to: [0, 0.87, 0.43], reach: 0.03, push: -0.008 },
+      { at: [0.045, 0.868, 0.435], to: [0.12, 0.862, 0.4], reach: 0.045, push: 0.017, mirror: true },
+      { at: [0.09, 0.812, 0.455], reach: 0.055, push: -0.009, mirror: true },
+      { at: [0.165, 0.745, 0.345], reach: 0.1, push: 0.026, mirror: true },
+      { at: [0.07, 0.79, 0.485], to: [0.125, 0.7, 0.435], reach: 0.036, push: -0.01, mirror: true },
+      { at: [0.045, 0.718, 0.55], reach: 0.045, push: 0.011, mirror: true },
+      { at: [0, 0.745, 0.585], to: [0, 0.69, 0.57], reach: 0.016, push: -0.008 },
+      { at: [0.118, 0.985, 0.315], to: [0.114, 0.935, 0.33], reach: 0.045, push: -0.014, mirror: true },
+      // Trunk: shoulder blade, the hollow behind it, ribs, flank, thigh, back, breast.
+      { at: [0.13, 0.53, 0.14], to: [0.165, 0.4, 0.19], reach: 0.08, push: 0.022, mirror: true },
+      { at: [0.14, 0.56, 0.055], to: [0.155, 0.33, 0.07], reach: 0.055, push: -0.02, mirror: true },
+      { at: [0.16, 0.42, -0.02], reach: 0.09, push: 0.012, mirror: true },
+      { at: [0.15, 0.47, -0.115], to: [0.14, 0.36, -0.1], reach: 0.07, push: -0.024, mirror: true },
+      { at: [0.17, 0.4, -0.23], to: [0.175, 0.32, -0.2], reach: 0.1, push: 0.022, mirror: true },
+      { at: [0, 0.62, 0.05], to: [0, 0.61, -0.26], reach: 0.035, push: -0.008 },
+      { at: [0, 0.5, 0.35], to: [0, 0.4, 0.34], reach: 0.085, push: 0.022 },
+      { at: [0.1, 0.5, 0.3], to: [0.085, 0.34, 0.27], reach: 0.05, push: -0.016, mirror: true },
+      // Legs: elbow, forearm, wrist, knee, hock and the hollow before its tendon.
+      { at: [0.1, 0.25, 0.06], reach: 0.045, push: 0.016, mirror: true },
+      { at: [0.145, 0.225, 0.14], reach: 0.05, push: 0.008, mirror: true },
+      { at: [0.1, 0.115, 0.21], reach: 0.035, push: 0.006, mirror: true },
+      { at: [0.125, 0.225, -0.125], reach: 0.042, push: 0.009, mirror: true },
+      { at: [0.1, 0.15, -0.31], reach: 0.035, push: 0.014, mirror: true },
+      { at: [0.15, 0.215, -0.245], to: [0.14, 0.165, -0.275], reach: 0.028, push: -0.01, mirror: true },
+      { at: [0.06, 0.215, -0.245], to: [0.065, 0.165, -0.275], reach: 0.028, push: -0.01, mirror: true },
+      // Toes.
+      ...[0.082, 0.118].flatMap((x) => [
+        { at: [x, 0.085, 0.235] as Vec3, to: [x, 0.02, 0.28] as Vec3, reach: 0.018, push: -0.013, mirror: true },
+        { at: [x, 0.085, -0.195] as Vec3, to: [x, 0.02, -0.155] as Vec3, reach: 0.018, push: -0.013, mirror: true },
+      ]),
     ],
   },
   joints: pairJoints({
@@ -162,7 +209,7 @@ const shibaRings: ThemeCharacter = {
     footBL: { pivot: [0.102, 0.135, -0.265], parent: 'shinBL' },
     pawBL: { pivot: [0.1, 0.05, -0.25], parent: 'footBL' },
   }),
-  eyes: eyes(0.092, 0.815, 0.474, 0.058),
+  eyes: eyes(0.091, 0.816, 0.462, 0.05),
 }
 
 const cat: ThemeCharacter = {

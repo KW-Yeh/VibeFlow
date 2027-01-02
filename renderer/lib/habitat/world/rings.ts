@@ -11,7 +11,7 @@ import type { ThemeLimb, ThemeSkin, Vec3 } from '../../../../packages/core/src/h
 export interface RingSkin {
   position: Float32Array
   normal: Float32Array
-  /** Triangles, finest first; every level uses the same points. */
+  /** Triangles, finest first; every level uses the same points. Hair grows from the second: a coat is the skin many times over. */
   levels: number[][]
   /** Joints and materials as they are numbered in `weights` and `shares`. */
   joints: string[]
@@ -22,6 +22,8 @@ export interface RingSkin {
   shares: Float32Array
   /** For each point: metres across the limb where it is thinnest. */
   thin: Float32Array
+  /** For each point: 1 in the open, less in a hollow or a crease. */
+  open: Float32Array
 }
 
 type V = readonly [number, number, number]
@@ -277,19 +279,109 @@ function blendJoints({ at, traits, faces }: Cage, joints: number, rounds: number
   }
 }
 
+/** Which way each point faces, longer where its squares are larger. */
+function facing({ at, faces }: Cage): Vec3[] {
+  const out: Vec3[] = at.map(() => [0, 0, 0])
+  for (const [a, b, c, d] of faces) {
+    const n = cross(sub(at[c], at[a]), sub(at[d], at[b]))
+    for (const i of [a, b, c, d]) for (let k = 0; k < 3; k++) out[i][k] += n[k]
+  }
+  return out.map(unit)
+}
+
+const mirrored = <T extends { at: Vec3; to?: Vec3; mirror?: boolean }>(list: T[] | undefined): T[] =>
+  (list ?? []).flatMap((one) => (one.mirror ? [one, { ...one, at: flip(one.at), ...(one.to ? { to: flip(one.to) } : {}) }] : [one]))
+
+/** Presses the surface in and out where the theme says so. Every stroke is measured on the surface before all of them. */
+function carve(body: Cage, skin: ThemeSkin): void {
+  const strokes = mirrored(skin.sculpt).map((stroke) => ({ ...stroke, run: sub(stroke.to ?? stroke.at, stroke.at) }))
+  if (!strokes.length) return
+  const normals = facing(body)
+  body.at = body.at.map((p, i) => {
+    let push = 0
+    for (const { at, run, reach, push: most } of strokes) {
+      const off = sub(p, at)
+      if (Math.abs(off[0] - run[0] / 2) > reach + Math.abs(run[0] / 2)) continue
+      const t = clamp(dot(off, run) / (dot(run, run) || 1), 0, 1)
+      const d = (apart(off, [run[0] * t, run[1] * t, run[2] * t]) / reach) ** 2
+      if (d < 1) push += most * (1 - d) ** 2
+    }
+    return push ? [p[0] + normals[i][0] * push, p[1] + normals[i][1] * push, p[2] + normals[i][2] * push] : p
+  })
+}
+
+function neighbours({ at, faces }: Cage): number[][] {
+  const near: number[][] = at.map(() => [])
+  // Every side belongs to two squares, one going each way.
+  for (const face of faces) face.forEach((a, i) => near[a].push(face[(i + 1) % face.length]))
+  return near
+}
+
+/** Each point halfway to the middle of those next to it. */
+function eased(at: Vec3[], near: number[][], i: number): Vec3 {
+  const p = at[i], round = near[i], m: Vec3 = [0, 0, 0]
+  for (const j of round) { const q = at[j]; m[0] += q[0]; m[1] += q[1]; m[2] += q[2] }
+  return [(p[0] + m[0] / round.length) / 2, (p[1] + m[1] / round.length) / 2, (p[2] + m[2] / round.length) / 2]
+}
+
+/** Where a limb leaves its host the surface can fold over itself; those spots, and a little round them, are eased until they lie flat. */
+function unfold(body: Cage): void {
+  const { faces } = body, near = neighbours(body), normals = facing(body), own: number[][] = body.at.map(() => [])
+  faces.forEach((face, f) => { for (const v of face) own[v].push(f) })
+  const lean = ([a, b, c, d]: number[]) => cross(sub(body.at[c], body.at[a]), sub(body.at[d], body.at[b]))
+  const flat = (face: number[]) => face.every((v, i) => {
+    const p = body.at[v]
+    return dot(unit(cross(sub(body.at[face[(i + 1) % 4]], p), sub(body.at[face[(i + 3) % 4]], p))), normals[v]) > 0.35
+  })
+  const loose = new Set<number>()
+  // Only what was moved can have changed, so after the first look only that is looked at.
+  let look: Iterable<number> = faces.keys()
+  for (let round = 0; round < 80; round++) {
+    let any = false
+    for (const f of look) {
+      if (flat(faces[f])) continue
+      any = true
+      for (const v of faces[f]) for (const j of near[v]) for (const k of near[j]) loose.add(k)
+    }
+    if (!any) return
+    const moved = [...loose].map((i) => [i, eased(body.at, near, i)] as const)
+    for (const [i, p] of moved) body.at[i] = p
+    const touched = new Set<number>()
+    for (const i of loose) for (const f of own[i]) touched.add(f)
+    const turned = new Set<number>()
+    for (const f of touched) for (const v of faces[f]) turned.add(v)
+    for (const v of turned) {
+      const n: Vec3 = [0, 0, 0]
+      for (const f of own[v]) { const l = lean(faces[f]); for (let k = 0; k < 3; k++) n[k] += l[k] }
+      normals[v] = unit(n)
+    }
+    look = touched
+  }
+}
+
+/** How open each point lies: it is in a hollow where the surface round it stands higher. */
+function openness(body: Cage, normals: Vec3[]): Float32Array {
+  const { at } = body, near = neighbours(body), open = new Float32Array(at.length).fill(1)
+  let wide = at
+  // Creases first, then the hollows between whole forms.
+  for (const [rounds, depth] of [[6, 0.006], [26, 0.022]]) {
+    for (let n = 0; n < rounds; n++) { const from = wide; wide = from.map((_, i) => eased(from, near, i)) }
+    for (let i = 0; i < at.length; i++) open[i] *= 1 - 0.55 * smooth(dot(sub(wide[i], at[i]), normals[i]) / depth)
+  }
+  return open
+}
+
 export function ringSkin(skin: ThemeSkin, pivots: Record<string, Vec3>): RingSkin {
   const cage = ringCage(skin, pivots), { joints, materials } = cage
   blendJoints(cage, joints.length, 3)
+  // The points of each round come first in the next, so the coarser levels lie on the finest one.
   const once = subdivide(cage), twice = subdivide(once)
-  // Drawn are the points of the first round, where the second puts them: closer to the surface this is heading for.
-  const count = once.at.length, at = twice.at.slice(0, count), traits = twice.traits
-  const normals: Vec3[] = twice.at.map(() => [0, 0, 0])
-  for (const [a, b, c, d] of twice.faces) {
-    const n = cross(sub(twice.at[c], twice.at[a]), sub(twice.at[d], twice.at[b]))
-    for (const i of [a, b, c, d]) for (let k = 0; k < 3; k++) normals[i][k] += n[k]
-  }
+  unfold(twice)
+  carve(twice, skin)
+  unfold(twice)
+  const { at, traits } = twice, count = at.length, normals = facing(twice)
   const shares = new Float32Array(count * materials.length), weights = new Float32Array(count * joints.length)
-  const paint = (skin.paint ?? []).flatMap((p) => (p.mirror ? [p, { ...p, at: flip(p.at) }] : [p]))
+  const paint = mirrored(skin.paint)
   for (let i = 0; i < count; i++) {
     const own = Array.from(traits[i].subarray(joints.length, joints.length + materials.length))
     for (const spot of paint) {
@@ -301,8 +393,8 @@ export function ringSkin(skin: ThemeSkin, pivots: Record<string, Vec3>): RingSki
     weights.set(traits[i].subarray(0, joints.length), i * joints.length)
   }
   return {
-    position: Float32Array.from(at.flat()), normal: Float32Array.from(normals.slice(0, count).flatMap((n) => unit(n))),
-    levels: [triangles(once.faces, at), triangles(cage.faces, at)], joints, materials, weights, shares,
-    thin: Float32Array.from({ length: count }, (_, i) => traits[i][traits[i].length - 1]),
+    position: Float32Array.from(at.flat()), normal: Float32Array.from(normals.flat()),
+    levels: [twice, once, cage].map(({ faces }) => triangles(faces, at)), joints, materials, weights, shares,
+    thin: Float32Array.from(traits, (t) => t[t.length - 1]), open: openness(twice, normals),
   }
 }

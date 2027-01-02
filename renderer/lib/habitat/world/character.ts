@@ -50,6 +50,8 @@ export function characterMaker(theme: HabitatTheme, kit: MaterialKit, stuffOf: (
     const boneOf = (joint?: string) => Math.max(0, names.indexOf(joint ?? 'body'))
     /** Triangles of `solid`, once for each level. */
     const levels: number[][] = LEVELS.map(() => [])
+    /** Of a body of rings, close by: the skin in full, its coat on the next level. */
+    const nearSkin: number[] = [], nearCoat: number[] = []
     const solid = new MeshBuffer(), foliage = new MeshBuffer(), glass = new MeshBuffer()
     /** Fur by its own grain, else in proportion: a cat's hair is shorter than a cow's. */
     const ownStuff = new Map<string, Stuff>()
@@ -83,14 +85,19 @@ export function characterMaker(theme: HabitatTheme, kit: MaterialKit, stuffOf: (
           mixed.subsurface += s.subsurface * w; mixed.glow += s.glow * w; mixed.accent += s.accent * w
           if (s.surface === 'fur') coat += Math.min(s.grain * 0.2, skin.thin[v] * 0.22) * w
         })
-        solid.vertex(p, n, p.map((c) => c / grain), n, mixed)
+        // Hollows are darker and their hair shorter, or the coat would fill them up again.
+        const open = skin.open[v]
+        for (let k = 0; k < 3; k++) { mixed.a[k] *= 0.6 + 0.4 * open; mixed.b[k] *= 0.6 + 0.4 * open }
+        solid.vertex(p, n, p.map((c) => c / grain), n, mixed, open)
         // The graphics card takes four joints for each point; the four that matter most.
         for (const one of own) one.weight = skin.weights[v * own.length + one.j]
         const four = [...own].sort((a, b) => b.weight - a.weight).slice(0, 4), sum = four.reduce((s, one) => s + one.weight, 0) || 1
         for (let k = 0; k < 4; k++) { solid.bones.push(four[k]?.bone ?? 0); solid.weights.push((four[k]?.weight ?? 0) / sum) }
-        solid.fur.push(coat * bare(p[0], p[1], p[2]))
+        solid.fur.push(coat * bare(p[0], p[1], p[2]) * (0.25 + 0.75 * open))
       }
-      LEVELS.forEach((_, i) => { for (const v of skin.levels[Math.min(i, skin.levels.length - 1)]) levels[i].push(start + v) })
+      for (const v of skin.levels[0]) nearSkin.push(start + v)
+      for (const v of skin.levels[1]) { nearCoat.push(start + v); levels[1].push(start + v) }
+      for (const v of skin.levels[2]) levels[2].push(start + v)
     }
 
     const groups = new Map<number, { melted: ThemePart[]; plain: ThemePart[] }>()
@@ -170,16 +177,17 @@ export function characterMaker(theme: HabitatTheme, kit: MaterialKit, stuffOf: (
 
     // The coat reuses the skin's vertices; only its triangles are its own.
     const hairy: number[] = [], furLevels: Level[] = [], skinLevels: Level[] = []
-    for (const index of levels) {
-      const start = hairy.length
-      skinLevels.push({ start: solid.index.length, count: index.length })
-      for (let i = 0; i < index.length; i += 3) {
-        const a = index[i], b = index[i + 1], c = index[i + 2]
-        solid.index.push(a, b, c)
+    levels.forEach((index, level) => {
+      const start = hairy.length, skinStart = solid.index.length
+      const bare = level === 0 ? nearSkin : [], coat = level === 0 ? [...index, ...nearCoat] : index
+      for (const list of [bare, index]) for (const v of list) solid.index.push(v)
+      skinLevels.push({ start: skinStart, count: solid.index.length - skinStart })
+      for (let i = 0; i < coat.length; i += 3) {
+        const a = coat[i], b = coat[i + 1], c = coat[i + 2]
         if (Math.max(solid.fur[a], solid.fur[b], solid.fur[c]) > 0.0005) hairy.push(a, b, c)
       }
       furLevels.push({ start, count: hairy.length - start })
-    }
+    })
     let fur: THREE.BufferGeometry | null = null
     const body = solid.count ? solid.geometry() : null
     if (body && hairy.length) {

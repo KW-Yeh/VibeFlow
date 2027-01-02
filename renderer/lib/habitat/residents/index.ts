@@ -327,7 +327,11 @@ export function createResidents(scene: THREE.Scene): Residents {
     plantLegs(doll)
 
     const open = clamp(pose[CH.eyes] * (pose[CH.eyes] > 0.5 ? blink(doll.clock) : 1), 0.05, 1.3)
-    rig.eyes.forEach((eye, i) => { eye.scale.y = doll.eyeHeights[i] * open })
+    rig.eyes.forEach((eye, i) => {
+      eye.scale.y = doll.eyeHeights[i] * open
+      // Between lids a shut eye also draws back, or it shows as a disc from above.
+      if (body.supple) eye.scale.z = eye.scale.x * (0.45 + 0.55 * Math.min(1, open))
+    })
     doll.top = body.height * pose[CH.top] + pose[CH.lift]
   }
 

@@ -171,6 +171,17 @@ export interface ThemeRing {
   material?: string
 }
 
+/** One stroke on a finished body: presses it out (a cheek, a muscle) or in (a crease), along `to` if it has one. */
+export interface ThemeStroke {
+  at: Vec3
+  to?: Vec3
+  /** Metres from there to where it has faded out. */
+  reach: number
+  /** Metres outwards; below 0 inwards. */
+  push: number
+  mirror?: boolean
+}
+
 /** A tube of rings. It grows out of another limb, or stands by itself (the trunk, the head). */
 export interface ThemeLimb {
   /** The joints along it, from its root to its tip; each takes over from the one before around its pivot. */
@@ -191,11 +202,13 @@ export interface ThemeLimb {
 
 /**
  * A body as one surface of rings, made by limbs: the other way to build a character, beside melted parts. Rings run
- * round every joint, which lets it bend without losing its thickness. `paint` colours what lies in an ellipsoid.
+ * round every joint, which lets it bend without losing its thickness. `paint` colours what lies in an ellipsoid,
+ * `sculpt` gives it the forms that rings are too coarse for.
  */
 export interface ThemeSkin {
   limbs: ThemeLimb[]
   paint?: { at: Vec3; size: Vec3; material: string; mirror?: boolean }[]
+  sculpt?: ThemeStroke[]
 }
 
 export interface ThemeCharacter {
@@ -462,7 +475,8 @@ const skin = shape({
     joints: list(key, 8, 1), material: key,
     rings: list(shape({ at: at3, size: tuple(num(0.002, 10), num(0.002, 10)) }, { material: key }), 24, 2),
   }, { from: whole(0, 23), to: whole(0, 23), open: tuple(whole(1, 8), whole(1, 8)), around: whole(6, 32), mirror: yes }), 24, 1),
-}, { paint: list(shape({ at: at3, size: tuple(num(0.002, 10), num(0.002, 10), num(0.002, 10)), material: key }, { mirror: yes }), 24) })
+}, { paint: list(shape({ at: at3, size: tuple(num(0.002, 10), num(0.002, 10), num(0.002, 10)), material: key }, { mirror: yes }), 24),
+  sculpt: list(shape({ at: at3, reach: num(0.002, 2), push: num(-0.5, 0.5) }, { to: at3, mirror: yes }), 80) })
 const placement = shape({ object: key }, {
   at: at3, turn, scale: num(0.05, 20), cutaway: turn,
   row: shape({ points: list(tuple(place, place), 16, 2), count: whole(2, 200) }),

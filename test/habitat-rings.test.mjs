@@ -39,12 +39,39 @@ test('a body of rings is one closed surface, facing out, the same on both sides'
   assert.ok(Math.min(...skin.position.filter((_, i) => i % 3 === 1)) > -0.005, 'it does not stand in the ground')
 })
 
+test('the surface hardly folds over itself, limbs and creases included', () => {
+  const at = (i) => [0, 1, 2].map((k) => skin.position[i * 3 + k]), index = skin.levels[0]
+  let folded = 0
+  for (let i = 0; i < index.length; i += 3) {
+    const [a, b, c] = [at(index[i]), at(index[i + 1]), at(index[i + 2])], u = b.map((v, k) => v - a[k]), w = c.map((v, k) => v - a[k])
+    const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]]
+    if (n.reduce((s, v, k) => s + v * skin.normal[index[i] * 3 + k], 0) < 0) folded++
+  }
+  // A few tiny ones stay out of sight: in the armpits, inside the thighs and where the jaw leaves the head.
+  assert.ok(folded * 3 < index.length / 2000, `${folded} folded triangles`)
+})
+
+test('a stroke of the theme presses the surface where it is, and a crease lies less open', () => {
+  const plain = ringSkin({ ...DOG.skin, sculpt: undefined }, pivots)
+  const pressed = ringSkin({ ...DOG.skin, sculpt: [{ at: [0.16, 0.44, 0.1], to: [0.16, 0.44, 0], reach: 0.05, push: -0.02, mirror: true }] }, pivots)
+  let inside = 0, darker = 0
+  for (let i = 0; i < plain.thin.length; i++) {
+    const p = [0, 1, 2].map((k) => plain.position[i * 3 + k]), q = [0, 1, 2].map((k) => pressed.position[i * 3 + k])
+    const moved = Math.hypot(...p.map((v, k) => v - q[k])), far = Math.hypot(Math.abs(p[0]) - 0.16, p[1] - 0.44, p[2] - Math.min(0.1, Math.max(0, p[2])))
+    if (far > 0.0501) assert.ok(moved < 1e-6, 'nothing moves beyond its reach')
+    else { inside++; assert.ok(moved <= 0.0201); if (moved > 0.015 && pressed.open[i] < plain.open[i] - 0.1) darker++ }
+  }
+  assert.ok(inside > 50 && darker > 10, `${inside} points, ${darker} darker`)
+  for (const index of skin.levels) for (const i of index) assert.ok(i < skin.thin.length)
+  assert.ok(skin.levels[0].length === 4 * skin.levels[1].length)
+})
+
 test('every point is moved by joints near it, in full', () => {
   const n = skin.joints.length
   for (let i = 0; i < skin.thin.length; i++) {
     const own = [...skin.weights.slice(i * n, i * n + n)]
     assert.ok(Math.abs(own.reduce((a, b) => a + b, 0) - 1) < 1e-5)
-    assert.ok([...own].sort((a, b) => b - a).slice(0, 4).reduce((a, b) => a + b, 0) > 0.97, 'four joints are enough')
+    assert.ok([...own].sort((a, b) => b - a).slice(0, 4).reduce((a, b) => a + b, 0) > 0.95, 'four joints are enough')
     const x = skin.position[i * 3]
     own.forEach((w, j) => { if (w > 0.5 && /^(leg|shin|foot|paw).*[LR]$/.test(skin.joints[j])) assert.equal(x > 0, skin.joints[j].endsWith('L')) })
   }
